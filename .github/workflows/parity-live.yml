@@ -1,16 +1,5 @@
 name: Parity live
 
-# The weekly live measurement (US-007 of `tasks/prd-trustworthy-parity-v3.md`):
-# every commit the parity manifest accepts is materialized into an attested
-# reference environment, and the whole suite runs with
-# `VIBE_PARITY_REQUIRE_LIVE=1`, so every live probe recaptures the reference
-# and a probe that would skip fails instead.
-#
-# The job executes upstream code (the reference's build backend, its console
-# scripts, its Rust client), so it holds nothing worth taking: it runs only on a
-# schedule or by hand, with a read-only token, no repository secret, every
-# action pinned by commit, and caches under a `parity-live-` key that no
-# pull-request workflow writes or reads.
 on:
   schedule:
     - cron: "23 4 * * 1"
@@ -32,9 +21,6 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_NET_RETRY: "3"
     steps:
-      # The suite stops by this deadline, five minutes inside the job's own
-      # timeout, so a slow materialization shortens the suite instead of
-      # letting the job timeout cut it and the summary together.
       - name: Start the clock
         run: echo "PARITY_LIVE_DEADLINE=$(( $(date +%s) + 85 * 60 ))" >> "${GITHUB_ENV}"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -55,8 +41,6 @@ jobs:
           python-version: "3.12"
       - name: Install Rust stable
         run: rustup toolchain install stable --profile minimal
-      # uv and nextest at the releases the workstation measured, verified by
-      # digest rather than installed by a script fetched at run time.
       - name: Install uv and cargo-nextest
         run: |
           cd "${RUNNER_TEMP}"
@@ -74,8 +58,6 @@ jobs:
           tar xzf "${nextest_archive}" -C "${HOME}/.cargo/bin"
           uv --version
           cargo nextest --version
-      # The reference is read as an object store only: `git archive` extracts
-      # each commit, and nothing is checked out or run from this clone.
       - name: Fetch the reference objects
         run: |
           git clone --quiet --bare --filter=blob:none \
@@ -86,9 +68,6 @@ jobs:
           commits="$(python3 scripts/parity/repin.py accepted)"
           echo "Accepted commits: ${commits}"
           echo "key=$(printf '%s' "${commits}" | sha256sum | cut -c1-16)" >> "${GITHUB_OUTPUT}"
-      # Keyed by the accepted commits and the materializer, restored by exact
-      # key only: an environment from another commit or another materializer is
-      # never reused, and the attestation check below rejects one that drifted.
       - name: Restore the reference environments
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -117,8 +96,6 @@ jobs:
           fi
           home="$(mktemp -d)"
           status=0
-          # SIGINT lets nextest finish its report for the tests that completed,
-          # so the summary can name the last probe that did.
           env -u FORCE_COLOR -u MISTRAL_API_KEY VIBE_HOME="${home}" VIBE_PARITY_REQUIRE_LIVE=1 \
             VIBE_REFERENCE="${RUNNER_TEMP}/mistral-vibe" \
             timeout --signal=INT --kill-after=2m "${budget}s" \
@@ -129,9 +106,6 @@ jobs:
           fi
           chmod -R u+w "${home}" && rm -rf "${home}"
           exit "${status}"
-      # A driver no live probe calls (the parameter schema driver, among
-      # others) is recaptured here
-      # and compared with its corpus, so every driver's reference side runs.
       - name: Check the drivers no live probe calls
         id: unprobed
         if: always() && steps.materialize.outcome == 'success' && steps.suite.outputs.timed_out != 'true'
@@ -150,9 +124,6 @@ jobs:
             echo "timed_out=true" >> "${GITHUB_OUTPUT}"
           fi
           exit "${status}"
-      # The clean-room guard reads a digest set and a third-party layer that
-      # `repin.py shingles` generated; both are recomputed here from the
-      # attested environment of the pin, so a hand edit to either fails.
       - name: Check the clean-room digest sets
         if: always() && steps.materialize.outcome == 'success'
         run: python3 scripts/parity/repin.py shingles --check

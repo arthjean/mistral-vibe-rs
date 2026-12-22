@@ -13,8 +13,6 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-      # The packaged `vibe` links `cpal`, which builds against the ALSA headers.
-      # Bounded and retried as in the CI quality job.
       - name: Install system dependencies
         timeout-minutes: 12
         run: |

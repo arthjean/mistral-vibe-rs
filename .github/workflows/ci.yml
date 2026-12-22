@@ -12,16 +12,9 @@ permissions:
 jobs:
   quality:
     runs-on: ubuntu-22.04
-    # A hosted runner that stops making progress otherwise holds the job for
-    # hours and publishes no log at all, so the run is bounded well above the
-    # half hour the full suite, parity drivers included, takes.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-      # `apt-get update` on the hosted image intermittently stalls, either on an
-      # archive fetch or on the lock the image's own apt timer holds. Each
-      # attempt is bounded and retried, so a stall costs three minutes and lands
-      # in the log rather than hanging the job with nothing to read.
       - name: Install system dependencies
         timeout-minutes: 12
         run: |
@@ -34,34 +27,20 @@ jobs:
             echo "apt-get update stalled on attempt ${attempt}"
             sleep 15
           done
-          # bubblewrap jails the e2e binaries in a network namespace of their
-          # own (`crates/vibe-e2e/src/jail.rs`); the image does not ship it.
           sudo timeout 300 apt-get install --no-install-recommends -y libasound2-dev bubblewrap
-      # The parity drivers read TOML with `tomllib` (Python 3.11+); the image's
-      # own `python3` is 3.10.
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.12"
       - name: Install Rust stable
         run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
-      # Every committed corpus is listed in `scripts/parity/manifest.json`, at
-      # an accepted commit and unchanged since `repin.py capture` wrote it; the
-      # Rust meta-test checks the same rules inside `cargo test`.
       - name: Parity manifest
         run: python3 scripts/parity/repin.py verify
-      # The parity scripts are linted and type-checked under the configuration
-      # `scripts/parity/pyproject.toml` commits, at the versions
-      # `scripts/parity/lint-requirements.txt` pins (this file carries no
-      # version literal); ruff refuses any other through its
-      # `required-version`. Their import rules run inside `cargo test`.
       - name: Parity scripts lint and types
         working-directory: scripts/parity
         run: |
           python3 -m pip install --disable-pip-version-check --quiet --requirement lint-requirements.txt
           ruff check .
           mypy
-      # The AGENTS.md gate: no `FORCE_COLOR`, a throwaway vibe home, and every
-      # test run to the end so one failure does not hide the next.
       - name: Quality gates
         run: |
           cargo +stable fmt --all -- --check
@@ -74,20 +53,11 @@ jobs:
             || status=$?
           chmod -R u+w "${home}" && rm -rf "${home}"
           exit "${status}"
-      # What the suite measured: every replay and every live probe records
-      # itself under `target/parity/` (`vibe_core::parity::live`), so a run that
-      # skipped every probe reads as such. The runner holds no attested
-      # reference environment, so every probe skips here; `parity-live.yml`
-      # is the run that measures them.
       - name: Parity measurement summary
         if: always()
         run: |
           python3 scripts/parity/live_summary.py --title "Parity measurement (ubuntu)" \
             >> "${GITHUB_STEP_SUMMARY}"
-      # US-007 of `tasks/prd-e2e-test-battery.md`: an e2e trial asserting an
-      # open defect of the register is declared `known_defect("E2E-Dnn", ...)`
-      # and ignored, so the open backlog is counted here per binary. Each e2e
-      # binary adds its own counts and wall time to the summary as it runs.
       - name: Count known e2e defects
         if: always()
         run: |
@@ -95,15 +65,11 @@ jobs:
             echo "### Known e2e defects"
             echo
             for package in vibe-cli vibe-acp; do
-              # rustfmt may break a declaration after `known_defect(`, so
-              # whitespace is dropped before matching.
               count="$(find "crates/${package}/tests/e2e" -name '*.rs' -exec cat {} + | tr -d ' \n' \
                 | grep -oE 'known_defect\("E2E-D[0-9]+' | grep -c . || true)"
               echo "- ${package}: ${count}"
             done
           } >> "${GITHUB_STEP_SUMMARY}"
-      # A known-defect trial that passes means its fix landed and its tag should
-      # go. The step only reports: it never fails the job.
       - name: Known e2e defects that now pass
         if: always()
         continue-on-error: true
@@ -117,36 +83,19 @@ jobs:
             echo
             if [ -n "${passing}" ]; then printf '%s\n' "${passing}" | sed 's/^/- /'; else echo "None."; fi
           } >> "${GITHUB_STEP_SUMMARY}"
-      # The runner has no pinned Python reference, so the surface is diffed
-      # against the committed canonical digest. Rerun with output shown so the
-      # conformance count lands in the job log.
       - name: Tool-surface conformance
         run: |
           cargo +stable test -p vibe-app-server --all-features tool_surface_parity_tests -- --nocapture
-      # Same rule for the configuration surface: the committed corpus is the
-      # target, and a registry field arriving without a corpus entry fails here
-      # naming the field. Rerun with output shown so the conforming field,
-      # scenario and MCP counts land in the job log.
       - name: Configuration-surface conformance
         run: |
           cargo +stable test -p vibe-core --all-features -- --nocapture config::surface_parity_tests config::mcp_parity_tests
-      # And for the app-server wire surface: the committed corpus is the target,
-      # and a method, notification or response field arriving without one fails
-      # here naming what is unmeasured. Rerun with output shown so the per-family
-      # conforming counts land in the job log.
       - name: App-server-surface conformance
         run: |
           cargo +stable test -p vibe-app-server --all-features app_server_surface_parity_tests -- --nocapture
 
-  # EP-001 of `tasks/prd-windows-native-support.md`: the four quality gates on
-  # Windows. A test that fails there because of a known product defect carries
-  # `#[cfg_attr(windows, ignore = "windows: <cause> (US-NNN)")]`, so a red run
-  # means a new regression and the remaining backlog is counted in the summary.
   windows-quality:
     name: Quality gates on Windows
     runs-on: windows-2022
-    # A healthy run fits in 90 minutes. The test step alone is bounded at 100,
-    # so a hung test is canceled with its log still uploaded below.
     timeout-minutes: 140
     env:
       CARGO_INCREMENTAL: "0"
@@ -156,8 +105,6 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-      # The parity replays drive `python3`, which the hosted Windows image does
-      # not put on PATH under that name.
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.12"
@@ -176,10 +123,6 @@ jobs:
         run: cargo +stable check --workspace --all-targets --all-features
       - name: Clippy
         run: cargo +stable clippy --workspace --all-targets --all-features -- -D warnings
-      # windows-2022's pseudoconsole host can keep another test's pipes open
-      # when tests share a process, which hangs that test until the host exits.
-      # Under nextest every test gets a separate process, and the `ci`
-      # profile (`.config/nextest.toml`) stops one that hangs for five minutes.
       - name: Install cargo-nextest
         run: |
           version="$(awk -F'"' '/^nextest-version/ { print $2 }' .config/nextest.toml)"
@@ -189,11 +132,6 @@ jobs:
             | sha256sum -c -
           tar xzf "${archive}" -C "${HOME}/.cargo/bin"
           cargo nextest --version
-      # The AGENTS.md gate from Git Bash, through nextest, then the doctests
-      # nextest does not run. The log is written as the run goes, so a step
-      # canceled on its timeout still names the last test it started.
-      # The e2e worlds stand in for a user profile, so they live outside the
-      # runner's own (US-034 of `tasks/prd-e2e-test-battery.md`).
       - name: Test
         timeout-minutes: 100
         run: |
@@ -211,8 +149,6 @@ jobs:
             cargo +stable test --workspace --all-features --doc 2>&1 \
             | tee -a "${log}" || status=1
           exit "${status}"
-      # The same count as on Linux, with the nextest JUnit report classing
-      # every failure.
       - name: Parity measurement summary
         if: always()
         run: |
@@ -221,15 +157,12 @@ jobs:
       - name: Count windows ignore tags
         if: always()
         run: |
-          # A reason is an `ignore` attribute or an e2e scenario's
-          # `windows_ignore`, so the literal is counted wherever it stands.
           tags="$(grep -rhoE '"windows: [^"]*\(US-[0-9]+(, US-[0-9]+)*\)"' crates --include='*.rs' || true)"
           by_design="$(grep -rhoE '"windows by design: ' crates --include='*.rs' | grep -c . || true)"
           count="$(printf '%s' "${tags}" | grep -c . || true)"
           {
             echo "### Windows ignore tags: ${count} (plus ${by_design} by design)"
             echo
-            # No tag left is a count of zero, not a failure.
             { printf '%s\n' "${tags}" | grep -oE 'US-[0-9]+' || true; } | sort | uniq -c \
               | awk '{ print "- " $2 ": " $1 }'
           } >> "${GITHUB_STEP_SUMMARY}"
@@ -241,16 +174,9 @@ jobs:
           path: ${{ runner.temp }}/windows-test.log
           if-no-files-found: warn
 
-  # US-226: the PowerShell installer is the only delivery path no Linux job can
-  # execute, so it gets a runner of its own. The job packages a real
-  # `windows-x86_64` archive from binaries it just built and drives
-  # `scripts/install.ps1` through installation, both refusals, and removal.
   windows-installer:
     name: install.ps1 on Windows
     runs-on: windows-2022
-    # The installer's contract is staging, verification and rollback, none of
-    # which reads an optimization level, so the job builds unoptimized and
-    # without debug info to stay well inside the twenty minutes it is allowed.
     timeout-minutes: 20
     env:
       CARGO_INCREMENTAL: "0"
@@ -262,8 +188,6 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - name: Build the packaged binaries
         run: cargo +stable build --locked -p vibe-cli -p vibe-acp --bins
-      # The version is read from the manifest that owns it rather than written
-      # here, so this workflow never becomes another copy of the literal.
       - name: Package windows-x86_64
         shell: bash
         env:
@@ -287,8 +211,6 @@ jobs:
             -Version $env:RELEASE_VERSION `
             -InstallDirectory (Join-Path $env:RUNNER_TEMP "vibe-install") `
             -CompletionDirectory (Join-Path $env:RUNNER_TEMP "vibe-completions")
-      # Windows PowerShell 5.1 ships with every supported Windows and is what
-      # `irm | iex` runs under on a machine without PowerShell 7.
       - name: Verify install.ps1 under Windows PowerShell 5.1
         shell: powershell
         run: |

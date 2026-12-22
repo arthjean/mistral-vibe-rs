@@ -1,14 +1,5 @@
 name: Upstream sentinel
 
-# US-008 of `tasks/prd-trustworthy-parity-v3.md`: once a day, compare the pin
-# with the newest upstream release tag and take a static census of both trees.
-# The job fails while the pin is behind, with the releases and the census diff
-# by boundary in its summary, and fails with an unreachable message when
-# upstream cannot be listed, never with "up to date".
-#
-# Nothing fetched is executed: `scripts/parity/census.py` reads the trees with
-# Python's `ast` parser and patterns only. The job still runs with a read-only
-# token, no repository secret and every action pinned by commit.
 on:
   schedule:
     - cron: "41 5 * * *"

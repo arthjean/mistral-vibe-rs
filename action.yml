@@ -2,9 +2,6 @@ name: Mistral Vibe RS
 description: Install and run the signed native Mistral Vibe RS artifact
 author: Arthur Jean
 
-# The inputs the reference action declares, under the same names, requirements
-# and defaults (`action.yml` in the reference checkout), followed by the ones
-# this port adds. A workflow written for the reference runs unchanged.
 inputs:
   prompt:
     description: The prompt to pass to the agent
@@ -43,9 +40,6 @@ outputs:
 runs:
   using: composite
   steps:
-    # The reference guards its default-version step with a string compared to a
-    # boolean, which never holds, so the one Python it ever installs is the
-    # requested one, and only when both inputs are non-empty.
     - name: Install Requested Python Version
       if: inputs.install_python && inputs.python_version
       uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1

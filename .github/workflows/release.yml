@@ -1,9 +1,5 @@
 name: Release
 
-# A tag is the only trigger that publishes. `workflow_dispatch` rehearses the
-# whole path against an existing tag and stops before `gh release create`, so
-# the matrix, the aggregate manifest and the verification can be exercised
-# without an outward-facing action.
 on:
   push:
     tags: ["v*"]
@@ -28,9 +24,6 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           ref: ${{ inputs.tag || github.ref }}
-      # Nothing else in the workflow spells the version out: it is read from the
-      # manifest that owns it, and a tag naming another one stops the run here,
-      # before any leg builds.
       - name: Resolve the declared version
         id: declared
         env:
@@ -61,14 +54,9 @@ jobs:
     name: Package ${{ matrix.target }}
     needs: version
     runs-on: ${{ matrix.runner }}
-    # The Linux legs build inside the manylinux_2_28 image the reference builds
-    # its own Linux binaries in, so the binaries need glibc 2.28 and nothing
-    # newer, whatever the runner image carries.
     container: ${{ matrix.container || '' }}
     timeout-minutes: 45
     strategy:
-      # Every leg reports on its own so a single unsupported target names itself
-      # instead of cancelling the evidence from the others.
       fail-fast: false
       matrix:
         include:
@@ -96,9 +84,6 @@ jobs:
       - name: Install Rust stable
         if: ${{ !startsWith(matrix.target, 'linux-') }}
         run: rustup toolchain install stable --profile minimal
-      # `SOURCE_DATE_EPOCH` comes from the tagged commit rather than from the
-      # clock, which is what makes two runs of the same tag produce identical
-      # archive bytes.
       - name: Package ${{ matrix.target }}
         shell: bash
         env:
@@ -108,17 +93,12 @@ jobs:
           SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
           export SOURCE_DATE_EPOCH
           bash scripts/ci/package-release.sh "${RELEASE_TARGET}" "${RELEASE_VERSION}"
-      # The container is the oldest glibc the release supports, so a binary that
-      # starts here starts on every host the floor admits.
       - name: Hold ${{ matrix.target }} to the glibc 2.28 floor
         if: startsWith(matrix.target, 'linux-')
         shell: bash
         run: |
           bash scripts/ci/check-linux-portability.sh target/release/vibe target/release/vibe-acp
           target/release/vibe --version
-      # `actions/upload-artifact` rejects a duplicate artifact name with a 409,
-      # so each leg claims a name unique to its target and the collection job
-      # reassembles them with a wildcard.
       - name: Upload ${{ matrix.target }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -143,9 +123,6 @@ jobs:
           pattern: artifacts-*
           merge-multiple: true
           path: dist/release-assets
-      # The checksum tool runs from inside the archive directory so every line
-      # records a bare filename, which is what `sha256sum -c` resolves against
-      # the directory a user verifies in.
       - name: Build the aggregate checksum manifest
         run: |
           cd dist/release-assets
@@ -189,8 +166,6 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           ref: ${{ inputs.tag || github.ref }}
-      # No `VIBE_RELEASE_BASE_URL`: this resolves the committed default, which is
-      # the path a reader of the README actually takes.
       - name: Install with the committed default release base
         if: ${{ !startsWith(matrix.target, 'windows-') }}
         run: sh scripts/install.sh
@@ -205,9 +180,6 @@ jobs:
         run: |
           "${VIBE_INSTALL_DIR}/vibe" --version | grep -F "${RELEASE_VERSION}"
           "${VIBE_INSTALL_DIR}/vibe-acp" --help > /dev/null
-      # A step inherits the runner's environment, not the user PATH the
-      # installer wrote, so the PATH a new shell would start with is composed
-      # from the registry the way Explorer composes it.
       - name: Resolve vibe from the user PATH in a new shell
         if: startsWith(matrix.target, 'windows-')
         shell: pwsh
