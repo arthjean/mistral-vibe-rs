@@ -1,25 +1,7 @@
-"""The layer stacks and documents ``config_surface.py`` composes through the
-pinned reference.
-
-Every document, variable, URL and name here is authored for the corpus; none is
-read from the reference. ``config_surface.py`` records what the reference
-merges, validates and decodes for each.
-"""
-
 from __future__ import annotations
 
 from typing import Any
 
-# --------------------------------------------------------------------------
-# Merge scenarios
-# --------------------------------------------------------------------------
-
-#: Layer stacks replayed against the reference merge. Every value here is
-#: authored for this corpus; none is read from the reference.
-#:
-#: ``models`` is deliberately absent: the reference runs a normalization
-#: validator over it before merging, which US-065 restores. Deep merge is
-#: therefore exercised through ``tools``, the other ``deep_merge`` field.
 SCENARIOS: list[dict[str, Any]] = [
     {
         "name": "defaults-only",
@@ -237,8 +219,6 @@ disabled_tools = []
         ],
     },
     {
-        # One layer alone is coalesced through, so the merge key is never read
-        # and an entry without it still reaches the document.
         "name": "union-single-layer-entry-without-its-merge-key",
         "layers": [
             (
@@ -380,18 +360,9 @@ disabled_tools = []
 ]
 
 
-# --------------------------------------------------------------------------
-# MCP scenarios
-# --------------------------------------------------------------------------
-
-#: The environment variable the captured ``http_headers`` reads its token from.
-#: Both the name and the value are authored here, so nothing secret is recorded.
 MCP_TOKEN_VARIABLE = "VIBE_PARITY_MCP_TOKEN"
 MCP_TOKEN_VALUE = "parity-token"
 
-#: URLs run through ``normalize_mcp_server_url``, its comparison key and the
-#: name suggested from it. Rejections record only that the URL was refused: the
-#: message is reference-authored prose.
 MCP_URLS: list[str] = [
     "https://mcp.example.com/tools",
     "HTTPS://MCP.Example.COM:443/Tools",
@@ -417,7 +388,6 @@ MCP_URLS: list[str] = [
     "https://server.example.com/",
 ]
 
-#: Names run through ``normalize_mcp_server_name``.
 MCP_NAMES: list[str] = [
     "docs",
     "My Server!",
@@ -428,8 +398,6 @@ MCP_NAMES: list[str] = [
     "UPPER_case-9",
 ]
 
-#: ``(requested name, URL, already configured names)`` triples run through the
-#: name resolution an add performs.
 MCP_NAME_RESOLUTIONS: list[tuple[str | None, str, list[str]]] = [
     (None, "https://mcp.github.com/api", []),
     (None, "https://mcp.github.com/api", ["github"]),
@@ -441,8 +409,6 @@ MCP_NAME_RESOLUTIONS: list[tuple[str | None, str, list[str]]] = [
     ("!!!", "https://mcp.github.com/api", []),
 ]
 
-#: Persisted entries run through the transport and auth unions. Every document
-#: is authored for this corpus.
 MCP_ENTRIES: list[tuple[str, str]] = [
     (
         "streamable-http-bare",
@@ -715,15 +681,6 @@ url = "https://docs.example/mcp"
 ]
 
 
-# --------------------------------------------------------------------------
-# Layer stack scenarios
-# --------------------------------------------------------------------------
-
-#: Whole homes and checkouts composed through the reference's own
-#: `build_default_orchestrator`: the user file under the vibe home, project
-#: files under directories of the root, the folders the trust store trusts, the
-#: working directory, and implicit writes made afterwards. Every document is
-#: authored for this corpus.
 STACK_SCENARIOS: list[dict[str, Any]] = [
     {
         "name": "stack-user-file-alone",
@@ -771,9 +728,6 @@ STACK_SCENARIOS: list[dict[str, Any]] = [
     },
 ]
 
-#: Implicit writes made through the reference orchestrator after the stack
-#: loads, each recording every file afterwards. A trusted project file sits
-#: beside the user file, so the routing is observable.
 WRITE_SCENARIOS: list[dict[str, Any]] = [
     {
         "name": "write-implicit-goes-to-the-user-file",
@@ -805,12 +759,6 @@ WRITE_SCENARIOS: list[dict[str, Any]] = [
 ]
 
 
-# --------------------------------------------------------------------------
-# Environment, agent profile, dotenv and sign-in rewrite scenarios
-# --------------------------------------------------------------------------
-
-#: `VIBE_*` variables read by the reference's own `EnvironmentLayer`, one set
-#: per case. Every name and value is authored for this corpus.
 ENVIRONMENT_SCENARIOS: list[dict[str, Any]] = [
     {"name": "env-typed-scalars", "variables": {
         "VIBE_ENABLE_TELEMETRY": "false",
@@ -844,8 +792,6 @@ ENVIRONMENT_SCENARIOS: list[dict[str, Any]] = [
     }},
 ]
 
-#: Overrides an agent profile carries, read by the reference's own
-#: `AgentProfileLayer`.
 AGENT_PROFILE_SCENARIOS: list[dict[str, Any]] = [
     {"name": "profile-plain-overrides", "overrides": {"active_model": "local", "disabled_tools": ["bash"]}},
     {"name": "profile-protected-fields-are-stripped", "overrides": {
@@ -856,9 +802,6 @@ AGENT_PROFILE_SCENARIOS: list[dict[str, Any]] = [
     }},
 ]
 
-#: Global dotenv files read by the reference's own `load_dotenv_values` into a
-#: seeded environment. Names are unique to this corpus so the capturing
-#: process environment cannot answer an expansion.
 DOTENV_SCENARIOS: list[dict[str, Any]] = [
     {
         "name": "dotenv-python-dotenv-grammar",
@@ -891,8 +834,6 @@ DOTENV_SCENARIOS: list[dict[str, Any]] = [
     },
 ]
 
-#: Server-supplied URLs checked against a configured base with the origin
-#: rewrite on, as `browser_auth_allow_origin_rewrite` asks.
 ORIGIN_REWRITE_CASES: list[tuple[str, str]] = [
     ("https://console.example/api/vibe/sign-in/1?state=x#frag", "https://connector.internal:8443/api"),
     ("https://connector.internal:8443/api/poll", "https://connector.internal:8443/api"),
@@ -903,9 +844,6 @@ ORIGIN_REWRITE_CASES: list[tuple[str, str]] = [
     ("not a url", "https://connector.internal/api"),
 ]
 
-#: Documents the reference writes back through `tomli_w`, as
-#: `_write_toml_snapshot` does with its default options. Each is authored for
-#: this corpus to reach one layout rule.
 ENCODING_CASES: list[str] = [
     "",
     'theme = "nord"\nauto_compact_threshold = 90000\nenable_telemetry = false\n',
@@ -929,14 +867,6 @@ ENCODING_CASES: list[str] = [
 ]
 
 
-# --------------------------------------------------------------------------
-# Model scenarios
-# --------------------------------------------------------------------------
-
-#: Layer stacks replayed on top of the real default layer, recording what the
-#: reference *validates* rather than what it merges. They exist because the
-#: model rules (sparse completion, the global compaction threshold, the unknown
-#: active-model fallback) only run once the merged document is validated.
 MODEL_SCENARIOS: list[dict[str, Any]] = [
     {
         "name": "models-defaults-only",
@@ -988,9 +918,6 @@ MODEL_SCENARIOS: list[dict[str, Any]] = [
             ("project", '[[models]]\nalias = "local"\ntemperature = 0.8\n'),
         ],
     },
-    # The alias rule the reference binds to every model class. An entry that
-    # declares none borrows its name, which is what keys it and what the active
-    # alias then has to name.
     {
         "name": "models-entry-without-an-alias-borrows-its-name",
         "layers": [
@@ -1009,8 +936,6 @@ MODEL_SCENARIOS: list[dict[str, Any]] = [
             )
         ],
     },
-    # The allowlist narrows what may be selected without removing anything
-    # from `models`; a pattern admitting nothing warns and admits everything.
     {
         "name": "models-allowed-models-glob-narrows-the-available-set",
         "layers": [("user", 'allowed_models = ["mistral-*"]\n')],
@@ -1033,8 +958,6 @@ MODEL_SCENARIOS: list[dict[str, Any]] = [
         "name": "models-allowed-models-excluding-the-default",
         "layers": [("user", 'allowed_models = ["local"]\n')],
     },
-    # The routed fields an experiment writes, in the JSON text form the
-    # experiments layer carries and in the list form a file carries.
     {
         "name": "models-routed-extra-models-from-json-text",
         "layers": [
@@ -1101,7 +1024,6 @@ MODEL_SCENARIOS: list[dict[str, Any]] = [
             )
         ],
     },
-    # The vision model is a `ModelConfig` validated on its own terms.
     {
         "name": "models-vision-model-is-completed-like-a-model",
         "layers": [
@@ -1137,8 +1059,6 @@ MODEL_SCENARIOS: list[dict[str, Any]] = [
             )
         ],
     },
-    # A threshold the organization's managed layer sets reaches every model,
-    # a model's own threshold included.
     {
         "name": "models-admin-threshold-overrides-every-model",
         "layers": [
@@ -1169,9 +1089,6 @@ MODEL_SCENARIOS: list[dict[str, Any]] = [
             )
         ],
     },
-    # A model's threshold resolves against its context window: no layer
-    # setting one leaves 80% of the window, a cap the window cannot reach is
-    # ignored, and 0 stays a cap meaning "never compact".
     {
         "name": "models-window-derives-the-threshold",
         "layers": [
@@ -1242,9 +1159,6 @@ MODEL_SCENARIOS: list[dict[str, Any]] = [
             ("admin", "auto_compact_threshold = 96000\n"),
         ],
     },
-    # The settings screen edits the active model's own threshold and window
-    # where a layer set them, and the global threshold where an administrator
-    # enforces it.
     {
         "name": "models-active-model-threshold-and-window-are-its-own-rows",
         "layers": [
@@ -1267,8 +1181,6 @@ MODEL_SCENARIOS: list[dict[str, Any]] = [
             ("admin", "auto_compact_threshold = 24000\n"),
         ],
     },
-    # The routed definition is a field rather than an entry of `models`, so it
-    # keeps the unset threshold while its injected copy resolves.
     {
         "name": "models-routed-definition-keeps-the-unset-threshold",
         "layers": [
@@ -1282,8 +1194,6 @@ MODEL_SCENARIOS: list[dict[str, Any]] = [
             )
         ],
     },
-    # The allowlist matches model names; an administrator's allowlist fails
-    # closed where the operator's degrades to every model.
     {
         "name": "models-allowed-models-match-the-model-name",
         "layers": [
@@ -1305,8 +1215,6 @@ MODEL_SCENARIOS: list[dict[str, Any]] = [
         "name": "models-admin-allowlist-of-blanks-is-refused",
         "layers": [("admin", 'allowed_models = ["  "]\n')],
     },
-    # A compaction model has to share the active model's connection, so one
-    # served elsewhere warns and the active model compacts in its place.
     {
         "name": "models-compaction-model-on-another-provider-warns",
         "layers": [
@@ -1339,9 +1247,6 @@ MODEL_SCENARIOS: list[dict[str, Any]] = [
         "name": "models-compaction-prompt-naming-nothing-is-refused",
         "layers": [("user", 'compaction_prompt_id = "names-no-prompt"\n')],
     },
-    # `[utility_models]` names a model alias, or `active` for the session's
-    # model; an alias the allowlist excludes or no model carries warns and
-    # leaves the feature on automatic selection.
     {
         "name": "models-utility-models-resolve-an-alias-and-the-active-selector",
         "layers": [
@@ -1377,15 +1282,6 @@ MODEL_SCENARIOS: list[dict[str, Any]] = [
     },
 ]
 
-# --------------------------------------------------------------------------
-# Field migrations
-# --------------------------------------------------------------------------
-
-#: Documents an older client wrote, each naming a top-level field the schema
-#: renamed or withdrew. ``config_surface.py`` runs the reference migration over
-#: each and records the document it leaves and whether it changed anything,
-#: which is what tells a rename (the value moves to the new name) from a
-#: withdrawal (the key is dropped, or left for the merge to ignore).
 MIGRATION_CASES: list[dict[str, str]] = [
     {
         "name": "renamed-field-moves-its-value",

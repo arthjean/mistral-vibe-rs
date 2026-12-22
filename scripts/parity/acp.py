@@ -60,22 +60,11 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = REPOSITORY / "crates/vibe-acp/tests/acp-parity/corpus.json"
 SCHEMA_VERSION = 1
 
-#: How long the agent must stay silent before a step is considered settled.
 QUIET_SECONDS = 0.6
 
-#: Notifications the reference emits from detached tasks, whose position
-#: relative to the response is not part of the contract.
 ASYNC_UPDATES = {"usage_update", "available_commands_update"}
 
-#: Notifications detached from a turn only: the title the app server generates
-#: once a prompt ends reaches the editor before or after the prompt's response,
-#: while a title an extension sets is sent before its answer.
 TURN_ASYNC_UPDATES = {"session_info_update"}
-
-
-# --------------------------------------------------------------------------
-# Running a scenario
-# --------------------------------------------------------------------------
 
 
 def run_scenario(
@@ -138,8 +127,6 @@ def run_scenario(
                     try:
                         observed = agent.collect(awaited, step.get("quiet", quiet))
                     except OracleError as error:
-                        # A request left unanswered is an observation too: the rest
-                        # of the scenario cannot run, but the others still can.
                         steps.append({"failure": str(error)})
                         break
                     for item in observed:
@@ -164,11 +151,6 @@ def run_scenario(
             backend.close()
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
 def message_kind(message: dict[str, Any]) -> str | None:
     params = message.get("params")
     if isinstance(params, dict) and isinstance(params.get("update"), dict):
@@ -177,12 +159,6 @@ def message_kind(message: dict[str, Any]) -> str | None:
 
 
 def sort_grep_matches(message: dict[str, Any]) -> None:
-    """Orders a grep call's matches by path, then line.
-
-    `rg` walks in parallel and prints whichever file finished first, so its
-    order is not a contract; the `grep` row of the accepted divergences in
-    `docs/parity.md` records this port sorting its own the same way.
-    """
     params = message.get("params")
     update = params.get("update") if isinstance(params, dict) else None
     if not isinstance(update, dict) or (update.get("_meta") or {}).get("tool_name") != "grep":
@@ -221,7 +197,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> list[dict[st
         detached: list[Any] = []
         response: Any = None
         answered = False
-        # A turn is the step whose answer carries a stop reason.
         turn = any(
             isinstance(message.get("result"), dict) and "stopReason" in message["result"]
             for message in step["messages"]
@@ -235,8 +210,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> list[dict[st
             if "method" not in message and "id" in message:
                 agent_info = (normalized.get("result") or {}) if isinstance(normalized.get("result"), dict) else {}
                 if isinstance(agent_info.get("agentInfo"), dict):
-                    # The version is the distribution's contract (row 1), not
-                    # this protocol's, and the two products ship different ones.
                     agent_info["agentInfo"]["version"] = "<version>"
                 response = normalized
                 answered = True
@@ -246,28 +219,15 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> list[dict[st
                 detached.append(normalized)
                 continue
             stream.append({"after": answered, "message": normalized})
-        # An asynchronous update is a snapshot a client renders the latest of,
-        # so how often the same one repeats carries nothing.
         unique = {json.dumps(item, sort_keys=True): item for item in detached}
         detached = [unique[key] for key in sorted(unique)]
         observed.append({"response": response, "stream": stream, "detached": detached})
     return observed
 
 
-# --------------------------------------------------------------------------
-# The command line
-# --------------------------------------------------------------------------
-
-#: The backend flags v3.0.0 removed, spelled once: the argv vectors below hand
-#: them to the binary under test only to record how it refuses them, and no
-#: capture selects a backend with them
-#: (`no_driver_passes_a_harness_flag` in
-#: `crates/vibe-core/src/parity/capture_guard_tests.rs` allows this line alone).
 REMOVED_BACKEND_FLAGS = ("--legacy-harness", "--experimental-harness")
 LEGACY_FLAG, EXPERIMENTAL_FLAG = REMOVED_BACKEND_FLAGS
 
-#: Argument vectors the entry point answers before it serves anything: every
-#: one exits after printing, so no server starts and nothing reads stdin.
 ARGV_CASES: list[list[str]] = [
     ["--version"],
     ["-v"],
@@ -289,9 +249,6 @@ ARGV_CASES: list[list[str]] = [
     ["--", "x"],
     ["--setup=1"],
     ["--version=1"],
-    # The backend flags v3.0.0 removed: the reference refuses each as an
-    # unknown argument, while this port still declares both. Each vector is
-    # one this port refuses too, so no server starts on either side.
     [f"{LEGACY_FLAG}=yes"],
     [EXPERIMENTAL_FLAG, LEGACY_FLAG],
     [LEGACY_FLAG, EXPERIMENTAL_FLAG],
@@ -301,12 +258,6 @@ VERSION_LINE = re.compile(r"^(vibe-acp )\d+\.\d+\.\d+\S*$", re.MULTILINE)
 
 
 def normalize_stream(text: str) -> Any:
-    """What one output stream of the entry point carries.
-
-    Usage and error lines are argparse's, generated from the option names, so
-    they are kept. A help screen also carries each option's description, which
-    the reference authored, so it is reduced to a length and a digest.
-    """
     text = VERSION_LINE.sub(r"\1<version>", text)
     if "\noptions:\n" in text:
         return {"prose": len(text), "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
@@ -332,11 +283,6 @@ def run_argv(command: list[str], args: list[str]) -> dict[str, Any]:
             "stdout": normalize_stream(completed.stdout),
             "stderr": normalize_stream(completed.stderr),
         }
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -391,8 +337,6 @@ def main() -> int:
             )
             return entry
 
-        # Every scenario owns its directories, its backend and its agent, so
-        # they run side by side; the corpus keeps the declaration order.
         with concurrent.futures.ThreadPoolExecutor(max_workers=arguments.jobs) as pool:
             captured = list(pool.map(capture, selected))
         with concurrent.futures.ThreadPoolExecutor(max_workers=arguments.jobs) as pool:

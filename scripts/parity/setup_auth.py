@@ -71,8 +71,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import DEFAULT_CACHE, OracleError, reexecute_pinned
 from reference import add_commit_argument
@@ -95,21 +93,11 @@ from setup_auth_cases import (
 SCHEMA_VERSION = 4
 DEFAULT_OUTPUT = Path(".parity/setup-auth-corpus.json")
 DEFAULT_CORPUS = Path("crates/vibe-core/tests/setup-auth/corpus.json")
-#: Stable stand-ins for machine-dependent paths in committed records.
 VIBE_HOME_PLACEHOLDER = "__VIBE_HOME__"
 
-#: The fixed instant every sign-in scenario starts from, so expiries and the
-#: recorded timeline are identical across runs and machines.
 CLOCK_START = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 
-#: The scripted PKCE verifier, chosen by this script so the derived challenge
-#: is a committable value rather than a random one.
 SCRIPTED_VERIFIER = "oracle-verifier-0123456789abcdefghijklmnopqrstuvwxyz-ABCDEFGH_~.-tail"
-
-
-# --------------------------------------------------------------------------
-# Isolation
-# --------------------------------------------------------------------------
 
 
 GUARD = SocketGuard()
@@ -117,8 +105,6 @@ GUARD = SocketGuard()
 
 @contextlib.contextmanager
 def scratch_vibe_home():
-    """A throwaway ``VIBE_HOME`` the persistence scenarios write into."""
-
     with tempfile.TemporaryDirectory(prefix="setup-auth-oracle-") as scratch:
         home = Path(scratch) / "vibe-home"
         home.mkdir()
@@ -126,16 +112,10 @@ def scratch_vibe_home():
             yield home
 
 
-# --------------------------------------------------------------------------
-# authState: the provenance matrix
-# --------------------------------------------------------------------------
-
 CUSTOM_ENV_KEY = "ORACLE_CUSTOM_KEY"
 
 
 def _refuse_keyring_write(*arguments: Any, **keywords: Any) -> Any:
-    """Stands in for a keyring primitive no auth-state scenario may reach."""
-
     raise OracleError("the auth-state capture attempted a real keyring write")
 
 
@@ -181,11 +161,6 @@ def capture_auth_state() -> list[dict[str, Any]]:
                 environ[env_key] = case["processEnv"]
 
             keyring_module.clear_api_key_keyring_cache()
-            # `_get_password` alone is the only primitive these scenarios
-            # reach, because none of them seeds a legacy service and so none
-            # triggers the read-and-migrate write. Refusing the write and the
-            # delete outright makes "no OS credential store" a property of the
-            # harness rather than of the scenario table.
             with (
                 patched(keyring_module, "_get_password", scripted_get),
                 patched(keyring_module, "_set_password", _refuse_keyring_write),
@@ -206,7 +181,7 @@ def capture_auth_state() -> list[dict[str, Any]]:
                         "signOutAvailable": state.sign_out_available,
                         "reportedEnvKey": state.env_key,
                     }
-                except Exception as error:  # noqa: BLE001 - the verdict is the record
+                except Exception as error:  # noqa: BLE001
                     outcome = {"raised": type(error).__name__}
             keyring_module.clear_api_key_keyring_cache()
             if case["dotenv"] == "unreadable":
@@ -215,14 +190,7 @@ def capture_auth_state() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# persistence: save, fallback, removal, read-and-migrate
-# --------------------------------------------------------------------------
-
-
 class _KeyringScript:
-    """Scripted keyring primitives that record every call in order."""
-
     def __init__(
         self,
         *,
@@ -400,7 +368,6 @@ def _capture_persist_cases() -> list[dict[str, Any]]:
             if case.get("seedDotenv"):
                 (home / ".env").write_text(f"{case_env_key}=stale-dotenv-copy\n", newline="")
             if case.get("breakDotenv"):
-                # The env-file parent is a *file*, so the fallback mkdir fails.
                 broken = home / "not-a-directory"
                 broken.write_text("occupied", newline="")
                 stack.enter_context(
@@ -431,8 +398,6 @@ def _capture_persist_cases() -> list[dict[str, Any]]:
                 "op": "persist",
                 "envKey": case_env_key,
                 "customDomain": case["customDomain"],
-                # The save_error detail is an OS-authored sentence and is not
-                # deterministic across machines, so only its kind commits.
                 "outcome": outcome
                 if outcome_kind != "save_error"
                 else "save_error",
@@ -510,7 +475,7 @@ def _capture_remove_cases() -> list[dict[str, Any]]:
             raised: str | None = None
             try:
                 api_key_persistence.remove_api_key(provider)
-            except Exception as error:  # noqa: BLE001 - the verdict is the record
+            except Exception as error:  # noqa: BLE001
                 raised = type(error).__name__
 
             process_value = os.environ.get(case_env_key) if case_env_key else None
@@ -615,11 +580,6 @@ def _capture_keyring_read_cases() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# signInProtocol: the service state machine over a stub gateway
-# --------------------------------------------------------------------------
-
-
 class _FakeClock:
     def __init__(self) -> None:
         self.now = CLOCK_START
@@ -634,8 +594,6 @@ class _FakeClock:
 
 
 class _StubGateway:
-    """Scripted gateway: create yields a fixed process, polls follow a list."""
-
     def __init__(
         self,
         *,
@@ -800,14 +758,7 @@ def capture_service() -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
     return records, messages
 
 
-# --------------------------------------------------------------------------
-# signInProtocol: the HTTP gateway over a recording client
-# --------------------------------------------------------------------------
-
-
 class _StubHTTPClient:
-    """Records every request and answers from a script."""
-
     def __init__(self, responses: list[dict[str, Any]]) -> None:
         self.responses = list(responses)
         self.requests: list[dict[str, Any]] = []
@@ -906,11 +857,6 @@ def capture_gateway() -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
     return records, messages
 
 
-# --------------------------------------------------------------------------
-# urlValidation
-# --------------------------------------------------------------------------
-
-
 def capture_url_validation() -> list[dict[str, Any]]:
     from vibe.setup.auth.browser_sign_in_gateway import (
         BrowserSignInError,
@@ -939,16 +885,7 @@ def capture_url_validation() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# urlRewrite
-# --------------------------------------------------------------------------
-
-
 def capture_url_rewrite() -> list[dict[str, Any]]:
-    """``_validate_url_against_base_url`` with the rewrite on. A value
-    ``urlsplit`` refuses raises before the validation's own error, which the
-    gateway's start turns into the same refusal, so both read as rejected."""
-
     from vibe.setup.auth.browser_sign_in_gateway import (
         BrowserSignInError,
         BrowserSignInErrorCode,
@@ -974,22 +911,7 @@ def capture_url_rewrite() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# tenantDomains
-# --------------------------------------------------------------------------
-
-
 def capture_tenant_domains() -> list[dict[str, Any]]:
-    """``_sanitize_tenant_url`` over hostile and benign values, then the
-    reference's own ``resolve_tenant_domains`` against a scripted console: only
-    the HTTP transport is replaced, so the gateway's status handling, the
-    strict answer model and the adoption are all the reference's.
-
-    At v3 the console read no longer builds its client in the ``whoami``
-    module: it goes through ``credential_request`` in
-    ``vibe/core/platform_auth/_mistral.py``, which owns the client it opens, so
-    the transport is swapped on that module's client class."""
-
     import httpx2
 
     import vibe.core.platform_auth._mistral as platform_module
@@ -1046,16 +968,7 @@ def capture_tenant_domains() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# providerCredentials
-# --------------------------------------------------------------------------
-
-
 def capture_provider_credentials() -> list[dict[str, Any]]:
-    """The reference's own ``persist_provider_credentials`` against a scratch
-    vibe home and an empty working directory, recording the result per field
-    and every file the batch leaves under the home."""
-
     from vibe.core.config import DEFAULT_PROVIDERS
     from vibe.core.config.harness_files import init_harness_files_manager
     from vibe.setup.auth.api_key_persistence import (
@@ -1063,7 +976,6 @@ def capture_provider_credentials() -> list[dict[str, Any]]:
         persist_provider_credentials,
     )
 
-    # The sources the terminal and the editor initialize before onboarding.
     init_harness_files_manager("user", "project")
     mistral = next(p for p in DEFAULT_PROVIDERS if p.name == "mistral")
     records = []
@@ -1092,12 +1004,6 @@ def capture_provider_credentials() -> list[dict[str, Any]]:
                 os.chdir(previous)
                 os.environ.clear()
                 os.environ.update(saved)
-            # Configuration files only, as ``tenantReconcile`` records them.
-            # At v3 a config write also leaves its advisory lock under
-            # ``locks/config/`` in the home (``_lock_path`` in
-            # ``vibe/core/config/layers/_base.py``), named by a digest of the
-            # scratch path, so its name differs on every run and is not an
-            # observation of the persisted state.
             files = {
                 str(path.relative_to(home)): path.read_text(encoding="utf-8")
                 for path in sorted(home.rglob("config.toml"))
@@ -1117,16 +1023,7 @@ def capture_provider_credentials() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# tenantReconcile
-# --------------------------------------------------------------------------
-
-
 def capture_tenant_reconcile() -> list[dict[str, Any]]:
-    """The reference's own ``reconcile_tenant_domains`` over an orchestrator
-    built by ``build_default_orchestrator`` in a scratch home, recording the
-    files it leaves under the home and the reason of every change event."""
-
     from vibe.app_server._account import reconcile_tenant_domains
     from vibe.core.config.default_orchestrator import build_default_orchestrator
     from vibe.core.config.harness_files import HarnessFilesManager
@@ -1180,11 +1077,6 @@ def capture_tenant_reconcile() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# acpSignIn
-# --------------------------------------------------------------------------
-
-
 def _acp_provider_fields(provider: Any) -> dict[str, Any]:
     return {
         "name": provider.name,
@@ -1196,13 +1088,6 @@ def _acp_provider_fields(provider: Any) -> dict[str, Any]:
 
 
 def capture_acp_sign_in() -> list[dict[str, Any]]:
-    """The reference's ``AcpAuthController`` over its own constructor ports:
-    a scripted context, a stub sign-in service answering one key, recording
-    key and credentials persisters, and the reference's own
-    ``resolve_tenant_domains`` around a scripted ``fetch_whoami``."""
-
-    # This directory holds an ``acp.py`` capture script that would shadow the
-    # protocol package the reference controller imports.
     here = Path(__file__).resolve().parent
     sys.path[:] = [entry for entry in sys.path if Path(entry or ".").resolve() != here]
     import vibe.setup.auth.whoami as whoami_module
@@ -1305,12 +1190,6 @@ def capture_acp_sign_in() -> list[dict[str, Any]]:
             tenant_domain_resolver=tenant_resolver,
             environ_before_dotenv_load={},
         )
-        # At v3 ``authenticate`` first asks the controller's own ``status()``
-        # whether the requested tenant already holds a usable key
-        # (``_is_same_tenant`` in ``vibe/acp/auth.py``). Every case here
-        # signs in with no stored credential: a scratch home, the provider's
-        # key variable unset and an empty scripted keyring, so that read
-        # answers from the scenario and never from the host.
         def no_stored_key(service: str, username: str) -> str | None:
             return None
 
@@ -1334,11 +1213,6 @@ def capture_acp_sign_in() -> list[dict[str, Any]]:
             outcome = {"errorCode": error.code}
         records.append({**spec, "outcome": outcome, **observed})
     return records
-
-
-# --------------------------------------------------------------------------
-# errorTaxonomy and constants
-# --------------------------------------------------------------------------
 
 
 def capture_error_taxonomy(
@@ -1367,7 +1241,6 @@ def capture_error_taxonomy(
 
 
 def _module_source(module: str) -> str:
-    """The pinned tree's source for `module`, located through the import path."""
     specification = importlib.util.find_spec(module)
     if specification is None or specification.origin is None:
         raise OracleError(f"the pinned tree does not publish {module}")
@@ -1396,13 +1269,6 @@ def _calls_named(source: str, name: str) -> list[ast.Call]:
 
 
 def capture_acp_auth_prose() -> list[dict[str, Any]]:
-    """The labels the reference's editor-protocol auth methods carry.
-
-    The browser method is built in ``vibe/acp/auth.py`` and the terminal one in
-    ``vibe/acp/agent.py``; both name and describe themselves in authored prose
-    `NOTICE` forbids shipping, so only each run's length and SHA-256 is
-    recorded and the ACP replay holds this port's own labels unequal to them.
-    """
     browser = _calls_named(_module_source("vibe.acp.auth"), "AuthMethodAgent")
     terminal = _calls_named(_module_source("vibe.acp.agent"), "TerminalAuthMethod")
     if not browser or not terminal:
@@ -1479,11 +1345,6 @@ def capture_constants() -> dict[str, Any]:
             "generatedCharsetIsUnreserved": set(generated) <= unreserved,
         },
     }
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

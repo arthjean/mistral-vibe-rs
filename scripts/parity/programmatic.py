@@ -63,28 +63,15 @@ DEFAULT_OUTPUT = REPOSITORY / "crates/vibe-cli/tests/programmatic-parity/corpus.
 SCHEMA_VERSION = 1
 RUN_TIMEOUT = 120.0
 
-#: Keys whose string values are identities minted by the program.
 ID_KEYS = {"id", "sessionId", "turnId", "relatedEntryId", "callbackId", "operationId"}
-#: Keys whose values are wall-clock readings.
 TIME_KEYS = {"createdAt", "updatedAt"}
-#: Keys whose numeric values measure elapsed time.
 DURATION_KEYS = {"durationMs"}
-#: The prefixes a line on stderr opens with, which name the kind of failure
-#: and are kept whatever the sentence after them says.
 STDERR_PREFIXES = ("Error: ", "Warning: ", "Teleport error: ")
 STOP_TAG = re.compile(r"^<vibe_stop_event>(.*)</vibe_stop_event>$", re.DOTALL)
 UUID = blackbox.UUID
 
 
-# --------------------------------------------------------------------------
-# The chat-completions stand-in
-# --------------------------------------------------------------------------
-
-
 class Backend(stand_in.Backend):
-    """The stand-in, streaming every answer, and also playing the console's
-    account answer, which teleport reads first."""
-
     def __init__(self, responses: list[dict[str, Any]]) -> None:
         super().__init__(responses, stream=stand_in.always)
         self.whoami: dict[str, Any] | None = None
@@ -98,19 +85,12 @@ class Backend(stand_in.Backend):
 
 
 def request_view(body: dict[str, Any]) -> dict[str, Any]:
-    """What a request to the stand-in asked for."""
-
     return {
         "model": body.get("model"),
         "maxTokens": body.get("max_tokens"),
         "roles": [message.get("role") for message in body.get("messages") or []],
         "tools": sorted(tool.get("function", {}).get("name", "") for tool in body.get("tools") or []),
     }
-
-
-# --------------------------------------------------------------------------
-# Scenario vocabulary
-# --------------------------------------------------------------------------
 
 
 def text(value: str) -> dict[str, Any]:
@@ -126,8 +106,6 @@ def run(*args: str, **extra: Any) -> dict[str, Any]:
 
 
 READ_ME = {"notes.txt": "remember the milk\n"}
-#: A provider and model of the scenario's own, so the request shows the launch
-#: followed the configuration rather than a default.
 CUSTOM_PROVIDER = (
     'active_model = "oracle-model"\n'
     "\n[[providers]]\n"
@@ -144,14 +122,12 @@ CUSTOM_PROVIDER = (
     "output_price = 0.0\n"
 )
 
-#: Where teleport asks who the key belongs to and what it links to.
 TELEPORT_URLS = 'console_base_url = "$BACKEND"\nvibe_base_url = "$BACKEND"\n'
 
 
 def scenarios() -> list[dict[str, Any]]:
     many_reads = [call(f"call_read_{index}", "read_file", file_path="notes.txt") for index in range(22)]
     return [
-        # -- The three output formats ------------------------------------------
         {"name": "output/text", "runs": [run("-p", "hello", backend=[text("Hi there.")])]},
         {"name": "output/json", "runs": [run("-p", "hello", "--output", "json", backend=[text("Hi there.")])]},
         {
@@ -191,7 +167,6 @@ def scenarios() -> list[dict[str, Any]]:
             ],
         },
         {"name": "output/ndjson-is-no-format", "runs": [run("-p", "hello", "--output", "ndjson")]},
-        # -- Where the prompt comes from ---------------------------------------
         {"name": "prompt/stdin", "runs": [run("-p", stdin="from stdin\n", backend=[text("Piped.")])]},
         {
             "name": "prompt/argument-wins-over-stdin",
@@ -200,7 +175,6 @@ def scenarios() -> list[dict[str, Any]]:
         {"name": "prompt/empty", "runs": [run("-p", "")]},
         {"name": "prompt/empty-stdin", "runs": [run("-p", stdin="  \n")]},
         {"name": "prompt/blank", "runs": [run("-p", "   ", backend=[text("Blank.")])]},
-        # -- Sessions ------------------------------------------------------------
         {"name": "session/resume-without-id", "runs": [run("-p", "x", "--resume")]},
         {"name": "session/resume-unknown", "runs": [run("-p", "x", "--resume", "nope")]},
         {"name": "session/continue-nothing", "runs": [run("-p", "x", "-c")]},
@@ -232,7 +206,6 @@ def scenarios() -> list[dict[str, Any]]:
                 run("-p", "second", "--resume", "$SESSION", backend=[text("Two.")]),
             ],
         },
-        # -- Budgets -----------------------------------------------------------
         {
             "name": "budget/none-is-unbounded",
             "files": READ_ME,
@@ -297,14 +270,10 @@ def scenarios() -> list[dict[str, Any]]:
         },
         {"name": "budget/negative-price", "runs": [run("-p", "hello", "--max-price", "-1")]},
         {"name": "budget/negative-tokens", "runs": [run("-p", "hello", "--max-tokens", "-5")]},
-        # v3.0.0 ends a run that reaches a limit with its own exit code, the
-        # wall-clock deadline `--time-limit` sets among them
-        # (`RunOutcome::exit_code` in `vibe/cli-rust/src/run_export/model.rs`).
         {
             "name": "budget/time-limit",
             "runs": [run("-p", "hello", "--time-limit", "1", backend=[{"text": "Late.", "delay": 4}])],
         },
-        # -- Approvals ----------------------------------------------------------
         {
             "name": "approval/denied",
             "runs": [
@@ -341,7 +310,6 @@ def scenarios() -> list[dict[str, Any]]:
                 )
             ],
         },
-        # -- Tools -------------------------------------------------------------
         {
             "name": "tools/enabled-only",
             "runs": [run("-p", "hello", "--enabled-tools", "read_file", backend=[text("Hi.")])],
@@ -399,7 +367,6 @@ def scenarios() -> list[dict[str, Any]]:
                 )
             ],
         },
-        # -- Failures ------------------------------------------------------------
         {
             "name": "failure/unauthorized",
             "runs": [run("-p", "hello", backend=[{"status": 401, "body": {"message": "Unauthorized"}}])],
@@ -429,7 +396,6 @@ def scenarios() -> list[dict[str, Any]]:
             "vibeHomeFiles": {".env": "MISTRAL_API_KEY=from-dotenv\n"},
             "runs": [run("-p", "hello", backend=[text("Dotenv.")])],
         },
-        # -- Configuration ----------------------------------------------------------
         {
             "name": "config/active-provider",
             "config": CUSTOM_PROVIDER,
@@ -441,7 +407,6 @@ def scenarios() -> list[dict[str, Any]]:
             "config": CUSTOM_PROVIDER,
             "runs": [run("-p", "hello")],
         },
-        # -- Workspace trust --------------------------------------------------------
         {
             "name": "trust/untrusted-project-config",
             "files": {"AGENTS.md": "# notes\n", ".vibe/config.toml": "worktree_limit = 3\n"},
@@ -452,7 +417,6 @@ def scenarios() -> list[dict[str, Any]]:
             "files": {"AGENTS.md": "# notes\n"},
             "runs": [run("-p", "hello", "--trust", backend=[text("Hi.")])],
         },
-        # -- Interruption -------------------------------------------------------
         {
             "name": "interrupt/during-a-turn",
             "runs": [
@@ -463,7 +427,6 @@ def scenarios() -> list[dict[str, Any]]:
                 )
             ],
         },
-        # -- Teleport ------------------------------------------------------------
         {
             "name": "teleport/unverified-key",
             "config": TELEPORT_URLS,
@@ -490,16 +453,7 @@ def scenarios() -> list[dict[str, Any]]:
     ]
 
 
-# --------------------------------------------------------------------------
-# One scenario
-# --------------------------------------------------------------------------
-
-
 def compose_config(scenario: dict[str, Any], backend: Backend) -> str:
-    """The shared configuration with the scenario's own keys merged in: its
-    top-level keys ahead of the tables, replacing a shared key they name, and
-    its tables after them."""
-
     def split(text: str) -> tuple[list[str], str]:
         lines = text.splitlines(keepends=True)
         at = next((i for i, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
@@ -567,11 +521,8 @@ def run_once(
         deadline = time.monotonic() + RUN_TIMEOUT
         while not backend.bodies and time.monotonic() < deadline and process.poll() is None:
             time.sleep(0.05)
-        # The request is in flight; the turn is running.
         time.sleep(0.5)
         host_env.interrupt(process)
-        # `communicate` flushes a stdin it still holds, which raises on the pipe
-        # closed above under Python 3.12.
         process.stdin = None
         stdout, stderr = process.communicate(timeout=RUN_TIMEOUT)
     else:
@@ -590,8 +541,6 @@ def run_once(
 
 
 def learned_session(stdout: str) -> str | None:
-    """The session a `json` run printed, which a later run resumes."""
-
     try:
         document = json.loads(stdout)
     except json.JSONDecodeError:
@@ -636,11 +585,6 @@ def run_scenario(scenario: dict[str, Any], command: list[str]) -> dict[str, Any]
             }
         finally:
             backend.close()
-
-
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
 
 
 def digest(value: str) -> dict[str, Any]:
@@ -722,16 +666,6 @@ class Normalizer:
 
 
 def layout(value: Any) -> Any:
-    """The shape of a document with every scalar erased: key order and nesting.
-
-    The ``state`` of an effect entry is the exception, laid out with its keys
-    sorted. Since v3.0.0 the reference rebuilds an entry from the session
-    patches its server sends, and those patches list their operations in the
-    order ``jsonpatch`` walks a set of keys (``make_json_patch`` in
-    ``vibe/app_server/_patch.py``), so the keys a tool's completion adds land
-    in another order from one process to the next.
-    """
-
     if isinstance(value, dict):
         pairs = [[key, layout(item)] for key, item in value.items()]
         if value.get("type") == "effect":
@@ -764,16 +698,6 @@ def output_mode(args: list[str]) -> str:
 
 
 def parse_failure(stderr: str) -> bool:
-    """Whether a run stopped on its argument parser rather than on the session.
-
-    Through v2.26.0 the reference parsed with argparse, whose refusal exits 2
-    with a block starting ``usage:``. Since v3.0.0 it parses with clap, whose
-    refusal exits 1 with an ``error:`` line and a ``Usage:`` block, and exit 2
-    is a failed model call (``RunOutcome::exit_code`` in
-    ``vibe/cli-rust/src/run_export/model.rs``). The exit code alone no longer
-    tells the two apart, so the shape of the stream does.
-    """
-
     if stderr.startswith("usage:"):
         return True
     return stderr.startswith("error:") and "\nUsage: " in stderr
@@ -806,18 +730,14 @@ def normalize_stdout(raw: str, mode: str, stderr: str, normalizer: Normalizer) -
                 {"json": normalizer.value(value), "layout": layout(value), "pythonRendering": exact}
             )
         return {"lines": documents, "trailingNewline": raw.endswith("\n")}
-    # `text`: what the assistant said is scenario input; anything else is prose.
     return [normalizer.prose(line) if line else "" for line in raw.split("\n")]
 
 
 def normalize_stderr(raw: str, normalizer: Normalizer) -> Any:
     if raw.startswith("usage:"):
-        # An argparse refusal: the usage block, which row 7 owns, then the
-        # error line verbatim.
         block, _, error = raw.rstrip("\n").rpartition("\n")
         return {"usage": normalizer.prose(block), "error": normalizer.text(error)}
     if parse_failure(raw):
-        # A clap refusal: the error line verbatim, then the usage block.
         error, _, block = raw.rstrip("\n").partition("\n")
         return {"usage": normalizer.prose(block), "error": normalizer.text(error)}
     lines: list[Any] = []
@@ -859,16 +779,10 @@ def normalize(scenario: dict[str, Any], captured: dict[str, Any]) -> list[dict[s
     return runs
 
 
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
-
-
 def capture(scenario: dict[str, Any], command: list[str], raw: bool) -> dict[str, Any]:
     captured = run_scenario(scenario, command)
     entry = {"name": scenario["name"], "scenario": scenario, "observed": normalize(scenario, captured)}
     if raw:
-        # The whole capture, so `--renormalize` can normalize it again.
         entry["raw"] = captured
     return entry
 
@@ -912,7 +826,6 @@ def main() -> int:
             started = time.monotonic()
             entry = capture(scenario, command, arguments.raw)
             if dialect == "reference" and not arguments.check:
-                # A corpus holds only what the reference answers every time.
                 again = capture(scenario, command, False)
                 if again["observed"] != entry["observed"]:
                     raise OracleError(f"scenario {scenario['name']} is not deterministic across two captures")

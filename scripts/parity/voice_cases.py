@@ -1,18 +1,5 @@
-"""The configuration documents ``voice.py`` resolves through the pinned reference.
-
-Every alias, model, provider, host and variable here is authored for the corpus;
-none is read from the reference.
-"""
-
 from __future__ import annotations
 
-#: The configuration documents every family is measured over, as the user layer
-#: merged over the shipped defaults. Every alias, model name, provider name,
-#: host and variable here is authored for this corpus.
-#:
-#: The union merges key `transcribe_models` and `tts_models` by `alias` and the
-#: provider lists by `name`, so an entry naming a shipped alias amends it and an
-#: entry naming a new one is appended.
 DOCUMENTS: list[dict[str, str]] = [
     {"id": "defaults", "toml": ""},
     {
@@ -390,9 +377,6 @@ response_format = "mp3"
     },
 ]
 
-#: Every credential variable the documents and the shipped defaults name. Each
-#: is set to the sentinel ``voice.py`` arms before the capture, so a resolution
-#: is attributable to its variable without a secret ever being read.
 CREDENTIAL_VARIABLES = (
     "MISTRAL_API_KEY",
     "FIXTURE_GATEWAY_TOKEN",

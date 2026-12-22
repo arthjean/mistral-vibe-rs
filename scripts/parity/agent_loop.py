@@ -75,11 +75,6 @@ QUIET_SECONDS = 0.5
 GIT = ["git", "-c", "user.name=Oracle", "-c", "user.email=oracle@example.invalid"]
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
 def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
     normalizer = Normalizer(scenario, run["paths"])
     for identity in run["sessions"]:
@@ -95,8 +90,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
         elif "persisted" in step:
             persisted = copy.deepcopy(step)
             for record in persisted["persisted"]:
-                # A child opens on the task prompt its parent composed, row
-                # 20's contract, as its requests do below.
                 first = (record.get("messages") or [{}])[0].get("message") or {}
                 if record.get("child") and first.get("role") == "user":
                     first["content"] = "<task prompt>"
@@ -113,14 +106,9 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
                 "notifications": reduce_turn(scenario, step["notifications"]),
             })
     turns = {step["turn"] for step in scenario["steps"] if "turn" in step}
-    # A utility request (a background title) races the model steps it runs
-    # beside, so the model requests keep their order and the utility ones
-    # follow in theirs.
     requests = sorted(copy.deepcopy(run["requests"]), key=lambda request: request["utility"])
     for request in requests:
         conversation_ = request.get("conversation") or []
-        # A subagent's conversation opens on the task prompt its parent
-        # composed, which is row 20's contract.
         if (not request["utility"] and conversation_ and conversation_[0].get("role") == "user"
                 and conversation_[0].get("content") not in turns
                 and not str(conversation_[0].get("content", "")).startswith("<")):
@@ -152,26 +140,16 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
     }
 
 
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
-
-
-#: Files outside the workdir, a directory holding one and a nested one, which
-#: the path scope scenarios reach.
 OUTSIDE_FILES = {"write": {"$ROOT/outside/data/a.txt": "alpha\n",
                            "$ROOT/outside/data/nested/b.txt": "beta\n"}}
 
 ECHO = [{"toolCalls": [call("bash", {"command": "echo hi"}, "call_b1")]}, {"text": "Finished."}]
-#: A step running a command outside the shell allowlist, which the `ask`
-#: agent sends to the operator.
 TOUCH = [{"toolCalls": [call("bash", {"command": "touch made.txt"}, "call_t1")]},
          {"text": "Finished."}]
 
 
 def scenarios() -> list[dict[str, Any]]:
     return [
-        # -- what a turn persists ------------------------------------------
         {
             "name": "persist/text",
             "backend": [{"text": "Hello there."}],
@@ -191,8 +169,6 @@ def scenarios() -> list[dict[str, Any]]:
             "name": "persist/parallel",
             "files": {"a.txt": "alpha\n", "b.txt": "beta\n"},
             "backend": [
-                # The first call outlasts the second, so the order they
-                # settle in is the same on every run.
                 {"toolCalls": [call("bash", {"command": "sleep 0.5; cat a.txt"}, "call_r1"),
                                call("read_file", {"file_path": "b.txt"}, "call_r2")]},
                 {"text": "Both read."},
@@ -267,9 +243,6 @@ def scenarios() -> list[dict[str, Any]]:
                       send("session/history/get", sessionId="$S1")],
         },
         {
-            # A resource the operator attached joins the prompt, the words
-            # typed and the content shown are kept apart, and a reload shows
-            # both again.
             "name": "persist/resource-and-display",
             "backend": [{"text": "Noted."}],
             "steps": [START, {"turn": "Summarize the note", "params": {
@@ -283,7 +256,6 @@ def scenarios() -> list[dict[str, Any]]:
             }}, PERSISTED, {"restart": True},
                       send("session/resume", sessionId="$S1")],
         },
-        # -- interruption --------------------------------------------------
         {
             "name": "interrupt/during-tool",
             "backend": [
@@ -303,8 +275,6 @@ def scenarios() -> list[dict[str, Any]]:
         },
         {
             "name": "interrupt/awaiting-approval",
-            # A command outside the shell allowlist, so the call waits on the
-            # operator.
             "backend": [{"toolCalls": [call("bash", {"command": "touch made.txt"}, "call_t1")]},
                         {"text": "Continuing."}],
             "callbacks": [{"ignore": True}],
@@ -312,7 +282,6 @@ def scenarios() -> list[dict[str, Any]]:
                       {"turn": "Run echo", "background": True, "settle": 1.5},
                       {"interrupt": True}, PERSISTED],
         },
-        # -- approvals -----------------------------------------------------
         {
             "name": "approval/permanent",
             "backend": [
@@ -332,18 +301,11 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [{"start": {"agent": "ask"}}, {"turn": "Run echo"}, {"turn": "Again"},
                       PERSISTED],
         },
-        # -- path scopes ---------------------------------------------------
-        # An approval of a path outside the workdir offers the scope it may be
-        # granted under (reference `vibe/app_server/_approval_permissions.py`):
-        # a directory the recursive one, a file the exact one, and a scope it
-        # did not offer fails the turn once the answer is in.
         {
             "name": "approval/path-scope-recursive",
             "backend": [
                 {"toolCalls": [call("grep", {"pattern": "alpha", "path": "$ROOT/outside/data"},
                                     "call_g1")]},
-                # A grant is the tool's own, so the nested search is covered
-                # and asks nothing.
                 {"toolCalls": [call("grep", {"pattern": "beta",
                                              "path": "$ROOT/outside/data/nested/b.txt"},
                                     "call_g2")]},
@@ -394,7 +356,6 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [OUTSIDE_FILES, {"start": {"agent": "accept-edits"}}, {"turn": "Look outside"},
                       PERSISTED],
         },
-        # -- steering ------------------------------------------------------
         {
             "name": "steer/mention",
             "files": {"notes.txt": "steered notes\n"},
@@ -413,9 +374,6 @@ def scenarios() -> list[dict[str, Any]]:
                            input=[{"type": "text", "text": "Background fact"}]),
                       {"turn": "Use it"}, PERSISTED],
         },
-        # The plan agent and its review were removed at v3.0.0
-        # (`REMOVED_BUILTIN_AGENTS` in vibe/core/agents/models.py).
-        # -- background titles ---------------------------------------------
         {
             **TITLES,
             "name": "titles/first-answer",
@@ -426,9 +384,6 @@ def scenarios() -> list[dict[str, Any]]:
         {
             **TITLES,
             "name": "titles/tool-heavy-turn",
-            # The step after the first title is due answers slowly, so the
-            # title lands within it on either server and the periodic refresh
-            # counts every step.
             "backend": [{**step, "delay": 0.6} if index == 3 else step
                         for index, step in enumerate(echo_steps(8))],
             "utility": [{"text": "Echo marathon"}, {"text": "Echo marathon two"}],
@@ -437,8 +392,6 @@ def scenarios() -> list[dict[str, Any]]:
         {
             **TITLES,
             "name": "titles/after-compaction",
-            # The summary rides on the conversation's tool surface, so it takes
-            # a model step's answer.
             "backend": [{"text": "Answer one."}, {"text": "<summary>A summary of the session.</summary>"},
                         {"text": "Answer two."}],
             "utility": [{"text": "First title"}, {"text": "Second title"}],
@@ -453,7 +406,6 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [START, send("session/rename", sessionId="$S1", title="Mine"),
                       {"turn": "First question", "linger": 1.5}, PERSISTED],
         },
-        # -- relocation ----------------------------------------------------
         {
             "name": "relocate/live-session",
             "files": {"notes.txt": "tracked\n", ".vibe/config.toml": ""},
@@ -489,7 +441,6 @@ def scenarios() -> list[dict[str, Any]]:
                 {"wait": True},
             ],
         },
-        # -- delegation ----------------------------------------------------
         {
             "name": "children/delegation",
             "files": {"notes.txt": "needle\n"},
@@ -502,11 +453,6 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [START, {"turn": "Delegate the search"}, PERSISTED],
         },
     ]
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

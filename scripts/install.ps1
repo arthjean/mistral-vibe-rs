@@ -6,14 +6,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 $completionDirectory = if ($env:VIBE_COMPLETION_DIR) { $env:VIBE_COMPLETION_DIR } else { Join-Path $env:LOCALAPPDATA "MistralVibeRS\completions" }
-# The registry key, under HKEY_CURRENT_USER, that holds the user PATH a new
-# shell starts with. `scripts/ci/verify-install-ps1.ps1` points it at a scratch
-# key so a verification run never edits the PATH of the machine it runs on.
 $userEnvironmentKey = if ($env:VIBE_USER_ENVIRONMENT_KEY) { $env:VIBE_USER_ENVIRONMENT_KEY } else { "Environment" }
 $pathEntry = [System.IO.Path]::GetFullPath($InstallDirectory).TrimEnd("\")
 
-# The user PATH entries as stored, `%VAR%` references unexpanded, so a rewrite
-# keeps them expandable.
 function Get-UserPathEntries {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($userEnvironmentKey)
     if ($null -eq $key) {
@@ -38,9 +33,6 @@ function Set-UserPathEntries([string[]]$Entries) {
     } finally {
         $key.Close()
     }
-    # A user variable set through .NET broadcasts WM_SETTINGCHANGE, which is
-    # what makes Explorer, and every shell it starts afterward, read PATH again.
-    # Removing a variable nothing sets sends that broadcast and changes nothing.
     [Environment]::SetEnvironmentVariable("MISTRAL_VIBE_RS_PATH_REFRESH", $null, "User")
 }
 

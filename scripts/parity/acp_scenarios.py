@@ -1,21 +1,7 @@
-"""The scenarios ``acp.py`` runs against a ``vibe-acp`` binary, the reference's or
-this port's.
-
-A scenario names the files, the vibe home, the home directory and the
-environment its agent starts with, what the chat-completions stand-in answers,
-how the client answers what the agent asks of it, and the messages the client
-sends. Every value here is authored for the corpus.
-"""
-
 from __future__ import annotations
 
 import base64
 from typing import Any
-
-
-# --------------------------------------------------------------------------
-# What the editor client sends, and how it answers the agent
-# --------------------------------------------------------------------------
 
 
 def request(identifier: int, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -79,23 +65,15 @@ APPROVE_ONCE = {"outcome": {"outcome": "selected", "optionId": "allow_once"}}
 APPROVE_SESSION = {"outcome": {"outcome": "selected", "optionId": "allow_always"}}
 REJECT = {"outcome": {"outcome": "selected", "optionId": "reject_once"}}
 DISMISS = {"outcome": {"outcome": "cancelled"}}
-#: The scoped options an approval of a path outside the workdir offers
-#: (reference `ToolOption` in `vibe/acp/utils.py`).
 APPROVE_FOLDER_SESSION = {"outcome": {"outcome": "selected",
                                       "optionId": "allow_session_directory_recursive"}}
 APPROVE_FILE_PERMANENT = {"outcome": {"outcome": "selected", "optionId": "allow_permanent_exact"}}
-
-
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
 
 
 def call(name: str, arguments: dict[str, Any], identifier: str = "call_1") -> dict[str, Any]:
     return {"toolCalls": [{"id": identifier, "name": name, "arguments": arguments}]}
 
 
-#: Files outside the workdir, under the scenario's home directory.
 OUTSIDE_FILES = {"outside/data/a.txt": "alpha\n", "outside/data/nested/b.txt": "beta\n"}
 BASE = [INITIALIZE, NEW_SESSION]
 SKILL = (
@@ -142,7 +120,6 @@ PNG = base64.b64encode(
 
 def scenarios() -> list[dict[str, Any]]:
     return [
-        # -- handshake ----------------------------------------------------
         {"name": "initialize/plain", "steps": [INITIALIZE]},
         {
             "name": "initialize/terminal-auth",
@@ -216,7 +193,6 @@ def scenarios() -> list[dict[str, Any]]:
                 request(18, "session/cancel", {"sessionId": "missing"}),
             ],
         },
-        # -- session lifecycle ---------------------------------------------
         {"name": "session/new", "steps": BASE},
         {
             "name": "session/new-additional-directories",
@@ -305,8 +281,6 @@ def scenarios() -> list[dict[str, Any]]:
             ],
         },
         {
-            # The router merges `_meta` into the handler's arguments, which is
-            # where a fork point travels.
             "name": "session/fork-at-message",
             "backend": [{"text": "One"}, {"text": "Two"}],
             "steps": [
@@ -352,7 +326,6 @@ def scenarios() -> list[dict[str, Any]]:
                 request(10, "session/set_config_option", {"sessionId": "$S1", "configId": "mode", "value": True}),
             ],
         },
-        # -- prompt turns --------------------------------------------------
         {
             "name": "prompt/text",
             "backend": [{"text": ["Hello", " there"]}],
@@ -455,8 +428,6 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [*BASE, prompt(2, "Run twice")],
         },
         {
-            # A folder outside the workdir offers its recursive grant, which
-            # covers the nested search that follows.
             "name": "prompt/grep-outside-folder",
             "homeFiles": OUTSIDE_FILES,
             "backend": [call("grep", {"pattern": "alpha", "path": "$HOME/outside/data"}),
@@ -467,8 +438,6 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [*BASE, prompt(2, "Search outside")],
         },
         {
-            # A file outside the workdir offers its exact grant, kept in the
-            # configuration, which covers the same file again.
             "name": "prompt/read-outside-file",
             "homeFiles": OUTSIDE_FILES,
             "backend": [call("read_file", {"file_path": "$HOME/outside/data/a.txt"}),
@@ -523,8 +492,6 @@ def scenarios() -> list[dict[str, Any]]:
             "name": "prompt/question-invalid-answer",
             "backend": [call("ask_user_question", QUESTION), {"text": "Ok"}],
             "client": {"elicitation/create": {"action": "accept", "content": {"q0": "", "q1": ["Small"]}}},
-            # The title the turn earns arrives after the answer; a longer quiet
-            # keeps it in the step on a loaded host.
             "steps": [initialize(ELICITING), NEW_SESSION, {**prompt(2, "Ask me"), "quiet": 3.0}],
         },
         {
@@ -567,7 +534,6 @@ def scenarios() -> list[dict[str, Any]]:
             "backend": [{"text": "Titled"}],
             "steps": [*BASE, prompt(2, "A fairly long first message that becomes the title of the session")],
         },
-        # -- commands --------------------------------------------------------
         {
             "name": "command/help",
             "vibeHomeFiles": {"skills/greet/SKILL.md": SKILL},
@@ -637,7 +603,6 @@ def scenarios() -> list[dict[str, Any]]:
             "backend": [{"text": "Hello friend"}],
             "steps": [*BASE, prompt(2, "/greet warmly")],
         },
-        # -- extensions ------------------------------------------------------
         {"name": "ext/config-schema", "steps": [INITIALIZE, ext(1, "config/schema")]},
         {
             "name": "ext/session-title",

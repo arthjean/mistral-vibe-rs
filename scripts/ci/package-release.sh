@@ -13,8 +13,6 @@ if [[ "${target}" == windows-* ]]; then
     binary_suffix=".exe"
 fi
 
-# The workflow and the tests both package binaries that are already built, so
-# the build step and the directory the binaries are read from are separable.
 binary_directory="${VIBE_RELEASE_BINARY_DIR:-target/release}"
 if [[ "${VIBE_SKIP_BUILD:-false}" != "true" ]]; then
     cargo build --workspace --release --locked
@@ -48,9 +46,6 @@ else
         -czf "${output_directory}/${archive}" -C "${staging_directory}" .
 fi
 
-# The checksum tool runs from inside the output directory so every line records
-# a bare archive name, which is what `sha256sum -c` resolves relative to the
-# directory it verifies.
 checksum_file="${output_directory}/SHA256SUMS.${target}"
 if command -v sha256sum >/dev/null 2>&1; then
     (cd "${output_directory}" && sha256sum "${archive}") > "${checksum_file}"
@@ -58,10 +53,6 @@ else
     (cd "${output_directory}" && shasum -a 256 "${archive}") > "${checksum_file}"
 fi
 
-# `SHA256SUMS` aggregates every archive the directory holds. A matrix leg that
-# overwrote it would leave the published manifest naming one target, so this run
-# drops any line already claiming its own archive, appends its own, and sorts by
-# archive name. The result is stable whichever order the targets are packaged in.
 aggregate_file="${output_directory}/SHA256SUMS"
 merged_file="${output_directory}/SHA256SUMS.merged"
 : > "${merged_file}"

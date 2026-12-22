@@ -90,13 +90,8 @@ MCP_FIXTURE = "vibe-mcp-stdio-fixture"
 SCHEMA_VERSION = 1
 SKILL_PATH_METADATA = "unified-harness.runtime-skill-path"
 BUILTIN_PLUGIN = "vibe"
-#: What a scenario waits for one answer before it gives up.
 ANSWER_SECONDS = 120.0
-#: How long notifications that trail an answer are collected.
 QUIET_SECONDS = 0.5
-#: The default providers with the Mistral one moved to a closed local port, so
-#: the connector bootstrap a unified session fetches fails the same way on
-#: every host instead of reaching ``api.mistral.ai`` with the oracle's key.
 PROVIDERS_CONFIG = """[[providers]]
 name = "mistral"
 api_base = "http://127.0.0.1:9/v1"
@@ -110,20 +105,8 @@ api_key_env_var = ""
 """
 
 
-# --------------------------------------------------------------------------
-# Reference pinning
-# --------------------------------------------------------------------------
-
-
 def digest(text: str) -> dict[str, Any]:
-    """The one digest shape (`vibe_core::parity::replay::digest`): the length
-    in code points under `prose` and the SHA-256 of the UTF-8 bytes."""
     return {"prose": len(text), "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
-
-
-# --------------------------------------------------------------------------
-# Resolve family
-# --------------------------------------------------------------------------
 
 
 def write_case(home: Path, files: dict[str, str]) -> None:
@@ -192,7 +175,6 @@ def summarize_resolution(home: Path, resolution: Any, materialized: Any) -> dict
                 key: value for key, value in skill.metadata.items() if key != SKILL_PATH_METADATA
             },
             "path": rel(skill.skill_path),
-            # A skill declaring tools carries the port's own guidance preamble.
             "prompt": skill.prompt if not skill.allowed_tools else None,
         }
         for alias, skill in resolution.skills.items()
@@ -343,10 +325,6 @@ def capture_resolve(fixtures: dict[str, Any]) -> dict[str, Any]:
             captured[name] = resolve_case(case, home)
     return captured
 
-
-# --------------------------------------------------------------------------
-# Server family
-# --------------------------------------------------------------------------
 
 SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 MCP_SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
@@ -516,13 +494,10 @@ def server_scenarios() -> list[dict[str, Any]]:
                 request("config/read", sessionId="$S"),
             ],
         },
-        # v3.0.0 removed the legacy backend and its flag, so no scenario selects it.
     ]
 
 
 class Server:
-    """One app server over stdio, read line by line."""
-
     def __init__(self, command: list[str], env: dict[str, str], cwd: Path) -> None:
         self.process = subprocess.Popen(
             command,
@@ -533,8 +508,6 @@ class Server:
             cwd=cwd,
         )
         self.next_id = 0
-        # Lines arrive through a reader thread: `select` takes only sockets on
-        # Windows, never a pipe.
         self.inbox: queue.Queue[bytes | None] = queue.Queue()
         threading.Thread(target=self._pump, daemon=True).start()
 
@@ -550,7 +523,6 @@ class Server:
         self.process.stdin.flush()
 
     def _lines(self, timeout: float) -> list[dict[str, Any]]:
-        """Every line already read, waiting up to `timeout` for the first."""
         lines: list[bytes | None] = []
         try:
             lines.append(self.inbox.get(timeout=timeout))
@@ -589,8 +561,6 @@ class Server:
         return answer, notes
 
     def stop(self) -> None:
-        # End of input lets both servers run their shutdown, which removes the
-        # session scratchpads a signal would leave behind.
         assert self.process.stdin is not None
         self.process.stdin.close()
         try:
@@ -686,7 +656,6 @@ PACKAGE = re.compile(r"/plugins/packages/[0-9a-f]{2}/[0-9a-f]{64}")
 
 
 def normalize_server(run: dict[str, Any], reference_root: str | None) -> list[Any]:
-    """Placeholders for every root, and the shipped plugin folded on both sides."""
     builtin_digests: set[str] = set()
     for step in run["steps"]:
         answer = step.get("answer")
@@ -721,8 +690,6 @@ def normalize_server(run: dict[str, Any], reference_root: str | None) -> list[An
 
 
 def digest_refusal(step: dict[str, Any]) -> None:
-    """An error answer's message as a prose digest: the server wrote it, and the
-    code and data beside it are what a client acts on."""
     answer = step.get("answer")
     if step.get("ok") is not False or not isinstance(answer, dict):
         return
@@ -732,7 +699,6 @@ def digest_refusal(step: dict[str, Any]) -> None:
 
 
 def fold(value: Any) -> Any:
-    """Prose to placeholders, prompts to digests, the shipped skills folded."""
     if isinstance(value, list):
         for item in value:
             fold(item)
@@ -757,14 +723,12 @@ def fold(value: Any) -> Any:
 
 
 def reduce_answer(call: str, answer: Any) -> Any:
-    """Only the parts of a wide answer this part owns."""
     if not isinstance(answer, dict):
         return answer
     if call == "runtime/read" and "runtime" in answer:
         runtime = answer["runtime"]
         return {
             "experimentalHarness": runtime.get("experimentalHarness"),
-            # The legacy builtins a legacy session lists belong to row 15.
             "skills": [
                 skill for skill in runtime.get("skills") or [] if skill.get("source") == "plugin"
             ],
@@ -795,11 +759,6 @@ def capture_server(command: list[str], fixture_dir: Path, reference_root: str | 
     return captured
 
 
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
-
-
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, default=DEFAULT_REFERENCE)
@@ -825,7 +784,6 @@ def write_json(path: Path, document: Any) -> None:
 
 
 def emit(path: Path, document: Any, key: str, check: bool) -> None:
-    """Writes `document`, or with `check` compares its `key` with the committed one."""
     if not check:
         write_json(path, document)
         return

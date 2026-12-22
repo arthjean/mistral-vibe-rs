@@ -38,30 +38,16 @@ from pathlib import Path
 import sys
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import INTERPRETER_VARIABLE, OracleError, reexecute_pinned
 from reference import add_commit_argument
 
 SCHEMA_VERSION = 1
 DEFAULT_OUTPUT = Path("crates/vibe-core/tests/tool-config/defaults.json")
-#: The keys whose defaults the reference composes from the running shell rather
-#: than from a constant, captured once per branch.
 SHELL_LIST_KEYS = ("allowlist", "denylist", "denylist_standalone")
 
 
-# --------------------------------------------------------------------------
-# Capture
-# --------------------------------------------------------------------------
-
-
 def capture_declarations() -> dict[str, dict[str, Any]]:
-    """What ``discover_tool_defaults`` answers for the builtin directory.
-
-    The enumeration is a module-level function of ``vibe/core/tools/manager.py``
-    since the v3 line; it was a static method of ``ToolManager`` before.
-    """
     from vibe.core.config.harness_files import init_harness_files_manager
     from vibe.core.tools.manager import discover_tool_defaults
 
@@ -73,13 +59,6 @@ def capture_declarations() -> dict[str, dict[str, Any]]:
 
 
 def capture_shell_lists() -> dict[str, dict[str, list[str]]]:
-    """The three host-dependent shell lists, under both shell branches.
-
-    ``uses_posix_shell()`` is read by the default factories at model
-    construction, so the branch is selected by replacing that name in the module
-    that reads it. Nothing is written to the checkout: the substitution lives in
-    this process only.
-    """
     from vibe.core.tools.builtins import bash as reference_bash
 
     original = reference_bash.uses_posix_shell
@@ -100,12 +79,6 @@ def capture_shell_lists() -> dict[str, dict[str, list[str]]]:
 
 
 def capture_default_document_tools() -> dict[str, dict[str, Any]]:
-    """The ``tools`` table the shipped default document carries.
-
-    ``create_default_config`` fills it from the same enumeration, so this is the
-    published half of the same observation: what an operator reads back from a
-    fresh configuration.
-    """
     from vibe.core.config.vibe_schema import create_default_config
 
     tools = create_default_config().get("tools")
@@ -125,8 +98,6 @@ def build_corpus(commit: str) -> dict[str, Any]:
     shell_lists = capture_shell_lists()
     keys = sorted({key for entry in declarations.values() for key in entry})
     branch = "posix" if os.name != "nt" else "windows"
-    # The shell families are the ones carrying a standalone denylist, and the
-    # three lists they declare must be exactly what the host branch composes.
     for tool, entry in declarations.items():
         if "denylist_standalone" not in entry:
             continue

@@ -100,8 +100,6 @@ import sys
 import tempfile
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import DEFAULT_CACHE, OracleError, reexecute_pinned
 from reference import add_commit_argument
@@ -137,37 +135,17 @@ DEFAULT_OUTPUT = Path(".parity/worktree-corpus.json")
 DEFAULT_CORPUS = Path("crates/vibe-core/tests/worktree/corpus.json")
 
 
-#: The placeholders the committed corpus carries in place of the three values
-#: that change between machines: the temporary root a case was built under, the
-#: twelve hex digits the managed directory name ends with, and the commit a
-#: scripted repository happens to hash to.
 CASE_ROOT = "{root}"
 REPO_DIRECTORY = "{repoDir}"
 HEAD_COMMIT = "{headCommit}"
 
-#: One instant, so a scripted repository hashes to the same commit on every run
-#: and on every machine.
 FIXED_DATE = "2001-02-03T04:05:06+00:00"
 FIXED_AUTHOR = "Parity Oracle"
 FIXED_EMAIL = "oracle@example.invalid"
 DEFAULT_BRANCH = "main"
 
 
-# --------------------------------------------------------------------------
-# The hermetic git environment
-# --------------------------------------------------------------------------
-
-
 def install_hermetic_git_environment(root: Path) -> None:
-    """Cuts every path from this machine's git and vibe configuration.
-
-    ``GIT_CONFIG_GLOBAL`` and ``GIT_CONFIG_SYSTEM`` point at a file this capture
-    writes, so a developer's ``core.hooksPath``, ``init.defaultBranch`` or
-    ``commit.gpgsign`` cannot reach a scripted repository. The dates and the
-    identity are fixed so a commit hashes to the same object on every run, which
-    is what makes ``base_commit`` reproducible.
-    """
-
     configuration = root / "gitconfig"
     configuration.write_text("", encoding="utf-8", newline="")
     os.environ.update(
@@ -237,20 +215,7 @@ def branch_exists(checkout: Path, branch: str) -> bool:
     return result.returncode == 0
 
 
-# --------------------------------------------------------------------------
-# The scripted repositories
-# --------------------------------------------------------------------------
-
-
 def managed_directory(worktree_module: Any, checkout: Path) -> Path:
-    """The managed root for a checkout, from the reference's own naming rule.
-
-    The common git directory is asked of git rather than assumed to be
-    `.git` beside the checkout, because a repository created with
-    `--separate-git-dir` keeps its state elsewhere and the naming rule hashes
-    that location.
-    """
-
     common_git_dir = Path(run_git(checkout, "rev-parse", "--git-common-dir").strip())
     if not common_git_dir.is_absolute():
         common_git_dir = checkout / common_git_dir
@@ -258,8 +223,6 @@ def managed_directory(worktree_module: Any, checkout: Path) -> Path:
 
 
 def build_setup(worktree_module: Any, setup: str, root: Path) -> None:
-    """Materializes one scripted case under `root`, which is otherwise empty."""
-
     checkout = root / CHECKOUT
     (root / VIBE_HOME).mkdir(parents=True, exist_ok=True)
 
@@ -330,8 +293,6 @@ def build_setup(worktree_module: Any, setup: str, root: Path) -> None:
 
 @contextlib.contextmanager
 def case_root(worktree_module: Any, setup: str, temporary: Path) -> Any:
-    """One case's own filesystem, with `VIBE_HOME` pointing inside it."""
-
     root = Path(tempfile.mkdtemp(prefix="case-", dir=temporary)).resolve()
     try:
         with inprocess.patched_environ({"VIBE_HOME": str(root / VIBE_HOME)}):
@@ -341,35 +302,15 @@ def case_root(worktree_module: Any, setup: str, temporary: Path) -> Any:
         host_env.remove_tree(root)
 
 
-# --------------------------------------------------------------------------
-# Projection
-# --------------------------------------------------------------------------
-
-
 def digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def describe(value: str) -> dict[str, Any]:
-    """A reference sentence, reduced to something `NOTICE` allows shipping.
-
-    The length is the normalized sentence's, not the raw one's, for the same
-    reason the digest is: a raw message carries the temporary path the case ran
-    under, and neither the digest nor the count may depend on it.
-    """
-
     return {"prose": len(value), "sha256": digest(value)}
 
 
 class Projection:
-    """Rewrites one case's absolute paths into machine-independent pointers.
-
-    Three substitutions make a record portable: the case root becomes the empty
-    prefix, the managed directory's twelve-hex segment becomes `{repoDir}`, and
-    the scripted repository's head commit becomes `{headCommit}`. Everything
-    else a record carries is a name this capture authored.
-    """
-
     def __init__(self, root: Path, repo_directory: str | None, commit: str | None) -> None:
         self.root = root
         self.repo_directory = repo_directory
@@ -393,14 +334,6 @@ class Projection:
         return HEAD_COMMIT if value == self.commit else value
 
     def text(self, value: str) -> str:
-        """The same three substitutions, applied inside a sentence.
-
-        A reference message names the paths it failed on, so digesting it raw
-        would make the corpus differ between two runs of the same capture. The
-        normalization happens before the digest and never after, so the sentence
-        itself still goes nowhere near the committed corpus.
-        """
-
         normalized = value.replace(str(self.root), CASE_ROOT)
         if self.repo_directory:
             normalized = normalized.replace(self.repo_directory, REPO_DIRECTORY)
@@ -430,19 +363,7 @@ def error_record(error: BaseException, projection: Projection) -> dict[str, Any]
     }
 
 
-# --------------------------------------------------------------------------
-# The families
-# --------------------------------------------------------------------------
-
-
 def capture_names(worktree_module: Any) -> list[dict[str, Any]]:
-    """Both name verdicts, taken from the reference's own two functions.
-
-    `GitRepo.validate_branch` wants a repository because it runs
-    `git check-ref-format` through it, so one scripted checkout serves the whole
-    list.
-    """
-
     from vibe.core.git.errors import GitError
     from vibe.core.git.repo import GitRepo
 
@@ -473,8 +394,6 @@ def capture_names(worktree_module: Any) -> list[dict[str, Any]]:
 
 
 def capture_managed_roots(worktree_module: Any) -> list[dict[str, Any]]:
-    """The managed-root naming rule, over inputs no filesystem has to hold."""
-
     records: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="vibe-worktree-roots-") as temporary:
         home = Path(temporary).resolve() / VIBE_HOME
@@ -503,13 +422,6 @@ def capture_managed_roots(worktree_module: Any) -> list[dict[str, Any]]:
 def prepare(
     worktree_module: Any, name: str, base: Path, branch: str | None = None
 ) -> Any:
-    """One named preparation, opened the way `_enter_worktree` opens it.
-
-    A reused worktree comes back holding a pending attachment claim, which the
-    reference's own callers release once a session holds it or startup is
-    abandoned; the capture holds no session, so it releases the claim at once.
-    """
-
     with worktree_module.WorktreeRepository.open(base) as repository:
         prepared = repository.prepare(name, branch=branch)
     if prepared.pending_hold is not None:
@@ -717,12 +629,6 @@ def capture_slugs(worktree_module: Any) -> list[dict[str, Any]]:
 
 
 def capture_auto_names(worktree_module: Any) -> list[dict[str, Any]]:
-    """Where an automatic name comes from, and the name when it is not random.
-
-    A random slug differs on every call, so the record keeps only that it was
-    random and portable; the replay checks the same two facts.
-    """
-
     from vibe.core.git.worktree import naming
 
     records: list[dict[str, Any]] = []
@@ -766,8 +672,6 @@ def stamp_claim(worktree_module: Any, path: Path, claimed_at: str) -> None:
 
 
 def settle(worktree_module: Any, prepared: Any, holder: str = "finished") -> None:
-    """Holds and lets go of a prepared worktree, as a session that ran and ended."""
-
     managed = claim_of(worktree_module, prepared.path)
     managed.hold(holder, prepared.pending_hold)
     managed.release_holder(holder)
@@ -1096,9 +1000,6 @@ def capture_positions(worktree_module: Any, temporary: Path) -> list[dict[str, A
 
 
 def capture(pinned: Path) -> list[dict[str, Any]]:
-    # The module rather than the package: the package re-exports only public
-    # names, and the capture also drives `_worktree_root`, `_target_cwd` and
-    # `_is_portable_worktree_name`.
     from vibe.core.git.worktree import repository as worktree_module
 
     module_path = Path(worktree_module.__file__).resolve()
@@ -1126,11 +1027,6 @@ def capture(pinned: Path) -> list[dict[str, Any]]:
             *capture_restore(worktree_module, temporary),
             *capture_positions(worktree_module, temporary),
         ]
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def build_corpus(records: list[dict[str, Any]], reference: dict[str, str]) -> dict[str, Any]:

@@ -1,20 +1,9 @@
-"""The cases ``setup_auth.py`` drives the reference's authentication logic with.
-
-Each family's table names the inputs a capture feeds one seam: the provenance
-matrix, the scripted sign-in polls and gateway answers, the server URLs, the
-tenant values and console answers, and the provider configurations the sign-in
-writes. Every value here is authored for the corpus.
-"""
-
 from __future__ import annotations
 
 from typing import Any
 
 
 def auth_state_cases() -> list[dict[str, Any]]:
-    """The five-source matrix: 2^4 boolean combinations per key kind, plus the
-    empty key, empty-string values and unreadable sources."""
-
     cases: list[dict[str, Any]] = []
     for key_kind in ("default", "custom"):
         for had_before in (False, True):
@@ -496,10 +485,6 @@ def url_validation_cases() -> list[dict[str, Any]]:
 
 
 def url_rewrite_cases() -> list[dict[str, Any]]:
-    """Every validation case again, plus the shapes only a re-homing gateway
-    meets: a foreign origin under the base path, a base carrying its own port
-    or credentials, and values a WHATWG parser would normalize."""
-
     connector = "https://connector.internal.example:8443/api"
     public = "https://console.public.example"
     extra = [
@@ -559,8 +544,6 @@ def tenant_sanitize_cases() -> list[str]:
     ]
 
 
-#: Each answer the console gives, as a status and a body; ``rawBody`` is a
-#: body that is not JSON.
 TENANT_ANSWERS: list[dict[str, Any]] = [
     {"case": "unreachable-console", "status": 503, "body": {}},
     {"case": "refused-credential", "status": 401, "body": {}},
@@ -702,9 +685,6 @@ def provider_credentials_cases() -> list[dict[str, Any]]:
 
 
 def tenant_reconcile_cases() -> list[dict[str, Any]]:
-    """Each case: the user file, the provider the account read used, and the
-    ``/whoami`` hosts the console answered."""
-
     tenant_provider = (
         "[[providers]]\n"
         'name = "mistral"\n'
@@ -809,11 +789,6 @@ ACP_TENANT = {
 
 
 def acp_sign_in_cases() -> list[dict[str, Any]]:
-    """Each case: the configured provider (overrides on the shipped Mistral
-    entry, or ``generic`` for a provider without browser sign-in), the
-    configured bases, the ``authenticate`` arguments, the ``/whoami`` answer,
-    and what the scripted persisters report."""
-
     def case(name: str, **fields: Any) -> dict[str, Any]:
         return {
             "case": name,

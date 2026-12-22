@@ -67,27 +67,17 @@ import host_env  # noqa: E402
 import sensitivity  # noqa: E402
 import stand_in  # noqa: E402
 
-# Turns name their user message, which a v3 rewind or fork resolves an entry
-# by (`Session.client_ids` in app_server_client.py).
 app_server_client.Session.client_ids = True
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = REPOSITORY / "crates/vibe-app-server/tests/session-parity/corpus.json"
 SCHEMA_VERSION = 1
 
-#: Keys whose string values are opaque page cursors.
 CURSOR_KEYS = {"cursor", "nextCursor", "previousCursor", "historyBeforeCursor"}
-#: The directory name a session is saved under: prefix, timestamp, short id.
 SESSION_DIRECTORY = re.compile(r"^(?P<prefix>[A-Za-z0-9-]+)_\d{8}_\d{6}_(?P<short>[A-Za-z0-9_-]+)$")
-#: The SHA-256 a unified session names each stored chunk of its log by.
 CHUNK_NAME = re.compile(r"\b[0-9a-f]{64}\b")
-#: `meta.json` keys whose values are wall-clock readings.
 META_TIME_KEYS = {"start_time", "end_time", "bumped_at", "pinned_at", "acquired_at", "created_at"}
-#: `meta.json` keys whose values are identities.
 META_ID_KEYS = {"session_id", "parent_session_id"}
-#: `meta.json` keys whose values another row owns (the statistics, the tool
-#: surface, the prompt, the configuration snapshot and the rollout state); only
-#: their presence and type are this row's.
 META_OPAQUE_KEYS = {
     "last_message_fingerprint",
     "stats",
@@ -105,14 +95,7 @@ TOKEN = re.compile(r"\$C(\d+)")
 TURN_BACKEND = [{"text": f"Answer {index}."} for index in range(1, 13)]
 
 
-# --------------------------------------------------------------------------
-# What a client learns from the answers
-# --------------------------------------------------------------------------
-
-
 class Sessions(app_server_client.Session):
-    """The shared app-server session, also learning page cursors and forks."""
-
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self.cursors: list[str] = []
@@ -143,11 +126,6 @@ class Sessions(app_server_client.Session):
         return value
 
 
-# --------------------------------------------------------------------------
-# The driver
-# --------------------------------------------------------------------------
-
-
 def environment(world: blackbox.World, backend: stand_in.Backend) -> dict[str, str]:
     return host_env.isolated(
         world.home,
@@ -158,8 +136,6 @@ def environment(world: blackbox.World, backend: stand_in.Backend) -> dict[str, s
 
 
 class Connection:
-    """One server process and the request numbering of its connection."""
-
     def __init__(
         self,
         command: list[str],
@@ -186,9 +162,6 @@ class Connection:
 
 
 def run_scenario(scenario: dict[str, Any], command: list[str], dialect: str, quiet: float) -> dict[str, Any]:
-    # A root session opened with titles on first probes the provider for a
-    # fast model, which would otherwise take the reply a turn was scripted
-    # with. This corpus records no requests, so the probe leaves no trace in it.
     backend = stand_in.Backend(probe=True)
     with host_env.scratch_root("vibe-session-oracle-") as root:
         session = Sessions(root)
@@ -198,7 +171,6 @@ def run_scenario(scenario: dict[str, Any], command: list[str], dialect: str, qui
             backend.responses = session.substitute(copy.deepcopy(scenario.get("backend", TURN_BACKEND)))
             config = scenario.get("config", "")
             if os.name == "nt":
-                # A TOML basic string reads a Windows separator as an escape.
                 for token, path in (("$ROOT", world.root), ("$WS", world.workspace)):
                     config = config.replace(token, json.dumps(str(path))[1:-1])
             config = session.substitute(config)
@@ -262,8 +234,6 @@ def run_steps(
             (world.root / step["mkdir"]).mkdir(parents=True, exist_ok=True)
             continue
         if "run" in step:
-            # A command the scenario needs run in its workspace, such as the
-            # git setup a worktree counterpart needs.
             subprocess.run(
                 session.substitute(step["run"]), cwd=world.workspace, env=env,
                 capture_output=True, check=True,
@@ -310,17 +280,12 @@ def run_steps(
 
 
 def save_dir(world: blackbox.World, relative: str | None) -> Path:
-    """The save directory a step names relative to the scenario root, or the
-    one the shipped configuration resolves."""
     return world.root / relative if relative else world.vibe_home / "logs/session"
 
 
 def seed(world: blackbox.World, spec: dict[str, Any]) -> None:
-    """Writes one session the way the reference lays it out on disk."""
     directory = save_dir(world, spec.get("saveDir")) / spec["directory"]
     directory.mkdir(parents=True, exist_ok=True)
-    # The placeholders sit inside JSON strings, so a path lands JSON-escaped
-    # (a Windows separator would otherwise read as an escape sequence).
     metadata = json.loads(
         json.dumps(spec["meta"])
         .replace("$WS", json.dumps(str(world.workspace))[1:-1])
@@ -335,8 +300,6 @@ def seed(world: blackbox.World, spec: dict[str, Any]) -> None:
 
 
 def store(world: blackbox.World, spec: Any) -> dict[str, Any]:
-    """What the session store holds: every path under the save directory, each
-    session's metadata and the roles its log records."""
     relative = spec if isinstance(spec, str) else None
     root = save_dir(world, relative)
     if not root.exists():
@@ -378,11 +341,6 @@ def store(world: blackbox.World, spec: Any) -> dict[str, Any]:
     return {"exists": True, "tree": tree, "sessions": sessions, "index": indexed, "leases": diagnostics}
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
 class Normalizer(app_server_client.Normalizer):
     def cursor(self, value: str) -> str:
         padded = value + "=" * (-len(value) % 4)
@@ -401,7 +359,6 @@ class Normalizer(app_server_client.Normalizer):
         return super().value(value, key)
 
     def directory(self, name: str) -> str:
-        """A path under the save directory, with the parts a run mints replaced."""
         trailing = "/" if name.endswith("/") else ""
         parts = name.rstrip("/").split("/")
         match = SESSION_DIRECTORY.match(parts[0])
@@ -415,15 +372,10 @@ class Normalizer(app_server_client.Normalizer):
             if stem:
                 parts[1] = f"{self.identity(stem)}{dot}{suffix}"
         elif parts[0] == "unified" and len(parts) > 1:
-            # A unified session lives under its own id (v3.0.0 and later),
-            # and stores its log as content-addressed chunks whose digest
-            # covers the timestamps a run writes, so the name is masked.
             parts[1] = self.identity(parts[1])
             if len(parts) > 3 and parts[2] == "chunks":
                 parts[3] = CHUNK_NAME.sub("<chunk>", parts[3])
         elif parts[:2] == ["plugins", "data"] and len(parts) > 2:
-            # The data directory v3.0.0 gives each plugin is named by a
-            # random UUID per run.
             parts[2] = "<plugin-data>"
         elif parts[0] == ".last_session" and len(parts) > 1:
             parts[1] = "<tty>"
@@ -497,11 +449,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> list[Any]:
     return observed
 
 
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
-
-
 def send(method: str, **params: Any) -> dict[str, Any]:
     return {"send": {"method": method, "params": params}}
 
@@ -521,7 +468,6 @@ def turn(text: str, session: str = "$S1") -> dict[str, Any]:
 
 GIT = ["git", "-c", "user.name=Oracle", "-c", "user.email=oracle@example.invalid"]
 
-#: A session laid out the way the reference writes one, with two exchanges.
 SEEDED_META: dict[str, Any] = {
     "session_id": "5eed0000-0000-4000-8000-00000000abcd",
     "parent_session_id": None,
@@ -572,7 +518,6 @@ def three_sessions() -> list[dict[str, Any]]:
 
 def scenarios() -> list[dict[str, Any]]:
     return [
-        # ------------------------------------------------------------ listing
         {
             "name": "list/before-any-session",
             "steps": [send("session/list"), STORE, START, send("session/list"), STORE],
@@ -629,7 +574,6 @@ def scenarios() -> list[dict[str, Any]]:
                 STORE,
             ],
         },
-        # ------------------------------------------------------ pin and rename
         {
             "name": "pin/is-not-served-by-the-legacy-backend",
             "steps": [
@@ -669,7 +613,6 @@ def scenarios() -> list[dict[str, Any]]:
                 STORE,
             ],
         },
-        # --------------------------------------------------- history and turns
         {
             "name": "history/attached",
             "steps": [
@@ -722,14 +665,11 @@ def scenarios() -> list[dict[str, Any]]:
                 send("session/history/get", sessionId="5eed0000-0000-4000-8000-00000000abcd"),
                 send("session/history/list", sessionId="5eed0000-0000-4000-8000-00000000abcd", page={"limit": 1}),
                 send("session/resume", sessionId="5eed0000-0000-4000-8000-00000000abcd"),
-                # The session the resume answers with: from v3.0.0 a saved
-                # legacy session resumes as an imported one under a new id.
                 turn("A new question", "$S1"),
                 send("session/list"),
                 STORE,
             ],
         },
-        # --------------------------------------------------- reopening sessions
         {
             "name": "resume/after-a-restart",
             "steps": [
@@ -788,7 +728,6 @@ def scenarios() -> list[dict[str, Any]]:
                 STORE,
             ],
         },
-        # ------------------------------------------------------------ leases
         {
             "name": "lease/second-server",
             "steps": [
@@ -803,7 +742,6 @@ def scenarios() -> list[dict[str, Any]]:
                 STORE,
             ],
         },
-        # ------------------------------------------------------ moving sessions
         {
             "name": "relocate/refusals",
             "steps": [
@@ -838,7 +776,6 @@ def scenarios() -> list[dict[str, Any]]:
                 STORE,
             ],
         },
-        # ------------------------------------------------------ other methods
         {
             "name": "delete/saved",
             "steps": [
@@ -871,7 +808,6 @@ def scenarios() -> list[dict[str, Any]]:
                 STORE,
             ],
         },
-        # --------------------------------------------------- the configuration
         {
             "name": "logging/disabled",
             "config": "\n[session_logging]\nenabled = false\n",
@@ -904,11 +840,6 @@ def scenarios() -> list[dict[str, Any]]:
             ],
         },
     ]
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

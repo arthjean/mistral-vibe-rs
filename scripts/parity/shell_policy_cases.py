@@ -1,17 +1,5 @@
-"""The inputs ``shell_policy.py`` asks the pinned reference's shell policy about.
-
-Every command, path, grant and token here is authored for the corpus; none is
-read from the reference. ``shell_policy.py`` records what the reference answers
-for each.
-"""
-
 from __future__ import annotations
 
-#: Command strings whose grammar extraction is recorded. They cover the shapes
-#: a tokenizer decides differently from a grammar: a heredoc whose command node
-#: sits under a redirect, the four chain operators, quoting of every kind, a
-#: command substitution, an assignment prefix, a compound statement, and text
-#: the grammar cannot parse.
 EXTRACTION_CASES: tuple[str, ...] = (
     "",
     "ls",
@@ -41,13 +29,10 @@ EXTRACTION_CASES: tuple[str, ...] = (
     "cat file.txt 2>&1",
     "ls & pwd",
     "( cd src && ls )",
-    # Words the bash grammar reads literally and zsh expands, which the
-    # reference drops from a command's words.
     "=ls -la",
     "ls ~root",
     "echo a==b",
     "ls ***/x",
-    # ANSI-C quoting, which the reference keeps in the words for the guardrails.
     "find . $'-exec' rm {} ;",
     "echo $'a\\tb'",
     "git $SUB",
@@ -65,10 +50,6 @@ EXTRACTION_CASES: tuple[str, ...] = (
     "eval 'sort -o x y'",
 )
 
-#: Command strings whose resolved permission is recorded. They cover each of the
-#: four lists, the five commands this port used to deny outright, the find
-#: execution predicates, the sensitive prefix, and the chains that must not let
-#: an approval for one segment cover the next.
 RESOLUTION_CASES: tuple[str, ...] = (
     "ls -la",
     "cat README.md",
@@ -126,8 +107,6 @@ RESOLUTION_CASES: tuple[str, ...] = (
     "cd src",
     "tree",
     "whoami",
-    # The cases where this port withholds a grant the reference gives, each
-    # recorded so the divergence is measured rather than asserted.
     "cat $(which ls)",
     "cat file.txt > out.txt",
     "git -c core.pager=sh log",
@@ -135,9 +114,6 @@ RESOLUTION_CASES: tuple[str, ...] = (
     "rg --pre helper needle .",
     "git reset --hard",
     "git reset --hard -- src",
-    # The per-program guardrails: an option that writes, runs or sets
-    # something withholds the grant the allowlist gives, and each negative
-    # control stays granted.
     "sort -o out.txt in.txt",
     "sort in.txt",
     "sort --random-source=/etc/hosts in.txt",
@@ -168,7 +144,6 @@ RESOLUTION_CASES: tuple[str, ...] = (
     "git diff --diff-merges=remerge",
     "git status && sort -o x y && sort -o x y",
     "sudo ls && sudo ls",
-    # What a wrapper runs is checked as if it ran directly.
     "eval git log --ext-diff",
     "eval 'sort -o x y'",
     "exec sort -o x y",
@@ -177,16 +152,11 @@ RESOLUTION_CASES: tuple[str, ...] = (
     "eval vim notes.txt",
     "exec -- vim notes.txt",
     "eval python3",
-    # The directory a git reader runs in, followed through `cd`, `pushd` and
-    # `popd`, and given up on when it cannot be known.
     "cd <outside> && git status",
     "cd $X && git status",
     "pushd <outside> && popd && git status",
     "popd +1 && git status",
     "cd -- <outside> && git status",
-    # Syntax that needs approval: where the words still name the command, the
-    # command pattern carries the approval; where they do not, only the text
-    # as written can be approved.
     "git $SUB",
     "sudo $CMD",
     "git log $REF",
@@ -215,9 +185,6 @@ RESOLUTION_CASES: tuple[str, ...] = (
     "cat <outside>/secret.txt $X",
 )
 
-#: Repository configurations a git reader is resolved in, each a `.git/config`
-#: written into the workdir. The reference reads them without invoking git, and
-#: an executable helper withholds the grant `git status` would otherwise get.
 REPOSITORY_FIXTURES: tuple[tuple[str, str], ...] = (
     ("plain", "[core]\n\tbare = false\n"),
     ("pager", "[core]\n\tpager = less\n"),
@@ -229,7 +196,6 @@ REPOSITORY_FIXTURES: tuple[tuple[str, str], ...] = (
     ("gpg", "[gpg]\n\tprogram = gpg2\n"),
 )
 
-#: The git readers resolved in every repository fixture.
 REPOSITORY_COMMANDS: tuple[str, ...] = (
     "git status",
     "git diff",
@@ -238,10 +204,6 @@ REPOSITORY_COMMANDS: tuple[str, ...] = (
     "cd <outside> && git status",
 )
 
-#: Calls the managed resolver answers, as `(command, cwd, shell, env names)`:
-#: a `cwd` is where operands resolve and is itself an outside directory when it
-#: leaves the workspace, the shell and environment overrides carry their own
-#: requirements, and the denylist also matches a program's basename.
 MANAGED_CASES: tuple[tuple[str, str | None, str | None, tuple[str, ...]], ...] = (
     ("pwd", None, None, ()),
     ("pwd", "<outside>", None, ()),
@@ -261,10 +223,6 @@ MANAGED_CASES: tuple[tuple[str, str | None, str | None, tuple[str, ...]], ...] =
     ("sudo ls", "<outside>", None, ("A",)),
 )
 
-#: Commands whose path operands are resolved against a workdir this script
-#: creates. ``<workdir>``, ``<outside>``, ``<scratchpad>`` and ``<home>`` are
-#: substituted back into both the case and its answer, so the corpus replays on
-#: another machine.
 OUTSIDE_DIR_CASES: tuple[str, ...] = (
     "cat <workdir>/inside.txt",
     "cat ./inside.txt",
@@ -285,16 +243,10 @@ OUTSIDE_DIR_CASES: tuple[str, ...] = (
     "echo <outside>/secret.txt",
     "cat ~/.ssh/id_rsa",
     "cat /etc/passwd",
-    # An ascending operand, which the reference folds before it positions it:
-    # one that lands outside, one that lands back inside, and one that ascends
-    # past the root.
     "cat ../elsewhere/secret.txt",
     "cat <workdir>/../elsewhere/nested/secret.txt",
     "cat sub/../inside.txt",
     "cat ../../../../etc/passwd",
-    # Every operand is its own path: two files of one directory, a directory,
-    # a file that does not exist yet, and two links that are named by where
-    # they lead rather than by how they were written.
     "cat <outside>/secret.txt <outside>/nested/secret.txt",
     "ls <outside>/nested",
     "touch <outside>/missing/new.txt",
@@ -302,15 +254,9 @@ OUTSIDE_DIR_CASES: tuple[str, ...] = (
     "cat <outside>/approved/link/secret.txt",
 )
 
-#: The encoded grants the allowlist cases name, as their placeholder forms.
 EXACT_SECRET = "vibe-path:exact:<outside>/secret.txt"
 RECURSIVE_OUTSIDE = "vibe-path:directory_recursive:<outside>"
 
-#: Calls resolved with path grants in the shell's allowlist, as
-#: `(resolver, allowlist, command, cwd)`. Since v2.25.8 a permanent approval
-#: writes the encoded grant into the tool's allowlist and every shell reads it
-#: back before asking; an absolute path glob is read the same way, while a
-#: command prefix or wildcard never clears a path.
 ALLOWLIST_GRANT_CASES: tuple[tuple[str, tuple[str, ...], str, str | None], ...] = (
     ("legacy", ("cat", EXACT_SECRET), "cat <outside>/secret.txt", None),
     ("legacy", ("cat", EXACT_SECRET), "cat <outside>/nested/secret.txt", None),
@@ -382,9 +328,6 @@ ALLOWLIST_GRANT_CASES: tuple[tuple[str, tuple[str, ...], str, str | None], ...] 
     ("managed", ("*",), "pwd", "<outside>"),
 )
 
-#: `(path, pattern)` pairs offered to ``path_grant_pattern_matches``: encoded
-#: grants of both scopes and an unknown one, absolute path globs in both
-#: grammars, and the command entries a shell allowlist also holds.
 PATH_GRANT_MATCH_CASES: tuple[tuple[str, str], ...] = (
     ("/srv/app/a.txt", "vibe-path:exact:/srv/app/a.txt"),
     ("/srv/app/a.txt", "vibe-path:exact:/srv/app/./a.txt"),
@@ -420,10 +363,6 @@ PATH_GRANT_MATCH_CASES: tuple[tuple[str, str], ...] = (
     ("/srv/app/a.txt", "\\srv\\app\\*"),
 )
 
-#: Every action GNU findutils documents (``man find``, ACTIONS), plus the
-#: ``-files0-from`` option, offered one at a time to the reference ``find``
-#: policy. The ones it gates are what ``findExecutionPredicates`` records; the
-#: rest (``-print``, ``-prune`` and the like) are the negative controls.
 FIND_PRIMARY_CANDIDATES: tuple[str, ...] = (
     "-delete",
     "-exec",
@@ -443,10 +382,6 @@ FIND_PRIMARY_CANDIDATES: tuple[str, ...] = (
     "-quit",
 )
 
-#: PowerShell command strings whose grammar is recorded: the parts a command
-#: splits into, each part's tokens and the forms the lists match it under, and
-#: the output redirections that can write a file. The helpers are pure string
-#: functions, so a POSIX host answers for them as a Windows host would.
 WINDOWS_GRAMMAR_CASES: tuple[str, ...] = (
     "",
     "Get-ChildItem",
@@ -483,7 +418,6 @@ WINDOWS_GRAMMAR_CASES: tuple[str, ...] = (
     "echo ${env:PATH}",
 )
 
-#: Policy patterns whose match forms are recorded.
 WINDOWS_PATTERN_CASES: tuple[str, ...] = (
     "rm",
     "Remove-Item",
@@ -495,8 +429,6 @@ WINDOWS_PATTERN_CASES: tuple[str, ...] = (
     "",
 )
 
-#: Tokens whose PowerShell expansion is recorded, under a fixed environment and
-#: a fixed working directory.
 WINDOWS_EXPANSION_CASES: tuple[str, ...] = (
     "$HOME\\notes.txt",
     "$env:APPDATA\\x",
@@ -513,13 +445,11 @@ WINDOWS_EXPANSION_CASES: tuple[str, ...] = (
     "plain.txt",
 )
 
-#: The environment the expansion cases resolve against.
 WINDOWS_EXPANSION_ENVIRONMENT: dict[str, str] = {
     "USERPROFILE": "C:\\Users\\me",
     "AppData": "C:\\Users\\me\\AppData\\Roaming",
 }
 
-#: Tokens whose option, path and attached-value shape is recorded.
 WINDOWS_TOKEN_CASES: tuple[str, ...] = (
     "-Path",
     "-Path:C:\\x",

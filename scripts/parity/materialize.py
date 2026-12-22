@@ -1,41 +1,3 @@
-"""Reference environments built from a commit, and the attestation that proves
-what they hold.
-
-A live probe measures the Python reference, so its verdict is only as good as
-the environment it ran. The shared checkout used to be that environment: its
-``HEAD`` was checked and its editable install ran whatever its working tree
-held. This module replaces it with environments materialized per commit:
-
-1. ``git archive`` extracts the commit from the checkout, which is only read.
-2. ``uv sync --locked --no-editable`` builds a relocatable virtual environment
-   from a scratch copy of that tree, so the install reads nothing mutable and
-   fails when the lockfile and the project disagree.
-3. A pristine copy of the tree is kept beside the environment for the drivers
-   that read reference sources, and ``attestation.json`` records the commit,
-   the lockfile digest, the interpreter, the platform, the tool versions, the
-   installed distributions and binaries, and the size, modification time and
-   SHA-256 of every file of both trees.
-4. The staged directory is renamed into place only after the attestation is
-   written, so an interrupted materialization never looks finished.
-
-The layout mirrors a checkout, so whatever reads ``<root>/.venv`` keeps
-working::
-
-    .parity/reference-<sha12>/
-        attestation.json
-        source/     the commit as ``git archive`` exports it
-        .venv/      the environment ``uv sync`` built
-
-:func:`verify` is what every capture runs before it measures, and the Rust gate
-``vibe_core::parity::live`` checks the same attestation before a live probe
-starts. Both compare sizes and modification times first and hash only a file
-whose metadata moved, which keeps a warm check within seconds; ``full=True``
-hashes every file.
-
-A shared module, not a driver: drivers and ``repin.py`` import it, it imports
-no driver.
-"""
-
 from __future__ import annotations
 
 import datetime
@@ -52,43 +14,25 @@ from typing import Any, Callable
 
 import host_env
 
-#: The workspace root, whichever directory a driver runs from.
 REPOSITORY = Path(__file__).resolve().parents[2]
 
-#: Where materialized environments live: gitignored, and excluded from the
-#: Cargo workspace so the reference's own Cargo packages build on their own.
 DEFAULT_CACHE = REPOSITORY / ".parity"
 
-#: The attestation file at the root of an environment.
 ATTESTATION = "attestation.json"
 
-#: The attestation schema this module writes and reads.
 ATTESTATION_SCHEMA = 1
 
-#: The command a message names for building or rebuilding an environment.
 MATERIALIZE = "python3 scripts/parity/repin.py materialize"
 
-#: The two attested trees, relative to the environment root.
 SOURCE = "source"
 VENV = ".venv"
 
-#: Directory names no attestation covers: the interpreter writes bytecode
-#: caches next to the modules it imports, and a cache is derived, not shipped.
 UNATTESTED_DIRECTORIES = frozenset({"__pycache__"})
 
-#: The console scripts every reference publishes, which the attestation lists
-#: among its binaries.
 CONSOLE_SCRIPTS = ("vibe", "vibe-acp", "vibe-app-server")
 
 
 class AttestationError(RuntimeError):
-    """An environment that cannot serve as the oracle for its commit.
-
-    ``kind`` is ``missing`` when nothing is materialized for the commit,
-    ``drift`` when the environment no longer matches its attestation, and
-    ``build`` when materializing failed.
-    """
-
     def __init__(self, kind: str, message: str) -> None:
         super().__init__(message)
         self.kind = kind
@@ -99,15 +43,10 @@ def short(commit: str) -> str:
 
 
 def environment_root(commit: str, cache: Path = DEFAULT_CACHE) -> Path:
-    """Where the environment of ``commit`` is materialized."""
-
     return (cache / f"reference-{short(commit)}").resolve()
 
 
 def scripts_directory(root: Path) -> Path:
-    """The directory of an environment's interpreter and console scripts, in
-    its Windows layout or its POSIX one."""
-
     windows = root / VENV / "Scripts"
     return windows if windows.is_dir() else root / VENV / "bin"
 
@@ -129,11 +68,6 @@ def materialize_command(commit: str) -> str:
     return f"{MATERIALIZE} {commit}"
 
 
-# --------------------------------------------------------------------------
-# Snapshots
-# --------------------------------------------------------------------------
-
-
 def _digest(path: Path) -> str:
     hasher = hashlib.sha256()
     with path.open("rb") as handle:
@@ -143,9 +77,6 @@ def _digest(path: Path) -> str:
 
 
 def _walk(root: Path, tree: str) -> list[str]:
-    """Every file under ``root / tree``, as a POSIX path relative to ``root``,
-    outside :data:`UNATTESTED_DIRECTORIES`."""
-
     found: list[str] = []
     base = root / tree
     for directory, subdirectories, files in os.walk(base):
@@ -153,7 +84,6 @@ def _walk(root: Path, tree: str) -> list[str]:
             name for name in subdirectories if name not in UNATTESTED_DIRECTORIES
         )
         relative = Path(directory).relative_to(root).as_posix()
-        # A link that resolves nowhere is not a file, as the Rust gate reads it.
         found.extend(
             f"{relative}/{name}"
             for name in sorted(files)
@@ -163,8 +93,6 @@ def _walk(root: Path, tree: str) -> list[str]:
 
 
 def snapshot(root: Path, trees: tuple[str, ...] = (SOURCE, VENV)) -> dict[str, list[Any]]:
-    """``[size, mtime_ns, sha256]`` for every attested file under ``root``."""
-
     files = {}
     for tree in trees:
         for relative in _walk(root, tree):
@@ -174,15 +102,7 @@ def snapshot(root: Path, trees: tuple[str, ...] = (SOURCE, VENV)) -> dict[str, l
     return files
 
 
-# --------------------------------------------------------------------------
-# Verification
-# --------------------------------------------------------------------------
-
-
 def read_attestation(root: Path, commit: str) -> dict[str, Any]:
-    """The attestation of the environment at ``root``, refused unless it
-    names ``commit``."""
-
     path = root / ATTESTATION
     if not root.is_dir():
         raise AttestationError(
@@ -219,15 +139,6 @@ def _drifted(commit: str, detail: str) -> str:
 
 
 def verify(root: Path, commit: str, full: bool = False) -> dict[str, Any]:
-    """The attestation of the environment at ``root``, after checking that
-    every attested file is still what it records and that no file joined
-    either tree since.
-
-    A file whose size and modification time match is trusted unless ``full``
-    is set; one whose modification time moved is hashed, so touching a file
-    without changing it is not drift.
-    """
-
     attestation = read_attestation(root, commit)
     files: dict[str, list[Any]] = attestation.get("files") or {}
     if not files:
@@ -253,16 +164,9 @@ def verify(root: Path, commit: str, full: bool = False) -> dict[str, Any]:
 
 
 def attested(commit: str, cache: Path = DEFAULT_CACHE, full: bool = False) -> Path:
-    """The root of the verified environment of ``commit``."""
-
     root = environment_root(commit, cache)
     verify(root, commit, full)
     return root
-
-
-# --------------------------------------------------------------------------
-# Materialization
-# --------------------------------------------------------------------------
 
 
 def _run(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
@@ -310,9 +214,6 @@ def _version(source: Path) -> str | None:
 
 
 def _distributions(root: Path) -> dict[str, dict[str, str]]:
-    """Every distribution installed in the environment, with the SHA-256 of
-    the ``RECORD`` that lists its files."""
-
     found = {}
     for record in sorted((root / VENV).rglob("*.dist-info/RECORD")):
         metadata = record.with_name("METADATA")
@@ -333,9 +234,6 @@ def _distributions(root: Path) -> dict[str, dict[str, str]]:
 
 
 def _binaries(root: Path, files: dict[str, list[Any]]) -> dict[str, str]:
-    """The console scripts, the bundled terminal client and every native
-    extension, with their SHA-256."""
-
     names = {f"{script}{suffix}" for script in CONSOLE_SCRIPTS for suffix in ("", ".exe")}
     binaries = {}
     for relative, (_, _, digest) in files.items():
@@ -356,10 +254,6 @@ def _discard_partials(cache: Path, commit: str, log: Callable[[str], None]) -> N
 
 
 def _rename(staged: Path, root: Path) -> None:
-    """Moves the staged environment into place. Windows refuses a directory
-    rename while a scanner holds one of its fresh files open, so the move is
-    retried for a short while."""
-
     for attempt in range(20):
         try:
             os.replace(staged, root)
@@ -376,10 +270,6 @@ def materialize(
     cache: Path = DEFAULT_CACHE,
     log: Callable[[str], None] = lambda line: print(line, file=sys.stderr),
 ) -> Path:
-    """The root of an attested environment for ``revision``, built from
-    ``checkout`` unless one is already there and still matches its
-    attestation."""
-
     commit = resolve_commit(checkout, revision)
     root = environment_root(commit, cache)
     cache.mkdir(parents=True, exist_ok=True)

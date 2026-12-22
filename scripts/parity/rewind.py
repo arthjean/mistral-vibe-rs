@@ -52,8 +52,6 @@ import sensitivity  # noqa: E402
 from reference import OracleError, naming_scenarios, reference_command  # noqa: E402
 from reference import add_commit_argument  # noqa: E402
 
-# Turns name their user message, which a v3 rewind or fork resolves an entry
-# by (`Session.client_ids` in app_server_client.py).
 app_server_client.Session.client_ids = True
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -61,15 +59,8 @@ DEFAULT_OUTPUT = REPOSITORY / "crates/vibe-app-server/tests/rewind-parity/corpus
 SCHEMA_VERSION = 1
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
 def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> list[Any]:
     normalizer = Normalizer(scenario, run["paths"])
-    # Identities are numbered in the order the scenario learned them, so the
-    # same session or entry carries the same placeholder on both sides.
     for identity in run["sessions"]:
         normalizer.identity(identity)
     for step in run["steps"]:
@@ -83,8 +74,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> list[Any]:
             observed.append({"failure": normalizer.text(step["failure"])})
             continue
         if "context" in step:
-            # A message the server wrote into the conversation, such as a
-            # compaction envelope, is its own prose.
             observed.append({"context": normalizer.value(copy.deepcopy(step["context"]))})
             continue
         observed.append({
@@ -95,16 +84,10 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> list[Any]:
     return observed
 
 
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
-
-
 def rewind_read(entry: str, session: str = "$S1") -> dict[str, Any]:
     return {"send": {"method": "session/rewind/read", "params": {"sessionId": session, "entryId": entry}}}
 
 
-#: Two turns, each changing files through tools, and a third that only talks.
 EDITING_BACKEND = [
     {"toolCalls": [
         call("write_file", {"file_path": "created.txt", "content": "made in turn one\n"}, "call_w1"),
@@ -260,12 +243,6 @@ def scenarios() -> list[dict[str, Any]]:
             ],
         },
         {
-            # Upstream compaction appends a boundary and keeps every earlier
-            # message and the checkpoint log, so a rewind can reach a turn the
-            # model no longer sees. The first request reports enough context to
-            # cross the threshold, so the compaction runs before the second.
-            # From v3.0.0 the threshold has to fall within the model's window
-            # (at least 50000 tokens here), hence the counts below.
             "name": "rewind/across-a-compaction",
             "config": (
                 "\n[[models]]\n"
@@ -301,8 +278,6 @@ def scenarios() -> list[dict[str, Any]]:
             ],
         },
         {
-            # A rewind to a turn after the boundary keeps the boundary: the
-            # forked conversation still starts from the summary.
             "name": "rewind/after-a-compaction",
             "config": (
                 "\n[[models]]\n"
@@ -336,11 +311,6 @@ def scenarios() -> list[dict[str, Any]]:
             ],
         },
     ]
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

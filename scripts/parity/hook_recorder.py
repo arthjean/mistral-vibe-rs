@@ -1,12 +1,3 @@
-"""The hooks a black-box capture of the app server installs, and what they run.
-
-A scenario's hook is a ``[[hooks]]`` entry (:func:`hook`) whose command runs a
-small recorder written beside the scenario (:func:`host_recorder`): it keeps
-the invocation it read on stdin and answers with what the scenario scripted for
-that call (:func:`answer`, :func:`write_responses`), so a hook can deny,
-rewrite, replace, append, fail, time out or answer garbage.
-"""
-
 from __future__ import annotations
 
 import json
@@ -18,10 +9,6 @@ from typing import Any
 import app_server_client
 
 
-#: The recorder every hook command runs. It is this repository's own code: it
-#: appends the invocation to `stdin/<name>.jsonl` and answers with the entry of
-#: `responses/<name>.json` at the index of that invocation, the last entry
-#: repeating once the list runs out.
 RECORDER = r'''
 import fcntl, json, os, sys, time
 name = sys.argv[1]
@@ -53,13 +40,6 @@ sys.exit(answer.get("exit", 0))
 
 
 def host_recorder() -> str:
-    """The recorder as this host runs it.
-
-    Windows has no ``fcntl`` and writes text streams through the console code
-    page with CRLF line endings, so there the recorder locks with ``msvcrt``
-    and answers in UTF-8 bytes. Elsewhere it is :data:`RECORDER`.
-    """
-
     if os.name != "nt":
         return RECORDER
     return (
@@ -80,12 +60,6 @@ def host_recorder() -> str:
 
 
 def host_commands(text: str) -> str:
-    """Hook configuration whose ``python3`` is this interpreter on Windows.
-
-    A Windows ``python3`` is often the Store alias, which prints to the hook's
-    output or installs an interpreter instead of running the recorder.
-    """
-
     if os.name != "nt" or " " in sys.executable:
         return text
     return text.replace("'python3 ", f"'{sys.executable} ")
@@ -115,9 +89,6 @@ def write_responses(root: Path, responses: dict[str, list[dict[str, Any]]]) -> N
 
 
 def hook(name: str, kind: str, recorder: str | None = None, **extra: Any) -> str:
-    """One `[[hooks]]` entry running the recorder under `recorder` (the hook's
-    own name by default)."""
-
     lines = [
         "[[hooks]]",
         f"name = {json.dumps(name)}",

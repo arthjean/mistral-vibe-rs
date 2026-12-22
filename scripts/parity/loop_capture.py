@@ -1,16 +1,3 @@
-"""What a black-box capture of the conversation loop drives the app server with.
-
-``agent_loop.py`` captures the loop a session runs its turns through and
-``unified_harness.py`` the same loop on the Unified Harness; both run their
-scenarios here, behind the chat-completions stand-in of :mod:`stand_in` with
-its utility queue and its fast-model probe answer. This module holds one
-server process whose callbacks a scripted client answers (:class:`Server`),
-the scenario runner (:func:`run_scenario`), the reductions of what a turn
-raised and a session persisted (:class:`Normalizer`, :func:`reduce_turn`), and
-the views of Unified Harness answers that ``connectors.py`` reads too. Nothing
-here imports the reference.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -32,20 +19,7 @@ import stand_in
 import subagent_client
 
 
-# --------------------------------------------------------------------------
-# One server process
-# --------------------------------------------------------------------------
-
-
 class Server(subagent_client.Server):
-    """A server whose callbacks the scenario answers from a script.
-
-    Beyond what ``subagent_client.Server`` answers, a scripted answer may
-    first edit the plan file the session works on (``editPlan``), the way a
-    user edits it during a plan review, and may hold its answer
-    (``holdSeconds``).
-    """
-
     def __init__(self, *args: Any, plans: Path, **kwargs: Any) -> None:
         self.plans = plans
         super().__init__(*args, **kwargs)
@@ -54,15 +28,12 @@ class Server(subagent_client.Server):
         if request.get("method") == "callback/call" and self.callbacks:
             script = self.callbacks[min(self.answered_callbacks, len(self.callbacks) - 1)]
             if "editPlan" in script:
-                # The plan a review names, written or not yet, else every plan
-                # already on disk.
                 named = {Path(path) for text in strings(request.get("params"))
                          for path in PLAN_PATH.findall(text)}
                 for plan in sorted(named or set(self.plans.glob("*.md"))):
                     plan.parent.mkdir(parents=True, exist_ok=True)
                     plan.write_text(script["editPlan"], encoding="utf-8", newline="")
             if script.get("ignore"):
-                # Never answered: the turn waits until it is interrupted.
                 params = request.get("params") or {}
                 self.callback_log.append(params)
                 callback_id = (params.get("callback") or {}).get("callbackId")
@@ -74,12 +45,9 @@ class Server(subagent_client.Server):
 
 
 class Session(subagent_client.Session):
-    """What a scenario learned, plus the turn each `turn/started` opened."""
-
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self.turns: list[str] = []
-        #: Whether the last turn that started has settled.
         self.settled = False
 
     def learn(self, message: dict[str, Any]) -> None:
@@ -111,8 +79,6 @@ def connect(scenario: dict[str, Any], command: list[str], env: dict[str, str],
 
 
 def request_view(body: dict[str, Any], utility: bool) -> dict[str, Any]:
-    """The conversation a request carried; for a model step, also its tools."""
-
     view: dict[str, Any] = {"conversation": conversation(body.get("messages", []), utility)}
     if not utility:
         view["tools"] = sorted(
@@ -124,10 +90,6 @@ def request_view(body: dict[str, Any], utility: bool) -> dict[str, Any]:
 
 
 def conversation(messages: list[Any], utility: bool) -> list[dict[str, Any]]:
-    """Every message a request sent except the system prompt, which is row
-    19's; a utility request keeps only the count of what it carried, since its
-    prompt is the server's own prose."""
-
     turns = subagent_client.transcript(messages)
     if utility:
         return [{"role": turn["role"]} for turn in turns]
@@ -172,7 +134,6 @@ def run_steps(
             server.send({"jsonrpc": "2.0", "id": identifier, "method": "turn/start",
                          "params": params})
             if step.get("background"):
-                # The turn is left running until an `interrupt` or a `wait`.
                 time.sleep(step.get("settle", 1.0))
                 pending = server.collect(None, quiet)
                 for message in pending:
@@ -208,8 +169,6 @@ def run_steps(
             pending = []
             continue
         if "wait" in step:
-            # A background turn settles on its own, possibly while an earlier
-            # step was still collecting.
             observed = pending + ([] if session.settled else server.wait_for(app_server_client.settles({})))
             observed += server.collect(None, quiet)
             for message in observed:
@@ -235,8 +194,6 @@ def run_steps(
                     target = world.workspace / target
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if os.name == "nt" and target.suffix in (".json", ".jsonl"):
-                    # The placeholders sit inside JSON strings, where a Windows
-                    # separator would read as an escape sequence.
                     for token, path in (("$WS", world.workspace), ("$ROOT", world.root)):
                         text = text.replace(token, json.dumps(str(path))[1:-1])
                 target.write_text(session.substitute(text), encoding="utf-8", newline="")
@@ -266,16 +223,11 @@ def notifications(observed: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [m for m in observed if "method" in m and "id" not in m]
 
 
-#: The `meta.json` keys a loop writes or moves.
 META_KEYS = ("stats", "child_sessions", "title", "title_source", "total_messages",
              "parent_session_id")
 
 
 def persisted(world: blackbox.World) -> list[dict[str, Any]]:
-    """Every session the save directory holds, a child under its parent's
-    directory included, in the order they were created: each message line with
-    its keys in the order the server wrote them, and the metadata a loop keeps."""
-
     found: list[dict[str, Any]] = []
     root = world.vibe_home / "logs/session"
     for meta_path in root.glob("**/meta.json"):
@@ -318,14 +270,6 @@ def run_scenario(
     persisted: Callable[[blackbox.World], Any] = persisted,
     request_view: Callable[[dict[str, Any], bool], dict[str, Any]] = request_view,
 ) -> dict[str, Any]:
-    """Runs one scenario against a fresh server.
-
-    The Unified Harness capture learns more from the answers and reads the
-    store and the requests its own way, so it passes its session class and its
-    two views in place of :class:`Session`, :func:`persisted` and
-    :func:`request_view`.
-    """
-
     backend = stand_in.Backend(utility=True, probe=True, scripted_usage=True)
     with host_env.scratch_root("vibe-loop-oracle-") as root:
         session = session_class(root)
@@ -333,8 +277,6 @@ def run_scenario(
         try:
             backend.responses = session.substitute(copy.deepcopy(scenario.get("backend", [])))
             backend.utility = session.substitute(copy.deepcopy(scenario.get("utility", [])))
-            # The scenario's keys lead, so none of them lands inside the provider
-            # table the base configuration ends on.
             (world.vibe_home / "config.toml").write_text(
                 session.substitute(scenario.get("config", "")) + blackbox.base_config(backend)
                 + session.substitute(scenario.get("tables", "")),
@@ -391,29 +333,17 @@ def run_scenario(
             backend.close()
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
-#: Keys whose numeric values measure elapsed time or throughput.
 RATE_KEYS = {"duration", "last_turn_duration", "tokens_per_second", "durationMs", "duration_ms"}
 
-#: Notification fields that count or date events, which every other part of
-#: the server moves.
 DROPPED = {"emittedAt", "eventId"}
 
-#: Keys whose string values are identities.
 ID_KEYS = app_server_client.ID_KEYS | {"tool_call_id", "session_id", "parent_session_id", "message_id",
                             "reasoning_message_id", "workId", "callbackId", "childSessionId"}
 
-#: The notification families a loop raises.
 FAMILIES = ("history/", "turn/", "session/")
 
 
 def strings(value: Any) -> list[str]:
-    """Every string a JSON value holds."""
-
     if isinstance(value, str):
         return [value]
     if isinstance(value, dict):
@@ -423,17 +353,12 @@ def strings(value: Any) -> list[str]:
     return []
 
 
-#: A plan file's name: when it was created and three random words.
 PLAN_FILE = re.compile(r"plans[/\\]+\d+-[a-z]+(?:-[a-z]+)*\.md")
-#: A plan file's absolute path, as a review's footer names it.
 PLAN_PATH = re.compile(r"/\S*?plans/\d+-[a-z]+(?:-[a-z]+)*\.md")
-#: A child's log directory beneath its parent's: its agent, when it started
-#: and the head of its random identifier.
 CHILD_DIRECTORY = re.compile(r"((?:^|/)agents/[A-Za-z0-9_.-]+?_)(?:\d{8}_\d{6}|<time>)_[0-9a-f]{8}")
 
 
 class Normalizer(subagent_client.Normalizer):
-    #: The keys whose string values are identities.
     id_keys = ID_KEYS
 
     def value(self, value: Any, key: str | None = None) -> Any:
@@ -475,8 +400,6 @@ def reduce_notification(message: dict[str, Any], time_keys: set[str]) -> dict[st
 
 
 def reduce_state(params: dict[str, Any]) -> dict[str, Any]:
-    """A session state snapshot reduced to what the loop moves in it."""
-
     state: dict[str, Any] = params["state"] if isinstance(params.get("state"), dict) else params
     session = state.get("session") or {}
     return {
@@ -487,14 +410,6 @@ def reduce_state(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def lands_in_background(message: dict[str, Any]) -> bool:
-    """Whether ``message`` reports background title work finishing.
-
-    A title is generated beside the turn, so where its result lands among the
-    turn's own notifications depends on how fast the utility request answers.
-    The title patch, its notice and the snapshot that turns the session
-    quiescent again are kept apart, in their own order, after the turn's.
-    """
-
     method = message.get("method")
     params = message.get("params") or {}
     if method == "session/updated":
@@ -512,9 +427,6 @@ def reduce_turn(
     messages: list[dict[str, Any]],
     time_keys: set[str] = app_server_client.TIME_KEYS,
 ) -> list[Any]:
-    """A turn's notifications in the loop's families, patch operations on
-    ``time_keys`` reduced to a placeholder and background title work last."""
-
     kept, landed = [], []
     for message in messages:
         method = str(message.get("method", ""))
@@ -530,8 +442,6 @@ def reduce_turn(
             reduced["params"] = reduce_state(reduced["params"])
         if lands_in_background(reduced):
             if method == "session/snapshot":
-                # The rest of a landing snapshot is the session at whatever
-                # step the turn had reached when the title came back.
                 state = reduced["params"]["state"]
                 reduced["params"] = {"isQuiescent": True,
                                      "title": (state.get("session") or {}).get("title")}
@@ -545,11 +455,6 @@ def reduce_result(result: Any, pick: list[str] | None) -> Any:
     if not isinstance(result, dict) or not pick:
         return result
     return {key: result.get(key) for key in pick}
-
-
-# --------------------------------------------------------------------------
-# Scenario steps
-# --------------------------------------------------------------------------
 
 
 def call(name: str, arguments: dict[str, Any], identifier: str) -> dict[str, Any]:
@@ -570,40 +475,16 @@ TITLES = {"titles": True, "client": {"entrypoint": "cli"},
 
 
 def echo_steps(count: int) -> list[dict[str, Any]]:
-    """A turn of `count` tool steps and a closing answer."""
-
     return [
         {"toolCalls": [call("bash", {"command": f"echo step{index}"}, f"call_s{index}")]}
         for index in range(1, count + 1)
     ] + [{"text": "All steps ran."}]
 
 
-# --------------------------------------------------------------------------
-# Views of Unified Harness answers
-# --------------------------------------------------------------------------
-
-
-#: Patch keys whose operations depend on the clock alone. Every Core step
-#: stamps the session's ``updatedAt`` with the millisecond it was observed in,
-#: and a committed entry is rebuilt with that stamp, so whether two steps move
-#: them depends on whether they landed in the same millisecond. ``bumpedAt``
-#: is published by the host once it has answered a callback, racing the
-#: harness's own publication of the state that answer produced: it lands in a
-#: patch of its own or inside that state's, from one run to the next. The
-#: persisted ``bumped_at`` still records that the bump happened.
 CLOCK_KEYS = app_server_client.CLOCK_KEYS
 
 
 def reduce_patches(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Notifications whose patches list their operations by path, with the
-    clock's own operations dropped, and a notification left with nothing to
-    patch dropped with them.
-
-    The reference diffs two states with the ``jsonpatch`` package, which walks
-    an object's keys in the order of a Python set, so the same change comes out
-    in another order from one process to the next.
-    """
-
     kept = []
     for message in messages:
         patch = (message.get("params") or {}).get("patch")
@@ -620,22 +501,12 @@ def reduce_patches(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return kept
 
 
-#: A ``best_match`` answer's front matter counts, which its BM25 ranking
-#: decides.
 RANKED_COUNTS = ("relevantFunctionCount", "relatedFunctionCount", "relatedConnectorCount",
                  "relevantConnectorNoticeCount")
 GUIDANCE_ENTRY = re.compile(r"<name>(.*?)</name>\s*<status>(.*?)</status>", re.S)
 
 
 def search_view(text: str) -> str:
-    """A ``search_tool_functions`` answer without the prose it quotes.
-
-    Function descriptions and connector guidance are each server's own words,
-    and a ``best_match`` ranking is BM25 over them, so the ranking, its counts
-    and the descriptions are left out: what stays is the layout, the names,
-    the modes and every declaration's types.
-    """
-
     lines = text.split("\n")
     ranked = "# Best Matching Tool Candidates" in lines
     kept: list[str] = []
@@ -686,9 +557,6 @@ def search_view(text: str) -> str:
 
 
 def program_failure_view(text: str) -> str:
-    """A ``run_typescript`` failure without its stack's frames, which name
-    lines of each server's own sandbox source."""
-
     prefix = "run_typescript failed: "
     if not text.startswith(prefix):
         return text

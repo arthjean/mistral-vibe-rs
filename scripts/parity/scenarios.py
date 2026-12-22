@@ -1,10 +1,3 @@
-"""Declarative parity scenarios recorded against the Python reference.
-
-Each scenario names the audited gap it proves. ``oracle.py`` refuses to write a
-corpus when a gap has no scenario, so this file is the single place where the
-audited surface is enumerated.
-"""
-
 from __future__ import annotations
 
 from typing import Any
@@ -150,7 +143,6 @@ SKILLS = [
 
 
 SCENARIOS: list[dict[str, Any]] = [
-    # -- GAP-01: input modes ------------------------------------------------
     {
         "id": "modes-slash-prefix",
         "gap": "GAP-01",
@@ -179,7 +171,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "title": "Mode characters typed after text stay literal",
         "events": [text("note /help and !ls")],
     },
-    # -- GAP-02: submission -------------------------------------------------
     {
         "id": "submit-strips-whitespace",
         "gap": "GAP-02",
@@ -208,7 +199,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "title": "Shift+Enter inserts a newline instead of submitting",
         "events": [text("first"), key("enter", "shift"), text("second"), key("enter")],
     },
-    # -- GAP-03: mode removal ----------------------------------------------
     {
         "id": "mode-backspace-resets",
         "gap": "GAP-03",
@@ -231,7 +221,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "commands": {"excluded": ["teleport"]},
         "events": [char("&"), text("target")],
     },
-    # -- GAP-04: unicode editing -------------------------------------------
     {
         "id": "unicode-combining-backspace",
         "gap": "GAP-04",
@@ -300,7 +289,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "title": "An out-of-bounds mouse target leaves the prompt unchanged",
         "events": [text("stable"), mouse(999, 999)],
     },
-    # -- GAP-05: external editor -------------------------------------------
     {
         "id": "external-editor-replaces-text",
         "gap": "GAP-05",
@@ -322,7 +310,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "title": "External editor output refreshes completion for its new token",
         "events": [text("draft"), {"type": "externalEditor", "text": "/c"}],
     },
-    # -- GAP-06: persistent history ----------------------------------------
     {
         "id": "history-persists-submission",
         "gap": "GAP-06",
@@ -355,7 +342,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "history": {"raw": '"valid entry"\nnot json\n"another entry"\n'},
         "events": [key("up"), key("up")],
     },
-    # -- GAP-07: visual-line history ---------------------------------------
     {
         "id": "history-up-moves-inside-multiline",
         "gap": "GAP-07",
@@ -408,7 +394,6 @@ SCENARIOS: list[dict[str, Any]] = [
             key("up"),
         ],
     },
-    # -- GAP-08: command registry ------------------------------------------
     {
         "id": "commands-full-surface",
         "gap": "GAP-08",
@@ -439,7 +424,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "capabilities": ["macos-clipboard"],
         "events": [char("/"), text("pas")],
     },
-    # -- GAP-09: slash ranking ---------------------------------------------
     {
         "id": "slash-ranking-c",
         "gap": "GAP-09",
@@ -490,7 +474,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "title": "An alias typed in uppercase still ranks",
         "events": [char("/"), text("CL")],
     },
-    # -- GAP-10: popup control ---------------------------------------------
     {
         "id": "slash-popup-arrows",
         "gap": "GAP-10",
@@ -558,7 +541,6 @@ SCENARIOS: list[dict[str, Any]] = [
             key("tab"),
         ],
     },
-    # -- GAP-11: path triggers ---------------------------------------------
     {
         "id": "path-trigger-basic",
         "gap": "GAP-11",
@@ -623,7 +605,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "workspace": "sample",
         "events": [text("inspect @notesXY"), key("left"), key("left"), key("tab")],
     },
-    # -- GAP-12: indexed corpus --------------------------------------------
     {
         "id": "corpus-hidden-files",
         "gap": "GAP-12",
@@ -656,7 +637,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "workspace": "sample",
         "events": [text("show @rs")],
     },
-    # -- GAP-13: async generations -----------------------------------------
     {
         "id": "async-generation-supersedes",
         "gap": "GAP-13",
@@ -682,7 +662,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "history": {"entries": ["recalled"]},
         "events": [text("@src"), key("home"), key("up")],
     },
-    # -- GAP-14: popup rendering -------------------------------------------
     {
         "id": "popup-render-80",
         "gap": "GAP-14",
@@ -715,7 +694,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "workspace": "sample",
         "events": [char("@")],
     },
-    # -- GAP-15: atomic paste ----------------------------------------------
     {
         "id": "paste-multiline-atomic",
         "gap": "GAP-15",
@@ -751,7 +729,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "title": "An empty paste probes the clipboard silently",
         "events": [paste("")],
     },
-    # -- GAP-16: drag and drop ---------------------------------------------
     {
         "id": "dnd-absolute-image",
         "gap": "GAP-16",
@@ -776,7 +753,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "workspace": "sample",
         "events": [{"type": "paste", "text": "__WORKSPACE__/notes.txt"}],
     },
-    # -- GAP-17: mentions ---------------------------------------------------
     {
         "id": "mention-text-file-submission",
         "gap": "GAP-17",
@@ -818,7 +794,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "captureSubmission": True,
         "events": [paste("inspect @'__WORKSPACE__/image one.png'"), key("enter")],
     },
-    # -- GAP-18: clipboard image -------------------------------------------
     {
         "id": "clipboard-implicit-empty-paste",
         "gap": "GAP-18",
@@ -841,7 +816,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "capabilities": ["macos-clipboard"],
         "events": [char("v", "ctrl")],
     },
-    # -- GAP-19: voice ------------------------------------------------------
     {
         "id": "voice-start-recording",
         "gap": "GAP-19",
@@ -890,7 +864,6 @@ SCENARIOS: list[dict[str, Any]] = [
         "voice": {"enabled": True, "startError": "No microphone is available"},
         "events": [char("r", "ctrl")],
     },
-    # -- GAP-20: feedback, safety, switching --------------------------------
     {
         "id": "feedback-rating-keys",
         "gap": "GAP-20",
@@ -952,7 +925,6 @@ SCENARIOS: list[dict[str, Any]] = [
             key("enter"),
         ],
     },
-    # -- GAP-21: long prompts ----------------------------------------------
     {
         "id": "long-prompt-viewport-80",
         "gap": "GAP-21",

@@ -88,8 +88,6 @@ import sys
 import tempfile
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import DEFAULT_CACHE, OracleError, reexecute_pinned
 from reference import add_commit_argument
@@ -121,31 +119,15 @@ from experiments_cases import (
     track,
 )
 
-#: The engine corpus layout, which ``experiments_parity_tests.rs`` matches.
 ENGINE_SCHEMA_VERSION = 1
-#: The startup corpus layout, which ``startup_parity_tests.rs`` matches. Version
-#: 2 drops the ``session`` input and the ``hydrated`` answer with the resumed
-#: half of each scenario, which left the reference at v3.0.0.
 STARTUP_SCHEMA_VERSION = 2
 DEFAULT_OUTPUT = Path(".parity/experiments-corpus.json")
 DEFAULT_CORPUS = Path("crates/vibe-core/tests/experiments/corpus.json")
 DEFAULT_STARTUP_CORPUS = Path("crates/vibe-app-server/tests/experiments/corpus.json")
-#: Stands in for the platform identifier, which differs per workstation. The
-#: replay substitutes what its own host answers before comparing.
 PLATFORM_ID_PLACEHOLDER = "{platformId}"
-#: Stands in for the reference package version, so a release does not rewrite
-#: the corpus.
 VERSION_PLACEHOLDER = "{version}"
-#: Stands in for the host's machine architecture, which the reference posts as
-#: the ``arch`` attribute (``vibe/core/experiments/models.py:32`` defaults it to
-#: ``platform.machine().lower()``) and which differs per workstation. Replaced on
-#: an exact match only, since the machine string is short enough to occur inside
-#: an unrelated value.
 ARCH_PLACEHOLDER = "{arch}"
 
-#: Every environment variable this capture names, with the sentinel it is set to
-#: first. A value here never reaches a corpus: what is recorded is the variable
-#: a credential came from.
 SENTINELS: dict[str, str] = {
     "MISTRAL_API_KEY": "oracle-default-sentinel",
     "ORACLE_MISTRAL_KEY": "oracle-mistral-sentinel",
@@ -153,22 +135,13 @@ SENTINELS: dict[str, str] = {
     "ORACLE_THIRD_PARTY_KEY": "oracle-third-party-sentinel",
 }
 
-#: Named but deliberately left unset, so the "no credential" branch is reached
-#: through a variable the corpus can name.
 UNSET_VARIABLES = ("ORACLE_ABSENT_KEY",)
-
-
-# --------------------------------------------------------------------------
-# Isolation
-# --------------------------------------------------------------------------
 
 
 GUARD = SocketGuard()
 
 
 def install_sentinels() -> None:
-    """Every named variable set to a sentinel, before any scenario runs."""
-
     for name, value in SENTINELS.items():
         os.environ[name] = value
     for name in UNSET_VARIABLES:
@@ -177,13 +150,6 @@ def install_sentinels() -> None:
 
 @contextlib.contextmanager
 def captured_logs():
-    """Every record the reference's logger emits inside the block.
-
-    What is recorded is the level and the count, never the message: the log
-    lines are reference-authored prose that `NOTICE` forbids reproducing, and
-    what parity needs is that a failure warns rather than what it says.
-    """
-
     from vibe.observability.logging import logger
 
     records: list[logging.LogRecord] = []
@@ -214,8 +180,6 @@ def log_summary(records: list[logging.LogRecord]) -> dict[str, Any]:
 
 
 def scrub(value: Any) -> Any:
-    """Machine-dependent and release-dependent values replaced by placeholders."""
-
     from vibe import __version__
     from vibe.core.utils import get_platform_id
 
@@ -241,13 +205,6 @@ def scrub(value: Any) -> Any:
 
 
 def sentinel_variable(value: str | None) -> str | None:
-    """The variable a value is the sentinel of, or [`None`] when it is not one.
-
-    Used where the answer must be that nothing carries a credential: an eval
-    payload carries an authored userId that must never be a key, and a variable
-    appearing here would mean the key itself had leaked into the request.
-    """
-
     if value is None:
         return None
     for name, sentinel in SENTINELS.items():
@@ -257,8 +214,6 @@ def sentinel_variable(value: str | None) -> str | None:
 
 
 def build_config(document: str) -> Any:
-    """The reference configuration one authored document validates to."""
-
     import tomllib
 
     from vibe.core.config.vibe_schema import VibeConfigSchema
@@ -266,15 +221,7 @@ def build_config(document: str) -> Any:
     return VibeConfigSchema.model_validate(tomllib.loads(document))
 
 
-# --------------------------------------------------------------------------
-# Transports, standing one call before the connection
-# --------------------------------------------------------------------------
-
-
 class _Response:
-    """The shape ``RemoteEvalClient.evaluate`` reads off an ``httpx2``
-    response, the HTTP client package v3 adopted in place of ``httpx``."""
-
     def __init__(self, status: int, body: Any, *, raw: str | None = None) -> None:
         self.status_code = status
         self._body = body
@@ -286,16 +233,10 @@ class _Response:
         return self._body
 
 
-#: Sentinel for a body whose decoding raises, which is the reference's third
-#: failure branch.
 _INVALID_JSON = object()
 
 
 class RecordingEvalTransport:
-    """Stands where the reference's HTTP client stands, one call before the
-    connection: it records the request the client would have issued, answers
-    with an authored response, and never opens a socket."""
-
     def __init__(
         self,
         *,
@@ -336,8 +277,6 @@ class RecordingEvalTransport:
 
 
 def eval_client(transport: RecordingEvalTransport | None, *, url: str | None) -> Any:
-    """A reference eval client whose lazy transport is already filled in."""
-
     from vibe.core.experiments.client import RemoteEvalClient
 
     client = RemoteEvalClient(url=url)
@@ -347,8 +286,6 @@ def eval_client(transport: RecordingEvalTransport | None, *, url: str | None) ->
 
 
 def manager_with(response: dict[str, Any] | None) -> Any:
-    """A reference manager hydrated from one authored eval response."""
-
     from vibe.core.experiments.manager import ExperimentManager
     from vibe.core.experiments.models import EvalResponse
 
@@ -360,21 +297,12 @@ def manager_with(response: dict[str, Any] | None) -> Any:
 
 
 def assignment_records(manager: Any) -> list[dict[str, Any]]:
-    """The manager's exposures as JSON records.
-
-    ``assignments()`` answers ``ExperimentAssignment`` models, one per
-    experiment (``vibe/core/experiments/resolve.py:59-86``), so each is dumped
-    to the object the reference's telemetry serializes.
-    """
-
     return [
         assignment.model_dump(mode="json") for assignment in manager.assignments()
     ]
 
 
 def oracle_attributes(**overrides: Any) -> Any:
-    """The attributes every request scenario posts, before any override."""
-
     from vibe.core.experiments.models import ExperimentAttributes
 
     values: dict[str, Any] = {
@@ -391,11 +319,6 @@ def oracle_attributes(**overrides: Any) -> Any:
     }
     values.update(overrides)
     return ExperimentAttributes.model_validate(values)
-
-
-# --------------------------------------------------------------------------
-# constants
-# --------------------------------------------------------------------------
 
 
 def capture_constants() -> list[dict[str, Any]]:
@@ -455,11 +378,6 @@ def capture_constants() -> list[dict[str, Any]]:
     ]
 
 
-# --------------------------------------------------------------------------
-# bucketingKey
-# --------------------------------------------------------------------------
-
-
 def capture_bucketing_key() -> list[dict[str, Any]]:
     from vibe.core.experiments.manager import hash_api_key
 
@@ -493,11 +411,6 @@ def capture_bucketing_key() -> list[dict[str, Any]]:
     return cases
 
 
-# --------------------------------------------------------------------------
-# evalUrl
-# --------------------------------------------------------------------------
-
-
 def capture_eval_url() -> list[dict[str, Any]]:
     from vibe.core.experiments._constants import build_eval_url
 
@@ -524,11 +437,6 @@ def capture_eval_url() -> list[dict[str, Any]]:
         }
         for identifier, api_host, client_key in inputs
     ]
-
-
-# --------------------------------------------------------------------------
-# evalRequest
-# --------------------------------------------------------------------------
 
 
 def capture_eval_request() -> list[dict[str, Any]]:
@@ -582,11 +490,8 @@ def capture_eval_request() -> list[dict[str, Any]]:
             }
         )
 
-    # The timeout is a property of the client the reference builds lazily, so it
-    # is read off a real one. Constructing an httpx2 client opens no socket, and
-    # the guard would fail the run if it did.
     lazy = eval_client(None, url=url)
-    timeout = lazy._client.timeout  # noqa: SLF001 - the lazy build is the subject
+    timeout = lazy._client.timeout  # noqa: SLF001
     cases.append(
         {
             "id": "lazyClientTimeout",
@@ -612,8 +517,6 @@ def capture_eval_request() -> list[dict[str, Any]]:
     asyncio.run(lazy.aclose())
     assert isinstance(timeout, httpx2.Timeout)
 
-    # A client that was never used closes without touching a transport, and
-    # closing twice is a no-op.
     unused = eval_client(None, url=url)
     asyncio.run(unused.aclose())
     asyncio.run(unused.aclose())
@@ -639,11 +542,6 @@ def capture_eval_request() -> list[dict[str, Any]]:
         }
     )
     return cases
-
-
-# --------------------------------------------------------------------------
-# evalFailures
-# --------------------------------------------------------------------------
 
 
 def capture_eval_failures() -> list[dict[str, Any]]:
@@ -699,11 +597,6 @@ def capture_eval_failures() -> list[dict[str, Any]]:
     return cases
 
 
-# --------------------------------------------------------------------------
-# featureResolution
-# --------------------------------------------------------------------------
-
-
 def capture_feature_resolution() -> list[dict[str, Any]]:
     from vibe.core.experiments.models import FeatureDefinition
 
@@ -752,11 +645,6 @@ def capture_feature_resolution() -> list[dict[str, Any]]:
         }
         for identifier, definition in definitions
     ]
-
-
-# --------------------------------------------------------------------------
-# variantResolution
-# --------------------------------------------------------------------------
 
 
 def capture_variant_resolution() -> list[dict[str, Any]]:
@@ -834,11 +722,6 @@ def capture_variant_resolution() -> list[dict[str, Any]]:
             }
         )
     return cases
-
-
-# --------------------------------------------------------------------------
-# configVariants
-# --------------------------------------------------------------------------
 
 
 def capture_config_variants() -> list[dict[str, Any]]:
@@ -935,11 +818,6 @@ def capture_config_variants() -> list[dict[str, Any]]:
     return cases
 
 
-# --------------------------------------------------------------------------
-# variantLabels
-# --------------------------------------------------------------------------
-
-
 def capture_variant_labels() -> list[dict[str, Any]]:
     definitions: list[tuple[str, dict[str, Any]]] = [
         (
@@ -1002,11 +880,6 @@ def capture_variant_labels() -> list[dict[str, Any]]:
             }
         )
     return cases
-
-
-# --------------------------------------------------------------------------
-# configMapping
-# --------------------------------------------------------------------------
 
 
 def capture_config_mapping() -> list[dict[str, Any]]:
@@ -1080,7 +953,7 @@ def capture_config_mapping() -> list[dict[str, Any]]:
     asyncio.run(layer.load())
     refusal: str | None
     try:
-        asyncio.run(layer._save_to_store({}))  # noqa: SLF001 - the refusal is the subject
+        asyncio.run(layer._save_to_store({}))  # noqa: SLF001
     except NotImplementedError:
         refusal = "NotImplementedError"
     else:
@@ -1094,11 +967,6 @@ def capture_config_mapping() -> list[dict[str, Any]]:
         }
     )
     return cases
-
-
-# --------------------------------------------------------------------------
-# layerPrecedence
-# --------------------------------------------------------------------------
 
 
 def capture_layer_precedence(scratch: Path) -> list[dict[str, Any]]:
@@ -1169,13 +1037,6 @@ async def _precedence_answer(
 
 
 def _json_value(value: Any) -> Any:
-    """One effective configuration value, as JSON rather than as a repr.
-
-    Reading a routed model config back off the schema hands out a validated
-    model, and recording its ``repr`` would compare Python formatting instead of
-    the value the layer wrote.
-    """
-
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if hasattr(value, "model_dump"):
@@ -1187,15 +1048,7 @@ def _json_value(value: Any) -> Any:
     return str(value)
 
 
-# --------------------------------------------------------------------------
-# sessionGates
-# --------------------------------------------------------------------------
-
-
 class _RecordingSessionLogger:
-    """Stands where the reference's session sink stands: it records what would
-    have been persisted."""
-
     def __init__(self) -> None:
         self.persisted: list[Any] = []
 
@@ -1206,16 +1059,6 @@ class _RecordingSessionLogger:
 async def no_whoami(
     *, base_url: str, credentials: Any, timeout: float | None = None
 ) -> Any:
-    """Stands where the reference's ``/api/vibe/whoami`` lookup stands.
-
-    ``initialize_experiments`` fetches the plan concurrently with the identity
-    and falls back to ``fetch_whoami`` when no resolver is passed
-    (``vibe/core/experiments/session.py:94-106``), which would open a socket.
-    Both resolvers receive the credential provider rather than a key since
-    v3.0.0. The lookup answers nothing, which is the reference's own fail-open
-    state.
-    """
-
     return None
 
 
@@ -1292,7 +1135,6 @@ def capture_session_gates(scratch: Path) -> list[dict[str, Any]]:
                 }
             )
 
-    # A failed lookup persists nothing and reports no refresh.
     for identifier, keywords in (
         ("eval-fails", {"status": 500, "body": {"features": {}}}),
         ("eval-returns-nothing", {"body": {"features": {}}}),
@@ -1340,11 +1182,6 @@ def capture_session_gates(scratch: Path) -> list[dict[str, Any]]:
             }
         )
     return cases
-
-
-# --------------------------------------------------------------------------
-# attributes
-# --------------------------------------------------------------------------
 
 
 def capture_attributes(scratch: Path) -> list[dict[str, Any]]:
@@ -1406,10 +1243,6 @@ def capture_attributes(scratch: Path) -> list[dict[str, Any]]:
         for document_id, document in documents:
             config = build_config(document)
             for identifier, context in contexts:
-                # The organization now arrives on the identity rather than as
-                # its own argument (vibe/core/experiments/session.py:215-257),
-                # so the case without a launch context keeps its identity and
-                # drops only the organization, as it did before.
                 identity = IdentityResult.model_validate(
                     {
                         "id": "oracle-user",
@@ -1438,11 +1271,6 @@ def capture_attributes(scratch: Path) -> list[dict[str, Any]]:
                     }
                 )
     return cases
-
-
-# --------------------------------------------------------------------------
-# surfaces
-# --------------------------------------------------------------------------
 
 
 def capture_surfaces() -> list[dict[str, Any]]:
@@ -1474,11 +1302,6 @@ def capture_surfaces() -> list[dict[str, Any]]:
             }
         )
     return cases
-
-
-# --------------------------------------------------------------------------
-# typedVariants
-# --------------------------------------------------------------------------
 
 
 def capture_typed_variants() -> list[dict[str, Any]]:
@@ -1612,11 +1435,6 @@ def capture_typed_variants() -> list[dict[str, Any]]:
     return cases
 
 
-# --------------------------------------------------------------------------
-# typedMapping
-# --------------------------------------------------------------------------
-
-
 def capture_typed_mapping() -> list[dict[str, Any]]:
     from vibe.core.config.layers.growthbook import GrowthbookLayer
     from vibe.core.config.types import MISSING_BACKING_STORE_DATA_FINGERPRINT
@@ -1729,11 +1547,6 @@ def capture_typed_mapping() -> list[dict[str, Any]]:
     return cases
 
 
-# --------------------------------------------------------------------------
-# evalCache
-# --------------------------------------------------------------------------
-
-
 def _cache_entry(stored_at: Any, payload: Any = None) -> dict[str, Any]:
     return {
         "stored_at_timestamp": stored_at,
@@ -1742,13 +1555,6 @@ def _cache_entry(stored_at: Any, payload: Any = None) -> dict[str, Any]:
 
 
 def _patched_cache_clock():
-    """The cache's clock, frozen at the scenario's instant.
-
-    Since v3.0.0 the experiments cache delegates its reads and writes to the
-    shared keyed cache (``vibe/core/utils/keyed_json_cache.py``), which is the
-    module that reads the clock.
-    """
-
     from types import SimpleNamespace
     from unittest import mock
 
@@ -1765,7 +1571,7 @@ def capture_eval_cache(scratch: Path) -> list[dict[str, Any]]:
     from vibe.core.experiments.models import EvalResponse
 
     key = hash_api_key(SENTINELS["ORACLE_MISTRAL_KEY"])
-    ttl = cache_module.EVAL_CACHE_TTL_SECONDS  # the bound is the subject
+    ttl = cache_module.EVAL_CACHE_TTL_SECONDS
     gates = {configuration["id"]: configuration["toml"] for configuration in GATE_CONFIGURATIONS}
 
     def text(document: Any) -> str:
@@ -1932,9 +1738,6 @@ def capture_eval_cache(scratch: Path) -> list[dict[str, Any]]:
 
 
 def capture_cache_initialize(scratch: Path, key: str) -> list[dict[str, Any]]:
-    """What a resolved lookup leaves in the cache: only a lookup that ran with
-    a user identifier stores, and it stores the response the manager kept."""
-
     from vibe.core.experiments.active import ExperimentSurface
     from vibe.core.experiments.session import initialize_experiments
     from vibe.core.identity import IdentityResult
@@ -2006,15 +1809,7 @@ def capture_cache_initialize(scratch: Path, key: str) -> list[dict[str, Any]]:
     return cases
 
 
-# --------------------------------------------------------------------------
-# startup
-# --------------------------------------------------------------------------
-
-
 def _startup_document(configuration: str) -> str:
-    """One gate document, with the connector catalog off so building a session
-    stays inside the process."""
-
     toml = next(entry["toml"] for entry in GATE_CONFIGURATIONS if entry["id"] == configuration)
     return "enable_connectors = false\n" + toml
 
@@ -2024,9 +1819,6 @@ def _startup_fields(config: Any) -> dict[str, Any]:
 
 
 class _StandInSession:
-    """Stands where the native Unified Harness session stands under the
-    adapter: it admits no turn and counts each configuration pushed to it."""
-
     session_id = "oracle-session"
     started_by_session_id: str | None = None
     cwd: str | None = None
@@ -2047,41 +1839,11 @@ class _StandInSession:
 
 
 class _StandInCache:
-    """Stands where the identity and ``/whoami`` caches stand: only their
-    ``resolve`` is read on the lookup path."""
-
     def __init__(self, resolve: Any) -> None:
         self.resolve = resolve
 
 
 def capture_startup(scratch: Path) -> list[dict[str, Any]]:
-    """A session built the way the reference's app server builds one, from the
-    cached rollout through the live lookup.
-
-    Since v3.0.0 every session runs on the Unified Harness.
-    ``HarnessProcess.build_unified_session_context``
-    (``vibe/app_server/_runtime.py``) applies the cache to the session
-    configuration (``_apply_cached_experiment_variants`` in
-    ``vibe/app_server/_cached_layers.py``), and the backend adapter's
-    ``initialize_experiments``
-    (``vibe/app_server/_unified_harness_backend_adapter.py``) runs the lookup
-    and applies its variants. Whether a session holds its first turn for the
-    lookup is ``experiments_wait_needed`` (``vibe/core/experiments/wait.py``),
-    read when the session opens and again after the lookup. The build reads the
-    organization configuration the process holds, as the reference's own tests
-    build it, rather than ensuring one, which would leave the process.
-
-    The resumed half of each scenario left with v3.0.0: the session helper
-    that restored a resumed session's assignment from its metadata was deleted
-    from ``vibe/core/experiments/session.py``, the adapter persists nothing
-    (it hands the lookup a null sink), and the manager opens empty for every
-    session. So no case is resumed and none records a hydrated state.
-
-    The eval request, the identity and the account read are answered one call
-    before the connection, and the native session sits behind a stand-in that
-    only counts the configurations pushed to it.
-    """
-
     from dataclasses import replace
 
     from vibe.app_server._launch_context import client_launch_context
@@ -2104,14 +1866,7 @@ def capture_startup(scratch: Path) -> list[dict[str, Any]]:
     from vibe.app_server import _completion_facts
 
     key = hash_api_key(SENTINELS["ORACLE_MISTRAL_KEY"])
-    # A session that refreshes its configuration reports it, and the report
-    # would leave the process; what it says is the telemetry corpus's subject.
     TelemetryClient.send_telemetry_event = lambda *_, **__: None  # type: ignore[method-assign]
-    # Deriving a session's runtime asks the provider's model catalogue for the
-    # model's limits (``vibe/app_server/_completion_facts.py``), which would
-    # leave the process. Without a fetcher the derivation reads no catalogue,
-    # as the reference's own test configuration runs it; no field this family
-    # reads depends on the catalogue.
     _completion_facts.catalogue_fetcher_factory = None
 
     async def resolve_identity(**_: Any) -> Any:
@@ -2177,8 +1932,6 @@ def capture_startup(scratch: Path) -> list[dict[str, Any]]:
                     encoding="utf-8",
                     newline="",
                 )
-            # A failed lookup is remembered for the process, and an earlier
-            # family's failure must not decide this session's wait.
             reset_experiments_eval_failed()
             with patched_environ({"VIBE_HOME": str(home)}), _patched_cache_clock():
                 with captured_logs():
@@ -2306,17 +2059,6 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def write_json(path: Path, document: dict[str, Any]) -> None:
-    """Write one corpus, keeping every key in the order it was authored in.
-
-    Key order is load-bearing here rather than cosmetic. An assignment label
-    for an object value is ``json.dumps`` of the value the eval response
-    carried (``vibe/core/experiments/resolve.py:89-100``), which is the wire
-    order, so a writer that sorted the recorded response would hand a replay an
-    input that cannot produce the recorded answer. Every dict this capture
-    builds is built deterministically, so insertion order is as stable as a
-    sort would be.
-    """
-
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     staged.write_text(
@@ -2345,9 +2087,6 @@ def main() -> int:
                 from vibe.core.config.harness_files import init_harness_files_manager
                 from vibe.utils import api_keys
 
-                # The prompt validators reach the harness-files singleton, and a
-                # keyring lookup would leave the process, so the credential
-                # sources are the sentinels and nothing else.
                 init_harness_files_manager("user")
                 api_keys.get_api_key_from_keyring = lambda _: None
                 engine = build_engine_families(scratch)

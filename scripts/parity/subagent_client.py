@@ -1,13 +1,3 @@
-"""What a black-box capture of subagents and callbacks drives the app server with.
-
-It builds on :mod:`app_server_client`: a server whose callbacks a scenario
-answers from a script (:class:`Server`); a session that also learns the child
-sessions a parent linked (:class:`Session`); the conversation a request sent
-(:func:`transcript`); and a normalizer that also maps the identifiers a hook
-invocation carries and a subagent's log directory (:class:`Normalizer`).
-Nothing here imports the reference.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -17,19 +7,7 @@ from typing import Any
 import app_server_client
 
 
-# --------------------------------------------------------------------------
-# One server process
-# --------------------------------------------------------------------------
-
-
 class Server(app_server_client.Server):
-    """A server whose callbacks the scenario answers from a script.
-
-    A ``callback/call`` is acknowledged at once and answered with the next
-    scripted output, the last one repeating, so an approval or a question the
-    session raises settles without a step of its own.
-    """
-
     def __init__(self, *args: Any, callbacks: list[dict[str, Any]], **kwargs: Any) -> None:
         self.callbacks = callbacks
         self.answered_callbacks = 0
@@ -58,12 +36,6 @@ class Server(app_server_client.Server):
 
 
 def callback_output(script: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
-    """The answer a scripted client gives one callback.
-
-    ``approve`` and ``deny`` settle an approval; ``choose`` answers every
-    question of a user input callback with the option carrying that label.
-    """
-
     if "approve" in script:
         decision = "approve" if script["approve"] else "deny"
         return {"output": {"type": "approval", "decision": {"type": decision}}}
@@ -87,14 +59,7 @@ def response_to(observed: list[dict[str, Any]], identifier: int) -> dict[str, An
     )
 
 
-# --------------------------------------------------------------------------
-# What a scenario learned
-# --------------------------------------------------------------------------
-
-
 class Session(app_server_client.Session):
-    """What a scenario learned, plus the child sessions a parent linked."""
-
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self.children: list[str] = []
@@ -122,14 +87,7 @@ class Session(app_server_client.Session):
         return value
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
 def transcript(messages: list[Any]) -> list[dict[str, Any]]:
-    """The conversation a request sends, the system prompt aside."""
-
     turns: list[dict[str, Any]] = []
     for message in messages:
         if not isinstance(message, dict) or message.get("role") == "system":
@@ -141,8 +99,6 @@ def transcript(messages: list[Any]) -> list[dict[str, Any]]:
             )
         entry: dict[str, Any] = {"role": message.get("role"), "content": content or ""}
         if message.get("tool_calls"):
-            # A request nests the call under `function`; the port's own
-            # `messages.jsonl` does not, a layout row 16 answers for.
             entry["toolCalls"] = [
                 {
                     "id": call.get("id"),
@@ -157,8 +113,6 @@ def transcript(messages: list[Any]) -> list[dict[str, Any]]:
     return turns
 
 
-#: A subagent's log directory under its parent's, ending in eight hex digits
-#: of its identifier.
 CHILD_DIRECTORY = re.compile(r"(/agents/[A-Za-z0-9_-]+_<time>_)[0-9a-f]{8}")
 
 
@@ -174,8 +128,6 @@ class Normalizer(app_server_client.Normalizer):
                 return value
             return self.identity(value)
         if isinstance(value, str) and value.startswith(TOML_FAILURE):
-            # The TOML reader's own words are the library's, not the hook
-            # contract's (the ledger row on library error text).
             return TOML_FAILURE + "<toml-error>"
         return super().value(value, key)
 
@@ -191,8 +143,6 @@ class Normalizer(app_server_client.Normalizer):
         super().collect_ids(value, key)
 
 
-#: The identifiers a hook invocation carries under its own snake_case keys.
 HOOK_ID_KEYS = {"tool_call_id", "session_id", "parent_session_id"}
 
-#: How a hook file that is not TOML is reported, before the reader's message.
 TOML_FAILURE = "Failed to parse: "

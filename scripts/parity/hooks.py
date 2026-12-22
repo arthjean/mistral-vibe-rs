@@ -73,13 +73,7 @@ SCHEMA_VERSION = 1
 
 QUIET_SECONDS = 0.5
 
-#: Transcript keys whose values are identities.
 ID_KEYS = app_server_client.ID_KEYS | {"tool_call_id", "session_id", "parent_session_id"}
-
-
-# --------------------------------------------------------------------------
-# Running a scenario
-# --------------------------------------------------------------------------
 
 
 def run_scenario(scenario: dict[str, Any], command: list[str], quiet: float) -> dict[str, Any]:
@@ -114,7 +108,6 @@ def run_scenario(scenario: dict[str, Any], command: list[str], quiet: float) -> 
             steps: list[dict[str, Any]] = []
             try:
                 run_steps(scenario, server, session, backend, steps, quiet)
-                # Long enough for a hook nobody killed to finish its wait.
                 time.sleep(scenario.get("linger", 0))
             except OracleError as error:
                 steps.append({"failure": str(error)})
@@ -162,9 +155,6 @@ def recorded_stdin(root: Path) -> dict[str, list[Any]]:
 
 
 def persisted(world: blackbox.World) -> list[Any]:
-    """The messages every session wrote to its `messages.jsonl`, in the order
-    the sessions were created."""
-
     logs = sorted(
         (world.vibe_home / "logs/session").glob("*/messages.jsonl"),
         key=lambda path: path.parent.name,
@@ -218,7 +208,6 @@ def run_steps(
                 session.learn(message)
             continue
         if "turn" in step and step.get("background"):
-            # The turn is left running until an `interrupt` step ends it.
             target = session.substitute(step.get("session", "$S1"))
             server.send({"jsonrpc": "2.0", "id": identifier, "method": "turn/start",
                          "params": app_server_client.render_turn("reference", target, step["turn"])})
@@ -279,20 +268,12 @@ def run_steps(
         })
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
-#: Notification fields that count or date events, which every other part of
-#: the server moves.
 DROPPED = {"emittedAt", "eventId"}
 
 
 def reduce_notification(message: dict[str, Any]) -> dict[str, Any]:
     params = {k: v for k, v in (message.get("params") or {}).items() if k not in DROPPED}
     for operation in params.get("patch") or []:
-        # A patch that stamps a time names the key in its path.
         if isinstance(operation, dict) and str(operation.get("path", "")).rsplit("/", 1)[-1] in app_server_client.TIME_KEYS:
             operation["value"] = blackbox.time_token(operation.get("value"))
     if isinstance(params.get("patch"), list):
@@ -306,9 +287,6 @@ def is_notice(message: dict[str, Any]) -> bool:
 
 
 def reduce_result(result: Any, pick: list[str] | None) -> Any:
-    """A runtime snapshot reduced to what hooks move in it; a picked answer to
-    the keys named."""
-
     if not isinstance(result, dict):
         return result
     if pick:
@@ -320,14 +298,10 @@ def reduce_result(result: Any, pick: list[str] | None) -> Any:
     return result
 
 
-#: The temporary directory v3.0.0 gives a session's transcript when session
-#: logging is off, created with a random suffix under the system temp root.
 LOGGING_DISABLED_DIRECTORY = re.compile(r"\S*vibe-session-logging-disabled-[A-Za-z0-9_]+")
 
 
 def mask_logging_disabled(value: Any) -> Any:
-    """``value`` with every path under a logging-disabled directory rooted at
-    one placeholder, since its name changes on every run."""
     if isinstance(value, str):
         return LOGGING_DISABLED_DIRECTORY.sub("<logging-disabled>", value)
     if isinstance(value, list):
@@ -364,17 +338,12 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
                 "response": response,
                 "notifications": [m.get("method") for m in step["notifications"]],
             })
-    # A subagent's conversation opens on the task prompt its parent composed,
-    # which is row 20's contract; what hooks add after it is this one's.
     turns = {step["turn"] for step in scenario["steps"] if "turn" in step}
     conversations = copy.deepcopy(run["conversations"])
     for conversation in conversations:
         if conversation and conversation[0].get("role") == "user" and conversation[0].get("content") not in turns:
             conversation[0]["content"] = "<task prompt>"
     stdin = mask_logging_disabled(copy.deepcopy(run["stdin"]))
-    # Identities are numbered before anything is rewritten, walking keys
-    # sorted: the order a server writes an object's keys in is not part of
-    # the contract, so it must not decide which placeholder an id gets.
     for part in (reduced, stdin, conversations):
         normalizer.collect_ids(part)
     steps: list[Any] = []
@@ -391,11 +360,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
         "finished": run["finished"],
         "conversations": normalizer.value(conversations),
     }
-
-
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
 
 
 def call(name: str, arguments: dict[str, Any], identifier: str) -> dict[str, Any]:
@@ -433,7 +397,6 @@ ONE_TURN = [{"start": {}}, {"turn": "Run echo"}, {"persisted": True}]
 
 def scenarios() -> list[dict[str, Any]]:
     return [
-        # -- pre_tool ------------------------------------------------------
         {
             "name": "pre_tool/deny",
             "hooks": {"project": hook("guard", "pre_tool", match="bash") + hook("after", "pre_tool")},
@@ -576,7 +539,6 @@ def scenarios() -> list[dict[str, Any]]:
             "backend": BASH_ECHO,
             "steps": ONE_TURN,
         },
-        # -- post_tool -----------------------------------------------------
         {
             "name": "post_tool/replace",
             "hooks": {"project": hook("redact", "post_tool") + hook("after", "post_tool")},
@@ -652,7 +614,6 @@ def scenarios() -> list[dict[str, Any]]:
             "backend": BASH_ECHO,
             "steps": ONE_TURN,
         },
-        # -- post_agent ----------------------------------------------------
         {
             "name": "post_agent/retry-once",
             "hooks": {"project": hook("review", "post_agent") + hook("after", "post_agent")},
@@ -700,7 +661,6 @@ def scenarios() -> list[dict[str, Any]]:
             "backend": BASH_ECHO,
             "steps": ONE_TURN,
         },
-        # -- configuration -------------------------------------------------
         {
             "name": "config/project-and-user",
             "hooks": {
@@ -747,8 +707,6 @@ def scenarios() -> list[dict[str, Any]]:
         {
             "name": "config/untrusted-project-then-granted",
             "trusted": False,
-            # Project instructions are what makes the directory's trust a
-            # decision to take.
             "files": {"AGENTS.md": "# notes\n"},
             "hooks": {
                 "project": hook("project_guard", "pre_tool"),
@@ -780,7 +738,6 @@ def scenarios() -> list[dict[str, Any]]:
             "backend": BASH_ECHO,
             "steps": [{"start": {}}, {"turn": "Run echo"}],
         },
-        # -- reloading -----------------------------------------------------
         {
             "name": "reload/config-reload",
             "backend": [*BASH_ECHO, {"toolCalls": [call("bash", {"command": "echo again"}, "call_b2")]},
@@ -841,10 +798,8 @@ def scenarios() -> list[dict[str, Any]]:
                 runtime(),
             ],
         },
-        # -- cancellation --------------------------------------------------
         {
             "name": "cancel/interrupted-tool",
-            # How an interrupted turn settles its calls is row 17's.
             "noticesOnly": True,
             "hooks": {"project": hook("observe", "post_tool") + hook("review", "post_agent")},
             "backend": [
@@ -860,7 +815,6 @@ def scenarios() -> list[dict[str, Any]]:
         },
         {
             "name": "cancel/interrupted-hook",
-            # How an interrupted turn settles its calls is row 17's.
             "noticesOnly": True,
             "linger": 3.5,
             "hooks": {"project": hook("slow", "pre_tool")},
@@ -873,11 +827,8 @@ def scenarios() -> list[dict[str, Any]]:
                 {"persisted": True},
             ],
         },
-        # -- subagents -----------------------------------------------------
         {
             "name": "subagent/inherits-hooks",
-            # How the parent shows a delegation is row 20's; the hooks are
-            # observed through their notices and what each one read.
             "noticesOnly": True,
             "files": {"notes.txt": "needle\n"},
             "hooks": {"project": hook("observe", "pre_tool") + hook("review", "post_agent")
@@ -891,11 +842,6 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [{"start": {}}, {"turn": "Delegate the search"}],
         },
     ]
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

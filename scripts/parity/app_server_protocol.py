@@ -93,12 +93,8 @@ CENSUS = REPOSITORY / "crates/vibe-app-server/tests/app-server-surface/corpus.js
 SCHEMA_VERSION = 1
 
 QUIET_SECONDS = 0.5
-#: How long a server that still serves may take to answer a liveness probe.
 PING_TIMEOUT = 6.0
-#: A session identifier no server minted.
 UNKNOWN_SESSION = "probe-unknown-session"
-#: What the fixture repository and the server commit as. The fixture home holds
-#: no ``.gitconfig``, so git reads its global file from there.
 GIT_IDENTITY = {
     "GIT_AUTHOR_NAME": "Oracle",
     "GIT_AUTHOR_EMAIL": "oracle@example.invalid",
@@ -108,29 +104,14 @@ GIT_IDENTITY = {
 
 
 def inventory() -> list[str]:
-    """The methods the pinned reference declares, from the committed census."""
     census = json.loads(CENSUS.read_text(encoding="utf-8"))
     return [entry["name"] for entry in census["methods"]]
 
 
-# --------------------------------------------------------------------------
-# One server process
-# --------------------------------------------------------------------------
-
-
 class Server(app_server_client.Server):
-    """A server whose silence is an observation rather than a failure.
-
-    A server that stops serving is not required to close its output: the
-    reference keeps its process alive until standard input closes. So whether
-    a server still serves is measured by asking it something, never by waiting
-    for end of file.
-    """
-
     closed = False
 
     def _answer(self, request: dict[str, Any]) -> None:
-        # A callback is the scenario's to answer, with an `ack` step.
         if request.get("method") == "callback/call":
             return
         super()._answer(request)
@@ -138,8 +119,6 @@ class Server(app_server_client.Server):
     def drain(
         self, request_id: Any, quiet: float, timeout: float = blackbox.RESPONSE_TIMEOUT
     ) -> tuple[list[dict[str, Any]], bool]:
-        """Everything written until the response and then silence, and whether
-        the response arrived."""
         messages: list[dict[str, Any]] = []
         answered = request_id is None
         if self.closed:
@@ -159,7 +138,6 @@ class Server(app_server_client.Server):
                 answered = True
 
     def alive(self, identifier: int, quiet: float) -> bool:
-        """Whether the server still answers a request."""
         self.send({"jsonrpc": "2.0", "id": identifier, "method": "session/list",
                    "params": {"cwd": "/probe-empty"}})
         _, answered = self.drain(identifier, quiet, PING_TIMEOUT)
@@ -170,8 +148,6 @@ SETTLES = frozenset({"turn/completed", "turn/failed", "turn/interrupted"})
 
 
 class Session(app_server_client.Session):
-    """What a scenario learned, plus the callbacks and queue items it saw."""
-
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self.callbacks: list[str] = []
@@ -197,7 +173,6 @@ class Session(app_server_client.Session):
         for found in find_values(message, "turnId"):
             if found not in self.turns:
                 self.turns.append(found)
-        # The linked worktrees a `workspace/git/worktrees/list` answer names.
         result = message.get("result")
         if isinstance(result, dict) and isinstance(result.get("worktrees"), list):
             for found in find_values(result["worktrees"], "root"):
@@ -238,8 +213,6 @@ def start_params(world: blackbox.World, agent: str = "auto-approve") -> dict[str
 
 
 def oracle_config(backend: stand_in.Backend, extra: str) -> str:
-    """The shared app-server configuration, with every remote base URL the app
-    server may reach pointed at the stand-in, so no probe leaves the host."""
     return (
         app_server_client.base_config(backend, "")
         .replace(
@@ -254,9 +227,6 @@ def oracle_config(backend: stand_in.Backend, extra: str) -> str:
 
 
 class Backend(stand_in.Backend):
-    """The stand-in, answering a GET for one of ``gets``' paths with its
-    payload, and any other with a 404."""
-
     def __init__(self, gets: dict[str, Any]) -> None:
         super().__init__()
         self.gets = gets
@@ -268,23 +238,11 @@ class Backend(stand_in.Backend):
             super().get(handler, path)
 
 
-#: Where `flows/setup` stores a key through `setup/store-credential`: the
-#: keyring service both implementations use, and the provider's variable.
-#: `host_env.isolated` keeps the child off the store, so the key lands in the
-#: dotenv as on Linux; `sweep_credentials` removes what a child that reached
-#: the Windows vault anyway left there.
 KEYRING_SERVICE = "ai.mistral.vibe"
 STORED_ACCOUNT = "OTHER_ORACLE_KEY"
 
 
 def sweep_credentials() -> None:
-    """Remove every vault entry a scenario of this driver can store.
-
-    It runs before the first capture, whatever ``--only`` selects, so a run
-    killed inside ``flows/setup`` is cleaned by the next one, and again when
-    that scenario ends.
-    """
-
     host_env.forget_credential(KEYRING_SERVICE, STORED_ACCOUNT)
 
 
@@ -317,8 +275,6 @@ def run_scenario(scenario: dict[str, Any], command: list[str], quiet: float) -> 
             servers = [spawn()]
             steps: list[dict[str, Any]] = []
             try:
-                # A scenario whose answers trail a file watcher waits longer
-                # for silence, so a late notification lands in its own step.
                 run_steps(scenario, servers, spawn, session, steps, scenario.get("quiet", quiet))
             except OracleError as error:
                 steps.append({"failure": str(error)})
@@ -367,11 +323,6 @@ def init_repository(workspace: Path, remote: str | None = None) -> None:
         git("remote", "add", "origin", remote)
 
 
-# Result members the reference types as `JsonValue` (free JSON the method
-# carries rather than a shape it declares), by method and pointer into the
-# shaped result: `ConfigSchemaResponse.config_schema` (protocol.py:749) and the
-# `value` of `ConfigFieldWire` and `ConfigLayerValueWire` (protocol.py:906,913).
-# They are compared as present or absent, not by what they hold.
 OPAQUE = {
     "config/schema": {"/schema"},
     "config/fields/read": {"/fields/<list>/value", "/fields/<list>/layerValues/<list>/value"},
@@ -379,24 +330,10 @@ OPAQUE = {
 
 
 def shape(value: Any, pointer: str = "", opaque: frozenset[str] = frozenset()) -> Any:
-    """The JSON shape of a result: its keys and value types, not its values.
-
-    A result's values belong to the row that owns the method (the config, the
-    sessions, the tools); what this row measures is the wire contract, so a
-    success is compared by the keys it carries and the type each one holds.
-    A list is the shape its items take together (every key any item carries,
-    with every type it holds), whether it is empty, and, when its items are
-    objects that name their kind, the kinds in the order the server listed
-    them ([`item_kinds`]), so an empty list against a full one, or a reordered
-    sequence of kinds, is a difference while two lists of the same kinds at
-    other values are not.
-    """
     if pointer in opaque:
         return "<json>"
     if isinstance(value, dict) and set(value) == {"prose", "sha256"}:
         return "<string>"
-    # A JSON patch is its operations in order: which field each one touches
-    # and how is the contract, only the value it writes is a shape.
     if isinstance(value, list) and pointer.endswith("/patch"):
         operations = [
             {**item, "value": shape(item.get("value"), f"{pointer}/<op>", opaque)}
@@ -425,16 +362,10 @@ def shape(value: Any, pointer: str = "", opaque: frozenset[str] = frozenset()) -
     return None
 
 
-#: The keys an item of a list names its kind by, in the order they are tried.
 KIND_KEYS = ("type", "kind", "role", "method", "status")
 
 
 def item_kinds(items: list[Any]) -> list[Any] | None:
-    """The kind of every item in order, when every item is an object naming
-    its kind under the first of :data:`KIND_KEYS` they all carry as a string;
-    the reference lists such items in an order its contract keeps (entries,
-    messages, events), so the order is part of the shape. `None` for a list
-    whose items name no common kind."""
     if not items or not all(isinstance(item, dict) for item in items):
         return None
     for key in KIND_KEYS:
@@ -444,8 +375,6 @@ def item_kinds(items: list[Any]) -> list[Any] | None:
 
 
 def merge_shapes(left: Any, right: Any) -> Any:
-    """Two shapes read as one: objects merge key by key, and anything else
-    becomes the sorted set of the shapes seen."""
     if isinstance(left, dict) and isinstance(right, dict) and "<list>" not in left and "<list>" not in right:
         return {
             key: merge_shapes(left[key], right[key]) if key in left and key in right else left.get(key, right.get(key))
@@ -455,8 +384,6 @@ def merge_shapes(left: Any, right: Any) -> Any:
         inner = left["<list>"] if right["<list>"] is None else (
             right["<list>"] if left["<list>"] is None else merge_shapes(left["<list>"], right["<list>"]))
         merged: dict[str, Any] = {"<list>": inner}
-        # Lists met in several items keep what all of them agree on: one
-        # emptiness, or both seen; one kind sequence, or none.
         empties = {left.get("<empty>"), right.get("<empty>")} - {None}
         if empties:
             merged["<empty>"] = empties.pop() if len(empties) == 1 else "<both>"
@@ -488,7 +415,6 @@ def observe(
         if "method" in m and "id" not in m
     ]
     requests = [m.get("method") for m in observed if "method" in m and "id" in m]
-    # Answers to earlier requests posted without waiting, in arrival order.
     replies = [
         {k: v for k, v in m.items() if k not in {"jsonrpc", "id"}}
         for m in observed
@@ -526,8 +452,6 @@ def run_steps(
     for step in scenario["steps"]:
         identifier += 1
         if "restart" in step:
-            # A fresh server over the same home and workspace, for what
-            # outlives the connection that `session/stop` closes.
             server.stop()
             server = spawn()
             servers.append(server)
@@ -548,8 +472,6 @@ def run_steps(
             server.send({"jsonrpc": "2.0", "id": identifier, "method": "session/start", "params": params})
             observed, answered = server.drain(identifier, quiet)
             if not answered:
-                # Every later step reads the session this one opens, so a run
-                # without it would record answers to a missing session.
                 raise RuntimeError(
                     f"{scenario['name']}: session/start went unanswered within "
                     f"{blackbox.RESPONSE_TIMEOUT:.0f}s"
@@ -577,8 +499,6 @@ def run_steps(
                 session.learn(message)
             continue
         if "await" in step:
-            # A queued turn can start and settle inside the drain of the
-            # request that queued it, so wait only for turns still running.
             while session.running:
                 for message in server.wait_for(app_server_client.settles({})):
                     session.learn(message)
@@ -590,8 +510,6 @@ def run_steps(
             time.sleep(step["sleep"])
             continue
         if "ack" in step:
-            # Acknowledges the latest server request, a `callback/call`,
-            # whose callback the scenario has learned.
             observed, _ = server.drain(None, quiet)
             for message in observed:
                 session.learn(message)
@@ -610,9 +528,6 @@ def run_steps(
         if "write" in step:
             into = step.get("into", "$WS")
             target = Path(session.substitute(into))
-            # A placeholder left unresolved (a worktree that was never
-            # created) is a relative path, which would land in the
-            # driver's own working directory.
             if not target.is_absolute():
                 raise OracleError(f"the write target {into} never resolved to a path")
             blackbox.write_tree(target, step["write"])
@@ -631,15 +546,12 @@ def run_steps(
                     server.alive(identifier, quiet))
             continue
         if "post" in step:
-            # A request sent without waiting for its answer, which a later
-            # step collects among its replies.
             request = session.substitute(step["post"])
             server.send({"jsonrpc": "2.0", "id": identifier, **request})
             observed, _ = server.drain(None, quiet)
             observe(steps, f"post:{request['method']}", observed, None)
             continue
         if "frame" in step:
-            # A whole frame, sent as written: an envelope the server may refuse.
             frame = session.substitute(step["frame"])
             server.send(frame)
             request_id = frame.get("id") if "method" in frame else None
@@ -657,14 +569,6 @@ def run_steps(
             return
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
-# A managed worktree lives under `worktrees/<repository>-<12 hex>/`, the hex
-# drawn from the common git directory (`vibe/core/git/worktree/repository.py`),
-# so it changes with every scenario's temporary workspace.
 MANAGED_ROOT = re.compile(r"/worktrees/[^/]+-[0-9a-f]{12}/")
 
 
@@ -690,9 +594,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> list[Any]:
             observed.append({"failure": normalizer.text(step["failure"])})
             continue
         entry = managed_roots(normalizer.value(copy.deepcopy(step)))
-        # A notification is compared by its name and the shape of what it
-        # carries, whatever the step: its values are ids, clocks and counters.
-        # What patches only the clock comes and goes with timing.
         entry["notifications"] = [
             {"method": item["method"], "params": shape(item.get("params"), "", frozenset())}
             if isinstance(item, dict) else item
@@ -714,14 +615,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> list[Any]:
     return observed
 
 
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
-
-
-#: Methods whose answer is followed by a `runtime/updated` frame. The frame
-#: leaves right behind the answer, but on a loaded host the writer can stall
-#: between the two past the default quiet, so their rooted probe waits longer.
 TRAILING_RUNTIME = {"mcp/refresh": 2.0, "mcp_catalog/refresh": 2.0}
 
 
@@ -750,11 +643,6 @@ def probes() -> list[dict[str, Any]]:
 
 def scenarios() -> list[dict[str, Any]]:
     return [*frames(), *flows(), *queue_flows(), *session_flows(), *probes()]
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

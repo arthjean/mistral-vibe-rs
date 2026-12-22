@@ -68,20 +68,12 @@ QUIET_SECONDS = 0.5
 RESPONSE_TIMEOUT = 30.0
 TRUST_FILE = "trusted_folders.toml"
 
-#: The project configuration a `config` step reads back. `worktree_limit` is a
-#: plain integer both servers project on `config/read`, so whether the project
-#: file was honored is one number.
 PROJECT_CONFIG = "worktree_limit = 7\n"
 PROJECT_KEY = "worktreeLimit"
 
 
 def digest(text: str) -> dict[str, Any]:
     return {"prose": len(text), "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
-
-
-# --------------------------------------------------------------------------
-# Scenario vocabulary
-# --------------------------------------------------------------------------
 
 
 def send(method: str, **params: Any) -> dict[str, Any]:
@@ -125,7 +117,6 @@ def trust_file(trusted_paths: list[str], untrusted_paths: list[str]) -> str:
 
 def scenarios() -> list[dict[str, Any]]:
     return [
-        # -- Reading the trust of a directory --------------------------------
         {
             "name": "status/nothing-to-decide",
             "steps": [FILE, status(cwd="$WS"), FILE],
@@ -234,7 +225,6 @@ def scenarios() -> list[dict[str, Any]]:
                 status(cwd=7),
             ],
         },
-        # -- Deciding --------------------------------------------------------
         {
             "name": "decision/trust-cwd",
             "tree": {"$WS/AGENTS.md": ""},
@@ -292,7 +282,6 @@ def scenarios() -> list[dict[str, Any]]:
             "tree": {'$WS/q"u\\ote/AGENTS.md': ""},
             "steps": [decide("trust_cwd", cwd='$WS/q"u\\ote'), FILE],
         },
-        # -- The trust file --------------------------------------------------
         {
             "name": "file/mode-is-kept",
             "trust": trust_file([], []),
@@ -318,7 +307,6 @@ def scenarios() -> list[dict[str, Any]]:
             "tree": {"$WS/AGENTS.md": ""},
             "steps": [status(cwd="$WS"), decide("trust_cwd", cwd="$WS"), status(cwd="$WS")],
         },
-        # -- Configuration the trust store has to allow ----------------------
         {
             "name": "untrusted-config/listing",
             "trust": trust_file(["$WS"], ["$WS/.vibe", "$WS/.agents", "$WS/declined"]),
@@ -351,7 +339,6 @@ def scenarios() -> list[dict[str, Any]]:
                 untrusted(cwd="$ROOT/other"),
             ],
         },
-        # -- Sessions --------------------------------------------------------
         {
             "name": "session/workspace-trust",
             "tree": {"$WS/AGENTS.md": ""},
@@ -412,17 +399,11 @@ def scenarios() -> list[dict[str, Any]]:
     ]
 
 
-# --------------------------------------------------------------------------
-# One scenario
-# --------------------------------------------------------------------------
-
-
 class Run:
     def __init__(self, scenario: dict[str, Any], command: list[str], dialect: str, quiet: float) -> None:
         self.scenario = scenario
         self.dialect = dialect
         self.quiet = quiet
-        # Resolved, so the placeholders match what both servers resolve to.
         self.root = Path(tempfile.mkdtemp(prefix="vibe-trust-oracle-")).resolve()
         self.world = blackbox.World(self.root)
         self.backend = stand_in.Backend()
@@ -534,7 +515,6 @@ class Run:
                     continue
                 if "start" in step:
                     options = self.substitute_value(step["start"])
-                    # Both servers read `SessionStartParams.agentConfig`.
                     params = {"agentConfig": {**options, "agent": "auto-approve"}}
                     response, _ = self.request(identifier, "session/start", params)
                     self.learn(response)
@@ -562,13 +542,6 @@ class Run:
 
     @staticmethod
     def notifications(observed: list[dict[str, Any]]) -> list[str]:
-        """Which notifications a step raised, by method.
-
-        A trust decision is observable in what it publishes as much as in what
-        it answers: a grant re-derives the session and says so on
-        `runtime/updated`. The runtime itself belongs to other rows.
-        """
-
         return sorted(
             {
                 message["method"]
@@ -584,11 +557,6 @@ class Run:
             server.stop()
         self.backend.close()
         host_env.remove_tree(self.root)
-
-
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
 
 
 def authored_strings(scenario: dict[str, Any]) -> set[str]:
@@ -619,8 +587,6 @@ class Normalizer:
             (str(run.world.home), "<home>"),
             (str(run.root), "<root>"),
         ]
-        # A path in a TOML document is escaped, so its escaped form is replaced
-        # too; the longest spelling goes first so a prefix never wins.
         escaped = [(json.dumps(path)[1:-1], placeholder) for path, placeholder in paths]
         self.paths = sorted({*paths, *escaped}, key=lambda item: -len(item[0]))
 
@@ -639,7 +605,6 @@ class Normalizer:
         if not isinstance(value, str):
             return value
         text = self.text(value)
-        # The trust file is recorded as written: its bytes are the contract.
         if key == "content":
             return text
         if text in self.authored or value in self.authored:
@@ -650,8 +615,6 @@ class Normalizer:
 
 
 def renormalize(scenario: dict[str, Any], raw: dict[str, Any]) -> Any:
-    """The normalization of a raw capture (see `capture_scenario`), as
-    `--renormalize` runs it."""
     root = Path(raw["root"])
     run = SimpleNamespace(root=root, world=SimpleNamespace(
         workspace=root / "workspace", vibe_home=root / "vibe-home", home=root / "home"), sessions=raw["sessions"])
@@ -664,8 +627,6 @@ def capture_scenario(scenario: dict[str, Any], command: list[str], dialect: str,
         steps = run.run()
         entry = {"name": scenario["name"], "scenario": scenario, "observed": Normalizer(scenario, run).value(copy.deepcopy(steps))}
         if raw:
-            # The steps and what the normalizer reads of the run, so
-            # `--renormalize` can normalize them again.
             entry["raw"] = {"steps": steps, "root": str(run.root), "sessions": run.sessions}
         return entry
     finally:
@@ -710,7 +671,6 @@ def main() -> int:
             started = time.monotonic()
             entry = capture_scenario(scenario, command, dialect, arguments.quiet, arguments.raw)
             if dialect == "reference":
-                # A corpus holds only what the reference answers every time.
                 again = capture_scenario(scenario, command, dialect, arguments.quiet, False)
                 if again["observed"] != entry["observed"]:
                     raise OracleError(f"scenario {scenario['name']} is not deterministic across two captures")

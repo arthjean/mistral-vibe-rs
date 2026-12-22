@@ -77,8 +77,6 @@ import sys
 import tomllib
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import DEFAULT_CACHE, OracleError, reexecute_pinned
 from reference import add_commit_argument
@@ -88,49 +86,19 @@ from voice_cases import CREDENTIAL_VARIABLES, DOCUMENTS
 SCHEMA_VERSION = 4
 DEFAULT_OUTPUT = Path(".parity/voice-corpus.json")
 DEFAULT_CORPUS = Path("crates/vibe-voice/tests/voice/corpus.json")
-#: What every credential variable is set to before the capture. A resolved
-#: credential is recognized by identity with this string and recorded as the
-#: variable that carried it, so no value reaches the corpus.
 CREDENTIAL_SENTINEL = "parity-sentinel-credential"
 
-#: The reference's own switch for keeping the OS secret store out of a run.
 KEYRING_DISABLE_VARIABLE = "VIBE_TEST_DISABLE_KEYRING"
 
-#: The text the speech frame is captured for. Authored here, so the corpus
-#: carries this repository's vocabulary and nothing the reference wrote.
 SPEECH_INPUT = "fixture summary"
 
 
-# --------------------------------------------------------------------------
-# Isolation
-# --------------------------------------------------------------------------
-
-
 class _Guard(SocketGuard):
-    """Fails the capture the moment it reaches a network or an audio device.
-
-    Every value this script records is resolved before a connection is opened
-    and before a device is queried, which is exactly why an attempt at either
-    must fail the run rather than pass unnoticed: a corpus written from a live
-    backend, or from whatever hardware the capturing machine happens to hold,
-    is not a corpus of the pinned reference.
-    """
-
     def install(self) -> None:
         super().install()
         self._guard_audio()
 
     def _guard_audio(self) -> None:
-        """Refuses every device call the audio surface can make.
-
-        The module is optional on the reference's own terms: it imports
-        `miniaudio` inside a `try` and degrades when no audio backend loads
-        (`vibe/cli/audio_player/audio_player.py:17-25`), so an absent module
-        here is a guard that has nothing to arm rather than a failure. The
-        three names are the device entry points the player and the recorder
-        look up on the module at call time.
-        """
-
         try:
             import miniaudio
         except Exception:
@@ -140,15 +108,6 @@ class _Guard(SocketGuard):
                 setattr(miniaudio, name, self.refuse(f"miniaudio.{name}"))
 
     def verify(self) -> None:
-        """Proves the guard is armed, on every run rather than once.
-
-        A guard installed onto the wrong symbol is indistinguishable from a
-        capture that never reached the network, and the second reading is the
-        one a silent run invites. Resolving a name and querying a device both
-        have to fail here, and the attempts they record are discarded so a
-        verified guard still reports an empty list.
-        """
-
         self._refused("the network guard is not armed", socket.getaddrinfo, "fixture.invalid", 443)
         try:
             import miniaudio
@@ -172,27 +131,13 @@ class _Guard(SocketGuard):
 GUARD = _Guard()
 
 
-# --------------------------------------------------------------------------
-# The reference under test
-# --------------------------------------------------------------------------
-
-
 class _Intercepted(Exception):
-    """Carries a request captured one call before it would have been sent."""
-
     def __init__(self, payload: dict[str, Any]) -> None:
         super().__init__("intercepted")
         self.payload = payload
 
 
 def _initialize_harness() -> None:
-    """Arms the singleton the prompt-id validators reach during a build.
-
-    It resolves the prompts shipped inside the checkout, so every document is
-    validated against the pinned tree rather than against whatever the
-    capturing machine holds.
-    """
-
     from vibe.core.config.harness_files import init_harness_files_manager
 
     init_harness_files_manager()
@@ -204,10 +149,6 @@ async def _build_config(document: str) -> Any:
     from vibe.core.config.layers.overrides import OverridesLayer
     from vibe.core.config.vibe_schema import VibeConfigSchema
 
-    # The builder takes no validation context: the API-key check is an explicit
-    # method a plain build never calls (`vibe/core/config/builder.py:46`,
-    # `vibe/core/config/vibe_schema.py:724`), so no document is refused for a
-    # missing key.
     builder = ConfigBuilder(VibeConfigSchema)
     builder.add_layer(DefaultConfigLayer(schema=VibeConfigSchema))
     builder.add_layer(OverridesLayer(data=tomllib.loads(document), name="user"))
@@ -215,13 +156,6 @@ async def _build_config(document: str) -> Any:
 
 
 def _config_view_outcome(config: Any) -> str:
-    """Whether the whole ``ConfigView`` projects, which is what a client reads.
-
-    Both audio surfaces reach a client through the projected view, so a view
-    that raises leaves no session to configure at all, whatever the rest of the
-    document says.
-    """
-
     from vibe.app_server._projection import project_config_view
 
     try:
@@ -299,17 +233,6 @@ def _speech_resolution(config: Any) -> dict[str, Any]:
 
 
 async def _credential(client: Any, env_var: str) -> dict[str, Any]:
-    """Where the credential came from, never what it is.
-
-    At v3 neither audio client holds a key: each keeps a credential provider
-    and resolves it per request (``resolve_snapshot`` in
-    ``vibe/core/platform_auth/_mistral.py``), so the provenance is read the
-    same way, through the client's own provider and server URL. A snapshot
-    whose authorization carries the sentinel came from the environment, and a
-    provider that resolves nothing is recorded as unset with the reason it
-    gives.
-    """
-
     from vibe.core.platform_auth import PlatformCredentialRequired
     from vibe.core.platform_auth._mistral import resolve_snapshot
 
@@ -327,13 +250,6 @@ async def _credential(client: Any, env_var: str) -> dict[str, Any]:
 
 
 async def _transcription_frame(config: Any) -> dict[str, Any]:
-    """The websocket request the reference would open, taken before it opens.
-
-    The SDK builds the URL, merges the model into its query and swaps the
-    scheme, then hands the result to its websocket opener. Replacing that
-    opener records the finished URL and its headers without a connection.
-    """
-
     from vibe.app_server._projection import (
         _project_transcribe_model,
         _project_transcribe_provider,
@@ -357,7 +273,7 @@ async def _transcription_frame(config: Any) -> dict[str, Any]:
 
     async def empty() -> Any:
         return
-        yield b""  # pragma: no cover - the stream is never drawn from
+        yield b""
 
     from vibe.cli.transcribe.transcribe_client_port import TranscribeError
 
@@ -366,17 +282,12 @@ async def _transcription_frame(config: Any) -> dict[str, Any]:
     try:
         credential = await _credential(client, provider_view.api_key_env_var)
         async for event in client.transcribe(empty()):
-            # At v3 the stream resolves its credential before it opens, and
-            # one that resolves nothing ends the stream on an error event
-            # without reaching the opener.
             if not captured and isinstance(event, TranscribeError):
                 refusal = {"type": type(event).__name__}
             break
     except OracleError:
         raise
     except Exception:
-        # The opener sits inside the SDK's own error handling, so the abort
-        # arrives wrapped. What was captured before it is the observation.
         pass
     finally:
         realtime_transcription.connect = original  # type: ignore[assignment]
@@ -405,12 +316,6 @@ async def _transcription_frame(config: Any) -> dict[str, Any]:
 
 
 async def _speech_frame(config: Any) -> dict[str, Any]:
-    """The HTTP request the reference would post, taken before it posts it.
-
-    The SDK builds a request object and hands it to one sender. Replacing that
-    sender records the method, the URL and the body without a connection.
-    """
-
     from vibe.app_server._projection import _project_tts_model, _project_tts_provider
     from vibe.cli.tts.factory import make_tts_client
     from mistralai.client.basesdk import BaseSDK
@@ -445,13 +350,9 @@ async def _speech_frame(config: Any) -> dict[str, Any]:
     except OracleError:
         raise
     except PlatformCredentialUnavailable as error:
-        # At v3 ``speak`` resolves its credential before it builds a request,
-        # and one that resolves nothing raises without reaching the sender.
         if not captured:
             refusal = {"type": type(error).__name__}
     except Exception:
-        # The sender sits inside the SDK's own error handling, so the abort may
-        # arrive wrapped. What was captured before it is the observation.
         pass
     finally:
         BaseSDK.do_request_async = original  # type: ignore[assignment]
@@ -474,11 +375,6 @@ async def _speech_frame(config: Any) -> dict[str, Any]:
         "endpointUrl": captured["url"],
         "body": captured["body"],
     }
-
-
-# --------------------------------------------------------------------------
-# The families
-# --------------------------------------------------------------------------
 
 
 def capture_constants() -> dict[str, Any]:
@@ -545,9 +441,6 @@ def capture_constants() -> dict[str, Any]:
             "recordingMode": [mode.value for mode in RecordingMode],
         },
         "transcriptionDrainTimeoutSeconds": TRANSCRIPTION_DRAIN_TIMEOUT,
-        # The output device is sized in milliseconds since the reference moved
-        # playback onto miniaudio; its sample format is an enum member written
-        # at the call site rather than a constant, so it has nothing to capture.
         "playback": {
             "bufferMs": DEFAULT_BUFFER_MS,
             "sampleWidth": DEFAULT_SAMPLE_WIDTH,
@@ -556,8 +449,6 @@ def capture_constants() -> dict[str, Any]:
 
 
 def _literals(name: str) -> list[str]:
-    """The values a `Literal` alias in the reference's value module declares."""
-
     import typing
 
     import vibe.config_values as values
@@ -612,11 +503,6 @@ async def capture_documents() -> tuple[
             frame["speech"] = await _speech_frame(config)
         frames.append(frame)
     return transcription, speech, frames
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -716,9 +602,6 @@ def main() -> int:
     }
     corpus = build_corpus(reference, families)
 
-    # The credential never leaves the process. Recording one would be a leak
-    # into a committed file, so the serialized corpus is searched for the
-    # sentinel every variable carried before anything is written.
     serialized = json.dumps(corpus)
     if CREDENTIAL_SENTINEL in serialized:
         print(

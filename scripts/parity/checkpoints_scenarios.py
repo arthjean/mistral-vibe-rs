@@ -1,11 +1,3 @@
-"""The scenarios ``checkpoints.py`` replays through the pinned reference's
-checkpoint engine, and the step language they are written in.
-
-A step is one call on a ``Checkpointer`` log: a turn's edits, a reconcile, a
-decision, a truncation. Every path, text and decision here is authored for the
-corpus.
-"""
-
 from __future__ import annotations
 
 from typing import Any
@@ -66,28 +58,19 @@ def manual(index: int) -> dict[str, Any]:
 
 
 def turn(turn_id: int, path: str, before: str | None, after: str | None) -> list[dict[str, Any]]:
-    """One turn rewriting ``path``, which is what most scenarios are made of."""
-
     return [begin(turn_id), pre(path, before), post(path, after), seal()]
 
 
 F = "f.txt"
 G = "g.txt"
 
-#: Five lines, the body most line-level scenarios edit.
 BODY = "one\ntwo\nthree\nfour\nfive\n"
-#: The same body with its first and last lines rewritten, which is two regions
-#: framed by an equal run rather than one.
 BODY_EDGES = "ONE\ntwo\nthree\nfour\nFIVE\n"
-#: A byte a decoder refuses, which is what makes a change opaque.
 BINARY = "head\x00tail\n"
 
 
 def scenarios() -> list[dict[str, Any]]:
-    """Every scenario, named for the behavior it pins."""
-
     return [
-        # -- Attribution -----------------------------------------------------
         {
             "name": "one-turn-one-region",
             "covers": "attribution",
@@ -158,7 +141,6 @@ def scenarios() -> list[dict[str, Any]]:
             "covers": "attribution",
             "steps": turn(1, F, BODY, "zero\n" + BODY + "six\n"),
         },
-        # -- Per-turn and per-region decisions -------------------------------
         {
             "name": "per-turn-revert",
             "covers": "per-turn-revert",
@@ -245,7 +227,6 @@ def scenarios() -> list[dict[str, Any]]:
                 decide_scope(F, agent(2), "keep"),
             ],
         },
-        # -- The ratchet ------------------------------------------------------
         {
             "name": "a-keep-after-a-revert-is-ignored",
             "covers": "ratchet",
@@ -273,7 +254,6 @@ def scenarios() -> list[dict[str, Any]]:
                 decide_file(F, "keep"),
             ],
         },
-        # -- Dependencies -----------------------------------------------------
         {
             "name": "a-later-edit-on-the-same-lines-depends-on-the-earlier-one",
             "covers": "dependency-cascade",
@@ -358,7 +338,6 @@ def scenarios() -> list[dict[str, Any]]:
                 decide_region(F, 4, 0, "revert"),
             ],
         },
-        # -- Opaque changes ---------------------------------------------------
         {
             "name": "a-binary-rewrite-is-one-whole-file-unit",
             "covers": "opaque",
@@ -414,7 +393,6 @@ def scenarios() -> list[dict[str, Any]]:
                 *turn(2, F, BODY_EDGES, BINARY),
             ],
         },
-        # -- The turn gate ----------------------------------------------------
         {
             "name": "beginning-a-turn-while-one-is-open-is-refused",
             "covers": "turn-gate",
@@ -456,7 +434,6 @@ def scenarios() -> list[dict[str, Any]]:
             "covers": "turn-gate",
             "steps": [*turn(1, F, BODY, BODY_EDGES), seal(), seal()],
         },
-        # -- Manual edits -----------------------------------------------------
         {
             "name": "a-hand-edit-between-turns-takes-its-own-slot",
             "covers": "manual-edit",
@@ -535,7 +512,6 @@ def scenarios() -> list[dict[str, Any]]:
             "covers": "manual-edit",
             "steps": [*turn(1, F, BODY, BODY_EDGES), reconcile(F, None)],
         },
-        # -- Scope diffs ------------------------------------------------------
         {
             "name": "a-scope-diff-of-a-turn-with-two-pending-regions",
             "covers": "scope-diff",
@@ -573,7 +549,6 @@ def scenarios() -> list[dict[str, Any]]:
                 "keep me\ntail\n",
             ),
         },
-        # -- Truncation -------------------------------------------------------
         {
             "name": "truncating-at-a-turn-drops-it-and-everything-after",
             "covers": "truncation",
@@ -668,7 +643,6 @@ def scenarios() -> list[dict[str, Any]]:
                 *turn(1, F, BODY, "one\nTWO\nthree\nfour\nfive\n"),
             ],
         },
-        # -- Encoding ---------------------------------------------------------
         {
             "name": "a-crlf-file-partially-reverted-keeps-its-line-ending",
             "covers": "encoding",

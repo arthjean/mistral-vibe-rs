@@ -1,34 +1,3 @@
-"""Measured debts: the gaps a recapture reveals in the row its corpus measures.
-
-A ledger entry of a replay is a decision someone wrote. A gap of the row its
-corpus measures is a measurement instead, so no ledger may keep one
-(``vibe_core::parity::replay::assert_ledger``); the corpus keeps it as a
-*debt*, a generated file under ``scripts/parity/debt/``. For every replay
-heading, every exact scenario and every pointer with its array indices
-written ``*``, the debt counts the differences no ledger entry covers, and
-pins what the port answered there when the replay handed it the answers: a
-fingerprint at the firmest level every measuring run agreed on (``exact``:
-each pointer with its value; ``values``: the values alone; ``shape``: their
-types and lengths), so a change inside a known gap fails the replay even when
-the count holds. It holds names, counts and fingerprints of the port's
-answers only, never reference text.
-
-``repin.py debt <corpus>...`` is the only writer. It runs the tests that
-replay the corpora with ``VIBE_PARITY_DEBT_MEASURE`` set, in which a replay's
-debt covers every difference no entry covers and writes what it covered to
-``target/parity/debt/``; it measures at least twice and refuses a measurement
-that moved between runs. The manifest entry records the debt's SHA-256 and the
-corpus SHA-256 it was measured against. The ratchet lives in the rules
-:func:`ratchet` states: while a corpus is unchanged since its debt was
-measured, the debt can only shrink, so a difference the port adds is a
-regression to fix, not debt to record; a recapture that changes the corpus is
-the only way a debt grows.
-
-``vibe_core::parity::debt`` reads the same files and states the same rules
-for the replays. A shared module, not a driver: ``repin.py`` imports it, it
-imports no driver.
-"""
-
 from __future__ import annotations
 
 import functools
@@ -43,41 +12,26 @@ import sys
 import tempfile
 from typing import Any
 
-#: The workspace root.
 REPOSITORY = Path(__file__).resolve().parents[2]
 
-#: Where debts are committed.
 DIRECTORY = REPOSITORY / "scripts" / "parity" / "debt"
 
-#: The debt schema this module writes and the replays read.
 SCHEMA = 2
 
-#: The levels a group may pin, firmest first (``vibe_core::parity::debt::Level``).
 LEVELS = ("exact", "values", "shape")
 
-#: The variable that turns a replay's debt into a measurement.
 MEASURE = "VIBE_PARITY_DEBT_MEASURE"
 
-#: The least number of measurements a debt is written from.
 MINIMUM_RUNS = 2
 
-#: ``{heading: {scenario: {pointer: group}}}``, a group being a count, or a
-#: count with the level and the fingerprint it pins (a measurement holds the
-#: fingerprints of every level instead).
 Tallies = dict[str, dict[str, dict[str, Any]]]
 
 
 def count_of(group: Any) -> int:
-    """The number of differences a group declares or a run measured."""
-
     return group["count"] if isinstance(group, dict) else group
 
 
 def sound_group(group: Any) -> bool:
-    """Whether ``group`` is what a debt file declares: a positive count, or
-    ``{count, level, fingerprint}`` with a positive count, a known level and
-    a 16-digit hexadecimal fingerprint."""
-
     def positive(count: Any) -> bool:
         return isinstance(count, int) and not isinstance(count, bool) and count > 0
 
@@ -94,13 +48,10 @@ def sound_group(group: Any) -> bool:
 
 
 class DebtError(RuntimeError):
-    """A debt that cannot be measured or written as asked."""
+    pass
 
 
 def path_of(corpus: str) -> Path:
-    """The debt file of ``corpus``: its path under ``crates/``, each separator
-    written ``--``."""
-
     relative = corpus.removeprefix("crates/")
     return DIRECTORY / relative.replace("/", "--")
 
@@ -131,9 +82,6 @@ def sha256(text: str) -> str:
 
 
 def problems(content: Any, corpus: str, measured_against: str) -> list[str]:
-    """What makes ``content`` something other than the debt of ``corpus``
-    measured against the corpus SHA-256 ``measured_against``."""
-
     found = []
     if not isinstance(content, dict):
         return ["it is not a JSON object"]
@@ -168,10 +116,6 @@ def problems(content: Any, corpus: str, measured_against: str) -> list[str]:
 
 
 def named_in_sources(heading: str) -> bool:
-    """Whether a Rust source under ``crates/`` names ``heading`` as a string
-    literal, which is how a replay that asserts no figures line passes its
-    heading to ``Debt::load``."""
-
     literal = f'"{heading}"'
     for path in (REPOSITORY / "crates").rglob("*.rs"):
         try:
@@ -183,10 +127,6 @@ def named_in_sources(heading: str) -> bool:
 
 
 def verify(entry: dict[str, Any], corpus_sha256: str, headings: set[str]) -> list[str]:
-    """Every rule the debt of the manifest entry ``entry`` breaks, given the
-    corpus's SHA-256 and the headings the figures table carries. A heading no
-    figures line carries is still read when a Rust source names it."""
-
     corpus = entry["corpus"]
     record = entry.get("debt")
     path = path_of(corpus)
@@ -221,8 +161,6 @@ def verify(entry: dict[str, Any], corpus_sha256: str, headings: set[str]) -> lis
 
 
 def orphans(listed: set[str]) -> list[str]:
-    """Debt files no manifest entry owns."""
-
     owned = {path_of(corpus).name for corpus in listed}
     return [
         f"{relative(path)} belongs to no corpus the manifest lists; remove it"
@@ -231,15 +169,8 @@ def orphans(listed: set[str]) -> list[str]:
     ]
 
 
-# --------------------------------------------------------------------------
-# Measuring
-# --------------------------------------------------------------------------
-
-
 @functools.cache
 def package_of(test_file: str) -> tuple[str, Path]:
-    """The Cargo package that owns ``test_file``, and its directory."""
-
     directory = (REPOSITORY / test_file).parent
     while directory != REPOSITORY and not (directory / "Cargo.toml").is_file():
         directory = directory.parent
@@ -251,10 +182,6 @@ def package_of(test_file: str) -> tuple[str, Path]:
 
 
 def invocation(test_file: str) -> tuple[str, list[str], str | None]:
-    """How ``cargo test`` reaches the tests of ``test_file``: the package, the
-    target flags, and the module filter (``None`` for an integration test,
-    whose binary holds only that file)."""
-
     package, directory = package_of(test_file)
     path = (REPOSITORY / test_file).relative_to(directory)
     if path.parts[0] == "tests" and len(path.parts) == 2:
@@ -268,8 +195,6 @@ def invocation(test_file: str) -> tuple[str, list[str], str | None]:
 
 @functools.cache
 def sources() -> tuple[tuple[Path, str], ...]:
-    """Every Rust source under ``crates/``, with its text."""
-
     found = []
     for path in sorted((REPOSITORY / "crates").rglob("*.rs")):
         try:
@@ -280,12 +205,6 @@ def sources() -> tuple[tuple[Path, str], ...]:
 
 
 def including(path: Path, package: Path) -> list[str]:
-    """The test files whose run compiles the Rust source ``path`` of the
-    package at ``package``: the file itself for a module of ``src/`` or an
-    integration test, and for a support module under ``tests/`` every
-    integration test that includes it, through ``#[path]`` or through the
-    ``mod`` of its directory."""
-
     inside = path.relative_to(package)
     if inside.parts[0] == "src" or (inside.parts[0] == "tests" and len(inside.parts) == 2):
         return [relative(path)]
@@ -319,15 +238,6 @@ def including(path: Path, package: Path) -> list[str]:
 
 
 def readers(corpus: str, test_file: str) -> list[str]:
-    """Every test file whose run replays ``corpus``: the manifest's own
-    ``test_file``, and every one that compiles a Rust source spelling the
-    corpus path as the manifest lists it, relative to the source's package
-    (``CORPUS_RELATIVE``) or relative to the source's directory
-    (``include_str!``). A replay passes its corpus to ``Debt::load`` by the
-    listed path, so a replay that reads the corpus without spelling it is a
-    sibling module of one that does, which the module filter of
-    :func:`invocation` runs with it."""
-
     target = REPOSITORY / corpus
     found = {test_file}
     for path, text in sources():
@@ -347,10 +257,6 @@ def measurements_directory(records: Path) -> Path:
 
 
 def run_tests(test_files: list[str], records: Path, measure: bool, log: Path) -> int:
-    """Runs every test of ``test_files``, one ``cargo test`` per target, with
-    the debt measured when ``measure`` is set; the exit status of the first
-    run that failed, or 0. The output goes to ``log``."""
-
     groups: dict[tuple[str, tuple[str, ...]], list[str]] = {}
     for test_file in sorted(set(test_files)):
         package, target, module = invocation(test_file)
@@ -364,8 +270,6 @@ def run_tests(test_files: list[str], records: Path, measure: bool, log: Path) ->
             key: value for key, value in os.environ.items() if key not in {"FORCE_COLOR", "MISTRAL_API_KEY", MEASURE}
         }
         environment["VIBE_HOME"] = str(home)
-        # No session bus, so no keyring answers, as on the CI runner: a pin
-        # records what the port answers there.
         environment["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nonexistent"
         if measure:
             environment[MEASURE] = "1"
@@ -388,8 +292,6 @@ def run_tests(test_files: list[str], records: Path, measure: bool, log: Path) ->
 
 
 def read_measurements(records: Path) -> dict[str, Tallies]:
-    """What the measuring replays covered, by corpus."""
-
     found: dict[str, Tallies] = {}
     for path in sorted(measurements_directory(records).glob("*.json")):
         content = json.loads(path.read_text(encoding="utf-8"))
@@ -402,11 +304,6 @@ def read_measurements(records: Path) -> dict[str, Tallies]:
 
 
 def pinned(runs: list[dict[str, Tallies]]) -> dict[str, Tallies]:
-    """The debt the measuring ``runs`` agree on, which hold the same counts:
-    each group pinned at the firmest level whose fingerprint every run
-    measured alike, or its count alone when none is (an answer that moves
-    between runs, or a replay that hands the debt no answers)."""
-
     agreed: dict[str, Tallies] = {}
     for corpus, tallies in runs[0].items():
         for heading, scenarios in tallies.items():
@@ -425,10 +322,6 @@ def pinned(runs: list[dict[str, Tallies]]) -> dict[str, Tallies]:
 
 
 def measure(test_files: list[str], records: Path, runs: int, log: Path) -> dict[str, Tallies]:
-    """The debt of every corpus the tests of ``test_files`` replay, measured
-    ``runs`` times, refused unless every run measured the same counts, and
-    pinned where the runs answered alike (:func:`pinned`)."""
-
     if runs < MINIMUM_RUNS:
         raise DebtError(f"a debt is measured at least {MINIMUM_RUNS} times, so a count that moves between runs is caught")
     first: dict[str, Tallies] | None = None
@@ -459,8 +352,6 @@ def measure(test_files: list[str], records: Path, runs: int, log: Path) -> dict[
 
 
 def counts(measured: dict[str, Tallies]) -> dict[str, Tallies]:
-    """``measured`` with every group reduced to its count."""
-
     return {
         corpus: {
             heading: {
@@ -486,13 +377,6 @@ def groups_moved(left: Tallies, right: Tallies) -> list[tuple[str, str, str]]:
 
 
 def ratchet(previous: Tallies | None, measured: Tallies, unchanged: bool) -> tuple[list[str], list[str]]:
-    """The groups ``measured`` adds or raises over ``previous``, and those it
-    lowers or removes, each as ``heading scenario pointer: before -> after``.
-
-    While the corpus is ``unchanged`` since ``previous`` was measured, a
-    group added or raised is a regression of the port: :func:`write` refuses
-    it."""
-
     previous = previous or {}
     grown: list[str] = []
     shrunk: list[str] = []
@@ -505,10 +389,6 @@ def ratchet(previous: Tallies | None, measured: Tallies, unchanged: bool) -> tup
 
 
 def write(entry: dict[str, Any], corpus_sha256: str, measured: Tallies) -> tuple[list[str], list[str]]:
-    """Records ``measured`` as the debt of ``entry``, or removes the debt
-    when nothing is measured, after :func:`ratchet` admits it; returns what
-    grew and what shrank."""
-
     corpus = entry["corpus"]
     path = path_of(corpus)
     record = entry.get("debt")

@@ -1,17 +1,8 @@
-"""The cases ``worktree.py`` drives the pinned reference's worktree code over.
-
-A case names the scripted repository it needs, the names, branches, texts and
-directories it hands the reference, and the lifecycle steps applied first.
-Every value here is authored for the corpus.
-"""
-
 from __future__ import annotations
 
 from typing import Any
 
 
-#: The directory names a case root holds. `repo` is the primary checkout, which
-#: also fixes `repo_root.name` and therefore the managed directory's prefix.
 CHECKOUT = "repo"
 VIBE_HOME = "home"
 LINKED = "linked"
@@ -20,8 +11,6 @@ TREE = "tree"
 STATE = "state"
 
 
-#: Every setup the corpus names, so the Rust replay can assert it implements all
-#: of them rather than silently skipping one it never learned about.
 SETUPS = (
     "plain",
     "untracked-subdirectory",
@@ -35,9 +24,6 @@ SETUPS = (
 )
 
 
-#: The names this capture authors. The list covers every shape the reference
-#: rejects on portability, every shape `git check-ref-format --branch` rejects,
-#: and enough accepted shapes that a port rejecting everything cannot pass.
 AUTHORED_NAMES: tuple[tuple[str, str], ...] = (
     ("plain", "review"),
     ("hyphenated", "feature-1"),
@@ -79,9 +65,6 @@ AUTHORED_NAMES: tuple[tuple[str, str], ...] = (
     ("drive-prefixed", "C:name"),
 )
 
-#: Synthetic common-git-dir strings for the managed-root naming rule. The
-#: replay hashes the same strings, so it recomputes the rule rather than
-#: comparing a directory that only existed on the capturing machine.
 SYNTHETIC_GIT_DIRS: tuple[tuple[str, str, str], ...] = (
     ("posix", "/synthetic/repo", "/synthetic/repo/.git"),
     ("sibling", "/synthetic/other", "/synthetic/other/.git"),
@@ -91,8 +74,6 @@ SYNTHETIC_GIT_DIRS: tuple[tuple[str, str, str], ...] = (
     ("nested", "/synthetic/a/b/c/repo", "/synthetic/a/b/c/repo/.git"),
 )
 
-#: One preparation case per row: the setup it needs, the name and branch it asks
-#: for, and the directory inside the case root it calls preparation from.
 PREPARE_CASES: tuple[dict[str, Any], ...] = (
     {"case": "fresh-branch", "setup": "plain", "name": "review", "base": CHECKOUT},
     {"case": "reuse", "setup": "plain", "name": "review", "base": CHECKOUT, "twice": True},
@@ -148,8 +129,6 @@ PREPARE_CASES: tuple[dict[str, Any], ...] = (
     },
 )
 
-#: One cleanup case per row: what happens inside the prepared worktree before
-#: `PreparedWorktree.inspect_for_cleanup` is asked what it sees.
 CLEANUP_CASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("clean", ()),
     ("uncommitted", ("modify",)),
@@ -160,8 +139,6 @@ CLEANUP_CASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("detached-commit", ("detach", "modify", "commit")),
 )
 
-#: One target-directory case per row: the relative base handed to `_target_cwd`
-#: against the synthetic tree `target-tree` builds.
 TARGET_CWD_CASES: tuple[tuple[str, str], ...] = (
     ("root", "."),
     ("subdirectory", "sub"),
@@ -173,7 +150,6 @@ TARGET_CWD_CASES: tuple[tuple[str, str], ...] = (
     ("nested-git", "nested"),
 )
 
-#: One enumeration case per row: the setup and the directory the caller is in.
 LIST_CASES: tuple[tuple[str, str, str], ...] = (
     ("none", "plain", CHECKOUT),
     ("several", "linked-worktrees", CHECKOUT),
@@ -182,9 +158,6 @@ LIST_CASES: tuple[tuple[str, str, str], ...] = (
 )
 
 
-#: Texts the slug rule is driven over: stop words at the end, the word and
-#: length limits, compatibility characters NFKD folds, and texts that reduce to
-#: nothing or to a reserved device name.
 SLUG_TEXTS: tuple[tuple[str, str], ...] = (
     ("sentence", "Fix the login redirect bug"),
     ("trailing-stop-words", "Update the docs for the"),
@@ -204,7 +177,6 @@ SLUG_TEXTS: tuple[tuple[str, str], ...] = (
     ("mixed-separators", "snake_case/kebab-case.dotted"),
 )
 
-#: Names and suffixes the suffix rule is driven over.
 SUFFIX_CASES: tuple[tuple[str, str, int], ...] = (
     ("short", "review", 2),
     ("two-digit", "review", 12),
@@ -213,7 +185,6 @@ SUFFIX_CASES: tuple[tuple[str, str, int], ...] = (
     ("single-long-word", "a" * 40, 5),
 )
 
-#: Prompt and suggestion pairs the auto-naming walk is driven over.
 AUTO_NAME_CASES: tuple[tuple[str, str | None, str | None], ...] = (
     ("prompt-only", "Fix the login redirect", None),
     ("suggestion-wins", "Fix the login redirect", "Login redirect fix"),
@@ -225,8 +196,6 @@ AUTO_NAME_CASES: tuple[tuple[str, str | None, str | None], ...] = (
 )
 
 
-#: The claim time each lifecycle case stamps, in order of preparation, so the
-#: retention sweep sorts by a time this capture chose rather than by the clock.
 CLAIMED_AT = (
     "2001-02-03T04:05:06+00:00",
     "2001-02-03T04:05:07+00:00",
@@ -234,8 +203,6 @@ CLAIMED_AT = (
 )
 
 
-#: One automatic preparation per row: what the case does to the repository
-#: first, and the prompt and suggestion it prepares with.
 PREPARE_AUTO_CASES: tuple[dict[str, Any], ...] = (
     {"case": "from-prompt", "prompt": "Fix the login redirect", "suggested": None},
     {"case": "from-suggestion", "prompt": "anything", "suggested": "Login redirect fix"},
@@ -246,7 +213,6 @@ PREPARE_AUTO_CASES: tuple[dict[str, Any], ...] = (
 )
 
 
-#: One release per row: the steps that lead up to it, then who releases.
 RELEASE_CASES: tuple[dict[str, Any], ...] = (
     {"case": "clean", "steps": ("hold s1",), "session": "s1"},
     {"case": "dirty", "steps": ("hold s1", "dirty"), "session": "s1"},
@@ -262,8 +228,6 @@ RELEASE_CASES: tuple[dict[str, Any], ...] = (
 )
 
 
-#: One sweep per row: the worktrees prepared in claim order, the steps applied
-#: to each by name, and the limit the sweep runs under.
 PRUNE_CASES: tuple[dict[str, Any], ...] = (
     {"case": "under-limit", "names": ("b", "a", "c"), "limit": 3, "steps": ()},
     {"case": "oldest-first", "names": ("b", "a", "c"), "limit": 1, "steps": ()},
@@ -274,8 +238,6 @@ PRUNE_CASES: tuple[dict[str, Any], ...] = (
 )
 
 
-#: One restore per row: what happened to the worktree first, and where inside
-#: it (or outside it) the restore is asked for.
 RESTORE_CASES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("retained", ("settle", "dirty", "prune"), "."),
     ("retained-committed", ("settle", "commit", "prune"), "."),
@@ -284,8 +246,6 @@ RESTORE_CASES: tuple[tuple[str, tuple[str, ...], str], ...] = (
 )
 
 
-#: One position per row: the setup, and the directory the repository is opened
-#: at, relative to the case root.
 POSITION_CASES: tuple[tuple[str, str, str], ...] = (
     ("checkout", "linked-worktrees", CHECKOUT),
     ("linked", "linked-worktrees", f"{LINKED}/alpha"),

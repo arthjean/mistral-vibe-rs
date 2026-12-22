@@ -47,7 +47,6 @@ import xml.etree.ElementTree as ElementTree
 
 import provenance
 
-#: Substrings of a failure message that class it.
 PROVENANCE_MARKERS = (
     "the corpus breaks its provenance",
     "is not in scripts/parity/manifest.json",
@@ -63,9 +62,6 @@ ENVIRONMENT_MARKERS = (
 
 
 def default_records() -> Path:
-    """``parity/`` under the Cargo target directory, where the Rust gate
-    (``vibe_core::parity::live::records``) and ``reference.py`` write."""
-
     target = Path(os.environ.get("CARGO_TARGET_DIR") or provenance.REPOSITORY / "target")
     if not target.is_absolute():
         target = provenance.REPOSITORY / target
@@ -85,8 +81,6 @@ def read_lines(path: Path) -> list[dict[str, Any]]:
 
 
 def completed(junit: Path | None) -> set[str]:
-    """Every test case the report holds, passed or failed."""
-
     if junit is None or not junit.is_file():
         return set()
     return {
@@ -97,8 +91,6 @@ def completed(junit: Path | None) -> set[str]:
 
 
 def failures(junit: Path | None) -> list[tuple[str, str]]:
-    """Every failed test case of the report, with its failure text."""
-
     if junit is None or not junit.is_file():
         return []
     found = []
@@ -141,19 +133,13 @@ def manifest_drivers() -> set[str]:
     return drivers
 
 
-#: The mutation operators of the sensitivity pass, in its matrix order.
 OPERATORS = ("delete-key", "add-key", "change-value", "change-type", "change-length", "reorder", "drop-element")
 
 
 def sensitivity_lines(records: Path) -> list[str]:
-    """The operator-by-row matrix of the sensitivity passes this run made
-    (``vibe_core::parity::sensitivity``): per scorecard row, the mutations
-    its replays detected out of those applied, per operator, and what the
-    drivers' normalization erased of the raw mutations it re-normalized."""
     matrices = read_lines(records / "sensitivity" / "matrix.jsonl")
     if not matrices:
         return []
-    # The last pass of a replay wins, so a rerun replaces what it measured.
     latest: dict[tuple[str, str], dict[str, Any]] = {}
     for matrix in matrices:
         latest[(str(matrix.get("corpus")), str(matrix.get("heading")))] = matrix
@@ -201,8 +187,6 @@ def summarize(arguments: argparse.Namespace) -> tuple[list[str], int]:
     figures = read_lines(records / "figures.jsonl")
     probing = {line["test"] for line in probes if line.get("test")}
     failed = failures(arguments.junit)
-    # A driver no live probe calls is recaptured by `repin.py check
-    # --unprobed`; what differs is a behavior result like a failed probe.
     failed += [
         (f"repin.py check {line.get('corpus')}", str(line.get("detail", "")))
         for line in checks
@@ -247,9 +231,6 @@ def summarize(arguments: argparse.Namespace) -> tuple[list[str], int]:
             lines.append(f"| {line.get('probe')} | {line.get('class')} | {reason} |")
         lines.append("")
     if figures:
-        # What every replay counted, in the form of a `docs/parity.md`
-        # "Measured figures" line, so a run that moved one shows the line to
-        # restate.
         lines += [
             "<details><summary>Measured figures</summary>",
             "",
@@ -274,7 +255,6 @@ def summarize(arguments: argparse.Namespace) -> tuple[list[str], int]:
         if last:
             named = f"`{last.get('probe')}` ({last.get('test')})"
         elif probes and not finished:
-            # Without a report, completion is unknown: name what started last.
             named = (
                 f"unknown, no test report was written; the last probe started was "
                 f"`{probes[-1].get('probe')}` ({probes[-1].get('test')})"

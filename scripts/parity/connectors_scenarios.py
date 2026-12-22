@@ -1,23 +1,9 @@
-"""The scenarios ``connectors.py`` serves an app server over, the reference's or
-this port's.
-
-A scenario names the configuration its session starts with, the connector
-bootstrap payloads, authorization URLs and gateway answers the stand-in plays,
-what the model answers, and the steps the client sends. Every value here is
-authored for the corpus.
-"""
-
 from __future__ import annotations
 
 from typing import Any
 
 
 API_KEY = "oracle-key"
-
-
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
 
 
 def send(method: str, pick: list[str] | None = None, **params: Any) -> dict[str, Any]:
@@ -28,8 +14,6 @@ def send(method: str, pick: list[str] | None = None, **params: Any) -> dict[str,
 
 
 def on(method: str, pick: list[str] | None = None, **params: Any) -> dict[str, Any]:
-    """A method addressed to the first session."""
-
     return send(method, pick, sessionId="$S1", **params)
 
 
@@ -82,31 +66,24 @@ WEB = {
 CATALOG = {"connectors": [DRIVE, MAIL]}
 WIDE = {"connectors": [DRIVE, MAIL, SHEETS, DOCS, WEB]}
 
-#: The configuration that opts the two catalog connectors in.
 OPT_IN = '[[connectors]]\nname = "Drive"\n\n[[connectors]]\nname = "Mail_box"\n'
-#: Every connector of the wide catalog opted in.
 OPT_IN_WIDE = OPT_IN + (
     '\n[[connectors]]\nname = "Sheets"\n\n[[connectors]]\nname = "Docs"\n'
     '\n[[connectors]]\nname = "web_search"\n'
 )
 
-#: Every shape the reference resolves, isolates or drops, in one payload.
 SHAPES = {"connectors": [
     DRIVE,
     WEB,
-    # Two names normalizing to one alias: the second by id takes a suffix.
     {"id": "c-my-2", "name": "My_Drive", "status": {"is_ready": True}, "tools": [tool("a")]},
     {"id": "c-my-1", "name": "My Drive", "status": {"is_ready": True}, "tools": [tool("b")]},
-    # A name that normalizes to nothing, and one with no name at all.
     {"id": "c-bang", "name": "!!!", "status": {"is_ready": True}},
     {"id": "c-nameless", "display_name": "Nameless", "status": {"is_ready": True}},
     {"id": "c-accents", "name": "Été / Calendar!", "status": {"is_ready": True}},
-    # No id, a blank id, and an id two connectors share: all dropped.
     {"name": "Orphan", "status": {"is_ready": True}},
     {"id": "   ", "name": "Blank", "status": {"is_ready": True}},
     {"id": "c-dup", "name": "Dup one"},
     {"id": "c-dup", "name": "Dup two"},
-    # Every auth action, an unknown one, and a status that is missing.
     {"id": "c-oauth", "name": "OAuth", "status": {"is_ready": False}, "auth_action": {"type": "oauth"}},
     {"id": "c-setup", "name": "Setup", "status": {"is_ready": False},
      "auth_action": {"type": "credentials_setup"}},
@@ -114,13 +91,11 @@ SHAPES = {"connectors": [
     {"id": "c-ready-weird", "name": "Ready weird", "status": {"is_ready": True},
      "auth_action": {"type": "magic"}},
     {"id": "c-nostatus", "name": "No status"},
-    # Diagnostics: codes, prose, non-strings, blanks and more than three.
     {"id": "c-diag", "name": "Diag", "status": {"is_ready": True},
      "bootstrap_errors": ["token_expired: gone", "Plain words here", 42, "   ", "rate_limited",
                           "Connector bootstrap issue: quota", "Connector failed to bootstrap."]},
     {"id": "c-diag-text", "name": "Diag text", "status": {"is_ready": True},
      "bootstrap_errors": "upstream_down: try later"},
-    # Tools: unnamed, blank, malformed, oversized, duplicated.
     {"id": "c-tools", "name": "Tools", "status": {"is_ready": True}, "tools": [
         tool("zeta", "Last"), tool("alpha"), {"description": "no name"}, tool("   "),
         tool("big", "Too big", {"type": "object", "properties": {"x": {"description": "y" * 70000}}}),
@@ -134,8 +109,6 @@ SHAPES = {"connectors": [
     "not a connector",
 ]}
 
-#: The configuration of a session whose model runs on a provider that is not
-#: Mistral's, while the Mistral provider has no key to reach connectors with.
 NO_MISTRAL_KEY_BASE = (
     'active_model = "standin"\n'
     "enable_telemetry = false\n"
@@ -173,7 +146,6 @@ def search(identifier: str, name: str = "connector_Drive_search") -> dict[str, A
 
 def scenarios() -> list[dict[str, Any]]:
     return [
-        # -- catalog ---------------------------------------------------------
         {
             "name": "catalog/sessionless-refresh",
             "connectors": {"bootstrap": [CATALOG]},
@@ -234,8 +206,6 @@ def scenarios() -> list[dict[str, Any]]:
             "name": "catalog/no-mistral-key",
             "base": NO_MISTRAL_KEY_BASE,
             "env": {"ORACLE_STANDIN_KEY": API_KEY, "MISTRAL_API_KEY": None,
-                    # The port's fixture authenticates its turns with this
-                    # variable; the reference never reads it.
                     "VIBE_ORACLE_CREDENTIAL": "ORACLE_STANDIN_KEY"},
             "config": OPT_IN,
             "connectors": {"bootstrap": [CATALOG]},
@@ -253,7 +223,6 @@ def scenarios() -> list[dict[str, Any]]:
             "connectors": {"bootstrap": [CATALOG], "identity": {"id": "user-1"}},
             "steps": [send("connector_catalog/read")],
         },
-        # -- cache -----------------------------------------------------------
         {
             "name": "cache/fresh",
             "cache": {"$FP": fresh_entry(CATALOG)},
@@ -296,7 +265,6 @@ def scenarios() -> list[dict[str, Any]]:
             "connectors": {"bootstrap": [CATALOG]},
             "steps": [send("connector_catalog/read"), {"start": {}}, runtime(), {"cacheFile": True}],
         },
-        # -- publish ---------------------------------------------------------
         {
             "name": "publish/opt-in",
             "config": OPT_IN,
@@ -364,7 +332,6 @@ def scenarios() -> list[dict[str, Any]]:
             "connectors": {"bootstrap": [SHAPES]},
             "steps": [{"start": {}}, runtime(), {"turn": "Hello"}, on("connectors/read")],
         },
-        # -- call ------------------------------------------------------------
         {
             "name": "call/success",
             "config": OPT_IN,
@@ -449,7 +416,6 @@ def scenarios() -> list[dict[str, Any]]:
             "backend": [{"toolCalls": [call("connector_Mail_box_send", {}, "call_m1")]}, {"text": "No."}],
             "steps": [{"start": {}}, {"turn": "Send a mail"}],
         },
-        # -- lifecycle -------------------------------------------------------
         {
             "name": "lifecycle/toggle-session",
             "config": OPT_IN,
@@ -579,8 +545,6 @@ def scenarios() -> list[dict[str, Any]]:
             ],
         },
         {
-            # The SDK answers no page for a failing status or for a body its
-            # response model refuses, here one without its `ttl`.
             "name": "lifecycle/auth-failures",
             "asyncNotifications": True,
             "config": OPT_IN_WIDE,
@@ -621,8 +585,6 @@ def scenarios() -> list[dict[str, Any]]:
     ]
 
 
-#: A program that calls the Drive connector's search from ``run_typescript``,
-#: the only way the Unified Harness offers a connector tool.
 UNIFIED_SEARCH = (
     "async function main() {\n"
     "  return await tools.connector_Drive.search({query: 'report'});\n}\n"
@@ -635,9 +597,6 @@ def program(identifier: str) -> dict[str, Any]:
 
 
 def unified_scenarios() -> list[dict[str, Any]]:
-    """The same catalog and gateway under the Unified Harness, where each
-    connector is a ``connector_<alias>`` group a program reaches."""
-
     return [
         {
             "name": "unified/inventory",

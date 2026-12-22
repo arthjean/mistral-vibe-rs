@@ -1,56 +1,3 @@
-"""Digests of the reference's prose, for the clean-room guard.
-
-``NOTICE`` declares that no upstream source is copied into this repository.
-The guard ``crates/vibe-core/src/parity/licensing_tests.rs`` checks it: every
-tracked file is reduced to its normalized words, every run of eight
-consecutive words (a *shingle*) is hashed, and a hash that the reference's
-own prose also produces marks a shared run.
-
-This module builds the reference side. It reads the pristine tree of a
-materialized environment (``.parity/reference-<sha12>/source/``, checked
-against its attestation first), keeps only the tokens that carry prose, and
-writes the sorted, deduplicated digests of their shingles. Only digests are
-committed, never the text, which keeps the file on the same footing under
-``NOTICE`` as the prose digests the corpora already record.
-
-**Prose-bearing tokens.** In a Python file: comments, and string literals
-(docstrings included), each taken as the raw source text of the literal so
-that an f-string reads the same on every interpreter version. Consecutive
-comments form one unit, and so do adjacent string literals (implicit
-concatenation). In a Rust file: line, block and doc comments, consecutive
-comments again forming one unit, and string literals. A Markdown file is one
-unit. A shingle never spans two units of the reference; the scanned side is
-read as one stream per file, which finds every shingle a unit holds.
-
-**Normalization**, shared word for word with the Rust guard: the two-character
-escapes ``\\n``, ``\\r`` and ``\\t`` become a space, then every maximal run of
-ASCII letters and digits is a word, lowercased; every other character
-separates words. A shingle is eight consecutive words joined by single
-spaces; its digest is the first eight bytes of the SHA-256 of that UTF-8
-text, read as a big-endian 64-bit integer. The digest file holds the sorted
-distinct digests as consecutive big-endian 8-byte values.
-
-**The third-party layer.** The reference's tree also quotes text it did not
-write: a test that asserts a library's error message holds that library's
-words, and a license header holds its license's. The guard asks who authored
-a run, so a shingle a locked third-party distribution also ships is not the
-reference's to claim. :func:`third_party` reads the attested environment the
-lockfile built: every installed distribution whose ``uv.lock`` source is an
-index, a Git repository or a URL (:data:`THIRD_PARTY_SOURCES`), never the
-project or a member of its workspace, and in it every Python source and stub
-its ``RECORD`` lists, through the same extractor as the reference side. The
-reference digests those files also produce form the layer, written beside the
-digest set as ``third-party-<sha12>.json`` with the distributions that ship
-each one, the lockfile digest and the environment it was measured on. The
-guard subtracts the layer from the set, so the digest file itself stays a
-function of the reference tree alone. Native modules are not read: their
-strings are builds of sources the same distributions publish, and the
-Python sources and stubs are what every platform installs alike, which keeps
-the layer the same on Linux and Windows.
-
-A shared module, not a driver: ``repin.py`` imports it, it imports no driver.
-"""
-
 from __future__ import annotations
 
 import csv
@@ -64,53 +11,38 @@ import tokenize
 import tomllib
 from typing import Any, Iterable, Iterator
 
-#: How many words a shingle holds.
 WIDTH = 8
 
-#: The most the digest set of one commit may weigh, in bytes.
 LIMIT = 4 * 1024 * 1024
 
-#: Where the digest sets and the baseline are committed.
 LICENSING = Path(__file__).resolve().parents[2] / "crates" / "vibe-core" / "tests" / "licensing"
 
 _ESCAPE = re.compile(r"\\[nrt]")
 _WORD = re.compile(r"[A-Za-z0-9]+")
 _PREFIX = re.compile(r"^[rRbBuUfFtT]{0,2}")
 
-#: Directories of the reference tree that hold no authored source.
 _SKIPPED = {".git", ".venv", "node_modules", "target", "__pycache__", "dist", "build"}
 
-#: The ``uv.lock`` source kinds whose distributions come from outside the
-#: reference tree. ``editable``, ``virtual``, ``directory`` and ``path`` name
-#: the tree itself or a file beside it, whose prose stays the reference's.
 THIRD_PARTY_SOURCES = frozenset({"registry", "git", "url"})
 
-#: The files of a third-party distribution read as prose.
 THIRD_PARTY_SUFFIXES = frozenset({".py", ".pyi"})
 
-#: The schema of the third-party layer this module writes and the guard reads.
 LAYER_SCHEMA = 1
 
 
 class ShingleError(RuntimeError):
-    """The digest set cannot be built as asked."""
+    pass
 
 
 def words(text: str) -> list[str]:
-    """The normalized words of ``text``."""
-
     return [word.lower() for word in _WORD.findall(_ESCAPE.sub(" ", text))]
 
 
 def digest(shingle: Iterable[str]) -> int:
-    """The 64-bit digest of one shingle."""
-
     return int.from_bytes(hashlib.sha256(" ".join(shingle).encode("utf-8")).digest()[:8], "big")
 
 
 def shingles(unit: list[str]) -> Iterator[int]:
-    """The digest of every shingle of one unit's words."""
-
     for start in range(len(unit) - WIDTH + 1):
         yield digest(unit[start : start + WIDTH])
 
@@ -123,8 +55,6 @@ def _offsets(source: str) -> list[int]:
 
 
 def python_units(source: str) -> list[str]:
-    """The prose-bearing units of a Python file, as source text."""
-
     starts = _offsets(source)
 
     def position(row: int, column: int) -> int:
@@ -187,9 +117,6 @@ def python_units(source: str) -> list[str]:
 
 
 def rust_units(source: str) -> list[str]:
-    """The prose-bearing units of a Rust file: comments, consecutive ones
-    merged, and string literals."""
-
     units: list[str] = []
     comment: list[str] = []
     index = 0
@@ -252,7 +179,6 @@ def rust_units(source: str) -> list[str]:
             index = cursor + 1
             continue
         if character == "'":
-            # A character literal ('x', '\n', '\u{1F600}') or a lifetime ('a).
             literal = re.match(r"'(?:\\(?:u\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|.)|[^\\'])'", source[index : index + 16])
             index += literal.end() if literal else 1
             flush()
@@ -264,8 +190,6 @@ def rust_units(source: str) -> list[str]:
 
 
 def units(path: Path) -> list[str]:
-    """The prose-bearing units of one reference file."""
-
     source = path.read_text(encoding="utf-8", errors="replace")
     if path.suffix == ".py":
         return python_units(source)
@@ -275,8 +199,6 @@ def units(path: Path) -> list[str]:
 
 
 def sources(root: Path) -> list[Path]:
-    """Every Python, Rust and Markdown file of the reference tree at ``root``."""
-
     found = []
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root)
@@ -288,9 +210,6 @@ def sources(root: Path) -> list[Path]:
 
 
 def digests(root: Path) -> tuple[list[int], int]:
-    """The sorted distinct shingle digests of the reference tree at ``root``,
-    and how many files were read."""
-
     found: set[int] = set()
     files = sources(root)
     for path in files:
@@ -304,15 +223,10 @@ def digests(root: Path) -> tuple[list[int], int]:
 
 
 def normalized_name(name: str) -> str:
-    """A distribution name as PEP 503 compares it."""
-
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
 def site_packages(venv: Path) -> Path:
-    """The ``site-packages`` directory of an environment, in its Windows layout
-    or its POSIX one."""
-
     candidates = [venv / "Lib" / "site-packages", *sorted(venv.glob("lib/python*/site-packages"))]
     found = [candidate for candidate in candidates if candidate.is_dir()]
     if len(found) != 1:
@@ -321,8 +235,6 @@ def site_packages(venv: Path) -> Path:
 
 
 def locked_sources(lock: dict[str, Any]) -> dict[str, str]:
-    """The source kind ``uv.lock`` records for each package, by normalized name."""
-
     kinds = {}
     for package in lock.get("package", []):
         source = package.get("source") or {}
@@ -349,16 +261,6 @@ def _metadata(info: Path) -> tuple[str, str]:
 def third_party(
     root: Path, reference: Iterable[int]
 ) -> tuple[dict[int, list[str]], list[str], int]:
-    """The digests of ``reference`` that a locked third-party distribution of
-    the environment at ``root`` also ships, each with the distributions
-    (``name==version``) that do; the distributions read; and how many files.
-
-    ``root`` is an attested environment: its ``source/uv.lock`` says where
-    each package comes from, and its ``.venv`` holds what the lockfile
-    installed. A distribution the lockfile does not name is refused, since
-    nothing then says who authored it.
-    """
-
     wanted = set(reference)
     kinds = locked_sources(tomllib.loads((root / "source" / "uv.lock").read_text(encoding="utf-8")))
     site = site_packages(root / ".venv")
@@ -398,17 +300,10 @@ def third_party(
 
 
 def layer_file(commit: str) -> Path:
-    """Where the third-party layer of ``commit`` is committed."""
-
     return LICENSING / f"third-party-{commit[:12]}.json"
 
 
 def lockfile_digest(root: Path) -> str:
-    """The SHA-256 of the attested environment's ``source/uv.lock`` with its
-    line endings read as ``\\n``: Git for Windows exports a tree with CRLF
-    endings where ``core.autocrlf`` is set, as on the hosted runners, and the
-    lockfile is the same one."""
-
     return hashlib.sha256((root / "source" / "uv.lock").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
@@ -419,9 +314,6 @@ def layer(
     read: list[str],
     lockfile: str,
 ) -> dict[str, Any]:
-    """The third-party layer of ``commit``, as the guard reads it, over the
-    lockfile whose :func:`lockfile_digest` is ``lockfile``."""
-
     return {
         "schemaVersion": LAYER_SCHEMA,
         "commit": commit,
@@ -446,8 +338,6 @@ def write_layer(commit: str, content: dict[str, Any]) -> Path:
 
 
 def digest_file(commit: str) -> Path:
-    """Where the digest set of ``commit`` is committed."""
-
     return LICENSING / f"shingles-{commit[:12]}.bin"
 
 
@@ -456,8 +346,6 @@ def encode(values: list[int]) -> bytes:
 
 
 def write(commit: str, values: list[int]) -> Path:
-    """Writes the digest set of ``commit``, refusing one above :data:`LIMIT`."""
-
     payload = encode(values)
     if len(payload) > LIMIT:
         raise ShingleError(

@@ -71,11 +71,6 @@ SCHEMA_VERSION = 1
 QUIET_SECONDS = 0.5
 
 
-# --------------------------------------------------------------------------
-# Running a scenario
-# --------------------------------------------------------------------------
-
-
 def write_agents(world: blackbox.World, root: Path, agents: dict[str, dict[str, str]]) -> None:
     targets = {
         "project": world.workspace / ".vibe/agents",
@@ -96,12 +91,8 @@ def run_scenario(scenario: dict[str, Any], command: list[str], quiet: float) -> 
         world = session.world
         try:
             backend.responses = session.substitute(copy.deepcopy(scenario.get("backend", [])))
-            # The scenario's keys lead, so none of them lands inside the provider
-            # table the base configuration ends on.
             config = scenario.get("config", "")
             if os.name == "nt":
-                # A TOML basic string reads a backslash as an escape, so a fixture
-                # path enters the configuration with forward slashes.
                 config = config.replace("$ROOT", world.root.as_posix()).replace(
                     "$WS", world.workspace.as_posix()
                 )
@@ -153,8 +144,6 @@ def run_scenario(scenario: dict[str, Any], command: list[str], quiet: float) -> 
 
 
 def request_view(body: dict[str, Any]) -> dict[str, Any]:
-    """What a model request carries that a profile decides."""
-
     tools = sorted(
         (tool.get("function") or {}).get("name", "")
         for tool in body.get("tools") or []
@@ -231,8 +220,6 @@ def run_steps(
 
 
 def start_view(response: dict[str, Any] | None) -> dict[str, Any]:
-    """Whether a session started, and under which agent, or how it was refused."""
-
     if response is None:
         return {"missing": True}
     if "error" in response:
@@ -252,9 +239,6 @@ def read_toml(path: Path) -> Any:
 
 
 def saved_tree(world: blackbox.World) -> list[Any]:
-    """The saved sessions: every directory's files, and each `meta.json`'s
-    child links."""
-
     base = world.vibe_home / "logs/session"
     tree: list[Any] = []
     if not base.is_dir():
@@ -272,9 +256,6 @@ def saved_tree(world: blackbox.World) -> list[Any]:
                          "agent": (meta.get("agent_profile") or {}).get("name")
                          if isinstance(meta.get("agent_profile"), dict) else meta.get("agent_profile")})
         else:
-            # A unified session stores its log as content-addressed chunks
-            # whose digest covers the timestamps a run writes (v3.0.0 and
-            # later), so a chunk is recorded by its place, not its name.
             name = relative.as_posix()
             if relative.parent.name == "chunks":
                 name = f"{relative.parent.as_posix()}/<chunk>{relative.suffix}"
@@ -282,36 +263,20 @@ def saved_tree(world: blackbox.World) -> list[Any]:
     return tree
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
-#: The builtin profiles, in the order the reference declares them. Custom
-#: profiles follow in the order the filesystem lists them upstream, which no
-#: fixed order reproduces (the accepted divergence "Custom subagents are
-#: listed by name"), so both sides are compared with the custom ones sorted.
 BUILTINS = ["ask", "plan", "accept-edits", "smart-approve", "auto-approve", "explore", "lean"]
 
-#: A child's log directory beneath its parent's, named after its agent.
 CHILD_DIRECTORY = re.compile(r"((?:^|/)agents/[A-Za-z0-9_.-]+?_)(?:\d{8}_\d{6}|<time>)_[0-9a-f]{8}")
 
-#: A plan file: a Unix timestamp and a slug of random words, drawn afresh on
-#: every run by both servers (reference ``PlanSession.plan_file_path``).
 PLAN_FILE = re.compile(r"((?:^|/)plans/)\d+-[a-z]+-[a-z]+-[a-z]+\.md")
 
-#: The names a refusal may mention: configuration keys and agent names.
 CONFIG_NAMES = ("installed_agents", "enabled_agents", "disabled_agents", "default_agent")
 
-#: How a subagent's run reaches its parent's model: one field per line.
 TASK_RESULT = re.compile(
     r"\Aresponse: (?P<response>.*)\nturns_used: (?P<turns>\d+)\ncompleted: (?P<completed>True|False)\Z",
     re.DOTALL,
 )
-#: The marker a failed child's error is appended to its answer under.
 SUBAGENT_ERROR = re.compile(r"\n\[Subagent error: .*\]\Z", re.DOTALL)
 
-#: Notifications that count or date events, which every other part moves.
 DROPPED = {"emittedAt", "eventId"}
 
 
@@ -324,8 +289,6 @@ def sort_agents(agents: Any) -> Any:
 
 
 def agent_view(runtime: Any, extra: list[str] | None = None) -> Any:
-    """The part of a runtime snapshot a profile decides."""
-
     if not isinstance(runtime, dict):
         return runtime
     view = {
@@ -340,12 +303,6 @@ def agent_view(runtime: Any, extra: list[str] | None = None) -> Any:
 
 
 def refusal(error: dict[str, Any], mentioned: list[str]) -> dict[str, Any]:
-    """A refusal reduced to its code and the names its message mentions.
-
-    The sentence is each server's own (``NOTICE``); which configuration key and
-    which agent it points the operator at is the contract.
-    """
-
     message = str(error.get("message", ""))
     names = sorted(
         name for name in {*CONFIG_NAMES, *mentioned}
@@ -355,8 +312,6 @@ def refusal(error: dict[str, Any], mentioned: list[str]) -> dict[str, Any]:
 
 
 def task_result(text: Any) -> Any:
-    """The text a subagent run hands its parent's model, as its fields."""
-
     if not isinstance(text, str):
         return text
     match = TASK_RESULT.match(text)
@@ -377,9 +332,6 @@ def answer(response: str) -> dict[str, Any]:
 
 
 def child_prompt(text: Any, tasks: set[str]) -> Any:
-    """The first message of a subagent's conversation, as what it carries: the
-    task, and whether the scratchpad directory was named before it."""
-
     if not isinstance(text, str):
         return text
     for task in tasks:
@@ -390,8 +342,6 @@ def child_prompt(text: Any, tasks: set[str]) -> Any:
 
 
 class Reducer:
-    """What one scenario's observations reduce to before normalization."""
-
     def __init__(self, scenario: dict[str, Any]) -> None:
         self.scenario = scenario
         self.mentioned = sorted(
@@ -525,11 +475,6 @@ class Normalizer(subagent_client.Normalizer):
         return PLAN_FILE.sub(r"\1<plan>.md", value)
 
 
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
-
-
 def send(method: str, pick: list[str] | None = None, **params: Any) -> dict[str, Any]:
     step: dict[str, Any] = {"send": {"method": method, "params": params}}
     if pick:
@@ -559,12 +504,9 @@ def turn(text: str, **options: Any) -> dict[str, Any]:
 
 
 def child(method: str, **params: Any) -> dict[str, Any]:
-    """A method addressed to the first child session the parent linked."""
-
     return send(method, sessionId="$K1", **params)
 
 
-#: A turn that delegates to `explore`, which greps once and answers.
 EXPLORE_BACKEND = [
     {"toolCalls": [call("task", {"task": "Find the needle", "agent": "explore"}, "call_t1")]},
     {"text": "Looking.", "toolCalls": [call("grep", {"pattern": "needle", "path": "."}, "call_g1")]},
@@ -573,7 +515,6 @@ EXPLORE_BACKEND = [
 ]
 NEEDLE = {"notes.txt": "needle\n"}
 
-#: A subagent that may run the shell but is not allowed to run it unasked.
 SHELL_SUBAGENT = {
     "shell-helper.toml": (
         'description = "Runs one command"\n'
@@ -591,7 +532,6 @@ SHELL_BACKEND = [
 def scenarios() -> list[dict[str, Any]]:
     tools = ["tools"]
     return [
-        # -- registry -------------------------------------------------------
         {
             "name": "registry/builtins",
             "steps": [agents_list(None), {"start": {}}, agents_list(), runtime()],
@@ -659,7 +599,6 @@ def scenarios() -> list[dict[str, Any]]:
             "config": 'installed_agents = ["lean"]\n',
             "steps": [{"start": {}}, agents_list()],
         },
-        # -- selection ------------------------------------------------------
         {
             "name": "selection/disabled",
             "config": 'disabled_agents = ["plan", "auto-*"]\n',
@@ -732,7 +671,6 @@ def scenarios() -> list[dict[str, Any]]:
                       send("agents/uninstall", sessionId="$S1", agentName="lean"),
                       {"file": "$ROOT/vibe-home/config.toml"}, agents_list()],
         },
-        # -- profile --------------------------------------------------------
         {
             "name": "profile/custom-model",
             "agents": {
@@ -787,7 +725,6 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [{"start": {}}, turn("Hello"), switch("small"), turn("Again")],
             "observe": ["model", "temperature"],
         },
-        # -- delegation -----------------------------------------------------
         {
             "name": "delegation/explore",
             "files": NEEDLE,
@@ -872,15 +809,7 @@ def scenarios() -> list[dict[str, Any]]:
             "callbacks": [{"approve": True}],
             "steps": [{"start": {"agent": "ask"}}, turn("Delegate the search")],
         },
-        # The plan agent and its exit switch were removed at v3.0.0, which runs
-        # a saved `plan` default as `ask` (`REMOVED_BUILTIN_AGENTS` in
-        # vibe/core/agents/models.py), so no scenario switches out of it.
     ]
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

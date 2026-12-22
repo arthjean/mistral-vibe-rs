@@ -1,16 +1,3 @@
-"""What every black-box capture of the app server drives it with.
-
-Each scenario starts the server over stdio in a fresh home, behind the
-chat-completions stand-in of :mod:`stand_in`, and talks to it as a client
-would. This module holds what those captures share: the conversation a request
-to the stand-in carried (:func:`conversation`), one server process
-(:class:`Server`), what a scenario learned from the answers so a later step
-can name it (:class:`Session`), the abstract ``start`` and ``turn`` steps
-rendered in the dialect of the server being driven, a scenario runner over
-the shared step vocabulary (:func:`run_scenario`), and the normalizer of
-app-server answers (:class:`Normalizer`). Nothing here imports the reference.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -30,7 +17,6 @@ import stand_in
 QUIET_SECONDS = 0.5
 TURN_TIMEOUT = 30.0
 
-#: Keys whose string values are identities the server minted.
 ID_KEYS = {
     "id",
     "sessionId",
@@ -44,40 +30,17 @@ ID_KEYS = {
     "callbackId",
     "queueItemId",
 }
-#: Keys whose values are wall-clock readings.
 TIME_KEYS = {"createdAt", "updatedAt", "bumpedAt", "pinnedAt", "emittedAt", "startedAt", "completedAt"}
-#: Keys whose values count events, which depends on every notification a server
-#: raised before the call; whether one is zero is what a rewind decides.
 COUNTER_KEYS = {"eventId", "lastEventId"}
-#: Keys whose numeric values measure elapsed time or throughput: since v3.0.0
-#: a smart approval reports how long its model call took as `latency_ms`.
 DURATION_KEYS = {"durationMs", "latency_ms"}
 
 UUID = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-    # Since v3.0.0 the reference also mints prefixed ids, such as a turn's
-    # `turn-` and 32 hex digits, which reach error details and messages.
     r"|\b[a-z][a-z_]*-[0-9a-f]{32}\b"
 )
 
 
-# --------------------------------------------------------------------------
-# What each request to the chat-completions stand-in carried
-# --------------------------------------------------------------------------
-
-
 def commuted(operations: list[Any]) -> list[Any]:
-    """A JSON patch in one canonical order when its operations commute.
-
-    Operations on distinct paths, none inside another, apply in any order to
-    the same result. Since v3.0.0 the reference diffs the old and new session
-    through `jsonpatch` (`make_json_patch` in `vibe/app_server/_patch.py`),
-    which walks the changed keys as a set, so its order follows the
-    interpreter's string hashing and differs from one process to the next.
-    Sorting such a patch by path keeps what the contract fixes (which field,
-    which operation, which shape) and drops what it leaves free. A patch whose
-    paths repeat or nest is order-dependent and kept as written.
-    """
     paths = [item["path"] for item in operations if isinstance(item, dict) and isinstance(item.get("path"), str)]
     if len(paths) != len(operations) or len(set(paths)) != len(paths):
         return operations
@@ -89,19 +52,10 @@ def commuted(operations: list[Any]) -> list[Any]:
     return operations if nested else sorted(operations, key=lambda item: item["path"])
 
 
-#: Session fields that date a change, which a state diff carries or not
-#: depending on whether the clock moved between the two states it compares.
 CLOCK_KEYS = {"updatedAt", "createdAt", "bumpedAt"}
 
 
 def without_clock(message: dict[str, Any]) -> dict[str, Any] | None:
-    """``message`` with the patch operations on clock fields left out, or
-    nothing when it patched only those.
-
-    A session notification follows every state change, and whether the clock
-    moved between two changes depends on how long the step took, so such an
-    operation comes and goes with timing, on either side.
-    """
     params = message.get("params") or {}
     patch = params.get("patch")
     if not isinstance(patch, list):
@@ -117,13 +71,6 @@ def without_clock(message: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def conversation(messages: list[Any]) -> list[dict[str, Any]]:
-    """The turns a request sends, without the prose each server authors.
-
-    The system prompt and every tool result are the server's own text, so only
-    their roles are kept; what the user and the assistant said is the
-    scenario's, and is kept verbatim.
-    """
-
     turns: list[dict[str, Any]] = []
     for message in messages:
         if not isinstance(message, dict):
@@ -147,17 +94,8 @@ def conversation(messages: list[Any]) -> list[dict[str, Any]]:
     return turns
 
 
-# --------------------------------------------------------------------------
-# One server process
-# --------------------------------------------------------------------------
-
-
 class Server(blackbox.Agent):
-    """One app server process and the client side of its connection."""
-
     def wait_for(self, predicate: Any, timeout: float = TURN_TIMEOUT) -> list[dict[str, Any]]:
-        """Everything the server writes until one message satisfies `predicate`."""
-
         messages: list[dict[str, Any]] = []
         deadline = time.monotonic() + timeout
         while True:
@@ -176,14 +114,6 @@ class Server(blackbox.Agent):
 
 
 class Session:
-    """What a scenario learned: sessions, and the entries each turn added."""
-
-    #: Whether each turn names its user message with a fresh
-    #: ``clientUserMessageId``, the id a v3 rewind or fork resolves a user
-    #: entry by (``history_user_anchor`` in
-    #: harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_fork.py),
-    #: rather than learning the entry ids history announces. A driver
-    #: recaptured at v3 turns it on.
     client_ids = False
 
     def __init__(self, root: Path) -> None:
@@ -211,8 +141,6 @@ class Session:
                     table.append(entry["id"])
 
     def turn_params(self, dialect: str, session_id: str, text: str) -> dict[str, Any]:
-        """The parameters of a ``turn/start``, naming its user message when
-        :attr:`client_ids` is on."""
         params = render_turn(dialect, session_id, text)
         if self.client_ids:
             message_id = str(uuid.uuid4())
@@ -237,14 +165,11 @@ class Session:
 
 
 def render_start(dialect: str, workspace: Path, agent: str) -> dict[str, Any]:
-    # Both servers read `SessionStartParams.agentConfig` over stdio
-    # (vibe/app_server/protocol.py).
     del dialect
     return {"agentConfig": {"cwd": str(workspace), "agent": agent}}
 
 
 def render_turn(dialect: str, session_id: str, text: str) -> dict[str, Any]:
-    # Both servers read `TurnStartParams.message` (vibe/app_server/protocol.py).
     del dialect
     return {"sessionId": session_id, "message": [{"type": "text", "text": text}]}
 
@@ -267,17 +192,11 @@ def run_scenario(
     quiet: float,
     session_factory: Any = None,
 ) -> dict[str, Any]:
-    """Runs one scenario against a fresh server.
-
-    ``session_factory`` lets another capture script learn more from the answers
-    than rewinds need, such as the review oracle's owners and regions.
-    """
     backend = stand_in.Backend()
     with host_env.scratch_root("vibe-rewind-oracle-") as root:
         session = (session_factory or Session)(root)
         world = session.world
         try:
-            # A tool call may name a scenario directory, which only exists now.
             backend.responses = session.substitute(copy.deepcopy(scenario.get("backend", [])))
             (world.vibe_home / "config.toml").write_text(
                 base_config(backend, scenario.get("config", "")), encoding="utf-8", newline=""
@@ -294,8 +213,6 @@ def run_scenario(
             try:
                 run_steps(scenario, server, session, backend, steps, dialect, quiet)
             except OracleError as error:
-                # A step that never settles is an observation too: the rest of the
-                # scenario cannot run, but the others still can.
                 steps.append({"failure": str(error)})
             finally:
                 server.stop()
@@ -318,8 +235,6 @@ def run_scenario(
 
 
 def watched_file(path: Path) -> Any:
-    """A watched file's content: its text, its bytes in hexadecimal when they
-    are not UTF-8, or ``None`` when nothing is there."""
     if not path.is_file():
         return None
     data = path.read_bytes()
@@ -357,9 +272,6 @@ def run_steps(
             server.send({"jsonrpc": "2.0", "id": identifier, "method": "turn/start",
                          "params": session.turn_params(dialect, target, step["turn"])})
             if step.get("background"):
-                # The turn is left running; its answer arrives later.
-                # What it announced so far is drained, so the next
-                # observation holds only what that call raised.
                 time.sleep(step.get("settle", 0.5))
                 for message in server.collect(None, quiet):
                     session.learn(message)
@@ -379,19 +291,16 @@ def run_steps(
             blackbox.write_tree(world.workspace, step["write"])
             continue
         if "writeBytes" in step:
-            # A hand edit no text encoding can carry, given as hexadecimal.
             for name, data in step["writeBytes"].items():
                 target = world.workspace / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(bytes.fromhex(data))
             continue
         if "symlink" in step:
-            # A link inside the workspace, pointing at a path relative to it.
             for name, target in step["symlink"].items():
                 (world.workspace / name).symlink_to(target)
             continue
         if "remove" in step:
-            # A hand deletion, of a file or of a whole directory.
             for name in step["remove"]:
                 target = world.workspace / name
                 if target.is_dir():
@@ -405,7 +314,6 @@ def run_steps(
             }})
             continue
         if "context" in step:
-            # The conversation the most recent model request carried.
             with backend.lock:
                 latest = conversation(backend.bodies[-1].get("messages", [])) if backend.bodies else []
             steps.append({"context": latest})
@@ -426,26 +334,14 @@ def run_steps(
         })
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
 class Normalizer(blackbox.Normalizer):
-    #: The keys whose values are wall-clock readings.
     time_keys = TIME_KEYS
 
     def __init__(self, *arguments: Any, **keywords: Any) -> None:
         super().__init__(*arguments, **keywords)
-        #: Every nonzero event counter :meth:`collect_ids` saw in the run.
         self.counters: set[int] = set()
 
     def counter(self, value: int) -> int:
-        """An event counter as its rank among the run's nonzero counters
-        (1 for the smallest), zero staying zero: the clock-like value is
-        gone, but a sequence that resets or runs backward still reads as
-        one. A counter :meth:`collect_ids` never saw is ranked among those
-        it did, so the two sides rank alike."""
         if not value:
             return 0
         self.counters.add(value)
@@ -465,8 +361,6 @@ class Normalizer(blackbox.Normalizer):
         return super().value(value, key)
 
     def collect_ids(self, value: Any, key: str | None = None) -> None:
-        # Keys are walked sorted: an object's key order is not part of the
-        # contract, and numbering by it would make two equal states differ.
         if isinstance(value, dict):
             for name, item in sorted(value.items()):
                 self.collect_ids(item, name)
@@ -482,11 +376,6 @@ class Normalizer(blackbox.Normalizer):
             else:
                 for match in UUID.finditer(value):
                     self.identity(match.group(0))
-
-
-# --------------------------------------------------------------------------
-# Scenario steps
-# --------------------------------------------------------------------------
 
 
 def call(name: str, arguments: dict[str, Any], identifier: str) -> dict[str, Any]:

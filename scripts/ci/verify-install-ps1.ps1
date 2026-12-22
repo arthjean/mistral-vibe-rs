@@ -1,15 +1,4 @@
 #!/usr/bin/env pwsh
-# Drives `scripts/install.ps1` through the paths a Windows installation takes:
-# a clean install from a local release that a new shell then finds on the user
-# PATH, a reinstall that leaves that PATH entry single, a refusal when a partial
-# upgrade is already staged beside the target, a refusal when the manifest's
-# digest does not match the archive, a user PATH that cannot be written, and a
-# complete removal.
-#
-# The Windows CI job runs this against a release it just packaged. The user
-# PATH lives in scratch registry keys under HKEY_CURRENT_USER, which
-# `VIBE_USER_ENVIRONMENT_KEY` hands the installer, so a run on a workstation
-# never edits the PATH its own shells start with.
 
 [CmdletBinding()]
 param(
@@ -39,8 +28,6 @@ $pathEntry = [System.IO.Path]::GetFullPath($InstallDirectory).TrimEnd("\")
 $scratch = "Software\MistralVibeRS-verify-" + [guid]::NewGuid().ToString("N")
 $userEnvironment = "$scratch\Environment"
 $lockedEnvironment = "$scratch\Locked"
-# The PATH a user already has: one entry kept as a `%VAR%` reference, which a
-# rewrite must neither expand nor drop.
 $existingEntries = @("%USERPROFILE%\vibe-verify-tools", "C:\vibe-verify-existing")
 $env:VIBE_USER_ENVIRONMENT_KEY = $userEnvironment
 
@@ -52,8 +39,6 @@ function Assert-That {
     }
 }
 
-# Runs the installer expecting a refusal, and reports the message it refused
-# with. A run that completes is itself the failure this catches.
 function Assert-Refusal {
     param([string]$Pattern, [string]$Because, [string[]]$InstallerArguments = @())
 
@@ -83,7 +68,6 @@ function Set-ScratchPath([string]$Key, [string[]]$Entries) {
     }
 }
 
-# The user PATH as the registry holds it, and the kind of value it is stored as.
 function Get-ScratchPath([string]$Key) {
     $handle = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Key)
     try {
@@ -100,8 +84,6 @@ function Get-InstallEntryCount([string]$Key) {
     }).Count
 }
 
-# What a shell Explorer starts afterward resolves `vibe` to: its PATH is the
-# machine PATH followed by the expanded user PATH, not the PATH of this process.
 function Invoke-FreshShell([string]$Key) {
     $user = [Environment]::ExpandEnvironmentVariables(((Get-ScratchPath $Key).Entries -join ";"))
     $machine = [Environment]::GetEnvironmentVariable("Path", "Machine")
@@ -146,7 +128,6 @@ try {
     Write-Output "== a reinstall keeps the user PATH entry single =="
     & $installer | Out-Null
     Assert-That ((Get-InstallEntryCount $userEnvironment) -eq 1) "a reinstall added $pathEntry to the user PATH again"
-    # The same directory spelled with another case and a trailing separator.
     Set-ScratchPath $userEnvironment (@($pathEntry.ToUpperInvariant() + "\") + $existingEntries)
     & $installer | Out-Null
     Assert-That ((Get-InstallEntryCount $userEnvironment) -eq 1) `
@@ -203,8 +184,6 @@ try {
     }
     $env:VIBE_USER_ENVIRONMENT_KEY = $lockedEnvironment
     try {
-        # Standard error is left alone: Windows PowerShell 5.1 turns a native
-        # command's redirected error stream into a terminating error here.
         $printed = (& $shell -NoProfile -NonInteractive -File $installer) -join "`n"
         $status = $LASTEXITCODE
     } finally {
@@ -228,8 +207,6 @@ try {
     Assert-That (($stored.Entries -join ";") -eq ($existingEntries -join ";")) `
         "-Uninstall left the user PATH as $($stored.Entries -join ';')"
 } finally {
-    # Windows PowerShell 5.1 opens every key of a tree for writing to delete it,
-    # which the locked key refuses, so that key goes first on its own.
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($lockedEnvironment, $false)
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($scratch, $false)
 }

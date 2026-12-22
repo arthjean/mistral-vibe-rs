@@ -71,13 +71,11 @@ RESPONSE_TIMEOUT = 40.0
 SERVICE = "ai.mistral.vibe"
 KEYRING_VARIABLE = "VIBE_ORACLE_KEYRING"
 
-#: Keys whose values are wall-clock readings.
 TIME_KEYS = {"createdAt", "updatedAt", "emittedAt", "startedAt", "completedAt"}
 DESCRIPTOR = re.compile(r"mcp-auth-descriptor:([0-9a-f]+):(\d+)")
 UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 BASE = re.compile(r"http://127\.0\.0\.1:(\d+)")
 
-#: The keyring backend the reference loads through ``PYTHON_KEYRING_BACKEND``.
 KEYRING_MODULE = '''
 import json
 import os
@@ -128,10 +126,6 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-# --------------------------------------------------------------------------
-# Scripted MCP servers
-# --------------------------------------------------------------------------
-
 TOOLS: list[dict[str, Any]] = [
     {"name": "search", "description": "Search the docs.\nMatches titles and bodies.", "inputSchema": {"type": "object"}},
     {"name": "fetch", "description": "Fetch one page", "inputSchema": {"type": "object"}},
@@ -167,8 +161,6 @@ SECURE = {"mcp": {"path": "/mcp", "tools": TOOLS, "token": "at-1"}, "routes": oa
 
 
 class Fixture:
-    """One scripted server process of a scenario."""
-
     def __init__(self, binary: Path, root: Path, name: str, script: dict[str, Any], redirect: int) -> None:
         directory = root / f"fixture-{name}"
         directory.mkdir()
@@ -211,14 +203,7 @@ class Fixture:
         self.process.wait(timeout=5)
 
 
-# --------------------------------------------------------------------------
-# The browser
-# --------------------------------------------------------------------------
-
-
 class Browser:
-    """Answers each authorization URL by requesting the loopback callback."""
-
     def __init__(self) -> None:
         self.visits: list[dict[str, Any]] = []
         self.threads: list[threading.Thread] = []
@@ -258,11 +243,6 @@ class Browser:
         self.threads = []
         visits, self.visits = self.visits, []
         return visits
-
-
-# --------------------------------------------------------------------------
-# One scenario
-# --------------------------------------------------------------------------
 
 
 class Run:
@@ -323,20 +303,12 @@ class Run:
         return json.loads(self.substitute(json.dumps(value)))
 
     def redirect_for(self, name: str) -> int | None:
-        """The loopback port a sign-in of `name` listens on."""
-
         for server, port in self.redirects.items():
             if server == name or name.startswith(server):
                 return port
         return None
 
     def collect(self, request_id: Any, wait: float | None = None) -> list[dict[str, Any]]:
-        """Everything the server writes until the answer and then silence.
-
-        A sign-in answers only once the browser came back, so the browser
-        visits every authorization URL the moment it is published.
-        """
-
         messages: list[dict[str, Any]] = []
         answered = request_id is None
         deadline = time.monotonic() + (RESPONSE_TIMEOUT if wait is None else wait)
@@ -411,18 +383,12 @@ class Run:
             for step in self.scenario["steps"]:
                 identifier += 1
                 if "start" in step:
-                    # Both servers read `SessionStartParams.agentConfig`.
                     params = {"agentConfig": {"cwd": str(self.world.workspace), "agent": "auto-approve"}}
                     self.server.send({"jsonrpc": "2.0", "id": identifier, "method": "session/start", "params": params})
                     observed = self.collect(identifier)
                     for message in observed:
                         self.learn(message)
                     answer = next((m for m in observed if "method" not in m and m.get("id") == identifier), {})
-                    # What a start publishes about MCP races the start itself in
-                    # the reference: a source discovered before the session is
-                    # attached raises its `mcp_catalog/authRequired` into no
-                    # connection. Only whether the start succeeded is kept, and
-                    # the state it left is read by a later step.
                     started: dict[str, Any] = {"ok": "result" in answer}
                     if "error" in answer:
                         started["error"] = answer["error"]
@@ -440,15 +406,11 @@ class Run:
                     steps.append({"wire": {name: self.fixtures[name].requests() for name in step["wire"]}})
                     continue
                 if "settle" in step:
-                    # Lets a start's discovery finish; what it published is
-                    # dropped for the reason `start` gives.
                     time.sleep(step["settle"])
                     self.collect(None)
                     continue
                 request = self.substitute_value(step["send"])
                 self.server.send({"jsonrpc": "2.0", "id": identifier, **request})
-                # A request the server may leave unanswered is given a bounded
-                # wait, and whether it answered within it is the observation.
                 observed = self.collect(identifier, step.get("wait"))
                 response = next((m for m in observed if "method" not in m and m.get("id") == identifier), None)
                 entry: dict[str, Any] = {
@@ -493,14 +455,7 @@ class Run:
         host_env.remove_tree(self.root)
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
 def reduce_runtime(value: Any) -> Any:
-    """A runtime snapshot reduced to its MCP state, the part this row owns."""
-
     if isinstance(value, dict):
         return {
             key: ({"mcp": item.get("mcp")} if key == "runtime" and isinstance(item, dict) else reduce_runtime(item))
@@ -517,8 +472,6 @@ class Normalizer:
         self.bases = {fixture.base: f"http://<server:{name}>" for name, fixture in run.fixtures.items()}
         self.redirects = {str(port): f"<redirect:{name}>" for name, port in run.redirects.items()}
         self.sessions = {session: f"<session-{index + 1}>" for index, session in enumerate(run.sessions)}
-        # A descriptor revision hashes the source's authorization identity; the
-        # generation after it is what a sign-in or a sign-out moves.
         self.descriptors: dict[str, str] = {}
         self.paths = sorted(
             ((str(run.world.workspace), "<ws>"), (str(run.world.vibe_home), "<vibe-home>"),
@@ -592,11 +545,6 @@ def authored_strings(scenario: dict[str, Any]) -> set[str]:
         walk(tool)
         found.add(tool["description"].split("\n", 1)[0])
     return found
-
-
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
 
 
 def send(method: str, **params: Any) -> dict[str, Any]:
@@ -741,10 +689,6 @@ def scenarios() -> list[dict[str, Any]]:
             ],
         },
         {
-            # Since v2.25.8 a server holding no session still publishes the
-            # authorization URL of a sign-in, so the sessionless login
-            # completes; the name predates that change and stays with the
-            # corpus until the next re-pin.
             "name": "sessionless/login-publishes-nothing",
             "servers": {"secure": SECURE},
             "config": SECURE_SERVER,
@@ -877,11 +821,6 @@ def scenarios() -> list[dict[str, Any]]:
     ]
 
 
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
-
-
 def build_fixture() -> Path:
     result = subprocess.run(
         ["cargo", "build", "-p", "vibe-app-server", "--features", "test-fixtures", "--bin", "vibe-oauth-script-fixture", "--message-format", "json"],
@@ -898,8 +837,6 @@ def build_fixture() -> Path:
 
 
 def renormalize(scenario: dict[str, Any], raw: dict[str, Any]) -> Any:
-    """The normalization of a raw capture (see `capture_scenario`), as
-    `--renormalize` runs it."""
     root = Path(raw["root"])
     run = SimpleNamespace(
         root=root,
@@ -919,8 +856,6 @@ def capture_scenario(scenario: dict[str, Any], command: list[str], dialect: str,
         normalizer = Normalizer(scenario, run)
         entry = {"name": scenario["name"], "scenario": scenario, "observed": normalizer.value(copy.deepcopy(steps))}
         if raw:
-            # The steps and what the normalizer reads of the run, so
-            # `--renormalize` can normalize them again.
             entry["raw"] = {
                 "steps": steps,
                 "root": str(run.root),
@@ -973,7 +908,6 @@ def main() -> int:
             started = time.monotonic()
             entry = capture_scenario(scenario, command, dialect, fixture, arguments.quiet, arguments.raw)
             if dialect == "reference":
-                # A corpus holds only what the reference answers every time.
                 again = capture_scenario(scenario, command, dialect, fixture, arguments.quiet, False)
                 if again["observed"] != entry["observed"]:
                     raise OracleError(f"scenario {scenario['name']} is not deterministic across two captures")

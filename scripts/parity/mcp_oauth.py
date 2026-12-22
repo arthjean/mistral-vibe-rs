@@ -66,7 +66,6 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 SERVICE = "ai.mistral.vibe"
 STEP_TIMEOUT = 30.0
 
-#: Placeholders for what differs between two runs of the same scenario.
 BASE_PLACEHOLDER = "http://__BASE__"
 REDIRECT_PLACEHOLDER = "__REDIRECT__"
 
@@ -74,10 +73,6 @@ REDIRECT_PLACEHOLDER = "__REDIRECT__"
 def digest(text: str) -> dict[str, Any]:
     return {"prose": len(text), "sha256": hashlib.sha256(text.encode()).hexdigest()}
 
-
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
 
 PRM_PATH = "GET /.well-known/oauth-protected-resource/mcp"
 PRM_ROOT = "GET /.well-known/oauth-protected-resource"
@@ -155,7 +150,6 @@ def all_scenarios() -> list[dict[str, Any]]:
     stored = {"tokens": STORED_TOKENS, "client_info": STORED_CLIENT, "fingerprint": "current"}
     expired = {"tokens": EXPIRED_TOKENS, "client_info": STORED_CLIENT, "fingerprint": "current"}
     return [
-        # Signing in.
         scenario("login/dcr", full_routes(), [LOGIN, RESOLVE]),
         scenario(
             "login/discovery-fallbacks",
@@ -259,7 +253,6 @@ def all_scenarios() -> list[dict[str, Any]]:
         scenario("login/forbidden", {"POST /mcp": [{"status": 403}, INITIALIZED]}, [LOGIN], keyring=stored, browser="none"),
         scenario("login/not-oauth", {}, [LOGIN], server={"transport": "streamable-http", "auth": {"type": "static", "headers": {"X-Key": "k"}}}, browser="none"),
         scenario("login/headless", {}, [LOGIN, RESOLVE], keyring="headless", browser="none"),
-        # Resolving a stored credential.
         scenario("resolve/missing", {}, [RESOLVE], browser="none"),
         scenario("resolve/valid", {}, [RESOLVE, RESOLVE], keyring=stored, browser="none"),
         scenario("resolve/lowercase-type", {}, [RESOLVE], keyring={**stored, "tokens": {**STORED_TOKENS, "token_type": "bearer"}}, browser="none"),
@@ -309,16 +302,10 @@ def all_scenarios() -> list[dict[str, Any]]:
             browser="none",
         ),
         scenario("resolve/headless", {}, [RESOLVE], keyring="headless", browser="none"),
-        # Rejections and signing out.
         scenario("reject/after-resolve", {}, [RESOLVE, REJECT, RESOLVE], keyring=stored, browser="none"),
         scenario("logout/stored", {}, [RESOLVE, LOGOUT, RESOLVE], keyring=stored, browser="none"),
         scenario("logout/nothing-stored", {}, [LOGOUT], browser="none"),
     ]
-
-
-# --------------------------------------------------------------------------
-# Running one scenario against the reference
-# --------------------------------------------------------------------------
 
 
 def free_port() -> int:
@@ -360,8 +347,6 @@ def install_keyring(headless: bool) -> Any:
 
 
 class Browser:
-    """What the operator's browser does with each authorization URL."""
-
     def __init__(self, action: str, port: int) -> None:
         self.action = action
         self.port = port
@@ -562,8 +547,6 @@ def mask_parameter(name: str, value: str) -> str:
 
 
 def pkce_pairs(urls: list[str], raw: list[dict[str, Any]]) -> list[str]:
-    """Whether each token exchange proved the challenge its authorization URL carried."""
-
     challenges = [dict(parse_qsl(urlsplit(url).query)).get("code_challenge") for url in urls]
     verifiers = [
         dict(entry["body"]).get("code_verifier")
@@ -640,7 +623,7 @@ async def run_scenario(spec: dict[str, Any], fixture: Path) -> dict[str, Any]:
                         observed["result"] = describe(result)
                 except TimeoutError:
                     observed["outcome"] = {"error": "timeout"}
-                except Exception as error:  # noqa: BLE001 - the class is the observation
+                except Exception as error:  # noqa: BLE001
                     observed["outcome"] = {"error": error_kind(error)}
                 observed["urls"] = [authorization_url(url) for url in urls]
                 urls.clear()
@@ -680,7 +663,6 @@ def describe(result: Any) -> dict[str, Any]:
 def capture(reference: dict[str, str], fixture: Path) -> dict[str, Any]:
     import logging
 
-    # The SDK logs every refused flow with a traceback; the class is recorded.
     logging.disable(logging.CRITICAL)
     scenarios = []
     for spec in all_scenarios():
@@ -702,11 +684,6 @@ def capture(reference: dict[str, str], fixture: Path) -> dict[str, Any]:
         "service": SERVICE,
         "scenarios": scenarios,
     }
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def build_fixture() -> Path:

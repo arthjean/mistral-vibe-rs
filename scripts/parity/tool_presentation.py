@@ -81,8 +81,6 @@ import re
 import sys
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from inprocess import SocketGuard
 from pin import DEFAULT_REFERENCE
 from reference import DEFAULT_CACHE, OracleError, reexecute_pinned
@@ -93,32 +91,17 @@ SCHEMA_VERSION = 3
 DEFAULT_OUTPUT = Path(".parity/tool-presentation-corpus.json")
 DEFAULT_CORPUS = Path("crates/vibe-harness/tests/tool-presentation/corpus.json")
 
-#: The session every entry belongs to.
 SESSION_ID = "parity-session"
 
-#: An identifier-shaped token: a verb, a status word, an enum member. The bright
-#: line is that it carries no whitespace and no punctuation beyond the hyphen,
-#: so no sentence can pass for one.
 _IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 
-#: A path or a size: segments, dots and separators, and nothing that could
-#: hold a sentence.
 _POINTER = re.compile(r"[A-Za-z0-9._~/-]{1,128}")
 
 
-#: One guard for the process, consulted by ``main`` after the capture. A
-#: projection is pure, so nothing here has a reason to open a socket.
 GUARD = SocketGuard()
 
 
-# --------------------------------------------------------------------------
-# Driving the reference
-# --------------------------------------------------------------------------
-
-
 def generic_display(tool: str) -> dict[str, Any]:
-    """The raw header a harness reports before any projection: the tool key."""
-
     return {
         "summary": tool,
         "verb": "Running",
@@ -130,8 +113,6 @@ def generic_display(tool: str) -> dict[str, Any]:
 
 
 def raw_entry(case: dict[str, Any]) -> dict[str, Any]:
-    """The wire entry a harness would report for ``case``."""
-
     detail = {
         "kind": "tool",
         "toolName": case["toolName"],
@@ -164,8 +145,6 @@ def raw_entry(case: dict[str, Any]) -> dict[str, Any]:
 
 
 def capture() -> list[dict[str, Any]]:
-    """One record per scenario, in table order."""
-
     from vibe.app_server._unified_tool_projection import project_unified_history_entry
     from vibe.app_server.models import validate_history_entry
 
@@ -201,20 +180,11 @@ def capture() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# The committable projection
-# --------------------------------------------------------------------------
-
-
 def digest(value: str) -> dict[str, Any]:
-    """Prose as its length in code points and its SHA-256, never its content."""
-
     return {"prose": len(value), "sha256": hashlib.sha256(value.encode("utf-8")).hexdigest()}
 
 
 def literal_values(value: Any, into: set[str]) -> None:
-    """Every string ``value`` holds, at any depth."""
-
     if isinstance(value, dict):
         for item in value.values():
             literal_values(item, into)
@@ -226,14 +196,6 @@ def literal_values(value: Any, into: set[str]) -> None:
 
 
 def keeps_literal(value: str, authored: set[str]) -> bool:
-    """Whether a captured string may be committed as it stands.
-
-    Three shapes may: a value the scenario supplied and the projection reads
-    back, an identifier-shaped token, and a path or size. Each is a name or a
-    pointer, which is what ``NOTICE`` allows. Anything else is treated as
-    reference-authored prose and committed as a digest.
-    """
-
     return (
         value in authored
         or bool(_IDENTIFIER.fullmatch(value))
@@ -242,8 +204,6 @@ def keeps_literal(value: str, authored: set[str]) -> bool:
 
 
 def project(value: Any, authored: set[str]) -> Any:
-    """The committable form: names and pointers verbatim, prose as a digest."""
-
     if isinstance(value, dict):
         return {key: project(item, authored) for key, item in value.items()}
     if isinstance(value, list):
@@ -254,14 +214,6 @@ def project(value: Any, authored: set[str]) -> Any:
 
 
 def project_record(record: dict[str, Any]) -> dict[str, Any]:
-    """One scenario projected, with its own inputs as the authored vocabulary.
-
-    The scenario is this repository's own text plus the defaults the
-    reference's wire model fills, and stays verbatim: a replay feeds it to this
-    port. A default that is not a name would be reference text, so the capture
-    refuses it rather than ship it.
-    """
-
     authored: set[str] = set()
     literal_values(record["scenario"], authored)
     supplied: set[str] = set()
@@ -298,11 +250,6 @@ def build_corpus(records: list[dict[str, Any]], reference: dict[str, str]) -> di
         ),
         "scenarios": [project_record(record) for record in records],
     }
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -344,7 +291,6 @@ def rendered_corpus(records: list[dict[str, Any]], reference: dict[str, str]) ->
 
 def main() -> int:
     arguments = parse_arguments()
-    # No capture may read this machine's stored credentials.
     os.environ.setdefault("VIBE_TEST_DISABLE_KEYRING", "1")
     try:
         commit, _ = reexecute_pinned(
@@ -357,8 +303,6 @@ def main() -> int:
         GUARD.install()
         records = capture()
         if GUARD.attempts:
-            # Checked before anything is written, so a capture that reached for
-            # the network leaves no partial corpus behind.
             raise OracleError(
                 "the capture attempted network access: " + "; ".join(sorted(set(GUARD.attempts)))
             )

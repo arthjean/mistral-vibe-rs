@@ -48,20 +48,14 @@ from reference import add_commit_argument
 REPOSITORY = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = REPOSITORY / "crates/vibe-app-server/src/wire_validation/schema.json"
 DEFAULT_CASES = REPOSITORY / "crates/vibe-app-server/tests/wire-validation/cases.json"
-#: The values every field is tried with, alone, on top of a valid input.
 PROBE_VALUES: list[Any] = [None, 0, 1, -1, 1.5, True, "", "x", " 5 ", "true", [], ["x"], [1], {}, {"a": 1}]
-#: The values a nested field is tried with.
 NESTED_VALUES: list[Any] = [None, 1, "x", True, [], {}]
 CENSUS = REPOSITORY / "crates/vibe-app-server/tests/app-server-surface/corpus.json"
 SCHEMA_VERSION = 1
-#: Longest string the file may carry: names, aliases, patterns and literals
-#: are all shorter, and anything longer would be prose.
 MAX_CAPTURED_STRING = 120
 
 
 class Reducer:
-    """Walks pydantic-core schemas into the reduced node format."""
-
     def __init__(self) -> None:
         self.defs: dict[str, Any] = {}
         self.refs: dict[str, dict[str, Any]] = {}
@@ -107,8 +101,6 @@ class Reducer:
             if "schema" in schema:
                 reduced["schema"] = self.node(schema["schema"])
             inner = reduced.get("schema", {})
-            # A model validator wraps the model's own schema; it belongs to
-            # the model wherever the model is referenced.
             owner = self.model_class(schema.get("schema", {}))
             owners = {base.__qualname__ for base in owner.__mro__} if owner else set()
             if inner.get("type") == "ref" and name.rpartition(".")[0] in owners:
@@ -146,10 +138,6 @@ class Reducer:
         if kind == "union" and all(
             choice.get("type") == "literal" for choice in map(union_choice, schema["choices"])
         ):
-            # A union of literals, such as `MCPAddParams.transport`
-            # (vibe/app_server/protocol.py), accepts exactly the joint values,
-            # so it is recorded as one literal. Pydantic refuses it once per
-            # choice, which the cases record and the replay ledgers.
             return {
                 "type": "literal",
                 "expected": [
@@ -173,7 +161,6 @@ class Reducer:
         raise Unreduced(kind)
 
     def model_class(self, schema: dict[str, Any]) -> type | None:
-        """The model class a schema validates, through references."""
         if schema.get("type") == "definition-ref":
             schema = self.refs.get(schema["schema_ref"], {})
         return schema["cls"] if schema.get("type") == "model" else None
@@ -183,7 +170,7 @@ class Reducer:
         ref = {"type": "ref", "name": name}
         if name in self.defs:
             return ref
-        self.defs[name] = None  # a placeholder that stops recursion
+        self.defs[name] = None
         inner = schema["schema"]
         post = []
         while inner["type"].startswith("function-"):
@@ -196,8 +183,6 @@ class Reducer:
         for field_name, field in inner["fields"].items():
             alias = field.get("validation_alias", field_name)
             choices = None
-            # `AliasChoices` of plain keys reads as a list of one-key paths; the
-            # first is the spelling the field serializes under.
             if isinstance(alias, list) and all(
                 isinstance(path, list) and len(path) == 1 and isinstance(path[0], str) for path in alias
             ):
@@ -231,20 +216,14 @@ class Reducer:
 
 
 class Unreduced(OracleError):
-    """A schema kind the reduced format, and so the port's walker, lacks."""
+    pass
 
 
 def union_choice(choice: Any) -> dict[str, Any]:
-    """A union choice's schema, without its optional label."""
     return choice[0] if isinstance(choice, tuple) else choice
 
 
 def model_named(name: str) -> type:
-    """The parameter model the census names, from the module declaring it.
-
-    Most models live in `vibe.app_server.protocol`; a method added at v3 may
-    take its model from a sibling module, such as `_setup_oidc`.
-    """
     import importlib
     import pkgutil
 
@@ -292,10 +271,6 @@ def capture() -> dict[str, Any]:
         if not name:
             methods[entry["name"]] = None
             continue
-        # A model holding a kind the format lacks is named under `unreduced`
-        # with that kind rather than recorded partially: its methods stay
-        # unvalidated, which the census counts as unmeasured. Reducing into a
-        # scratch reducer first keeps its partial definitions out of `defs`.
         try:
             Reducer().reduce_model(model_named(name))
         except Unreduced as error:
@@ -303,11 +278,6 @@ def capture() -> dict[str, Any]:
             continue
         methods[entry["name"]] = reducer.reduce_model(model_named(name))
     lifecycle = {"initialize": reducer.reduce_model(protocol.InitializeParams)}
-    # Models a handler validates past its parameters and refuses the request
-    # on. None at v3.1.0: `callback/result` validates `CallbackResultParams`,
-    # whose `output` is any JSON value, and reads an approval's output past it
-    # only to record a grant, swallowing the refusal (`_record_approval_grant`
-    # in vibe/app_server/_unified_harness_backend_adapter.py).
     nested: dict[str, str] = {}
     return {
         "schemaVersion": SCHEMA_VERSION,
@@ -326,15 +296,6 @@ def capture() -> dict[str, Any]:
 
 
 class Cases:
-    """Inputs for every parameter model, and what pydantic answered each.
-
-    An input is a valid one built from the reduced schema with one value
-    replaced, at the top level or one model deep, so every constraint, every
-    lax coercion and every nested path is exercised. What is recorded is the
-    error type and location of each issue, in order, or the value pydantic
-    produced: names and values only, never a message.
-    """
-
     def __init__(self, defs: dict[str, Any]) -> None:
         self.defs = defs
 
@@ -381,8 +342,6 @@ class Cases:
         return None
 
     def nested_models(self, node: dict[str, Any]) -> list[tuple[Any, dict[str, Any]]]:
-        """The model a field holds directly, through a list or a union arm,
-        with the value that places a valid one there."""
         kind = node["type"]
         if kind in {"default", "nullable", "function-after", "function-before"}:
             return self.nested_models(node["schema"])
@@ -482,7 +441,6 @@ def rendered(payload: dict[str, Any]) -> str:
 
 
 def compact(payload: dict[str, Any]) -> str:
-    """One case per line, which keeps a large corpus diffable."""
     lines = [json.dumps(case, ensure_ascii=False, sort_keys=False) for case in payload["cases"]]
     head = {key: value for key, value in payload.items() if key != "cases"}
     body = ",\n".join(lines)

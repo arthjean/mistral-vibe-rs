@@ -45,8 +45,6 @@ from pathlib import Path
 import sys
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import DEFAULT_CACHE, OracleError, reexecute_pinned
 from reference import add_commit_argument
@@ -54,14 +52,7 @@ from reference import add_commit_argument
 SCHEMA_VERSION = 1
 DEFAULT_OUTPUT = Path("crates/vibe-core/tests/checkpoints/opcodes.json")
 
-#: The floor the replay asserts, so a regeneration that captured almost nothing
-#: fails instead of reporting a clean but empty run.
 MINIMUM_OPCODE_FIXTURES = 30
-
-
-# --------------------------------------------------------------------------
-# Fixtures
-# --------------------------------------------------------------------------
 
 
 def _numbered(count: int, prefix: str = "body") -> str:
@@ -69,15 +60,6 @@ def _numbered(count: int, prefix: str = "body") -> str:
 
 
 def _above_threshold_with_a_popular_line() -> str:
-    """250 lines carrying one line five times.
-
-    CPython drops an element of the second sequence occurring more than
-    ``len(b) // 100 + 1`` times once that sequence reaches 200 elements. Five
-    occurrences in 250 lines is over that bound, so this fixture answers one way
-    with the heuristic and another without it, which is the whole point of the
-    reference passing ``autojunk=False``.
-    """
-
     lines = []
     for index in range(250):
         lines.append("shared\n" if index % 50 == 10 else f"body {index}\n")
@@ -85,13 +67,6 @@ def _above_threshold_with_a_popular_line() -> str:
 
 
 def line_fixtures() -> list[dict[str, Any]]:
-    """Single-side inputs, which measure the split rather than the diff.
-
-    ``text`` of ``None`` is an absent file; a text carrying a NUL is binary. The
-    reference answers those two apart, and an engine that confused them would
-    report a deleted file as unreadable.
-    """
-
     boundaries = [
         ("vertical-tab", "\v"),
         ("form-feed", "\f"),
@@ -132,8 +107,6 @@ def line_fixtures() -> list[dict[str, Any]]:
 
 
 def opcode_fixtures() -> list[dict[str, Any]]:
-    """Input pairs, ordered by the shape of the change they exercise."""
-
     body = "one\ntwo\nthree\nfour\nfive\n"
     return [
         {"name": "identical-single-line", "a": "only\n", "b": "only\n"},
@@ -245,27 +218,12 @@ def opcode_fixtures() -> list[dict[str, Any]]:
     ]
 
 
-# --------------------------------------------------------------------------
-# Driving the reference
-# --------------------------------------------------------------------------
-
-
 def digest(lines: list[str]) -> str:
-    """A line sequence's identity, boundaries included.
-
-    Digesting the concatenation would not do: joining keepends lines rebuilds
-    the input exactly, so two different splits of the same text would digest
-    alike and the one thing this fixture measures would go unmeasured. Prefixing
-    each line with its length makes the boundary set part of the digest.
-    """
-
     body = "".join(f"{len(line)}:{line}" for line in lines)
     return "sha256:" + hashlib.sha256(body.encode("utf-8")).hexdigest()[:32]
 
 
 def observed_lines(text: str | None) -> tuple[list[str] | None, dict[str, Any] | None]:
-    """What the reference's ``_decode_lines`` answers for ``text``."""
-
     from vibe.core.checkpoints.history import _decode_lines
     from vibe.core.checkpoints.models import FileState
 
@@ -310,8 +268,6 @@ def capture_opcode_fixture(fixture: dict[str, Any]) -> dict[str, Any]:
         a=resolved["a"], b=resolved["b"], autojunk=False
     ).get_opcodes()
 
-    # The reference's own consumer must agree with the raw opcode list, or this
-    # corpus would pin something `_regions` does not actually use.
     regions = list(_regions(resolved["a"], resolved["b"]))
     changes = [opcode for opcode in opcodes if opcode[0] != "equal"]
     if len(regions) != len(changes):
@@ -355,11 +311,6 @@ def build_corpus(commit: str) -> dict[str, Any]:
         "lineFixtures": lines,
         "opcodeFixtures": opcodes,
     }
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

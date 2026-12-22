@@ -107,11 +107,6 @@ TELEMETRY_EVENTS = {
 }
 
 
-# --------------------------------------------------------------------------
-# The checkout
-# --------------------------------------------------------------------------
-
-
 def run_git(world: blackbox.World, *args: str, cwd: Path | None = None, check: bool = True) -> str:
     result = subprocess.run(
         ["git", *args], cwd=cwd or world.workspace, env=git_env(world),
@@ -165,7 +160,6 @@ def prepare_git(world: blackbox.World, spec: dict[str, Any] | None, backend: Bac
         run_git(world, "config", key, value)
     for name, contents in spec.get("dirty", {}).items():
         if isinstance(contents, dict):
-            # Incompressible text, generated rather than carried in the corpus.
             contents = "".join(
                 hashlib.sha256(str(index).encode()).hexdigest() + "\n"
                 for index in range(int(contents["random"]))
@@ -175,11 +169,6 @@ def prepare_git(world: blackbox.World, spec: dict[str, Any] | None, backend: Bac
         path.write_text(contents, encoding="utf-8", newline="")
     if spec.get("detached"):
         run_git(world, "checkout", "-q", "--detach")
-
-
-# --------------------------------------------------------------------------
-# Running a scenario
-# --------------------------------------------------------------------------
 
 
 def run_scenario(scenario: dict[str, Any], command: list[str], quiet: float) -> dict[str, Any]:
@@ -205,8 +194,6 @@ def run_scenario(scenario: dict[str, Any], command: list[str], quiet: float) -> 
                     MISTRAL_API_KEY=API_KEY,
                     VIBE_API_BASE=f"{backend.base}/v1/chat/completions",
                 ),
-                # The port's fixture delivers the events its server raises only
-                # when asked; the reference ignores the variable.
                 "VIBE_ORACLE_TELEMETRY": "1",
             }
             for key, value in scenario.get("env", {}).items():
@@ -224,7 +211,6 @@ def run_scenario(scenario: dict[str, Any], command: list[str], quiet: float) -> 
             finally:
                 backend.release.set()
                 server.stop()
-            # Telemetry is sent in the background; give the last of it a moment.
             if scenario.get("telemetry"):
                 time.sleep(quiet)
             return {
@@ -274,9 +260,6 @@ def teleport_event(message: dict[str, Any]) -> dict[str, Any] | None:
 
 def collect_teleport(server: app_server_client.Server, request_id: Any, stop: set[str],
                      quiet: float) -> list[dict[str, Any]]:
-    """Everything the server writes until the request is answered and an event
-    of a stopping kind arrived, then silence."""
-
     messages: list[dict[str, Any]] = []
     answered = request_id is None
     stopped = False
@@ -298,7 +281,6 @@ def collect_teleport(server: app_server_client.Server, request_id: Any, stop: se
         messages.append(message)
         if message.get("id") == request_id and "method" not in message:
             answered = True
-            # A refused request starts nothing to wait for.
             if "error" in message:
                 stopped = True
         event = teleport_event(message)
@@ -307,9 +289,6 @@ def collect_teleport(server: app_server_client.Server, request_id: Any, stop: se
 
 
 def sequence(messages: list[dict[str, Any]], request_id: Any) -> list[Any]:
-    """The messages a teleport step saw, in order: its answer, each Teleport
-    event, and the other notifications by method."""
-
     observed: list[Any] = []
     for message in messages:
         if message.get("timeout") or message.get("exited"):
@@ -433,8 +412,6 @@ def run_steps(
 
 
 def checkout_view(world: blackbox.World, spec: dict[str, Any]) -> dict[str, Any]:
-    """What a step asks of the checkout: refs and marker files."""
-
     view: dict[str, Any] = {}
     head = run_git(world, "rev-parse", "HEAD", check=False)
     for ref in spec.get("refs", []):
@@ -453,14 +430,7 @@ def checkout_view(world: blackbox.World, spec: dict[str, Any]) -> dict[str, Any]
     return view
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
 def telemetry_view(body: Any) -> list[dict[str, Any]]:
-    """The Teleport events a datalake post carries, with their properties."""
-
     events = body if isinstance(body, list) else [body]
     found = []
     for event in events:
@@ -487,9 +457,6 @@ def telemetry_view(body: Any) -> list[dict[str, Any]]:
 
 
 def summary_requests(bodies: list[Any]) -> list[Any]:
-    """The model calls that summarize a session for Teleport: no tools, and the
-    last message a user message the server wrote."""
-
     found = []
     for body in bodies:
         if not isinstance(body, dict) or "messages" not in body or body.get("tools"):
@@ -514,11 +481,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
     }
     normalizer.collect_ids(observed)
     return normalizer.value(observed)
-
-
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
 
 
 def send(method: str, **params: Any) -> dict[str, Any]:
@@ -550,22 +512,16 @@ def until(step: dict[str, Any], *kinds: str) -> dict[str, Any]:
 
 
 START: dict[str, Any] = {"start": {}}
-#: A turn that gives the session a history.
 HISTORY_TURN = {"turn": "Fix the failing test"}
 
-#: Selecting the scenario's single project through a configure picker leaves
-#: a saved link, which is how a later Teleport picker resolves its project.
 def linked(project_id: str = "proj-1") -> list[dict[str, Any]]:
     return [open_picker("configure"), picker("select", projectId=project_id)]
 
 
 ONE_PROJECT = {"pages": {"": page(project("proj-1", "Repo"))}}
 
-#: Where a provider with no server behind it points: :func:`run_scenario`
-#: replaces it with a port of its own that refuses every connection.
 DEAD_BASE = "$DEAD"
 
-#: An active model on a provider of its own, with the Mistral provider second.
 OTHER_TABLES = (
     "\n[[providers]]\n"
     'name = "other"\n'
@@ -590,7 +546,6 @@ def scenarios() -> list[dict[str, Any]]:
     def add(name: str, steps: list[dict[str, Any]], **extra: Any) -> None:
         found.append({"name": name, "steps": steps, **extra})
 
-    # ---------------------------------------------------------------- gate
     add("gate/no-history-no-prompt", [START, open_picker("teleport")], code=ONE_PROJECT)
     add("gate/prompt-without-history", [START, open_picker("teleport", prompt="Go")], code=ONE_PROJECT)
     add("gate/history-without-prompt", [START, HISTORY_TURN, open_picker("teleport")], code=ONE_PROJECT)
@@ -628,7 +583,6 @@ def scenarios() -> list[dict[str, Any]]:
     add("gate/detached-head", [START, open_picker("configure")], code=ONE_PROJECT,
         git={"detached": True})
 
-    # -------------------------------------------------------------- picker
     add("picker/configure-unlinked", [START, open_picker("configure")], code={
         "pages": {"": page(project("proj-1", "Repo"), project("proj-2", "Other",
                                                                repos=["https://github.com/x/y.git"]),
@@ -703,7 +657,6 @@ def scenarios() -> list[dict[str, Any]]:
     add("picker/ssh-remote", [START, open_picker("configure"), picker("select", projectId="proj-1")],
         code=ONE_PROJECT, git={"remotes": {"origin": "git@github.com:Oracle/Repo.git"}})
 
-    # ----------------------------------------------------------------- run
     linked_run = [START, *linked()]
     add("run/already-pushed", [*linked_run, open_picker("teleport", prompt="Go"), teleport()],
         code=ONE_PROJECT)
@@ -745,7 +698,6 @@ def scenarios() -> list[dict[str, Any]]:
     add("run/project-id-spaces", [*linked_run, open_picker("teleport", prompt="Go"),
                                   teleport(project_id=" proj-1 ")], code=ONE_PROJECT)
 
-    # ------------------------------------------------------------- summary
     add("summary/history-with-prompt", [START, HISTORY_TURN, *linked(),
                                         open_picker("teleport", prompt="Go"), teleport()],
         code=ONE_PROJECT, backend=[{"text": "Looked at it."}, {"text": "<summary>Fixing a test</summary>"}])
@@ -766,7 +718,6 @@ def scenarios() -> list[dict[str, Any]]:
                              open_picker("teleport", prompt="Go"), teleport()],
         code=ONE_PROJECT, backend=[{"text": "Looked at it."}, {"text": "<summary>" + "x" * 8001 + "</summary>"}])
 
-    # --------------------------------------------------------------- nuage
     run_steps_ = [*linked_run, open_picker("teleport", prompt="Go"), teleport()]
     add("nuage/request-shape", run_steps_, code=ONE_PROJECT,
         git={"dirty": {"src/app.py": "print('hi')\n"}})
@@ -791,7 +742,6 @@ def scenarios() -> list[dict[str, Any]]:
     add("nuage/huge-diff", run_steps_, code=ONE_PROJECT,
         git={"dirty": {"big.txt": {"random": 30_000}}})
 
-    # ----------------------------------------------------------- lifecycle
     blocked = {**ONE_PROJECT, "start": [{"block": True, **started()}]}
     add("lifecycle/answer-before-events", [*linked_run, open_picker("teleport", prompt="Go"),
                                            until(teleport(), "starting_workflow"),
@@ -839,7 +789,6 @@ def scenarios() -> list[dict[str, Any]]:
                                        {"checkout": {"bare": True}}],
         code=ONE_PROJECT, git={"ahead": 1})
 
-    # ----------------------------------------------------------------- git
     hostile = {
         "core.fsmonitor": "touch ../fsmonitor-ran; false",
         "core.sshCommand": "touch ../ssh-ran; false",
@@ -872,7 +821,6 @@ def scenarios() -> list[dict[str, Any]]:
         add(f"git/remote-spelling-{index}", [START, open_picker("configure")], code=ONE_PROJECT,
             git={"remotes": {"origin": spelling}}, spelling=spelling)
 
-    # ----------------------------------------------------------- telemetry
     add("telemetry/configure-select", [START, *linked()], code=ONE_PROJECT, telemetry=True)
     add("telemetry/configure-cancel", [START, open_picker("configure"), picker("cancel")],
         code=ONE_PROJECT, telemetry=True)
@@ -893,11 +841,6 @@ def scenarios() -> list[dict[str, Any]]:
         backend=[{"text": "Looked at it."}, {"text": "<summary>Fixing a test</summary>"}])
 
     return found
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

@@ -1,37 +1,3 @@
-"""The import rules of the parity scripts, read from their syntax.
-
-AGENTS.md ("The behavioral oracle") states how the modules under
-``scripts/parity/`` may import one another. This checks it without running
-any of them, through :mod:`ast`, so it needs no reference environment.
-
-A *driver* is a capture entry point. It is a module that either
-
-- ``scripts/parity/manifest.json`` names in an entry's ``driver`` command or
-  ``scripts/parity/repin_plan.json`` names in a stage (a runtime oracle such as
-  ``crates/vibe-cli/tests/runtime-parity/cli-surface-oracle.py`` included), or
-- parses a command line: a module of ``scripts/parity/`` that imports
-  :mod:`argparse` and runs under a top-level ``if __name__ == "__main__":``
-  guard (``repin.py``, ``census.py`` and ``live_summary.py`` among them).
-
-A *table* is a module of ``scripts/parity/`` named ``<driver>_cases.py`` or
-``<driver>_scenarios.py``; ``<driver>.py`` owns it. Every other module of
-``scripts/parity/`` is *shared*.
-
-The rules, over every ``import`` and ``from ... import`` a module holds, at
-its top level or inside a function:
-
-1. A driver never imports another driver.
-2. A table imports the standard library only (``sys.stdlib_module_names``).
-3. Only the driver that owns a table imports it.
-
-A dynamic import (``importlib.import_module``) escapes the check.
-
-Run ``python3 scripts/parity/import_rules.py [<repository root>]``: it prints
-one line per broken rule, naming the module, the line and the import, and
-exits 1 when any rule is broken. ``crates/vibe-core/src/parity/import_rules_tests.rs``
-runs it inside ``cargo test``.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -55,9 +21,6 @@ class Import:
 
 
 def imports(tree: ast.AST) -> list[Import]:
-    """Every module ``tree`` imports, a relative import written with its
-    leading dots."""
-
     found: list[Import] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -79,9 +42,6 @@ def parses_a_command_line(tree: ast.Module) -> bool:
 
 
 def named_drivers(root: Path) -> set[Path]:
-    """The ``.py`` files the manifest's driver commands and the re-pin plan
-    name, relative to ``root``."""
-
     named: set[Path] = set()
     manifest = root / SCRIPTS / "manifest.json"
     if manifest.is_file():
@@ -98,9 +58,6 @@ def named_drivers(root: Path) -> set[Path]:
 
 
 def check(root: Path) -> tuple[list[str], dict[str, int]]:
-    """The broken rules under ``root``, one line each, and how many modules
-    of each kind the check read."""
-
     trees: dict[Path, ast.Module] = {}
     for path in sorted((root / SCRIPTS).glob("*.py")):
         trees[path.relative_to(root)] = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

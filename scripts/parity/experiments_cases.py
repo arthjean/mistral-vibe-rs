@@ -1,51 +1,21 @@
-"""The inputs ``experiments.py`` drives the pinned reference's experiments
-surface over.
-
-The eval host and key, the experiment keys, the model definitions, the gate and
-precedence documents, and the eval responses the cache and startup cases store
-and seed. Every value here is authored for the corpus; none is read from the
-reference.
-"""
-
 from __future__ import annotations
 
 import json
 from typing import Any
 
-# --------------------------------------------------------------------------
-# Inputs the scenarios are driven over
-# --------------------------------------------------------------------------
-
-#: The eval host and key every request scenario is built from. Neither is a
-#: credential: the GrowthBook client key is publishable by the vendor's own
-#: security documentation, and these are authored values rather than the
-#: reference's own.
 ORACLE_API_HOST = "https://experiments.example.test"
 ORACLE_CLIENT_KEY = "sdk-oracle-client-key"
 
-#: The surface every attribute set names. The reference requires it with no
-#: default (``vibe/core/experiments/models.py:27``). ``legacy`` is still a member
-#: of ``ExperimentSurface`` at the pin (``vibe/core/experiments/active.py:9``)
-#: after the rollout that defaulted to it was removed, and it is the surface this
-#: port's single backend corresponds to.
 ORACLE_HARNESS = "legacy"
 
-#: The three original reference experiment keys, spelled here so a rename on either side
-#: fails the replay rather than moving the question and the answer together.
 SYSTEM_PROMPT = "vibe_cli_system_prompt"
 MANAGED_SHELL = "vibe_cli_managed_shell_tools"
 MODEL_ROUTING = "vibe_cli_default_routing_model"
 
-#: The keys the reference added since that still resolve at the pin, spelled
-#: for the same reason. The smart-approve default and Unified Harness rollout
-#: keys left ``vibe/core/experiments/active.py`` at v3.0.0, so no case names
-#: them any more.
 SMART_APPROVE = "vibe_cli_smart_approve"
 EXTRA_MODELS = "vibe_cli_extra_models"
 REGISTRY_SKILLS = "vibe_cli_registry_skills"
 
-#: A model definition the routing variant carries, authored so the layer has
-#: something valid to re-encode and the orchestrator something to merge.
 ROUTED_ALIAS = "oracle-routed-alias"
 ROUTED_MODEL_CONFIG: dict[str, Any] = {
     "name": "oracle-routed-model",
@@ -56,8 +26,6 @@ ROUTED_MODEL_CONFIG: dict[str, Any] = {
     "supports_images": False,
 }
 
-#: Two model definitions the extra-models variant carries, authored like the
-#: routed one so the layer has valid entries to key by alias.
 EXTRA_MODEL: dict[str, Any] = {
     "name": "oracle-extra-model",
     "provider": "mistral",
@@ -72,10 +40,6 @@ SECOND_EXTRA_MODEL: dict[str, Any] = {
     "thinking": "high",
 }
 
-#: The user document every orchestrator scenario starts from, so a precedence
-#: case differs from its neighbour by one line rather than by a whole file. A
-#: case's own lines are prepended, because everything below is a table and a
-#: bare key written after one would land inside it.
 BASE_USER_DOCUMENT = """
 [[providers]]
 name = "mistral"
@@ -89,8 +53,6 @@ provider = "mistral"
 alias = "oracle"
 """
 
-#: Provider stacks the session gates are measured over, authored as the
-#: documents both sides load.
 GATE_CONFIGURATIONS: list[dict[str, str]] = [
     {
         "id": "mistral-active",
@@ -242,11 +204,6 @@ alias = "oracle"
 ]
 
 
-# --------------------------------------------------------------------------
-# Authored eval responses
-# --------------------------------------------------------------------------
-
-
 def feature(
     default: Any = None, rules: list[dict[str, Any]] | None = None
 ) -> dict[str, Any]:
@@ -273,8 +230,6 @@ def track(
     return {"experiment": {"key": key}, "result": result}
 
 
-#: One precedence case: the documents around the orchestrator, the variants the
-#: layer is fed, and the field the effective configuration is read on.
 PRECEDENCE_CASES: list[dict[str, Any]] = [
     {
         "id": "variant-alone",
@@ -406,13 +361,9 @@ PRECEDENCE_CASES: list[dict[str, Any]] = [
 ]
 
 
-#: The instant every cache scenario runs at, in seconds since the epoch. The
-#: fraction proves the reference truncates the clock before comparing it.
 CACHE_NOW = 1_800_000_000
 CACHE_CLOCK = CACHE_NOW + 0.75
 
-#: The response the cache scenarios store and seed, with a confirmed exposure so
-#: the dump carries every track field.
 CACHED_RESPONSE: dict[str, Any] = {
     "features": {
         SYSTEM_PROMPT: feature("lean", [{"force": "tests", "tracks": [track()]}]),
@@ -421,8 +372,6 @@ CACHED_RESPONSE: dict[str, Any] = {
 }
 
 
-#: The fields a startup scenario reads off the configuration: every field a
-#: rollout reaches except the routed model, which `layerPrecedence` covers.
 STARTUP_FIELDS = (
     "system_prompt_id",
     "managed_shell_tools_enabled",
@@ -430,8 +379,6 @@ STARTUP_FIELDS = (
     "experimental_enable_registry_skills",
 )
 
-#: What a previous session left in the cache: a prompt off its baseline and a
-#: confirmed smart-approve exposure.
 STARTUP_CACHED: dict[str, Any] = {
     "features": {
         SYSTEM_PROMPT: feature("lean"),
@@ -439,25 +386,16 @@ STARTUP_CACHED: dict[str, Any] = {
     }
 }
 
-#: A cached response whose every value sits at its baseline, so it maps to no
-#: configuration variant at all.
 STARTUP_INERT: dict[str, Any] = {
     "features": {SYSTEM_PROMPT: feature("cli"), SMART_APPROVE: feature(False)}
 }
 
-#: What the live lookup answers, deliberately different from the cache. It
-#: leaves the registry-skills flag alone: turning it on starts a registry sync,
-#: which would leave the process.
 STARTUP_LIVE: dict[str, Any] = {
     "features": {
         SYSTEM_PROMPT: feature("cli", [{"force": "tests", "tracks": [track()]}]),
     }
 }
 
-#: The seeds a startup scenario finds under the vibe home: nothing, a recent
-#: entry, one past the bound, one that maps to nothing, and one for another
-#: credential. Ages are relative to the scenario's clock so a replay can seed
-#: the same entry against its own.
 STARTUP_SEEDS: list[tuple[str, dict[str, Any] | None]] = [
     ("nothing-cached", None),
     ("cached", {"owner": "oracle", "ageSeconds": 60, "payload": STARTUP_CACHED}),

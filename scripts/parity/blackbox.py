@@ -1,17 +1,3 @@
-"""What every black-box capture drives a server with.
-
-A black-box capture starts the reference's own console script, or this port's
-binary, over stdio in a fresh home, behind a local stand-in for the
-chat-completions API (:class:`stand_in.Backend`), and records what the server
-writes. This module holds the pieces every such capture shares: the
-directories a scenario runs in (:class:`World`), one server process and the
-client side of its connection (:class:`Agent`), and the normalizer that maps
-identifiers, paths and times to placeholders and reduces server-authored prose
-to a length and a digest (:class:`Normalizer`). The requests an editor
-client sends over ACP are data, so they live in the scenario tables
-(``acp_scenarios.py``). Nothing here imports the reference.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -33,10 +19,8 @@ from reference import OracleError
 import stand_in
 
 
-#: How long a request may take before the scenario fails.
 RESPONSE_TIMEOUT = 30.0
 
-#: Keys whose string values are identities minted by the agent.
 ID_KEYS = {
     "sessionId",
     "session_id",
@@ -51,7 +35,6 @@ ID_KEYS = {
     "child_session_id",
     "operationId",
 }
-#: Keys whose values are wall-clock readings.
 TIME_KEYS = {
     "updatedAt",
     "updated_at",
@@ -61,7 +44,6 @@ TIME_KEYS = {
     "nextFireAt",
     "ts",
 }
-#: Keys whose numeric values measure elapsed time or throughput.
 DURATION_KEYS = {"tokensPerSecond", "lastTurnDuration"}
 
 ISO_TIME = re.compile(
@@ -71,11 +53,6 @@ COMPACT_TIME = re.compile(r"\d{8}_\d{6}")
 
 
 def time_token(value: Any) -> Any:
-    """The placeholder for a wall-clock reading, which keeps its type class:
-    an ISO-8601 string is `<time>`, another string `<time:text>`, an integer
-    epoch `<time:int>`, a float `<time:float>`, and null stays null, so a port
-    that sends an integer where the reference sends a string differs. A
-    boolean is not a reading and is returned as it is."""
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, int):
@@ -85,35 +62,18 @@ def time_token(value: Any) -> Any:
     if isinstance(value, str):
         return "<time>" if ISO_TIME.fullmatch(value) else "<time:text>"
     return "<time:other>"
-# A session log directory ends in the first eight hex digits of its identifier.
 SESSION_DIRECTORY = re.compile(r"(session_<time>_)[0-9a-f]{8}")
-#: A file URI over a fixture root as `Path.as_uri()` spells it on Windows.
 WINDOWS_FILE_URI = re.compile(r"file:///(<(?:ws|vibe-home|home|root|bin)>)")
-# Loops are named by eight hex digits of a fresh identifier.
 SHORT_ID = re.compile(r"[0-9a-f]{8}")
 UUID = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 )
-#: An identifier pydantic elided in the middle when it quoted a rejected input.
 ELIDED_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]\.\.\.[0-9a-fA-F-]{4,}")
-#: The payload size a provider error summarizes, which moves with the calendar
-#: because the system prompt it counts names the weekday.
 APPROX_CHARS = re.compile(r'("approx_chars":)\d+')
-
-
-# --------------------------------------------------------------------------
-# One agent process
-# --------------------------------------------------------------------------
 
 
 @contextlib.contextmanager
 def _unless_exited() -> Iterator[None]:
-    """Ignores the error a pipe to an exited child raises.
-
-    Windows reports a write to an exited child as ``EINVAL`` where POSIX raises
-    ``BrokenPipeError``: the same event.
-    """
-
     try:
         yield
     except (BrokenPipeError, ValueError):
@@ -124,8 +84,6 @@ def _unless_exited() -> Iterator[None]:
 
 
 class Agent:
-    """One ``vibe-acp`` process and the client side of its connection."""
-
     def __init__(
         self,
         command: list[str],
@@ -180,17 +138,12 @@ class Agent:
         self.write_line(json.dumps(message).encode() + b"\n")
 
     def write_line(self, line: bytes) -> None:
-        """Writes ``line``, its newline included, to the agent's input; an
-        agent that already exited reads nothing, which is not a failure."""
-
         with self.write_lock, _unless_exited():
             assert self.process.stdin is not None
             self.process.stdin.write(line)
             self.process.stdin.flush()
 
     def collect(self, request_id: Any, quiet: float) -> list[dict[str, Any]]:
-        """Everything the agent writes until the response and then silence."""
-
         messages: list[dict[str, Any]] = []
         answered = request_id is None or request_id in self.answered
         deadline = time.monotonic() + RESPONSE_TIMEOUT
@@ -229,8 +182,6 @@ class Agent:
 
 
 class World:
-    """The directories one scenario runs in, and what it has learned so far."""
-
     def __init__(self, root: Path) -> None:
         self.root = root
         self.home = root / "home"
@@ -244,14 +195,11 @@ class World:
         self.tool_calls: list[str] = []
 
     def terminal(self, method: str, params: dict[str, Any]) -> Any:
-        """A client terminal that runs the command to completion on creation."""
-
         if method == "terminal/create":
             identifier = f"term-{len(self.terminals) + 1}"
             env = dict(os.environ)
             for variable in params.get("env") or []:
                 env[variable["name"]] = variable["value"]
-            # Editors run an argument-less command line through a shell.
             args = params.get("args") or []
             completed = subprocess.run(
                 [params["command"], *args] if args else ["sh", "-c", params["command"]],
@@ -291,8 +239,6 @@ class World:
                     self.tool_calls.append(call_id)
 
     def substitute(self, value: Any, native: bool = False) -> Any:
-        """``value`` with its placeholders filled in; with ``native``, a path
-        argument spelled as a Windows client sends it (``host_env.native_path``)."""
         if isinstance(value, dict):
             return {key: self.substitute(item, native) for key, item in value.items()}
         if isinstance(value, list):
@@ -311,8 +257,6 @@ class World:
 def answer_client_request(
     request: dict[str, Any], policy: dict[str, Any], world: World
 ) -> dict[str, Any]:
-    """What the scripted client answers a request the agent sends it."""
-
     method = request["method"]
     params = request.get("params") or {}
     answers = policy.get(method)
@@ -357,8 +301,6 @@ def write_tree(root: Path, files: dict[str, str]) -> None:
 
 
 def base_config(backend: stand_in.Backend) -> str:
-    """Points the default Mistral provider at the stand-in."""
-
     return (
         'active_model = "mistral-medium-3.5"\n'
         "enable_telemetry = false\n"
@@ -372,8 +314,6 @@ def base_config(backend: stand_in.Backend) -> str:
 
 
 def authored_strings(scenario: dict[str, Any]) -> set[str]:
-    """Every string a scenario itself supplies, which is never hashed."""
-
     found: set[str] = set()
 
     def walk(value: Any) -> None:
@@ -407,11 +347,7 @@ class Normalizer:
                     (paths["vibeHome"], "<vibe-home>"),
                     (paths["home"], "<home>"),
                     (paths["root"], "<root>"),
-                    # The directory the agent was launched from, which the
-                    # terminal sign-in method names.
                     (paths["bin"], "<bin>"),
-                    # A provider error names the endpoint, whose port is
-                    # ephemeral.
                     (paths["backend"], "<backend>"),
                 )
                 for spelling in host_env.path_spellings(path)
@@ -430,10 +366,7 @@ class Normalizer:
             value = value.replace(path, placeholder)
         value = host_env.posix_tails(value, ["<ws>", "<vibe-home>", "<home>", "<root>", "<bin>"])
         if os.name == "nt":
-            # `Path.as_uri()` puts a slash before the drive (`file:///C:/...`)
-            # where a POSIX root brings its own.
             value = WINDOWS_FILE_URI.sub(r"file://\1", value)
-        # Short identifiers are scenario words that also occur inside prose.
         for original, placeholder in sorted(self.ids.items(), key=lambda item: -len(item[0])):
             if len(original) >= 8:
                 value = value.replace(original, placeholder)

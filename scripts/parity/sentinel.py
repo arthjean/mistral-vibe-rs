@@ -1,22 +1,3 @@
-"""The upstream sentinel: how far the pin is behind upstream's newest release,
-and what that release moved at the public boundaries.
-
-``git ls-remote`` lists upstream's tags. When the newest release is not the
-pin, both commits are fetched into a store of this repository's own
-(``.parity/upstream.git``, never the shared checkout), exported with
-``git archive``, and compared through the static census of
-``scripts/parity/census.py``. Nothing fetched is executed, which is what lets
-the daily workflow run it with a read-only token.
-
-``scripts/parity/repin.py census`` records the result in
-``scripts/parity/upstream-census.json`` and in the "against upstream ``HEAD``"
-row of ``docs/parity.md``; ``crates/vibe-core/src/parity/scorecard_tests.rs``
-fails when that row names an older tag than the file. With ``--check`` it
-records nothing and fails when the pin is behind or upstream cannot be read.
-
-A shared module, not a driver: ``repin.py`` imports it, it imports no driver.
-"""
-
 from __future__ import annotations
 
 import datetime
@@ -32,7 +13,6 @@ import census
 import host_env
 from pin import EXPECTED_COMMIT, EXPECTED_VERSION
 
-#: The workspace root, whichever directory this runs from.
 REPOSITORY = Path(__file__).resolve().parents[2]
 
 UPSTREAM = "https://github.com/mistralai/mistral-vibe"
@@ -43,7 +23,7 @@ RELEASE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 
 class SentinelError(RuntimeError):
-    """Upstream could not be read, so the drift is unknown."""
+    pass
 
 
 def release(tag: str) -> tuple[int, ...] | None:
@@ -52,8 +32,6 @@ def release(tag: str) -> tuple[int, ...] | None:
 
 
 def upstream_tags(url: str) -> dict[str, str]:
-    """Every release tag upstream publishes, with the commit it names."""
-
     try:
         result = subprocess.run(
             ["git", "ls-remote", "--tags", url],
@@ -86,9 +64,6 @@ def _git(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 def fetched_tree(store: Path, url: str, commit: str, destination: Path) -> Path:
-    """The tree of ``commit``, fetched into ``store`` and exported to
-    ``destination``."""
-
     if not (store / "HEAD").is_file():
         _git("init", "--quiet", "--bare", str(store))
     if _git("-C", str(store), "cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
@@ -110,9 +85,6 @@ def fetched_tree(store: Path, url: str, commit: str, destination: Path) -> Path:
 
 
 def take(url: str, store: Path) -> dict[str, Any]:
-    """The pin against the newest upstream release, as the census file
-    records it."""
-
     tags = upstream_tags(url)
     newest = max(tags, key=lambda name: release(name) or ())
     pinned = release(f"v{EXPECTED_VERSION}") or ()
@@ -147,8 +119,6 @@ def take(url: str, store: Path) -> dict[str, Any]:
 
 
 def report(record: dict[str, Any]) -> list[str]:
-    """The Markdown a job summary shows."""
-
     behind = record["releasesBehind"]
     lines = [
         "### Upstream sentinel",
@@ -179,8 +149,6 @@ def report(record: dict[str, Any]) -> list[str]:
 
 
 def row(record: dict[str, Any]) -> str:
-    """The "against upstream ``HEAD``" row of the scorecard header."""
-
     pin = f"`{record['pin']['commit'][:7]}`, v{record['pin']['version']}"
     newest = f"newest upstream tag `{record['newest']['tag']}` (`{record['newest']['commit'][:7]}`)"
     if not record["releasesBehind"]:
@@ -198,8 +166,6 @@ def row(record: dict[str, Any]) -> str:
 
 
 def record(entry: dict[str, Any]) -> None:
-    """Writes ``entry`` to the census file and the upstream row."""
-
     CENSUS.write_text(json.dumps(entry, indent=2) + "\n", encoding="utf-8", newline="\n")
     lines = SCORECARD.read_text(encoding="utf-8").split("\n")
     index = next((number for number, line in enumerate(lines) if line.startswith(UPSTREAM_ROW)), None)

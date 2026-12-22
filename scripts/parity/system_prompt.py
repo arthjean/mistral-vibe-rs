@@ -65,13 +65,8 @@ SCHEMA_VERSION = 1
 RUN_TIMEOUT = 120.0
 ROOT_PLACEHOLDER = "<root>"
 DATE_PLACEHOLDER = "<DATE>"
-#: A shell no machine has, so the value is recognizably the scenario's own.
 ORACLE_SHELL = "/opt/oracle/bin/oracle-shell"
 
-
-# --------------------------------------------------------------------------
-# Scenario vocabulary
-# --------------------------------------------------------------------------
 
 BASE_CONFIG = (
     'active_model = "oracle-model"\n'
@@ -335,21 +330,10 @@ def live_scenarios() -> list[dict[str, Any]]:
     return [base, task]
 
 
-#: Compose scenarios a headless run cannot tell from the default one: every
-#: live run is headless, and a session places its own scratchpad.
 INDISTINCT = {"compose/headless", "compose/no-scratchpad"}
 
 
 def as_live(entry: dict[str, Any]) -> dict[str, Any]:
-    """A compose scenario run through ``vibe -p`` in the tree it lays out.
-
-    Since v3.0.0 the reference composes the prompt across its app server
-    (``vibe/app_server/_runtime.py``) and the Unified Harness core, which
-    appends the capability sections natively, so no in-process function
-    answers for the whole prompt any more; what a session sends the model is
-    the measurement.
-    """
-
     entry = copy.deepcopy(entry)
     arguments = ["-p", "hello"]
     for directory in entry.get("addDirs", []):
@@ -363,11 +347,6 @@ def as_live(entry: dict[str, Any]) -> dict[str, Any]:
 def scenarios() -> list[dict[str, Any]]:
     composed = [as_live(entry) for entry in compose_scenarios() if entry["name"] not in INDISTINCT]
     return [*composed, *live_scenarios()]
-
-
-# --------------------------------------------------------------------------
-# Building a tree
-# --------------------------------------------------------------------------
 
 
 def git(repository: Path, *arguments: str) -> None:
@@ -396,8 +375,6 @@ def git_environment() -> dict[str, str]:
 
 
 def materialize(scenario: dict[str, Any], root: Path, backend: str = "http://127.0.0.1:9") -> None:
-    """Lays the scenario's tree out under ``root``."""
-
     for directory in ("home/.vibe", "workspace", "scratch", "home/Documents"):
         (root / directory).mkdir(parents=True, exist_ok=True)
     for relative, content in scenario.get("files", {}).items():
@@ -441,11 +418,6 @@ def environment_for(scenario: dict[str, Any], root: Path) -> dict[str, str]:
     return environment
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
 def digest(value: str) -> dict[str, Any]:
     return {"prose": len(value), "sha256": hashlib.sha256(value.encode("utf-8")).hexdigest()}
 
@@ -466,13 +438,7 @@ class Normalizer:
         return value.replace(self.date, DATE_PLACEHOLDER)
 
 
-# --------------------------------------------------------------------------
-# A live run
-# --------------------------------------------------------------------------
-
 def live_tokens(root: Path) -> list[tuple[str, str]]:
-    """The scenario data a live system message may carry, as (label, text)."""
-
     return [
         ("user-agents", USER_AGENTS),
         ("workspace-agents", WORKSPACE_AGENTS),
@@ -494,8 +460,6 @@ def live_tokens(root: Path) -> list[tuple[str, str]]:
     ]
 
 
-#: A commit hash, a scratchpad directory and a session identifier, which a
-#: run mints and the prompt names.
 MINTED = (
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"), "<id>"),
     (re.compile(r"\b[0-9a-f]{7,40}\b"), "<hash>"),
@@ -504,9 +468,6 @@ MINTED = (
 
 
 def prompt_text(text: str, normalizer: Normalizer) -> str:
-    """The system text with the scenario root, the date and what a run mints
-    replaced, so its digest is the same from one run to the next."""
-
     text = normalizer.text(text)
     for pattern, placeholder in MINTED:
         text = pattern.sub(placeholder, text)
@@ -555,11 +516,6 @@ def run_live(scenario: dict[str, Any], command: list[str]) -> dict[str, Any]:
             return {"exit": process.returncode, "requests": requests}
         finally:
             backend.close()
-
-
-# --------------------------------------------------------------------------
-# Driver
-# --------------------------------------------------------------------------
 
 
 def capture(scenario: dict[str, Any], command: list[str]) -> dict[str, Any]:

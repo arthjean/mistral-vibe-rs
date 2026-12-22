@@ -116,41 +116,25 @@ from provenance import MANIFEST, REPOSITORY
 
 SCORECARD = REPOSITORY / "docs/parity.md"
 REPIN = "python3 scripts/parity/repin.py"
-# The clean-room guard's digest sets and third-party layers record the commit
-# they were measured at without being corpora.
 LICENSING_DATA = "crates/vibe-core/tests/licensing/"
 PLAN = REPOSITORY / "scripts/parity/repin_plan.json"
 
 
 class RepinError(RuntimeError):
-    """A manifest, a corpus, or a capture that breaks a provenance rule."""
-
-
-# --------------------------------------------------------------------------
-# Reading
-# --------------------------------------------------------------------------
+    pass
 
 
 def accepted_commits(manifest: dict[str, Any]) -> list[str]:
-    """The pin's commits a corpus may record: the target, then the previous
-    commit while a transition is open."""
-
     del manifest
     return [EXPECTED_COMMIT, *([PREVIOUS_COMMIT] if PREVIOUS_COMMIT else [])]
 
 
 def accepted_for(manifest: dict[str, Any], corpus: str, previous: str = PREVIOUS_COMMIT) -> list[str]:
-    """The commits the corpus ``corpus`` may record: the target, then
-    ``previous`` while the transition list names it."""
-
     listed = bool(previous) and corpus in manifest.get("transition", [])
     return [EXPECTED_COMMIT, *([previous] if listed else [])]
 
 
 def transition_problems(manifest: dict[str, Any], previous: str = PREVIOUS_COMMIT) -> list[str]:
-    """Every rule of a rolling re-pin the manifest breaks, as
-    ``vibe_core::parity::manifest::transition_problems`` states them."""
-
     problems = []
     transition = manifest.get("transition", [])
     if previous and not transition:
@@ -186,10 +170,6 @@ def transition_problems(manifest: dict[str, Any], previous: str = PREVIOUS_COMMI
 
 
 def tracked_corpora() -> list[str]:
-    """Every JSON file tracked under ``crates/*/tests/`` that names the
-    reference it came from (a ``reference`` key or a recorded commit), so it
-    has to be listed."""
-
     listing = subprocess.run(
         ["git", "ls-files", "-z", "--", "crates"],
         cwd=REPOSITORY,
@@ -231,9 +211,6 @@ def scorecard_rows() -> set[str]:
 
 
 def figures_headings() -> set[str]:
-    """The replay headings the "Measured figures" table of the scorecard
-    carries."""
-
     headings = set()
     inside = False
     for line in SCORECARD.read_text(encoding="utf-8").splitlines():
@@ -247,9 +224,6 @@ def figures_headings() -> set[str]:
 
 
 def resolves_to_test(test: str) -> bool:
-    """Whether ``<file>::<function>`` names a function under ``#[test]`` (or
-    an async test attribute) in that file."""
-
     path, _, function = test.partition("::")
     try:
         source = (REPOSITORY / path).read_text(encoding="utf-8")
@@ -302,14 +276,7 @@ def driver_line(entry: dict[str, Any]) -> str:
     return "python3 " + shlex.join(driver) if driver else "(hand-owned)"
 
 
-# --------------------------------------------------------------------------
-# Verifying
-# --------------------------------------------------------------------------
-
-
 def verify(manifest: dict[str, Any]) -> list[str]:
-    """Every provenance rule the manifest and the corpora break."""
-
     problems: list[str] = transition_problems(manifest)
     entries = manifest["entries"]
     names = [entry["corpus"] for entry in entries]
@@ -397,11 +364,6 @@ def off_commit(corpus: str, recorded: str, accepted: list[str]) -> str:
     return f"{corpus} was captured from {recorded}; accepted: {', '.join(accepted)}"
 
 
-# --------------------------------------------------------------------------
-# Writing
-# --------------------------------------------------------------------------
-
-
 def write_manifest(manifest: dict[str, Any]) -> None:
     manifest["entries"].sort(key=lambda entry: entry["corpus"])
     staged = MANIFEST.with_name(f"{MANIFEST.name}.{os.getpid()}.staged")
@@ -412,9 +374,6 @@ def write_manifest(manifest: dict[str, Any]) -> None:
 
 
 def record(entry: dict[str, Any], path: Path, accept_shrink: bool) -> None:
-    """Writes what ``path`` holds into ``entry``: its digest, commit, count
-    and floors."""
-
     document = json.loads(path.read_text(encoding="utf-8"))
     counts = provenance.families(document)
     entry["commit"] = provenance.recorded_commit(document)
@@ -433,9 +392,6 @@ def record(entry: dict[str, Any], path: Path, accept_shrink: bool) -> None:
 
 
 def leave_transition(manifest: dict[str, Any], corpora: list[str]) -> None:
-    """Drops ``corpora``, just captured at the target, from the transition
-    list, which names only what a rolling re-pin has not recaptured yet."""
-
     if manifest.get("transition"):
         manifest["transition"] = [
             corpus for corpus in manifest["transition"] if corpus not in corpora
@@ -443,8 +399,6 @@ def leave_transition(manifest: dict[str, Any], corpora: list[str]) -> None:
 
 
 def load_plan(path: Path = PLAN) -> list[dict[str, Any]]:
-    """The stages of ``scripts/parity/repin_plan.json``, in recapture order."""
-
     try:
         return json.loads(path.read_text(encoding="utf-8"))["stages"]
     except (OSError, ValueError, KeyError) as error:
@@ -452,17 +406,9 @@ def load_plan(path: Path = PLAN) -> list[dict[str, Any]]:
 
 
 def plan(manifest: dict[str, Any], target: str, stages: list[dict[str, Any]]) -> list[str]:
-    """One line per manifest entry, in the order a re-pin to ``target``
-    recaptures it: by the stage that owns its driver and the driver's place in
-    it, a driver no stage names last, then by corpus. Each line gives the entry's commit (``done`` once it
-    is at ``target``), its driver command and the story that owns it."""
-
     owner: dict[str, tuple[int, str]] = {}
     for rank, stage in enumerate(stages):
         for position, driver in enumerate(stage["drivers"]):
-            # A stage lists its drivers in the order they have to run: one
-            # driver reads what another captured (the protocol probes read
-            # the app-server surface census).
             owner.setdefault(driver, (rank * 1000 + position, stage["story"]))
     unplanned = (len(stages) * 1000, "unplanned")
 
@@ -492,9 +438,6 @@ def plan(manifest: dict[str, Any], target: str, stages: list[dict[str, Any]]) ->
 
 
 def driver_command(driver: list[str]) -> list[str]:
-    """The argv that runs ``driver``: a Python script under this interpreter,
-    anything else (``cargo test ...``) as written."""
-
     if driver[0].endswith(".py"):
         return [sys.executable, str(REPOSITORY / driver[0]), *driver[1:]]
     return list(driver)
@@ -503,22 +446,6 @@ def driver_command(driver: list[str]) -> list[str]:
 def capture(
     name: str, commit: str, accept_shrink: bool, hand_assembled: bool, compare: bool = False
 ) -> list[str]:
-    """Runs the driver of the entry ``name`` and moves every corpus it wrote
-    into place, returning the paths it refreshed.
-
-    With ``compare``, nothing is replaced or recorded: the corpora the driver
-    wrote are compared with the committed ones, every staged file is removed,
-    and the paths returned are the corpora whose recapture differs.
-
-    Every entry the same driver command writes is refreshed together. A driver
-    with an output flag per corpus writes each one beside it under a staged
-    name; one whose output flag names a directory (``outputRoot``) writes a
-    staged copy of that directory; one with no output flag writes in place,
-    over a backup that is put back when it fails. Nothing replaces a corpus
-    until the driver succeeded, recorded ``commit`` in every file, and no file
-    changed while it ran.
-    """
-
     manifest = provenance.load_manifest()
     entry = find_entry(manifest, name)
     if entry["kind"] == "fixture":
@@ -636,16 +563,11 @@ def capture(
 
 
 def driver_name(entry: dict[str, Any]) -> str | None:
-    """The script name a capture records in ``drivers.jsonl``
-    (``reference.py``), or ``None`` for an entry no Python driver writes."""
-
     driver = entry.get("driver")
     return Path(driver[0]).name if driver and driver[0].endswith(".py") else None
 
 
 def ran_drivers(records: Path) -> set[str]:
-    """The drivers whose reference side a run recorded under ``records``."""
-
     path = records / "drivers.jsonl"
     if not path.is_file():
         return set()
@@ -659,17 +581,6 @@ def ran_drivers(records: Path) -> set[str]:
 
 
 def check(names: list[str], unprobed: bool, records: Path) -> int:
-    """Recaptures the reference for each named entry, or with ``unprobed``
-    for one entry of every driver no live probe ran, and compares what it
-    writes with the committed corpus without replacing anything.
-
-    An ``assembled`` corpus is merged by hand from what its driver measures,
-    so its driver is run for its reference side and nothing is compared.
-    Every outcome is appended to ``checks.jsonl`` under ``records`` for the
-    live summary. Returns the exit status: non-zero when any recapture differs
-    or fails.
-    """
-
     manifest = provenance.load_manifest()
     entries = [find_entry(manifest, name) for name in names]
     if unprobed:
@@ -703,8 +614,6 @@ def check(names: list[str], unprobed: bool, records: Path) -> int:
                     )
                 outcome["outcome"] = "ran"
             else:
-                # A corpus a rolling re-pin has not recaptured yet is checked
-                # against the commit it still records.
                 at = (
                     entry["commit"]
                     if entry.get("commit") in accepted_for(manifest, corpus)
@@ -730,9 +639,6 @@ def check(names: list[str], unprobed: bool, records: Path) -> int:
 
 
 def default_records() -> Path:
-    """``parity/`` under the Cargo target directory, where the Rust gate and
-    ``reference.py`` record what ran."""
-
     target = Path(os.environ.get("CARGO_TARGET_DIR") or REPOSITORY / "target")
     return (target if target.is_absolute() else REPOSITORY / target) / "parity"
 
@@ -766,10 +672,6 @@ def add(arguments: argparse.Namespace) -> str:
 
 
 def remove(arguments: argparse.Namespace) -> str:
-    """Deletes a corpus whose oracle is gone, such as the legacy half of a
-    legacy and unified pair once the reference ships only one backend: its
-    file, its entry, and its name in the transition list. The test that
-    replayed it has to go in the same change, which `manifest_tests` holds."""
     manifest = provenance.load_manifest()
     corpus = arguments.corpus.replace("\\", "/")
     entries = [entry for entry in manifest["entries"] if entry["corpus"] == corpus]
@@ -785,9 +687,6 @@ def remove(arguments: argparse.Namespace) -> str:
 
 
 def measure_debts(names: list[str], every: bool, runs: int) -> int:
-    """Measures and records the debt of the corpora ``names`` (every corpus a
-    replay reads with ``every``), as ``scripts/parity/debt.py`` states."""
-
     if not sys.platform.startswith("linux"):
         raise RepinError(
             "a debt is measured on Linux, where the corpora are captured and every replay compares "
@@ -856,17 +755,6 @@ def measure_debts(names: list[str], every: bool, runs: int) -> int:
 
 
 def write_shingles(commit: str, check: bool) -> int:
-    """Writes the digest set of ``commit`` and its third-party layer
-    (``scripts/parity/shingles.py``), or with ``check`` recomputes both and
-    compares them with the committed files, writing nothing.
-
-    The digest set is a function of the reference tree and is compared
-    byte for byte. The layer names the distributions that ship each digest,
-    and a platform installs a few distributions of its own (`pywin32` on
-    Windows), so a check on another platform than the one the layer was
-    measured on compares its digests and lockfile only.
-    """
-
     root = materialize.environment_root(commit)
     attestation = materialize.verify(root, commit)
     values, files = shingles.digests(root / materialize.SOURCE)
@@ -909,9 +797,6 @@ def write_shingles(commit: str, check: bool) -> int:
                 f"and misses {len(ours - theirs)} that one does: "
                 f"{sorted(theirs ^ ours)[:5]}"
             )
-        # The attribution is a function of the platform's installed files; a
-        # Python patch release of the same platform changes none of them, so
-        # it never turns the comparison off.
         measured_on = (committed.get("measuredOn") or {}).get("platform")
         if measured_on == content["measuredOn"]["platform"]:
             attribution = ("distributions", "digests")
@@ -929,11 +814,6 @@ def write_shingles(commit: str, check: bool) -> int:
         return 1
     print(f"the committed digest set and third-party layer match: {summary}")
     return 0
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

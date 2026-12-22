@@ -46,8 +46,6 @@ from pathlib import Path
 import sys
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import DEFAULT_CACHE, OracleError, reexecute_pinned
 from reference import add_commit_argument
@@ -56,18 +54,9 @@ from checkpoints_scenarios import scenarios
 SCHEMA_VERSION = 1
 DEFAULT_OUTPUT = Path("crates/vibe-core/tests/checkpoints/engine.json")
 
-#: The floor the replay asserts, so a regeneration that captured almost nothing
-#: fails instead of reporting a clean but empty run.
 MINIMUM_SCENARIOS = 40
 
-#: A turn identifier no scenario opens, used to pin what a restore plan answers
-#: for a turn the log does not carry.
 ABSENT_TURN = 9_999
-
-
-# --------------------------------------------------------------------------
-# Driving the reference
-# --------------------------------------------------------------------------
 
 
 def digest_bytes(data: bytes) -> str:
@@ -75,31 +64,16 @@ def digest_bytes(data: bytes) -> str:
 
 
 def named(value: Any) -> str:
-    """The wire spelling of a value the reference models as a name.
-
-    A decision and an opaque reason are enumerations there while a hunk side is
-    a literal string, and all three cross the wire as the same lowercase name.
-    """
-
     return str(getattr(value, "value", value))
 
 
 def state_digest(state: Any) -> str:
-    """A file state's identity, with absence answering apart from emptiness."""
-
     if state.data is None:
         return "absent"
     return digest_bytes(state.data)
 
 
 def lines_digest(lines: tuple[str, ...]) -> str:
-    """A line sequence's identity, boundaries included.
-
-    Length-prefixed for the reason the opcode corpus digests the same way:
-    joining keepends lines rebuilds the input, so two different splits of one
-    text would otherwise digest alike.
-    """
-
     body = "".join(f"{len(line)}:{line}" for line in lines)
     return digest_bytes(body.encode("utf-8"))
 
@@ -137,8 +111,6 @@ def _decision(name: str) -> Any:
 
 
 def apply_step(log: Any, step: dict[str, Any]) -> str:
-    """One step against the log, answering what the reference did with it."""
-
     from vibe.core.checkpoints.models import FileStateError, RegionId, TurnStateError
 
     operation = step["op"]
@@ -265,13 +237,6 @@ def observe_restore_plans(history: Any, turn_ids: list[int]) -> list[dict[str, A
 
 
 class _FakeFilesystem:
-    """The disk the reference review shell reads, held in memory.
-
-    It is seeded from the projection before each capture, so driving the shell
-    observes the log rather than changing it: reconciliation against content
-    equal to the projection appends nothing.
-    """
-
     def __init__(self, content: dict[str, bytes | None]) -> None:
         self._content = content
 
@@ -289,14 +254,6 @@ class _FakeFilesystem:
 
 
 def cross_check_review_shell(name: str, log: Any, history: Any) -> None:
-    """The anchors the editor-facing shell answers, against the read model's.
-
-    ``ReviewManager`` is what an editor client reaches these through, and it
-    reconciles disk before answering. Seeded with the projection it has nothing
-    to reconcile, so it must answer exactly what the read model does; if it ever
-    does not, the corpus below would be pinning something no client can see.
-    """
-
     from vibe.core.checkpoints.file_store import FileStore
     from vibe.core.review.manager import ReviewManager
 
@@ -370,11 +327,6 @@ def build_corpus(commit: str) -> dict[str, Any]:
         "absentTurn": ABSENT_TURN,
         "scenarios": captured,
     }
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

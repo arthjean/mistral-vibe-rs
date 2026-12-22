@@ -38,17 +38,11 @@ import types
 import typing
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import OracleError, add_commit_argument, reexecute_pinned
 
-#: 2 since v2.25.7: a declared method may carry no model (``null`` params and
-#: response), which ``shell/interrupt`` does once its models were deleted.
 SCHEMA_VERSION = 2
 DEFAULT_OUTPUT = Path("crates/vibe-app-server/tests/app-server-surface/corpus.json")
-#: Longest string the corpus may carry. A name, alias, pointer or enum value is
-#: far shorter; anything longer would be prose, which ``NOTICE`` forbids.
 MAX_CAPTURED_STRING = 200
 
 NOTE = (
@@ -58,15 +52,6 @@ NOTE = (
 )
 
 
-# --------------------------------------------------------------------------
-# The surface this capture asserts
-# --------------------------------------------------------------------------
-
-#: Which wire model each declared method takes and answers with. The names are
-#: read from the reference dispatchers, except for the three declared methods no
-#: dispatcher routes (see ``shell/interrupt`` below); the capture resolves every one of them
-#: against the pinned module and fails when a name no longer exists, so a rename
-#: upstream surfaces here rather than in a silently thinner corpus.
 METHOD_MODELS: dict[str, tuple[str | None, str | None]] = {
     "account/read": ("AccountReadParams", "AccountReadResponse"),
     "agents/install": ("AgentInstallParams", "AgentsListResponse"),
@@ -207,7 +192,6 @@ METHOD_MODELS: dict[str, tuple[str | None, str | None]] = {
     "session/markAsSeen": ("SessionMarkAsSeenParams", "EmptyResponse"),
     "session/pin": ("SessionPinParams", "SessionPinResponse"),
     "session/read": ("SessionReadParams", "SessionReadResponse"),
-    # Since v3.0.0 the dispatcher reads no parameters for it.
     "session/ready/read": (None, "SessionReadyReadResponse"),
     "session/ready/wait": ("SessionReadyWaitParams", "SessionReadyWaitResponse"),
     "session/relocate": ("SessionRelocateParams", "SessionRelocateResponse"),
@@ -251,15 +235,6 @@ METHOD_MODELS: dict[str, tuple[str | None, str | None]] = {
     "setup/oidc-poll": ("OidcAttemptParams", "OidcPollResponse"),
     "setup/oidc-probe": ("ProtocolModel", "OidcProbeResponse"),
     "setup/oidc-start": ("ProtocolModel", "OidcStartResponse"),
-    # The reference still declares `shell/interrupt` (vibe/app_server/protocol.py:196)
-    # but deleted its models and routes it nowhere: interrupting a shell is now an
-    # action of `session/shellCommand` (vibe/app_server/_shell_requests.py:54-60).
-    # The method is recorded with no model rather than one invented here.
-    # `shell/run` and `session/title/update` (protocol.py:197,194) are likewise
-    # declared with no dispatcher reading them under those names; they keep their
-    # models because the classes survive: `session/shellCommand` builds a
-    # ShellRunParams internally (_shell_requests.py:76) and `session/rename`
-    # validates SessionTitleUpdateParams (_host.py:263-264).
     "setup/status": ("SetupStatusParams", "SetupStatusResponse"),
     "setup/store-credential": (
         "SetupStoreCredentialParams",
@@ -334,8 +309,6 @@ METHOD_MODELS: dict[str, tuple[str | None, str | None]] = {
         "WorkspaceWorktreePruneParams",
         "WorkspaceWorktreePruneResponse",
     ),
-    # Since v2.26.0 the dispatcher validates the removal with the subclass that
-    # adds `inspect` (vibe/app_server/_host.py:540-541).
     "workspace/git/worktrees/remove": (
         "WorkspaceWorktreeRemoveConfirmParams",
         "WorkspaceWorktreeRemoveResponse",
@@ -358,15 +331,8 @@ METHOD_MODELS: dict[str, tuple[str | None, str | None]] = {
     ),
 }
 
-#: Server-to-client requests. ``callback/call`` is the only one the port already
-#: issues; the ``clientTool/*`` family is recorded so a field rename fails the
-#: replay before the delegation is implemented.
 SERVER_REQUEST_MODELS: dict[str, tuple[str, str]] = {
     "callback/call": ("CallbackCallParams", "CallbackCallResponse"),
-    # Since v3.0.0 a session asks the client to start and reach its peer
-    # sessions (`vibe/app_server/protocol.py`, `SESSION_SPAWN_METHOD` and the
-    # `SESSION_PEER_*_METHOD` names), and the server asks it for platform
-    # credentials (`vibe/app_server/server.py`), whose answer is a union.
     "platformCredentials/resolve": (
         "PlatformCredentialsResolveParams",
         "PlatformCredentialsResolveResponse",
@@ -400,14 +366,7 @@ CLIENT_TOOL_MODELS: dict[str, tuple[str, str]] = {
     "clientTool/terminal/release": ("ClientToolTerminalParams", "EmptyResponse"),
 }
 
-#: Server-to-client notifications, with the params model each carries. The
-#: sequenced ones derive from ``EventNotificationParams`` and are proved to be
-#: dispatched by the reference client projection; the rest are proved by their
-#: params model resolving.
 NOTIFICATION_MODELS: dict[str, str] = {
-    # Since v3.0.0: a session's artifacts, the end of a lease, an import job's
-    # progress, and an abort on a `vibe -p --agent-socket` connection
-    # (`vibe/app_server/_agent_socket.py`).
     "artifacts/created": "ArtifactCreatedParams",
     "artifacts/updated": "ArtifactUpdatedParams",
     "session/lease/ended": "SessionLeaseEnded",
@@ -428,10 +387,6 @@ NOTIFICATION_MODELS: dict[str, str] = {
     "runtime/updated": "RuntimeUpdatedParams",
     "mcp/authUrl": "MCPAuthUrlParams",
     "vibeCode/teleport/event": "TeleportEventParams",
-    # v2.25.7: the turn queue and child sessions are sequenced
-    # (vibe/app_server/events.py:658-663); the catalog services announce
-    # authorization under their own names (vibe/app_server/mcp_catalog.py:469,
-    # vibe/app_server/connector_catalog.py:883-931, vibe/app_server/events.py:291-297).
     "turn/queueUpdated": "TurnQueueUpdatedParams",
     "session/childSessionUpdated": "ChildSessionUpdatedParams",
     "mcp_catalog/authUrl": "MCPAuthUrlParams",
@@ -441,9 +396,6 @@ NOTIFICATION_MODELS: dict[str, str] = {
     "connector_catalog/authFailed": "ConnectorAuthFailedParams",
 }
 
-#: Discriminated unions the projection publishes. Each is resolved from the
-#: pinned module: the discriminator and every variant's value are read off the
-#: annotation, never authored here.
 UNION_ROOTS: tuple[tuple[str, str], ...] = (
     ("vibe.app_server._effect_models", "EffectDetail"),
     ("vibe.app_server.models", "NoticeDetail"),
@@ -460,30 +412,7 @@ UNION_ROOTS: tuple[tuple[str, str], ...] = (
 )
 UNION_NAMES = frozenset(name for _, name in UNION_ROOTS)
 
-#: Models no routed method reaches but that still cross the wire: the JSON-RPC
-#: envelopes, the structured `invalid_params` detail, the notification bases and
-#: the per-tool effect output shapes carried inside the untyped `output` value.
-#: A model declared and reached by no root is rooted here so the completeness
-#: check below stays a statement about the whole declared surface rather than
-#: the reachable part: `PublicHistoryPage`, which v2.24.0 reached from
-#: `PublicSessionState.history` and `history/list`, is one. v3.0.0 deleted the
-#: other unreached ones (`CompactionDetails`, `SavedSessionSummary`, and the
-#: models of the retired `callback/respond` and `session/close`). The
-#: `EventWatermarkResponse` base (vibe/app_server/protocol.py:249) is only
-#: inherited.
-#: `SessionOptions` is an alias of `AgentConfig` since v2.25.7
-#: (vibe/app_server/protocol.py:373), so it is recorded under that name.
-#: `ChannelFrame` is the envelope v2.26.0 wraps each message in when one
-#: connection multiplexes several servers (vibe/app_server/multiplex.py:14).
-#: `WorkspaceWorktreeRemoveParams` is only inherited since v2.26.0: the removal,
-#: the reap and its cancellation each validate a subclass of it
-#: (vibe/app_server/protocol.py:1665,1712,1731).
 EXTRA_MODEL_ROOTS: tuple[str, ...] = (
-    # Since v3.0.0: the client's `platformCredentials/invalidated`
-    # notification, which no server table lists, the `data` of a refused
-    # local-skill write, the scratchpad tool's effect output, and the base a
-    # pull request's provider details share with the checks it summarizes,
-    # whose fields only the base declares.
     "LocalSkillRefusalData",
     "PlatformCredentialsInvalidatedParams",
     "PublicCheckStatus",
@@ -517,14 +446,8 @@ EXTRA_MODEL_ROOTS: tuple[str, ...] = (
     "WorkspaceWorktreeRemoveParams",
 )
 
-#: Enum vocabularies the replay pins by name. One that the pinned reference does
-#: not declare is recorded as absent rather than invented, which is how the
-#: corpus reports a vocabulary that arrived after the pin.
 NAMED_ENUMS: tuple[str, ...] = (
     "MCPSourceStatus",
-    # `PermissionScope` reaches the wire through `RequiredPermission`, which is
-    # a plain model rather than a `ProtocolModel`, so the field walk stops at
-    # the list and never records the vocabulary inside it.
     "PermissionScope",
     "PublicRetryCategory",
     "TurnErrorCode",
@@ -534,7 +457,6 @@ NAMED_ENUMS: tuple[str, ...] = (
     "PublicEntryGenerationStatus",
 )
 
-#: Modules searched, in order, when resolving a model or enum by name.
 SOURCE_MODULES: tuple[str, ...] = (
     "vibe.app_server.protocol",
     "vibe.app_server._connection_protocol",
@@ -543,24 +465,14 @@ SOURCE_MODULES: tuple[str, ...] = (
     "vibe.app_server.config",
     "vibe.app_server.review",
     "vibe.app_server.multiplex",
-    # Since v3.0.0 two dispatchers declare the models of the methods they
-    # route beside themselves: the OIDC setup flow and the platform
-    # credential headers.
     "vibe.app_server._setup_oidc",
     "vibe.app_server._platform_credential_headers",
     "vibe.app_server._agent_socket",
-    # Three contracts the app-server publishes are declared outside it: the
-    # effect displays every entry detail carries, the question models the
-    # user-input callback and the `ask_user_question` effect take, and the
-    # permission vocabulary the approval callback names.
     "vibe.utils.tool_presentation",
     "vibe.questions",
     "vibe.permissions",
 )
 
-#: The base classes whose subclasses cross the wire. They differ only in which
-#: package declares them; each one forbids surplus fields and serializes under a
-#: camelCase alias, which is the contract the census records.
 WIRE_MODEL_BASES: tuple[tuple[str, str], ...] = (
     ("vibe.app_server._model", "ProtocolModel"),
     ("vibe.utils.tool_presentation", "PresentationModel"),
@@ -568,21 +480,11 @@ WIRE_MODEL_BASES: tuple[tuple[str, str], ...] = (
 )
 
 
-# --------------------------------------------------------------------------
-# Census
-# --------------------------------------------------------------------------
-
-
 class Census:
-    """Walks the reference wire models and records their shape."""
-
     def __init__(self) -> None:
         from vibe.app_server._model import ProtocolModel
 
         self.protocol_model = ProtocolModel
-        #: Every base a wire model may inherit from. `describe` and `record`
-        #: walk all of them; the completeness check below stays scoped to
-        #: `ProtocolModel`, which is the only base the app-server package owns.
         self.wire_models = tuple(
             getattr(__import__(module, fromlist=["_"]), name)
             for module, name in WIRE_MODEL_BASES
@@ -590,8 +492,6 @@ class Census:
         self.modules = [__import__(name, fromlist=["_"]) for name in SOURCE_MODULES]
         self.models: dict[str, Any] = {}
         self.enums: dict[str, Any] = {}
-
-    # -- resolution -------------------------------------------------------
 
     def lookup(self, name: str) -> Any:
         for module in self.modules:
@@ -606,10 +506,7 @@ class Census:
             raise OracleError(f"reference declares no wire model named {name}")
         return found
 
-    # -- annotation classification ---------------------------------------
-
     def describe(self, annotation: Any) -> dict[str, Any]:
-        """Classifies a field annotation into wire-shaped observations."""
         models: set[str] = set()
         enums: set[str] = set()
         literals: list[Any] = []
@@ -617,7 +514,6 @@ class Census:
         scalars = {bool: "bool", int: "int", float: "float", str: "str"}
 
         def visit(node: Any) -> str | None:
-            """Returns the wire kind of `node`, recording what it references."""
             nonlocal optional
             node = self._unwrap(node)
             origin = get_origin(node)
@@ -662,9 +558,6 @@ class Census:
         kind = visit(annotation) or "any"
         return {
             "kind": kind,
-            # An untyped JSON value includes null, which the walk above never
-            # reaches because it stops at the alias rather than expanding its
-            # recursive union.
             "optional": optional or kind == "any",
             "models": sorted(models),
             "enums": sorted(enums),
@@ -679,13 +572,11 @@ class Census:
             return Census._unwrap(annotation.__value__)
         return annotation
 
-    # -- recording --------------------------------------------------------
-
     def record(self, model: Any) -> None:
         name = model.__name__
         if name in self.models:
             return
-        self.models[name] = None  # guards the cycle before the fields recurse
+        self.models[name] = None
         fields = []
         for field_name, info in model.model_fields.items():
             described = self.describe(info.annotation)
@@ -753,11 +644,6 @@ def _wire_value(value: Any) -> Any:
     return str(value)
 
 
-# --------------------------------------------------------------------------
-# Capture
-# --------------------------------------------------------------------------
-
-
 def capture(commit: str) -> dict[str, Any]:
     import vibe.app_server.protocol as protocol
     from vibe.app_server._connection_protocol import ClientToolMethod
@@ -778,8 +664,6 @@ def capture(commit: str) -> dict[str, Any]:
     for name in declared:
         params_name, response_name = METHOD_MODELS[name]
         for model_name in (params_name, response_name):
-            # A response declared as a discriminated union is recorded with
-            # the other union roots.
             if model_name is not None and model_name not in UNION_NAMES:
                 census.record(census.model(model_name))
         methods.append({
@@ -808,7 +692,6 @@ def capture(commit: str) -> dict[str, Any]:
     server_requests = []
     for name, (params_name, response_name) in SERVER_REQUEST_MODELS.items():
         census.record(census.model(params_name))
-        # An answer declared as a union is recorded with the union roots.
         if response_name not in UNION_NAMES:
             census.record(census.model(response_name))
         server_requests.append({
@@ -832,7 +715,6 @@ def capture(commit: str) -> dict[str, Any]:
             "sequenced": sequenced,
         })
 
-    # The handshake models are not reachable from any routed method.
     for name in ("InitializeParams", "InitializeResponse", "ClientCapabilities"):
         census.record(census.model(name))
     for name in EXTRA_MODEL_ROOTS:
@@ -876,13 +758,6 @@ def capture(commit: str) -> dict[str, Any]:
 
 
 def _assert_census_is_complete(census: Census) -> None:
-    """Fails when the reference declares a wire model the walk never reached.
-
-    The walk starts from the routed methods, the notifications and the union
-    roots, so a model that no root reaches is a surface this capture would leave
-    unmeasured. Private bases stay out: they carry no `kind` of their own and
-    every field they declare is recorded on the variants that inherit them.
-    """
     import importlib
     import pkgutil
 
@@ -911,11 +786,6 @@ def _assert_census_is_complete(census: Census) -> None:
 
 
 def _reference_dispatches_event(method: str) -> bool:
-    """Whether the reference client projection knows this notification name.
-
-    Probed rather than read: the parser is handed a frame with empty params, so
-    a known name fails validation and an unknown one raises its own error.
-    """
     from vibe.app_server.events import UnknownNotificationError, _parse_event_params
     from vibe.app_server.protocol import Notification
 
@@ -929,7 +799,6 @@ def _reference_dispatches_event(method: str) -> bool:
 
 
 def _assert_no_prose(node: Any, pointer: str = "") -> None:
-    """Fails on any captured string long enough to be reference-authored prose."""
     if isinstance(node, dict):
         for key, value in node.items():
             _assert_no_prose(value, f"{pointer}/{key}")
@@ -942,11 +811,6 @@ def _assert_no_prose(node: Any, pointer: str = "") -> None:
         raise OracleError(
             f"{pointer} carries a {len(node)}-character string, which NOTICE forbids"
         )
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def main() -> int:

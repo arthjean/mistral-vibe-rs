@@ -1,11 +1,3 @@
-"""The cases ``skills.py`` drives the pinned reference's skills surface over.
-
-A case names a skill file, a frontmatter mapping, a directory tree with the
-configuration a manager is built under, a typed command, a registry item or a
-registry the session syncs from. Every value here is authored for the corpus;
-none is read from the reference.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -1247,8 +1239,6 @@ SERVICE_SCENARIOS: list[dict[str, Any]] = [
     {
         "case": "check-updates-registry-failure",
         "op": "checkUpdates",
-        # One pin only: the reference resolves its ids from a set, so with two
-        # the failing one may or may not be asked after the other.
         "manifests": {"global": [{"name": "broken", "skill_id": "sid-b", "version": 1}]},
         "registry": {"sid-b": _remote(2, name="broken", fail=True)},
     },

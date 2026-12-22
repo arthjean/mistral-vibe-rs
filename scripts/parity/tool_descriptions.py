@@ -50,8 +50,6 @@ import sys
 import tempfile
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import DEFAULT_CACHE, OracleError, reexecute_pinned
 from reference import add_commit_argument
@@ -60,27 +58,12 @@ from inprocess import SocketGuard
 SCHEMA_VERSION = 2
 DEFAULT_OUTPUT = Path(".parity/tool-descriptions-corpus.json")
 DEFAULT_CORPUS = Path("crates/vibe-core/tests/tool-descriptions/corpus.json")
-#: Where the scratch vibe home lives inside the tree, and therefore where the
-#: user tool directory hangs off.
 VIBE_HOME_LABEL = "home/.vibe"
 
 
-# --------------------------------------------------------------------------
-# The network boundary
-# --------------------------------------------------------------------------
-
-
-#: One guard for the process, consulted by ``main`` after the capture.
 GUARD = SocketGuard()
 
 
-# --------------------------------------------------------------------------
-# The scratch tree
-# --------------------------------------------------------------------------
-
-#: Every description file the capture writes, as ``label -> text``. The text is
-#: this repository's own prose: a corpus carrying the reference's would be the
-#: thing ``NOTICE`` forbids.
 TREE_FILES: dict[str, str] = {
     "extra/prompts/read_file.md": "read a file, from a tool_paths entry\n",
     "extra/prompts/bash.md": "run a command, from a tool_paths entry\n",
@@ -98,15 +81,10 @@ TREE_FILES: dict[str, str] = {
     "home/.vibe/tools/prompts/read_file.md": "read a file, per user\n",
 }
 
-#: Directories created where a file is expected, which is the one spelling of
-#: "cannot be read" every host and every privilege level agrees on: the
-#: reference swallows the resulting ``OSError`` and falls back.
 TREE_OBSTRUCTIONS: tuple[str, ...] = (".vibe/tools/prompts/unreadable.md",)
 
-#: Directories the tree needs beyond the ones its files imply.
 TREE_DIRECTORIES: tuple[str, ...] = ("absent-parent",)
 
-#: The scenarios, each one a configuration the reference is asked to resolve.
 CASES: tuple[dict[str, Any], ...] = (
     {
         "name": "no-configured-paths",
@@ -154,8 +132,6 @@ CASES: tuple[dict[str, Any], ...] = (
 
 
 def materialize(root: Path) -> None:
-    """Writes the scratch tree under ``root``."""
-
     for relative in TREE_DIRECTORIES:
         (root / relative).mkdir(parents=True, exist_ok=True)
     for label, text in TREE_FILES.items():
@@ -167,8 +143,6 @@ def materialize(root: Path) -> None:
 
 
 def label_of(root: Path, path: Path) -> str:
-    """``path`` as a tree-relative label."""
-
     resolved = Path(path).resolve()
     try:
         return resolved.relative_to(root).as_posix()
@@ -176,14 +150,7 @@ def label_of(root: Path, path: Path) -> str:
         raise OracleError(f"the capture resolved a path outside the tree: {resolved}") from None
 
 
-# --------------------------------------------------------------------------
-# Capture
-# --------------------------------------------------------------------------
-
-
 class AlwaysTrusted:
-    """The trust verdict a trusted workspace gets, without a trust file."""
-
     def __init__(self, trusted: bool) -> None:
         self._trusted = trusted
 
@@ -192,12 +159,6 @@ class AlwaysTrusted:
 
 
 def ignored_kind(file: Path, message: str) -> str:
-    """The branch of ``ignored_tool_settings`` that reported ``file``.
-
-    The sentence is reference-authored, so it is matched against the
-    reference's own builders and never recorded.
-    """
-
     from vibe.app_server._ignored_tool_settings import (
         SPAWN_DESCRIPTION_OVERRIDE_IGNORED,
         custom_tool_unsupported,
@@ -211,8 +172,6 @@ def ignored_kind(file: Path, message: str) -> str:
 
 
 def redescribable_tools() -> dict[str, Any]:
-    """The builtin tool classes a tree file is named after, by tool name."""
-
     from vibe.core.tools.manager import builtin_tool_classes
 
     stems = {Path(label).stem for label in TREE_FILES if label.endswith(".md")}
@@ -227,8 +186,6 @@ def redescribable_tools() -> dict[str, Any]:
 
 
 def capture(root: Path) -> tuple[list[str], list[dict[str, Any]]]:
-    """What the reference answers for every case, over the scratch tree."""
-
     from vibe.app_server._ignored_tool_settings import ignored_tool_settings
     from vibe.core.config.harness_files import init_harness_files_manager
     from vibe.core.config.harness_files._harness_manager import HarnessFilesManager
@@ -245,8 +202,6 @@ def capture(root: Path) -> tuple[list[str], list[dict[str, Any]]]:
             trust_store=AlwaysTrusted(case["trusted"]),
         )
         with contextlib.chdir(root):
-            # The same directories, in the same order and deduplicated the
-            # same way, as the session runtime hands the listing.
             tool_dirs = list(
                 dict.fromkeys(
                     directory.resolve()
@@ -358,8 +313,6 @@ def parse_arguments() -> argparse.Namespace:
 
 def main() -> int:
     arguments = parse_arguments()
-    # No capture may read this machine's stored credentials or its real vibe
-    # home: both are replaced before `vibe` is imported.
     os.environ.setdefault("VIBE_TEST_DISABLE_KEYRING", "1")
     try:
         commit, _ = reexecute_pinned(

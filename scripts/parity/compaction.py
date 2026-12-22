@@ -53,8 +53,6 @@ import platform
 import sys
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import DEFAULT_CACHE, OracleError, reexecute_pinned
 from reference import add_commit_argument
@@ -64,11 +62,6 @@ SCHEMA_VERSION = 4
 DEFAULT_OUTPUT = Path(".parity/compaction-corpus.json")
 DEFAULT_CORPUS = Path("crates/vibe-core/tests/compaction/corpus.json")
 FAMILIES = ("summaryExtractions",)
-
-
-# --------------------------------------------------------------------------
-# Capture
-# --------------------------------------------------------------------------
 
 
 def capture_pure() -> dict[str, Any]:
@@ -105,11 +98,6 @@ def _write(path: Path, document: dict[str, Any]) -> None:
         newline="",
     )
     os.replace(staged, path)
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

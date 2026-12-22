@@ -1,15 +1,3 @@
-"""The loopback HTTP stand-ins a capture scripts its answers on.
-
-A capture points the program it measures at a server of its own on the
-loopback interface. This module holds what those servers share: the quiet
-handler every stand-in answers with (:class:`Handler`), a server on a free port
-running on a thread of its own (:class:`Loopback`), a port that refuses every
-connection (:class:`ClosedPort`), the chat-completions
-stand-in most captures put behind a session (:class:`Backend`), and the
-completion and the stream of chunks a scripted response is served as
-(:func:`completion`, :func:`chunks`). Nothing here imports the reference.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -22,10 +10,6 @@ import time
 from typing import Any
 
 
-#: What the stand-in answers a fast-model probe with. Since v2.26.0 a root
-#: session opened with titles on first asks the provider whether it serves a
-#: fast model, with a one-token completion that offers no tools (reference
-#: ``vibe/core/llm/model_probe.py:189-211``).
 PROBE_ANSWER: dict[str, Any] = {"text": "Available."}
 
 
@@ -34,41 +18,24 @@ def is_model_probe(body: dict[str, Any]) -> bool:
 
 
 def is_utility(body: dict[str, Any]) -> bool:
-    """Whether a request is a utility call (a title, a summary, a probe) rather
-    than a model step of the conversation, which always offers tools."""
-
     return not body.get("tools")
 
 
 def requested(body: dict[str, Any]) -> bool:
-    """Streams an answer when the request asks for one."""
-
     return bool(body.get("stream"))
 
 
 def always(_body: dict[str, Any]) -> bool:
-    """Streams every answer, whatever the request asked for."""
-
     return True
 
 
-# --------------------------------------------------------------------------
-# The server
-# --------------------------------------------------------------------------
-
-
 class Handler(http.server.BaseHTTPRequestHandler):
-    """Answers over HTTP/1.1 without logging, in JSON or as a chunk stream."""
-
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *_: Any) -> None:
         return
 
     def read_json(self) -> Any:
-        """The request's JSON body, an empty object when it has none or a
-        malformed one."""
-
         length = int(self.headers.get("content-length") or 0)
         raw = self.rfile.read(length) if length else b""
         try:
@@ -97,17 +64,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 class Server(http.server.ThreadingHTTPServer):
     def handle_error(self, request: Any, client_address: Any) -> None:
-        # A client interrupted mid-answer, or one that gave up on a delayed
-        # answer, hangs up; that is the scenario, not a failure of the stand-in.
         if isinstance(sys.exc_info()[1], OSError):
             return
         super().handle_error(request, client_address)
 
 
 class Loopback:
-    """A server on a free loopback port, answering with ``handler`` on a
-    thread of its own."""
-
     def __init__(self, handler: type[Handler]) -> None:
         self.server = Server(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -123,14 +85,6 @@ class Loopback:
 
 
 class ClosedPort:
-    """A loopback port held bound and never listening, so a connection to it is
-    refused at once on every host for as long as the holder keeps it.
-
-    A well-known port nothing listens on is not that everywhere: WSL's mirrored
-    networking drops a connection to ``127.0.0.1:9`` instead of refusing it,
-    and the client then waits out its own timeout.
-    """
-
     def __init__(self) -> None:
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.socket.bind(("127.0.0.1", 0))
@@ -143,36 +97,7 @@ class ClosedPort:
         self.socket.close()
 
 
-# --------------------------------------------------------------------------
-# The chat-completions stand-in
-# --------------------------------------------------------------------------
-
-
 class Backend(Loopback):
-    """Serves scripted completions in order, then a fixed closing answer, and
-    keeps the body of every request it was sent in ``bodies``.
-
-    An entry of ``responses`` may carry ``text`` (a string or its chunks),
-    ``reasoning``, ``toolCalls``, ``promptTokens``, ``completionTokens``,
-    ``cachedTokens``, a ``finish`` reason, a ``delay`` in seconds, or a
-    ``status`` and ``body`` to fail with. An answer is a stream of chunks when
-    ``stream`` says so of the request, and one completion otherwise. A stream
-    reports the token counts its entry scripted; one completion reports them
-    only with ``scripted_usage``, and the default counts otherwise, which is
-    what the app-server corpora were captured with.
-
-    With ``utility``, a request that offers no tools (a title, a summary) takes
-    the next entry of ``utility`` instead, so a title generated in the
-    background never consumes the answer the next step was scripted with. With
-    ``probe``, a fast-model probe takes :data:`PROBE_ANSWER` and consumes no
-    entry at all.
-
-    :meth:`get` answers a GET, :meth:`post` a POST to any other path and
-    :meth:`delete` a DELETE, all with a 404, and :meth:`keep` records a
-    chat-completions request; a stand-in that plays more endpoints overrides
-    them.
-    """
-
     def __init__(
         self,
         responses: list[dict[str, Any]] | None = None,
@@ -219,8 +144,6 @@ class Backend(Loopback):
         handler.reply(404, {"error": "not found"})
 
     def keep(self, body: Any) -> None:
-        """Records one chat-completions request; called under the lock."""
-
         self.bodies.append(body)
 
     def complete(self, handler: Handler, body: Any) -> None:
@@ -287,8 +210,6 @@ def finish_reason(response: dict[str, Any]) -> str:
 
 
 def chunks(response: dict[str, Any], model: str) -> list[dict[str, Any]]:
-    """The stream a scripted response is served as, one chunk per delta."""
-
     served: list[dict[str, Any]] = []
 
     def chunk(delta: dict[str, Any], finish: str | None = None, with_usage: bool = False) -> None:
@@ -305,7 +226,6 @@ def chunks(response: dict[str, Any], model: str) -> list[dict[str, Any]]:
 
     chunk({"role": "assistant", "content": ""})
     if response.get("reasoning"):
-        # Mistral streams reasoning as a thinking chunk.
         chunk({"content": [{"type": "thinking", "thinking": [
             {"type": "text", "text": response["reasoning"]}]}]})
     for piece in text_pieces(response):
@@ -317,8 +237,6 @@ def chunks(response: dict[str, Any], model: str) -> list[dict[str, Any]]:
 
 
 def completion(response: dict[str, Any], model: str) -> dict[str, Any]:
-    """The one completion a scripted response is served as."""
-
     message: dict[str, Any] = {"role": "assistant", "content": "".join(text_pieces(response))}
     if response.get("toolCalls"):
         message["tool_calls"] = tool_calls(response)

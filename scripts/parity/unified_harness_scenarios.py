@@ -1,21 +1,7 @@
-"""The scenarios ``unified_harness.py`` runs against an app server, the
-reference's or this port's.
-
-A scenario names the flags its server starts with, the configuration, files
-and tables its home holds, what the chat-completions stand-in answers on the
-model and utility queues, how the client answers callbacks, and the steps it
-sends. Every value here is authored for the corpus.
-"""
-
 from __future__ import annotations
 
 import json
 from typing import Any
-
-
-# The steps `loop_capture.run_scenario` reads. `loop_capture` keeps the same
-# builders for `agent_loop.py`; a table imports only the standard library, so
-# this one holds its own.
 
 
 def call(name: str, arguments: dict[str, Any], identifier: str) -> dict[str, Any]:
@@ -36,8 +22,6 @@ TITLES = {"titles": True, "client": {"entrypoint": "cli"},
 
 
 def echo_steps(count: int) -> list[dict[str, Any]]:
-    """A turn of `count` tool steps and a closing answer."""
-
     return [
         {"toolCalls": [call("bash", {"command": f"echo step{index}"}, f"call_s{index}")]}
         for index in range(1, count + 1)
@@ -52,23 +36,19 @@ def runtime_read() -> dict[str, Any]:
     return send("runtime/read", sessionId="$S1")
 
 
-#: A one-pixel PNG, inline and as the bytes `WRITE_PNG` writes to `shot.png`.
 PNG = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAA"
        "AABJRU5ErkJggg==")
 WRITE_PNG = f"import base64; open('shot.png', 'wb').write(base64.b64decode('{PNG}'))"
-#: The default Mistral model, blind, beside a local one.
 BLIND_MODELS = (
     '\n[[models]]\nname = "mistral-vibe-cli-latest"\nprovider = "mistral"\n'
     'alias = "mistral-medium-3.5"\ntemperature = 1.0\nthinking = "high"\n'
     'supports_images = false\n'
 )
-#: The default model, compacting once its context passes 20 tokens.
 AUTO_COMPACT_MODEL = (
     '\n[[models]]\nname = "mistral-vibe-cli-latest"\nprovider = "mistral"\n'
     'alias = "mistral-medium-3.5"\ntemperature = 1.0\nthinking = "high"\n'
     'auto_compact_threshold = 50000\n'
 )
-#: A model of the same provider that reads images.
 VISION_MODEL = (
     '\n[[models]]\nname = "pixtral-large-latest"\nprovider = "mistral"\n'
     'alias = "pixtral"\nsupports_images = true\n'
@@ -85,8 +65,6 @@ def file_image(path: str) -> dict[str, Any]:
                                             "alias": "shot.png", "mimeType": "image/png"}}
 
 
-#: Two turns of file writes: the first writes `a.txt`, the second rewrites it
-#: and creates `b.txt`, so a rewind to either has files to restore.
 REWIND_WRITES = [
     {"toolCalls": [call("write_file", {"path": "a.txt", "content": "one\n"}, "call_w1")]},
     {"text": "Wrote one."},
@@ -95,49 +73,32 @@ REWIND_WRITES = [
     {"text": "Wrote two."},
     {"text": "Again."},
 ]
-#: The two turns `REWIND_WRITES` answers, each naming its own message, which
-#: is the identifier the harness core rewinds to.
 REWIND_TURNS = [
     {"turn": "Write one", "params": {"clientUserMessageId": "msg-one"}},
     {"turn": "Write two", "params": {"clientUserMessageId": "msg-two"}},
 ]
-#: Lets a session run under the smart-approve profile.
 SMART_APPROVE = "smart_approve_available = true\n"
 
 
 def verdict(safe: bool, reason: str, risk: str, authorization: str) -> dict[str, Any]:
-    """A classifier answer, as the smart-approve gate reads one."""
     return {"text": json.dumps({"safe": safe, "reason": reason, "risk_level": risk,
                                 "user_authorization": authorization})}
 
 
 def user_entry(text: str) -> dict[str, Any]:
-    """A queued user entry holding `text`."""
     return {"role": "user", "content": [{"type": "text", "text": text}]}
 
 
 def session_start(agent: str = "auto-approve") -> dict[str, Any]:
-    """A `session/start` whose answer, the state the session opened with, is
-    recorded."""
-
     return send("session/start", agentConfig={"cwd": "$WS", "agent": agent})
 
 
 ECHO = [{"toolCalls": [call("bash", {"command": "echo hi"}, "call_b1")]}, {"text": "Finished."}]
-#: A command no allowlist covers, so a session that asks before running one
-#: raises an approval for it.
 TOUCH = [{"toolCalls": [call("bash", {"command": "touch made.txt"}, "call_b2")]},
          {"text": "Finished."}]
-#: The same command under another call: the reference derives an action's
-#: identifier from its call's, so a later turn reusing a call identifier is a
-#: redelivery it refuses, which no model produces.
 TOUCH_AGAIN = [{"toolCalls": [call("bash", {"command": "touch made.txt"}, "call_b3")]},
                {"text": "Finished."}]
-#: A command that runs until the workspace holds `steered`, for at most ten
-#: seconds, in a syntax both a POSIX shell and Git Bash read.
 STEER_BARRIER = "for i in $(seq 100); do [ -e steered ] && break; sleep 0.1; done"
-#: One question in the shape the unified catalog declares: its keys are the
-#: camel-cased ones `ui.ask_user_question` takes.
 QUESTION = {"questions": [{
     "question": "Which color?",
     "header": "Color",
@@ -146,10 +107,6 @@ QUESTION = {"questions": [{
 }]}
 
 
-#: A program that drives every process operation once. Process IDs and
-#: output paths name the session, so the program reports neither.
-#: A stdio MCP server small enough to read at a glance: three tools, one
-#: whose name needs normalizing and one that reports an error.
 MCP_SERVER = """\
 import json
 import sys
@@ -200,7 +157,6 @@ for line in sys.stdin:
     print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
 """
 
-#: The server above, under a name the group normalizes, with a hint.
 MCP_TABLES = """
 [[mcp_servers]]
 name = "data-api"
@@ -210,7 +166,6 @@ args = ["$WS/mcp_server.py"]
 prompt = "Reach the issue tracker through these tools."
 """
 
-#: A program that calls each tool of the server, catching the failure.
 MCP_PROGRAM = (
     "async function main() {\n"
     "  const echoed = await tools.mcp_data_api.echo({message: 'hi'});\n"
@@ -220,8 +175,6 @@ MCP_PROGRAM = (
     "  return {echoed, opened, failure};\n}\n"
 )
 
-#: A project plugin that declares the same server, launched from its own
-#: checkout.
 MCP_PLUGIN = {
     ".vibe/plugins/tracker/plugin.json": json.dumps({
         "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
@@ -232,7 +185,6 @@ MCP_PLUGIN = {
     ".vibe/plugins/tracker/server.py": "#!/usr/bin/env python3\n" + MCP_SERVER,
 }
 
-#: Discovery runs once the session is open; a turn waits for it.
 MCP_START = [START, {"sleep": 2.0}]
 
 PROCESS_PROGRAM = """
@@ -272,7 +224,6 @@ async function main() {
 }
 """
 
-#: A program that talks to a process through its terminal.
 INTERACTIVE_PROGRAM = """
 async function main() {
   const cat = await tools.process.start({ command: "cat" });
@@ -293,8 +244,6 @@ async function main() {
 """
 
 
-#: A program that drives every subagent operation once, waiting on each
-#: turn so the scripted answers reach the child in order.
 SUBAGENT_PROGRAM = """
 const attempt = async (run) => {
   try { return await run(); } catch (failure) { return { name: failure.name, message: failure.message }; }
@@ -316,7 +265,6 @@ async function main() {
 """
 
 
-#: A child interrupted inside a long command, then waited on and closed.
 SUBAGENT_INTERRUPT_PROGRAM = """
 async function main() {
   const spawned = await tools.subagent.spawn({ agentName: "worker", message: "Work slowly" });
@@ -334,7 +282,6 @@ async function main() {
 }
 """
 
-#: A child whose command asks the user, in a session that asks.
 SUBAGENT_APPROVAL_PROGRAM = """
 async function main() {
   await tools.subagent.spawn({ agentName: "asker", message: "Touch the file" });
@@ -349,7 +296,6 @@ async function main() {
 }
 """
 
-#: A subagent type a user wrote, with its own instructions and no shell.
 REVIEWER = {"write": {"$ROOT/vibe-home/agents/reviewer.toml": (
     'agent_type = "subagent"\n'
     'description = "Reviews changes without running commands"\n'
@@ -369,8 +315,6 @@ async function main() {
 }
 """
 
-#: A session an older Vibe saved, which the unified host lists, previews and
-#: imports on resume.
 LEGACY_ID = "5eed0000-0000-4000-8000-00000000abcd"
 LEGACY_DIRECTORY = "$ROOT/vibe-home/logs/session/session_20260102_030405_5eed0000"
 LEGACY = {"write": {
@@ -399,13 +343,10 @@ LEGACY = {"write": {
 
 def scenarios() -> list[dict[str, Any]]:
     return [
-        # -- which backend a launch selects ----------------------------------
         {
             "name": "selection/default",
             "steps": [config_read(), session_start(), runtime_read()],
         },
-        # v3.0.0 removed both harness flags, so no scenario selects a backend.
-        # -- what a turn sends the model and raises --------------------------
         {
             "name": "turn/text",
             "backend": [{"text": "Hello there."}],
@@ -486,7 +427,6 @@ def scenarios() -> list[dict[str, Any]]:
             ],
             "steps": [START, {"turn": "Take notes"}],
         },
-        # -- approvals and questions ----------------------------------------
         {
             "name": "approval/approve",
             "backend": TOUCH,
@@ -526,7 +466,6 @@ def scenarios() -> list[dict[str, Any]]:
                       {"turn": "Run echo", "background": True, "settle": 1.5},
                       {"interrupt": True}, PERSISTED],
         },
-        # -- rewind ----------------------------------------------------------
         {
             "name": "rewind/inplace",
             "backend": REWIND_WRITES,
@@ -580,7 +519,6 @@ def scenarios() -> list[dict[str, Any]]:
                            restoreFiles=True),
                       send("session/read", sessionId="$S1")],
         },
-        # -- background titles -----------------------------------------------
         {
             **TITLES,
             "name": "titles/first-answer",
@@ -621,7 +559,6 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [START, {"turn": "First question", "linger": 1.5},
                       {"turn": "Second question", "linger": 1.5}, PERSISTED],
         },
-        # -- smart approve ---------------------------------------------------
         {
             "name": "smart/allow",
             "config": SMART_APPROVE,
@@ -697,7 +634,6 @@ def scenarios() -> list[dict[str, Any]]:
             "callbacks": [{"output": {"type": "approval", "decision": {"type": "cancel_turn"}}}],
             "steps": [session_start("ask"), {"turn": "Run touch"}, PERSISTED],
         },
-        # -- steering a turn -------------------------------------------------
         {
             "name": "turn/interrupt-stream",
             "backend": [{"text": "Slow.", "delay": 3}],
@@ -705,12 +641,6 @@ def scenarios() -> list[dict[str, Any]]:
                       {"interrupt": True}, PERSISTED],
         },
         {
-            # The call holds until the steer was answered, which a clock
-            # cannot promise: the drain after `settle` lasts at least the
-            # driver's quiet period, so a call that sleeps a fixed time can
-            # end first, and the steer then lands after the last model call
-            # or before it depending on host load. The bound only keeps a
-            # driver that dies before the release from leaving a call behind.
             "name": "turn/steer",
             "backend": [{"toolCalls": [call("bash", {"command": STEER_BARRIER}, "call_s1")]},
                         {"text": "Steered."}],
@@ -732,7 +662,6 @@ def scenarios() -> list[dict[str, Any]]:
                            message=[{"type": "text", "text": "Too late"}]),
                       PERSISTED],
         },
-        # -- preparing a turn's input ----------------------------------------
         {
             "name": "prepare/skills",
             "backend": [{"text": "Reviewed."}, {"text": "Again."}, {"text": "Plain."}],
@@ -770,7 +699,6 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [START, {"turn": "Save a note"}, {"turn": "Continue"}, {"turn": "Again"},
                       {"turn": "Empty it"}, {"turn": "Now"}, PERSISTED],
         },
-        # -- images ----------------------------------------------------------
         {
             "name": "images/native",
             "backend": [{"text": "Inline seen."}, {"text": "File seen."}],
@@ -832,7 +760,6 @@ def scenarios() -> list[dict[str, Any]]:
                       send("session/history/get", sessionId="$S1"),
                       send("session/title/update", sessionId="$S1", title="Titled")],
         },
-        # -- code mode -------------------------------------------------------
         {
             "name": "code/inventory",
             "backend": [{"toolCalls": [call("search_tool_functions",
@@ -887,7 +814,6 @@ def scenarios() -> list[dict[str, Any]]:
                         {"text": "Read."}],
             "steps": [START, {"write": {"notes.txt": "alpha\nbeta\n"}}, {"turn": "Read"}],
         },
-        # -- an MCP server's tools ------------------------------------------
         {
             "name": "mcp/calls",
             "files": {"mcp_server.py": MCP_SERVER},
@@ -958,7 +884,6 @@ def scenarios() -> list[dict[str, Any]]:
             "callbacks": [{"approve": True}],
             "steps": [session_start("ask"), {"sleep": 2.0}, {"turn": "Open one"}, PERSISTED],
         },
-        # -- background processes -------------------------------------------
         {
             "name": "process/lifecycle",
             "backend": [{"toolCalls": [call("run_typescript", {"code": PROCESS_PROGRAM}, "call_p1")]},
@@ -989,7 +914,6 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [START, {"turn": "Start"}, {"sleep": 2.0},
                       send("session/resume", sessionId="$S1"), {"turn": "Again"}],
         },
-        # -- subagents -------------------------------------------------------
         {
             "name": "subagent/lifecycle",
             "backend": [{"toolCalls": [call("run_typescript", {"code": SUBAGENT_PROGRAM}, "call_a1")]},
@@ -1056,7 +980,6 @@ def scenarios() -> list[dict[str, Any]]:
                       send("session/read", sessionId="$K1"),
                       {"turn": "Again"}, PERSISTED],
         },
-        # -- sessions an older Vibe saved ------------------------------------------
         {
             "name": "legacy/list-read",
             "steps": [LEGACY, send("session/list"),
@@ -1069,7 +992,6 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [LEGACY, send("session/resume", sessionId=LEGACY_ID),
                       {"turn": "Go on"}, send("session/list"), PERSISTED],
         },
-        # -- scheduled loops ----------------------------------------------------
         {
             "name": "loops/methods",
             "steps": [START,
@@ -1121,7 +1043,6 @@ def scenarios() -> list[dict[str, Any]]:
                       send("session/read", sessionId="$S1"),
                       send("session/list")],
         },
-        # -- session operations ---------------------------------------------
         {
             "name": "session/compact",
             "backend": [{"text": "First."}],
@@ -1251,7 +1172,6 @@ def scenarios() -> list[dict[str, Any]]:
                       send("session/shellCommand", sessionId="$S1", command="echo shell"),
                       {"sleep": 1}],
         },
-        # -- session marks ---------------------------------------------------
         {
             "name": "session/marks",
             "backend": [{"text": "Hi."}],
@@ -1265,7 +1185,6 @@ def scenarios() -> list[dict[str, Any]]:
                       send("session/pin", sessionId="$S1", pinned=False),
                       PERSISTED],
         },
-        # -- the store -------------------------------------------------------
         {
             "name": "store/restart-and-resume",
             "backend": [{"text": "Before."}, {"text": "After."}],

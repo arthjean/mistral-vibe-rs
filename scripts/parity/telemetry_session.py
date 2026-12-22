@@ -69,31 +69,20 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = REPOSITORY / "crates/vibe-cli/tests/telemetry-session/corpus.json"
 SCHEMA_VERSION = 1
 RUN_TIMEOUT = 120.0
-#: How long a finished process is given for a delivery still in flight to land.
 SETTLE_SECONDS = 0.5
-#: How long an editor connection stays quiet before a step ends.
 QUIET_SECONDS = 1.0
 
-#: How long the terminal client stays quiet after a typed line before the
-#: next one is typed.
 TUI_QUIET_SECONDS = 2.0
-#: The terminal the interactive client is drawn into.
 TUI_SIZE = (40, 120)
 
 SURFACES = ("programmatic", "acp", "tui")
 
 
-# --------------------------------------------------------------------------
-# The stand-in platform
-# --------------------------------------------------------------------------
-
-#: The identity `/v1/users/me` answers by default.
 IDENTITY = {
     "id": "oracle-user",
     "workspace": {"id": "oracle-workspace", "name": "Oracle Workspace"},
     "organization": {"id": "oracle-organization", "name": "Oracle"},
 }
-#: The account `/api/vibe/whoami` answers by default.
 WHOAMI = {
     "plan_type": "api",
     "plan_name": "FREE_TRIAL",
@@ -117,9 +106,6 @@ def track(experiment: str, value: Any, *, confirmed: bool = True, variation: int
     }
 
 
-#: An evaluation with one confirmed exposure, on the default variant so the
-#: session runs the prompt it would run anyway, and one forced feature that is
-#: not an exposure and must stay out of every census.
 EVAL = {
     "features": {
         "vibe_cli_system_prompt": {
@@ -140,13 +126,6 @@ EVAL = {
 
 
 class Stand(stand_in.Backend):
-    """Every endpoint a session reaches, scripted, with what each was asked.
-
-    A chat-completions request that does not say whether it streams, as the
-    generic backend's non-streaming one does not (reference
-    ``vibe/core/llm/backend/base.py:65-66``), is served a stream.
-    """
-
     def __init__(self) -> None:
         super().__init__(stream=lambda body: body.get("stream", True), scripted_usage=True)
         self.identity: dict[str, Any] = {"status": 200, "body": IDENTITY}
@@ -197,11 +176,6 @@ class Stand(stand_in.Backend):
         return taken
 
 
-# --------------------------------------------------------------------------
-# Configuration
-# --------------------------------------------------------------------------
-
-
 def compose_config(scenario: dict[str, Any], base: str) -> str:
     top = {
         "active_model": '"mistral-medium-3.5"',
@@ -220,11 +194,6 @@ def compose_config(scenario: dict[str, Any], base: str) -> str:
     text = "\n".join(lines) + "\n" + scenario.get("providers", MISTRAL_PROVIDER)
     text += scenario.get("tables", "")
     return text.replace("$BASE", base)
-
-
-# --------------------------------------------------------------------------
-# Running
-# --------------------------------------------------------------------------
 
 
 class World:
@@ -292,8 +261,6 @@ def run_programmatic(
 def run_acp(
     scenario: dict[str, Any], command: list[str], env: dict[str, str], world: Any, stand: Stand
 ) -> list[dict[str, Any]]:
-    """One run per agent process: a restart closes the run it ends."""
-
     runs = []
     policy = copy.deepcopy(scenario.get("client", {}))
     agent = blackbox.Agent(command, env, world.workspace, policy, world)
@@ -323,12 +290,7 @@ def run_acp(
 
 
 class Terminal:
-    """The interactive client on a pseudo-terminal, read continuously so it
-    never blocks on a full screen."""
-
     def __init__(self, command: list[str], env: dict[str, str], cwd: Path) -> None:
-        # POSIX-only, so imported here: the driver itself must import on
-        # Windows, where only the scenarios that need a terminal are lost.
         import fcntl
         import pty
         import termios
@@ -373,9 +335,6 @@ class Terminal:
 def run_tui(
     scenario: dict[str, Any], command: list[str], env: dict[str, str], world: World | blackbox.World, stand: Stand
 ) -> list[dict[str, Any]]:
-    """One run: the client starts trusted, waits for its startup report, then
-    types each line and waits for the platform to fall quiet."""
-
     env = {**env, "TERM": "xterm-256color"}
     env.pop("CI", None)
     env.pop("NO_COLOR", None)
@@ -451,11 +410,6 @@ def run_scenario(scenario: dict[str, Any], commands: dict[str, list[str]]) -> di
             stand.close()
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-#: Keys whose string values are identities minted by the program.
 ID_KEYS = {
     "session_id",
     "parent_session_id",
@@ -466,29 +420,21 @@ ID_KEYS = {
     "read_aloud_session_id",
     "recording_id",
 }
-#: The version the scripted editor declares in its `clientInfo`.
 ORACLE_CLIENT_VERSION = ACP_INITIALIZE["send"]["params"]["clientInfo"]["version"]
-#: Keys whose values are this build's own version.
 VERSION_KEYS = {"agent_version", "client_version", "version"}
-#: Keys whose values describe the machine the capture ran on.
 PLATFORM_KEYS = {"os": "<os>", "os_version": "<os-version>", "arch": "<arch>"}
-#: Keys whose numbers are wall-clock readings.
 DURATION_KEYS = {
     "init_duration_ms",
     "first_frame_duration_ms",
     "agent_ready_duration_ms",
     "session_init_duration_ms",
 }
-#: The census fields the experiments task fills, dropped from the one event
-#: that races it.
 RACED_CENSUS_KEYS = (
     "experiments",
     "experiment_assignments",
     "experiment_attributes",
     "user_plan",
 )
-#: Keys whose numbers measure the system prompt, which is authored prose on
-#: both sides and differs on purpose.
 PROSE_SIZE_KEYS = {"nb_context_chars"}
 
 
@@ -505,15 +451,11 @@ class Normalizer:
 
     def value(self, value: Any, key: str | None = None, numbered: bool = True) -> Any:
         if isinstance(value, dict):
-            # Keys are walked sorted, so identities are numbered the same way
-            # whatever order a serializer wrote an object's keys in.
             return {name: self.value(value[name], name, numbered) for name in sorted(value)}
         if isinstance(value, list):
             return [self.value(item, key, numbered) for item in value]
         if key in ID_KEYS and isinstance(value, str) and value:
             return self.identity(value, numbered)
-        # The version the oracle's editor declares is the client's own and
-        # stays; any other is this build's.
         if key in VERSION_KEYS and isinstance(value, str) and value != ORACLE_CLIENT_VERSION:
             return "<version>"
         if key in PLATFORM_KEYS and isinstance(value, str):
@@ -532,20 +474,13 @@ def normalize_run(
     chats = [entry for entry in traffic if entry["kind"] == "chat"]
     evaluations = [entry for entry in traffic if entry["kind"] == "evaluation"]
     events = [entry["envelope"] for entry in traffic if entry["kind"] == "event"]
-    # The chat requests of one run are sequential, so their order is the
-    # session's; they mint the identities first.
     chat_metadata = [normalizer.value(entry["metadata"], "metadata") for entry in chats]
     attributes = [normalizer.value(entry["attributes"], "attributes") for entry in evaluations]
-    # The admin-config fetch and the experiments task run concurrently on both
-    # sides, so whether the outcome's census already carries what the lookup
-    # resolved is a race, not a contract.
     for envelope in events:
         properties = envelope.get("properties", {})
         if envelope.get("event") == "vibe.admin_config_applied":
             for key in RACED_CENSUS_KEYS:
                 properties.pop(key, None)
-        # A summarization request's prompt is the compaction request, which
-        # is authored prose on both sides, like the system prompt.
         if (
             envelope.get("event") == "vibe.request_sent"
             and properties.get("call_type") == "secondary_call"
@@ -559,8 +494,6 @@ def normalize_run(
         )
     )
     numbered = [normalizer.value(envelope, None) for envelope in events]
-    # Two events that differ only by an identity sort by its number, which the
-    # protocol's own order of announcement fixed.
     numbered.sort(
         key=lambda envelope: (
             json.dumps(unnumbered.value(envelope, None, numbered=False), sort_keys=True),
@@ -571,10 +504,6 @@ def normalize_run(
         name: sum(1 for entry in traffic if entry["kind"] == kind)
         for name, kind in (("identityRequests", "identity"), ("accountRequests", "whoami"))
     }
-    # The terminal client reads the identity and the account again once it is
-    # ready, racing the experiments task's own reads of both: whether the
-    # second read finds the first one cached is timing, so only whether either
-    # was asked at all is compared.
     if racy_lookups:
         lookups = {name: count > 0 for name, count in lookups.items()}
     return {
@@ -589,29 +518,20 @@ def normalize_run(
 
 
 def renormalize(scenario: dict[str, Any], captured: dict[str, Any]) -> list[dict[str, Any]]:
-    """:func:`normalize` as `--renormalize` calls it, on a raw capture."""
     return normalize(captured, scenario["surface"])
 
 
 def normalize(captured: dict[str, Any], surface: str = "") -> list[dict[str, Any]]:
     normalizer = Normalizer()
-    # The sessions an editor connection opened are numbered in the order the
-    # protocol answered them, before anything else mints an identity.
     for session in captured.get("sessions", []):
         normalizer.identity(session, True)
     return [normalize_run(run, normalizer, surface == "tui") for run in captured["runs"]]
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def capture(scenario: dict[str, Any], commands: dict[str, list[str]], raw: bool) -> dict[str, Any]:
     captured = run_scenario(scenario, commands)
     entry = {"name": scenario["name"], "surface": scenario["surface"], "observed": normalize(captured, scenario["surface"])}
     if raw:
-        # The whole capture, so `--renormalize` can normalize it again.
         entry["raw"] = captured
         entry["scenario"] = scenario
     return entry

@@ -72,8 +72,6 @@ from pathlib import Path
 import sys
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import INTERPRETER_VARIABLE, OracleError, reexecute_pinned
 from reference import add_commit_argument
@@ -98,13 +96,7 @@ SCHEMA_VERSION = 5
 DEFAULT_OUTPUT = Path("crates/vibe-core/tests/shell-policy/policy.json")
 
 
-# --------------------------------------------------------------------------
-# Capture
-# --------------------------------------------------------------------------
-
-
 def capture_extraction() -> list[dict[str, Any]]:
-    """What ``_extract_commands`` returns for the authored cases."""
     from vibe.core.tools.builtins.bash import _extract_commands
 
     return [
@@ -114,7 +106,6 @@ def capture_extraction() -> list[dict[str, Any]]:
 
 
 def capture_command_sets() -> dict[str, Any]:
-    """The sets that decide which commands have their operands inspected."""
     from vibe.core.tools.builtins._shell_command_policy import (
         analyze_shell_command_policy,
     )
@@ -138,8 +129,6 @@ def capture_command_sets() -> dict[str, Any]:
         ),
         "readOnlyCommands": list(readers),
         "allowlist": list(_get_default_allowlist()),
-        # The reference documents `_PATH_COMMANDS` as a superset of the
-        # read-only allowlist; the relation is recorded rather than assumed.
         "pathCommandsCoverReaders": all(
             reader in _PATH_COMMANDS for reader in readers
         ),
@@ -167,10 +156,6 @@ def _bash_tool(
 
 
 def _placeholders(workdir: Path, outside: Path, scratchpad: Path) -> list[tuple[str, str]]:
-    """Host paths and the placeholder each is recorded under.
-
-    Longest first, so a nested directory is substituted before its parent.
-    """
     pairs = [
         (str(scratchpad.resolve()), "<scratchpad>"),
         (str(outside.resolve()), "<outside>"),
@@ -193,11 +178,6 @@ def _expand(text: str, placeholders: list[tuple[str, str]]) -> str:
 
 
 def capture_outside_paths() -> list[dict[str, Any]]:
-    """What ``_collect_outside_paths`` answers for the authored operands.
-
-    The reference keeps ``_collect_outside_dirs`` beside it only for its own
-    tests; ``resolve_permission`` reads this one.
-    """
     import tempfile
 
     from vibe.core.tools.builtins.bash import _collect_outside_paths, _extract_commands
@@ -225,12 +205,6 @@ def capture_outside_paths() -> list[dict[str, Any]]:
 
 
 def _operand_tree(root: Path) -> tuple[Path, Path, Path]:
-    """The workdir, outside and scratchpad directories every case resolves in.
-
-    Two directory links lead somewhere else: ``<workdir>/escape`` out of the
-    workspace, and ``<outside>/approved/link`` out of a directory a recursive
-    grant may name.
-    """
     workdir = root / "workspace"
     outside = root / "elsewhere"
     scratchpad = workdir / ".vibe" / "scratchpad"
@@ -252,14 +226,11 @@ def _operand_tree(root: Path) -> tuple[Path, Path, Path]:
 def _resolution(
     command: str, context: Any, placeholders: list[tuple[str, str]]
 ) -> dict[str, Any]:
-    """One resolution, its host paths recorded under their placeholders."""
     if context is None:
         return {"command": command, "permission": None}
     return {
         "command": command,
         "permission": str(context.permission.value),
-        # The reason is reference prose, so only whether one exists is
-        # recorded. This port writes its own refusal text.
         "hasReason": context.reason is not None,
         "requirements": [
             {
@@ -279,7 +250,6 @@ def _resolution(
 
 
 def capture_resolutions() -> list[dict[str, Any]]:
-    """What ``BashTool.resolve_permission`` decides for the authored commands."""
     import tempfile
 
     from vibe.core.tools.builtins.bash import BashArgs
@@ -301,7 +271,6 @@ def capture_resolutions() -> list[dict[str, Any]]:
 
 
 def capture_repository_resolutions() -> list[dict[str, Any]]:
-    """What the git readers resolve to in each repository fixture."""
     import tempfile
 
     from vibe.core.tools.builtins.bash import BashArgs
@@ -325,7 +294,6 @@ def capture_repository_resolutions() -> list[dict[str, Any]]:
 
 
 def capture_managed_resolutions() -> list[dict[str, Any]]:
-    """What the managed resolver decides for the authored calls."""
     import tempfile
 
     from vibe.core.tools.builtins.experimental_bash import ExperimentalBashArgs
@@ -379,7 +347,6 @@ def _managed_tool(
 
 
 def capture_allowlist_grants() -> list[dict[str, Any]]:
-    """What both resolvers decide with path grants in the shell's allowlist."""
     import tempfile
 
     from vibe.core.tools.builtins.bash import BashArgs
@@ -415,7 +382,6 @@ def capture_allowlist_grants() -> list[dict[str, Any]]:
 
 
 def capture_path_grant_matches() -> list[dict[str, Any]]:
-    """What ``path_grant_pattern_matches`` answers for each authored pair."""
     from vibe.permissions import path_grant_pattern_matches
 
     return [
@@ -429,13 +395,6 @@ def capture_path_grant_matches() -> list[dict[str, Any]]:
 
 
 def capture_windows_grammar() -> dict[str, Any]:
-    """What the PowerShell grammar helpers answer for the authored cases.
-
-    Since 3.0 the command and argument splitting lives in
-    ``vibe/core/tools/builtins/_powershell_lexer.py`` and path detection also
-    asks whether a bare name is a link in the command's cwd; the tokens are
-    offered an empty directory, so only their spelling decides.
-    """
     import tempfile
 
     from vibe.core.tools.builtins import windows_shell as windows
@@ -510,8 +469,6 @@ def capture_windows_grammar() -> dict[str, Any]:
 
 
 def describe(value: str) -> dict[str, Any]:
-    """The committable form of a string that may carry reference-authored prose:
-    the prose digest every driver writes, its length and its SHA-256."""
     return {
         "prose": len(value),
         "sha256": hashlib.sha256(value.encode("utf-8")).hexdigest(),
@@ -521,11 +478,6 @@ def describe(value: str) -> dict[str, Any]:
 def committed_label(
     required: Any, placeholders: list[tuple[str, str]]
 ) -> str | dict[str, Any]:
-    """A requirement's label, verbatim only when it is one of its own patterns.
-
-    Host paths are replaced by their placeholders first, so a label naming a
-    directory digests the same on every machine.
-    """
     label = _normalize(required.label, placeholders)
     patterns = (
         _normalize(required.invocation_pattern, placeholders),

@@ -1,32 +1,13 @@
-"""The scenarios ``tool_presentation.py`` projects through the pinned reference.
-
-A scenario is one effect a harness reports generically: a tool name, the
-arguments the call carried, the state it reached (running, completed with a
-result envelope, failed) and the display roots a session hands the projection.
-A callback scenario carries the same call inside an approval request instead.
-``expect`` says whether the reference rewrites the entry or leaves it as it
-came, which the capture checks so a scenario cannot silently stop measuring
-what its name claims.
-
-Every value here is authored for the corpus: no tool runs, so a path names
-nothing on any machine, and every result is a shape the harness could answer.
-The table holds data only and imports neither the driver nor the reference.
-"""
-
 from __future__ import annotations
 
 from typing import Any
 
-#: The error every failed scenario reports. This repository's own text.
 ERROR_MESSAGE = "the capture authored this failure"
 
-#: The text block every result envelope carries beside its structured content.
 RESULT_TEXT = "the tool answered"
 
-#: The session directory the path family binds, as a display root.
 ROOT = "/workspace"
 
-#: The annotation keys the harness stamps edit and write previews under.
 EDIT_ANNOTATION = "mistralai.vibe.sdk.search_replace"
 WRITE_ANNOTATION = "mistralai.vibe.sdk.write_file"
 
@@ -43,9 +24,6 @@ def completed(
     meta: dict[str, Any] | None = None,
     message: str | None = None,
 ) -> dict[str, Any]:
-    """A completed state whose result display still names the raw tool key,
-    which is what the harness reports before any projection."""
-
     envelope: dict[str, Any] = {
         "content": content if content is not None else [{"type": "text", "text": RESULT_TEXT}],
         "structured_content": structured,
@@ -100,10 +78,6 @@ def callback(
     }
 
 
-# --------------------------------------------------------------------------
-# Authored arguments and results
-# --------------------------------------------------------------------------
-
 READ_ARGUMENTS = {"path": "/workspace/src/alpha.txt", "offset": 0, "limit": 20}
 READ_RESULT = {
     "path": "/workspace/src/alpha.txt",
@@ -155,8 +129,6 @@ PROCESS_ID = "proc-0123456789abcdef"
 
 
 def _call_cases() -> list[dict[str, Any]]:
-    """Every projected tool as it starts, with arguments it accepts."""
-
     return [
         effect("call-read_file", "read_file", READ_ARGUMENTS, running()),
         effect(
@@ -265,8 +237,6 @@ def _call_cases() -> list[dict[str, Any]]:
 
 
 def _invalid_cases() -> list[dict[str, Any]]:
-    """Arguments a projector refuses, so the entry stays as the harness sent it."""
-
     return [
         effect("invalid-read_file-no-path", "read_file", {"offset": 2}, running(), expect="unchanged"),
         effect(
@@ -303,8 +273,6 @@ def _invalid_cases() -> list[dict[str, Any]]:
 
 
 def _result_cases() -> list[dict[str, Any]]:
-    """Every projected tool settling with a result envelope."""
-
     return [
         effect("result-read_file", "read_file", READ_ARGUMENTS, completed("read_file", READ_RESULT)),
         effect(
@@ -579,8 +547,6 @@ def _result_cases() -> list[dict[str, Any]]:
 
 
 def _shell_grep_cases() -> list[dict[str, Any]]:
-    """Shell calls the projection may render as a search, and ones it may not."""
-
     matched = completed(
         "bash", {"stdout": "./src/alpha.txt:1:alpha\nBinary file logo.png matches\n", "returncode": 0}
     )
@@ -609,9 +575,6 @@ def _shell_grep_cases() -> list[dict[str, Any]]:
 
 
 def _path_cases() -> list[dict[str, Any]]:
-    """The file tools over the path shapes a header renders differently, with
-    the session directory as the display root."""
-
     shapes = (
         ("inside", "/workspace/src/alpha.txt"),
         ("the-root", "/workspace"),
@@ -671,8 +634,6 @@ def _path_cases() -> list[dict[str, Any]]:
 
 
 def _label_cases() -> list[dict[str, Any]]:
-    """Namespaced tools that only get a human header."""
-
     tools = (
         "self.sleep",
         "self.wait",
@@ -699,8 +660,6 @@ def _label_cases() -> list[dict[str, Any]]:
 
 
 def _callback_cases() -> list[dict[str, Any]]:
-    """The call an approval request describes, projected the same way."""
-
     return [
         callback("callback-read_file", "read_file", READ_ARGUMENTS),
         callback("callback-bash", "bash", {"command": "echo alpha"}),
@@ -710,8 +669,6 @@ def _callback_cases() -> list[dict[str, Any]]:
 
 
 def scenarios() -> list[dict[str, Any]]:
-    """Every scenario, by family."""
-
     return [
         *_call_cases(),
         *_invalid_cases(),

@@ -1,11 +1,3 @@
-"""The scenarios ``telemetry_session.py`` runs through a session on each
-surface, the reference's or this port's.
-
-A scenario names the surface it runs on, the files and configuration its
-workspace holds, what the stand-in platform answers, and the runs, editor steps
-or typed lines it sends. Every value here is authored for the corpus.
-"""
-
 from __future__ import annotations
 
 from typing import Any
@@ -18,8 +10,6 @@ MISTRAL_PROVIDER = (
     'api_key_env_var = "MISTRAL_API_KEY"\n'
     'backend = "mistral"\n'
 )
-#: A third-party provider and a model on it, for the scenarios that run off
-#: Mistral.
 GENERIC_PROVIDER = (
     "\n[[providers]]\n"
     'name = "oracle-provider"\n'
@@ -36,11 +26,6 @@ GENERIC_PROVIDER = (
 )
 
 
-# --------------------------------------------------------------------------
-# Scenario vocabulary
-# --------------------------------------------------------------------------
-
-
 def text(value: str) -> dict[str, Any]:
     return {"text": value}
 
@@ -55,9 +40,7 @@ def run(*args: str, **extra: Any) -> dict[str, Any]:
 
 READ_ME = {"notes.txt": "remember the milk\n"}
 READ = call("call_read", "read_file", file_path="notes.txt")
-#: The summary a compaction asks for, in the shape both sides extract.
 SUMMARY = text("<summary>The notes say milk.</summary>")
-#: The active model with a threshold the next answer's usage crosses.
 COMPACT_AT = (
     "\n[[models]]\n"
     'name = "mistral-vibe-cli-latest"\n'
@@ -150,8 +133,6 @@ def programmatic_scenarios() -> list[dict[str, Any]]:
             "runs": [run("-p", "hello", backend=[text("Hi.")])],
         },
         {
-            # The shipped Mistral provider is always configured, so the key is
-            # what goes missing: nothing is looked up and nothing is reported.
             "name": "programmatic/mistral-key-missing",
             "top": {"active_model": '"oracle-model"'},
             "providers": MISTRAL_PROVIDER + GENERIC_PROVIDER,
@@ -236,17 +217,9 @@ def programmatic_scenarios() -> list[dict[str, Any]]:
         },
         {
             "name": "programmatic/failed-request",
-            # The stand-in the corpus was captured with served no scripted
-            # status, so this request was answered with an empty completion and
-            # the run succeeds. Serving it a 400 changes the corpus, which
-            # waits for a re-pin.
             "runs": [run("-p", "hello", backend=[{}])],
         },
     ]
-
-
-# The editor's side of an ACP session, the messages `acp_scenarios.py` sends
-# too. A table imports only the standard library, so each holds its own.
 
 
 def acp_request(identifier: int, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -366,9 +339,6 @@ def acp_scenarios() -> list[dict[str, Any]]:
 
 
 def tui_scenarios() -> list[dict[str, Any]]:
-    """Lines typed into the interactive client once it reported its startup;
-    every scenario ends with ``/exit``."""
-
     return [
         {"name": "tui/startup", "lines": []},
         {"name": "tui/clear", "lines": [{"type": "/clear"}]},
@@ -377,7 +347,6 @@ def tui_scenarios() -> list[dict[str, Any]]:
             "lines": [{"backend": [text("Hi.")]}, {"type": "hello"}],
         },
         {
-            # The answer is held while Ctrl+C interrupts the turn.
             "name": "tui/interrupt",
             "lines": [
                 {"backend": [{"text": "Late.", "delay": 6}]},

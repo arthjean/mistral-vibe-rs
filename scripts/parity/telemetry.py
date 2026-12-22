@@ -81,8 +81,6 @@ import sys
 import tempfile
 from typing import Any, get_args
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import DEFAULT_CACHE, OracleError, reexecute_pinned
 from reference import add_commit_argument
@@ -107,9 +105,6 @@ from telemetry_cases import (
 SCHEMA_VERSION = 1
 DEFAULT_OUTPUT = Path(".parity/telemetry-corpus.json")
 DEFAULT_CORPUS = Path("crates/vibe-core/tests/telemetry/corpus.json")
-#: Stand-ins for values that differ per machine or per release, so the corpus is
-#: identical on every workstation and the replay compares a rule rather than a
-#: workstation.
 VERSION_PLACEHOLDER = "{version}"
 PLATFORM_ID_PLACEHOLDER = "{platformId}"
 PLATFORM_VERSION_PLACEHOLDER = "{platformVersion}"
@@ -118,21 +113,13 @@ PPID_PLACEHOLDER = "{ppid}"
 PID_PLACEHOLDER = "{pid}"
 TIMESTAMP_PLACEHOLDER = "{timestamp}"
 
-#: The variables ``init_file_logging`` reads, managed per case rather than once.
 LOG_VARIABLES = ("LOG_LEVEL", "DEBUG_MODE", "LOG_MAX_BYTES")
-
-
-# --------------------------------------------------------------------------
-# Isolation
-# --------------------------------------------------------------------------
 
 
 GUARD = SocketGuard()
 
 
 def install_sentinels() -> None:
-    """Every named variable set to a sentinel, before any scenario runs."""
-
     for name, value in SENTINELS.items():
         os.environ[name] = value
     for name in (*UNSET_VARIABLES, *LOG_VARIABLES):
@@ -140,8 +127,6 @@ def install_sentinels() -> None:
 
 
 def type_name(value: Any) -> str:
-    """The wire type of a property value, which is what the corpus compares."""
-
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -160,15 +145,9 @@ def type_name(value: Any) -> str:
 
 
 def scrub(value: Any) -> Any:
-    """Machine-dependent and release-dependent values replaced by placeholders."""
-
     from vibe import __version__
     from vibe.utils.platform import get_platform_id, get_platform_version
 
-    # The metadata builders stamp ``platform.machine().lower()`` as ``arch``
-    # (vibe/core/telemetry/build_metadata.py:41). Only a whole value is masked,
-    # because the machine name also sits inside other host strings, such as a
-    # Linux kernel release, which the platform-version mask already covers.
     if isinstance(value, str) and value and value == platform.machine().lower():
         return ARCH_PLACEHOLDER
     replacements = [
@@ -188,14 +167,7 @@ def scrub(value: Any) -> Any:
     return value
 
 
-# --------------------------------------------------------------------------
-# Configurations the scenarios are driven over
-# --------------------------------------------------------------------------
-
-
 def build_config(document: str) -> Any:
-    """The reference configuration one authored document validates to."""
-
     import tomllib
 
     from vibe.core.config.vibe_schema import VibeConfigSchema
@@ -206,10 +178,6 @@ def build_config(document: str) -> Any:
 
 
 class RecordingHTTPClient:
-    """Stands where the reference's HTTP client stands, one call before the
-    connection: it records the request the client would have issued and never
-    opens a socket."""
-
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
         self.closed = False
@@ -229,12 +197,6 @@ class RecordingHTTPClient:
 
 
 def variable_for(value: str | None) -> str | None:
-    """The environment variable a captured credential came from.
-
-    A credential is recorded by the variable that supplied it, so no value ever
-    reaches the corpus even when a scenario resolves one.
-    """
-
     if value is None:
         return None
     for name, sentinel in SENTINELS.items():
@@ -250,11 +212,6 @@ def authorization_variable(header: str | None) -> str | None:
     if scheme != "Bearer":
         return "unrecognized"
     return variable_for(credential)
-
-
-# --------------------------------------------------------------------------
-# constants
-# --------------------------------------------------------------------------
 
 
 def capture_constants(tree: Path) -> dict[str, Any]:
@@ -383,18 +340,9 @@ def capture_constants(tree: Path) -> dict[str, Any]:
             "fieldOrder": ["timestamp", "ppid", "pid", "level", "message"],
             "fieldSeparator": " ",
             "readChunkSize": 8192,
-            # The pattern is reference-authored source; its shape and its digest
-            # are what the replay compares, never the expression itself.
             "patternGroups": DEFAULT_LOG_PATTERN.groups,
             "patternDigest": digest(DEFAULT_LOG_PATTERN.pattern),
         },
-        # Whether the reference ships a crash reporter that can initialize. Both
-        # DSNs are None at the pin, which is what makes the subtree dormant and
-        # what the port's absent crash reporter is measured against. Recorded as
-        # booleans: a DSN is a credential-shaped value and never enters a corpus.
-        # Since v3.0.0 the terminal client's DSN is compiled into the Rust
-        # binary (``vibe/cli-rust/src/observability/sentry.rs``), so it is read
-        # off that declaration rather than imported.
         "sentry": {
             "cliDsnConfigured": compiled_cli_dsn_configured(tree),
             "acpDsnConfigured": sentry_module._ACP_SENTRY_DSN is not None,
@@ -402,14 +350,10 @@ def capture_constants(tree: Path) -> dict[str, Any]:
     }
 
 
-#: The terminal client's compiled-in crash reporter DSN, as v3 declares it.
 CLI_DSN_DECLARATION = re.compile(r"const CLI_SENTRY_DSN: Option<&str> = (None|Some\()")
 
 
 def compiled_cli_dsn_configured(tree: Path) -> bool:
-    """Whether the Rust terminal client compiles a DSN in; only which branch of
-    the ``Option`` the declaration takes is read, never a value."""
-
     source = (tree / "vibe/cli-rust/src/observability/sentry.rs").read_text(encoding="utf-8")
     found = CLI_DSN_DECLARATION.search(source)
     if found is None:
@@ -423,15 +367,7 @@ def build_client(config: Any, **keywords: Any) -> Any:
     return TelemetryClient(lambda: config, **keywords)
 
 
-# --------------------------------------------------------------------------
-# envelope
-# --------------------------------------------------------------------------
-
-
 def capture_envelope() -> list[dict[str, Any]]:
-    """The datalake request each configuration produces, intercepted one call
-    before the connection."""
-
     records: list[dict[str, Any]] = []
     for scenario in CONFIGURATIONS:
         for correlation_id in (None, "oracle-correlation"):
@@ -548,11 +484,6 @@ async def _send_one(
     return record
 
 
-# --------------------------------------------------------------------------
-# baseMetadata
-# --------------------------------------------------------------------------
-
-
 def capture_base_metadata() -> list[dict[str, Any]]:
     from vibe.core.telemetry.build_metadata import (
         build_base_metadata,
@@ -584,10 +515,6 @@ def capture_base_metadata() -> list[dict[str, Any]]:
             parent_session_id=(
                 "oracle-parent-session" if entry["parentSession"] else None
             ),
-            # The builder takes assignments and derives the ``experiments`` map
-            # from them (vibe/core/telemetry/build_metadata.py:22-53). A case's
-            # map is its experiment identifiers and variations; the experiment
-            # name is authored here from the identifier.
             experiment_assignments=(
                 [
                     ExperimentAssignment(
@@ -635,14 +562,6 @@ def capture_base_metadata() -> list[dict[str, Any]]:
 
 
 def capture_attachment_counts() -> list[dict[str, Any]]:
-    """The per-turn attachment counts. Since v3.0.0 the rule lives on the app
-    server's unified backend, which counts the image blocks of the turn it
-    starts (``_track_turn_attachments``) or of the last user entry a queued turn
-    carries (``_track_queue_attachments``), both in
-    vibe/app_server/_unified_harness_backend_adapter.py. Both methods are driven
-    unbound over a stand-in that answers the image support, so the counts are
-    the reference's own and no session is opened."""
-
     from types import SimpleNamespace
 
     from vibe.app_server import _unified_harness_backend_adapter as adapter
@@ -657,7 +576,6 @@ def capture_attachment_counts() -> list[dict[str, Any]]:
             _turn_attachment_counts={},
         )
         if blocks is None:
-            # A queued turn with no user entry is the reference's "no message".
             backend._track_queue_attachments(host, SimpleNamespace(entries=[]))
         else:
             backend._track_turn_attachments(host, blocks)
@@ -675,16 +593,6 @@ def capture_attachment_counts() -> list[dict[str, Any]]:
     ]
 
 
-# --------------------------------------------------------------------------
-# eventVocabulary and eventPayloads
-# --------------------------------------------------------------------------
-
-#: Where each event is raised, read off the reference tree. A file listed here
-#: is parsed for the literal payloads its call sites pass. Since v3.0.0 the
-#: terminal client is the Rust binary under ``vibe/cli-rust/``, which raises its
-#: own events (``vibe/cli-rust/src/telemetry.rs``) and is not parsed here; the
-#: Python sites are the app server's unified backend and sign-in, the session
-#: telemetry, the voice and narrator managers, the editor agent and the client.
 EMISSION_SITES = (
     "vibe/app_server/_setup_oidc.py",
     "vibe/app_server/_unified_harness_backend_adapter.py",
@@ -696,24 +604,12 @@ EMISSION_SITES = (
     "vibe/core/telemetry/session.py",
 )
 
-#: The methods a call site raises an event through.
 EMISSION_CALLS = ("send_telemetry_event", "record")
 
-#: The event value a call site builds and hands to ``ClientTelemetry.log``
-#: (vibe/app_server/telemetry_port.py:8-16), which carries the name and the
-#: payload as the ``name`` and ``properties`` keywords.
 EMISSION_EVENT_CLASS = "ClientTelemetryEvent"
 
 
 def capture_call_sites(tree: Path) -> dict[str, dict[str, Any]]:
-    """Every event name a call site raises, with the literal payload keys it
-    passes.
-
-    Read with :mod:`ast` rather than driven, because these sites sit inside a
-    running terminal application or an editor connection; only names and key
-    names are recorded, never source.
-    """
-
     found: dict[str, dict[str, Any]] = {}
     for relative in EMISSION_SITES:
         path = tree / relative
@@ -776,14 +672,6 @@ def _literal_keys(node: ast.expr | None) -> list[str]:
 
 
 def capture_event_payloads(tree: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The property key set every event carries.
-
-    The client's named senders and the two audio managers are driven, so their
-    keys are what the reference actually put on the wire. The sites that only
-    run inside a mounted terminal application or an editor connection are read
-    from their call sites instead, and say so.
-    """
-
     driven = asyncio.run(_drive_named_senders())
     driven |= _drive_audio_managers()
     call_sites = capture_call_sites(tree)
@@ -821,15 +709,6 @@ def capture_event_payloads(tree: Path) -> tuple[list[dict[str, Any]], list[dict[
 
 
 async def _drive_named_senders() -> dict[str, dict[str, Any]]:
-    """Every ``send_*`` method on the client, called with scripted arguments.
-
-    Since v3.0.0 the finished event of a tool call is sent by the module
-    function ``send_unified_tool_call_finished`` in
-    ``vibe/core/telemetry/send.py``, which the server calls once the harness
-    reconciles an effect, and the copied-text, cancelled-action, slash-command
-    and mention senders left the client with the Textual terminal client.
-    """
-
     from vibe.core.config.admin_config import AdminConfigOutcome
     from vibe.core.telemetry.send import send_unified_tool_call_finished
     from vibe.core.telemetry.types import LaunchContext
@@ -991,9 +870,6 @@ async def _drive_named_senders() -> dict[str, dict[str, Any]]:
     for sender, invoke in senders:
         before = len(recorder.requests)
         invoke()
-        # Since v3.0.0 a send resolves its credential snapshot before it posts,
-        # so one scheduler turn no longer reaches the request: wait for every
-        # send this sender started, which keeps each request with its sender.
         await asyncio.gather(*list(client._pending_tasks), return_exceptions=True)
         for request in recorder.requests[before:]:
             body = request["json"] or {}
@@ -1007,9 +883,6 @@ async def _drive_named_senders() -> dict[str, dict[str, Any]]:
 
 
 def _client_properties(client: Any, properties: dict[str, Any]) -> dict[str, Any]:
-    """The event's own properties, with the base metadata the client merges in
-    removed, so the payload family measures what the sender decided."""
-
     metadata = client.build_client_event_metadata()
     return {
         key: value
@@ -1019,8 +892,6 @@ def _client_properties(client: Any, properties: dict[str, Any]) -> dict[str, Any
 
 
 def _drive_audio_managers() -> dict[str, dict[str, Any]]:
-    """The seven audio emitters, driven on their own manager instances."""
-
     from vibe.cli.narrator_manager.narrator_manager import NarratorManager
     from vibe.cli.narrator_manager.telemetry import ReadAloudTrackingState
     from vibe.cli.voice_manager.telemetry import TranscriptionTrackingState
@@ -1030,8 +901,6 @@ def _drive_audio_managers() -> dict[str, dict[str, Any]]:
         def __init__(self) -> None:
             self.events: list[tuple[str, dict[str, Any]]] = []
 
-        # The managers emit through ``ClientTelemetry.log``
-        # (vibe/app_server/telemetry_port.py:15-16).
         def log(self, event: Any) -> None:
             self.events.append((event.name, dict(event.properties)))
 
@@ -1064,17 +933,12 @@ def _drive_audio_managers() -> dict[str, dict[str, Any]]:
     for event, properties in sink.events:
         recorded[event] = {
             "sender": "driven",
-            # Durations and identifiers are wall-clock or random here, so the
-            # family records the key set and the value types, which is what the
-            # payload contract is.
             "properties": {key: _stable(key, value) for key, value in properties.items()},
             "correlated": False,
         }
     return recorded
 
 
-#: Payload keys whose value is a clock reading or a generated identifier. The
-#: key and the type are the contract; the value is not reproducible.
 VOLATILE_KEYS = frozenset({
     "recording_duration_ms",
     "transcription_duration_ms",
@@ -1088,11 +952,6 @@ def _stable(key: str, value: Any) -> Any:
     if key not in VOLATILE_KEYS:
         return value
     return f"{{{type_name(value)}}}"
-
-
-# --------------------------------------------------------------------------
-# exporterConfig
-# --------------------------------------------------------------------------
 
 
 def configuration_document(identifier: str) -> str:
@@ -1135,8 +994,6 @@ def capture_exporter_config() -> list[dict[str, Any]]:
 
 
 def _reset_tracer_provider() -> None:
-    """Returns the global provider to unset, so each case observes its own."""
-
     from opentelemetry import trace
 
     trace._TRACER_PROVIDER = None
@@ -1146,9 +1003,6 @@ def _reset_tracer_provider() -> None:
 def _with_otel_keys(
     document: str, *, enable_telemetry: bool, enable_otel: bool, endpoint: str
 ) -> str:
-    """The document a setup case loads: the same authored providers with the
-    three tracing keys the case varies, written where a user would write them."""
-
     body = "\n".join(
         line for line in document.splitlines() if not line.startswith("enable_telemetry")
     )
@@ -1191,11 +1045,6 @@ def _capture_setup_tracing(entry: dict[str, Any]) -> dict[str, Any]:
         "enableOtel": entry["enableOtel"],
         "providerInstalled": installed,
     }
-
-
-# --------------------------------------------------------------------------
-# spans
-# --------------------------------------------------------------------------
 
 
 def _install_in_memory_tracing() -> Any:
@@ -1379,15 +1228,6 @@ async def _run_spans(exporter: Any) -> list[dict[str, Any]]:
 
 
 class BackendError(Exception):
-    """A model-call failure the capture raises.
-
-    v3.0.0 removed ``vibe.core.llm.exceptions`` with the in-process backends;
-    the model-call span now words its status from the class name alone
-    (``_exception_status`` in ``vibe/core/tracing.py``), so a failure of the
-    same name is what the cases below need, its provider and status kept as
-    attributes for the port's side of the comparison.
-    """
-
     def __init__(self, provider: str, status: int | None) -> None:
         super().__init__("oracle reason")
         self.provider = provider
@@ -1395,9 +1235,6 @@ class BackendError(Exception):
 
 
 def _backend_error(status: int | None) -> Exception:
-    """A backend failure built from script-authored values, so the status
-    description the span carries is decided here rather than by a live call."""
-
     return BackendError(provider="mistral", status=status)
 
 
@@ -1408,9 +1245,6 @@ def _attribute_value(value: Any) -> Any:
 
 
 def capture_span_without_a_provider() -> list[dict[str, Any]]:
-    """The never-raise policy: with no provider installed the body still runs
-    and the span is not recording."""
-
     from vibe.core import tracing
 
     _reset_tracer_provider()
@@ -1438,11 +1272,6 @@ def capture_span_without_a_provider() -> list[dict[str, Any]]:
     return asyncio.run(run())
 
 
-# --------------------------------------------------------------------------
-# providerNames
-# --------------------------------------------------------------------------
-
-
 def capture_provider_names() -> list[dict[str, Any]]:
     from vibe.core.tracing import _provider_attribute_value
 
@@ -1450,11 +1279,6 @@ def capture_provider_names() -> list[dict[str, Any]]:
         {"input": name, "normalized": _provider_attribute_value(name)}
         for name in PROVIDER_NAMES
     ]
-
-
-# --------------------------------------------------------------------------
-# redaction
-# --------------------------------------------------------------------------
 
 
 def capture_redaction() -> list[dict[str, Any]]:
@@ -1519,11 +1343,6 @@ def capture_redaction() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# logFormat, logEncoding, logParse
-# --------------------------------------------------------------------------
-
-
 def capture_log_format() -> list[dict[str, Any]]:
     from vibe.observability.logging import StructuredLogFormatter
 
@@ -1569,8 +1388,6 @@ def capture_log_format() -> list[dict[str, Any]]:
         "message": "oracle message with an exception",
         "line": _normalize_line(prefix + "oracle message with an exception"),
         "hasException": True,
-        # The traceback is machine-dependent, so only its shape is recorded: it
-        # follows the message after one separator and carries no newline.
         "exceptionSeparator": remainder[:1],
         "exceptionEncodedNewlines": "\n" not in remainder,
     })
@@ -1578,9 +1395,6 @@ def capture_log_format() -> list[dict[str, Any]]:
 
 
 def _normalize_line(line: str) -> str:
-    """The formatted line with its clock and its process identifiers replaced,
-    so what the corpus holds is the format rather than one run of it."""
-
     parts = line.split(" ", 4)
     if len(parts) < 4:
         return line
@@ -1643,11 +1457,6 @@ def capture_log_parse() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# logPagination
-# --------------------------------------------------------------------------
-
-
 def capture_log_pagination() -> list[dict[str, Any]]:
     from vibe.core.log_reader import LogReader
 
@@ -1707,9 +1516,6 @@ def capture_log_pagination() -> list[dict[str, Any]]:
 
 
 def _capture_shrink(scratch: Path) -> dict[str, Any]:
-    """A file that shrinks between polls resets the reader rather than reading
-    past its end."""
-
     from vibe.core.log_reader import LogReader
 
     path = scratch / "rotating.log"
@@ -1730,11 +1536,6 @@ def _capture_shrink(scratch: Path) -> dict[str, Any]:
         "cursor": reader._last_position,
         "newLinesCountReset": reader._new_lines_count,
     }
-
-
-# --------------------------------------------------------------------------
-# logConfig
-# --------------------------------------------------------------------------
 
 
 def capture_log_config() -> list[dict[str, Any]]:
@@ -1780,9 +1581,6 @@ def capture_log_config() -> list[dict[str, Any]]:
 
 
 def _capture_invalid_max_bytes() -> dict[str, Any] | None:
-    """``LOG_MAX_BYTES`` that is not a number: the reference lets ``int`` raise,
-    which is the behavior the replay compares."""
-
     from vibe.observability.logging import init_file_logging
 
     with tempfile.TemporaryDirectory(prefix="telemetry-oracle-") as scratch:
@@ -1811,11 +1609,6 @@ def _capture_invalid_max_bytes() -> dict[str, Any] | None:
     return None
 
 
-# --------------------------------------------------------------------------
-# Corpus
-# --------------------------------------------------------------------------
-
-
 def build_families(tree: Path, reference: Path) -> dict[str, Any]:
     vocabulary, payloads = capture_event_payloads(tree)
     return {
@@ -1841,8 +1634,6 @@ def build_corpus(commit: str, families: dict[str, Any]) -> dict[str, Any]:
     return {
         "schemaVersion": SCHEMA_VERSION,
         "reference": {"commit": commit},
-        # Not a family: the documents every family is measured over, written the
-        # way a user writes them so both sides load the same bytes.
         "documents": [
             {"id": scenario["id"], "toml": scenario["toml"]}
             for scenario in CONFIGURATIONS
@@ -1926,9 +1717,6 @@ def main() -> int:
                 from vibe.core.config.harness_files import init_harness_files_manager
                 from vibe.utils import api_keys
 
-                # The prompt validators reach the harness-files singleton, and a
-                # keyring lookup would leave the process, so the credential
-                # sources are the sentinels and nothing else.
                 init_harness_files_manager()
                 api_keys.get_api_key_from_keyring = lambda _: None
                 families = build_families(pinned, arguments.reference)

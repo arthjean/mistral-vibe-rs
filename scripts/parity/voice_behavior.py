@@ -1,41 +1,3 @@
-"""The behavior families of the voice oracle.
-
-`voice.py` captures what an audio session is resolved from; this module
-captures what the reference then does with it, with every device, socket and
-model endpoint replaced by a scripted stand-in this module authors:
-
-``captureSignal``     the recorder's level meter over authored sample blocks
-``audioDevices``      what the recorder and the player ask miniaudio to open
-``decodeWav``         what the player decodes out of authored WAV payloads
-``transcribeStream``  the realtime client over a scripted websocket: the
-                      frames it sends, the headers it opens with and the
-                      events it yields
-``voiceManager``      the dictation lifecycle over a scripted recorder and a
-                      scripted client: listener callbacks, start refusals and
-                      telemetry
-``narrator``          the read-aloud lifecycle over a scripted summary, speech
-                      client and player: states, speech requests and telemetry
-``narrationService``  the turn summary request the app server makes, taken at
-                      the backend seam
-``acpBridge``         the editor's voice extension over the same stand-ins:
-                      what each call answers and which notifications it sends
-
-Through schema 3 an ``audioMetadata`` family also recorded the request metadata
-the terminal attached to audio calls. At v3 that builder left the Python
-package: ``vibe/cli/audio_request_metadata.py`` keeps only the getter type, the
-Python editor bridge builds its managers with no getter (``vibe/acp/voice.py``),
-and the metadata is now assembled by the Rust terminal
-(``audio_request_metadata`` in ``vibe/cli-rust/src/tts.rs``), which no Python
-oracle can drive. The family is dropped rather than measured against nothing.
-
-Every text the reference authors (an error, a notice, a prompt) is recorded as
-its length and SHA-256 only. Texts this module authors are recorded as they
-are, because the replay has to hand the same ones to this port.
-
-The module is imported by `voice.py` after it re-executed itself under the
-reference interpreter, so the reference's packages import here.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -48,19 +10,13 @@ from types import SimpleNamespace
 from typing import Any
 import wave
 
-#: What a version string is replaced with, so the corpus survives a release.
 VERSION_MARK = "<version>"
-#: What a credential is replaced with in a recorded header.
 CREDENTIAL_MARK = "<credential>"
-#: The request identifier every scripted session announces.
 REQUEST_ID = "fixture-request"
-#: How many loop turns a step is given to settle before it is observed.
 SETTLE_TURNS = 50
 
 
 def prose(text: str) -> dict[str, Any]:
-    """A reference-authored text, recorded without its words."""
-
     return {"prose": len(text), "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
 
 
@@ -78,10 +34,6 @@ def _version() -> str:
 def _normalize(text: str, sentinel: str) -> str:
     return text.replace(sentinel, CREDENTIAL_MARK).replace(_version(), VERSION_MARK)
 
-
-# --------------------------------------------------------------------------
-# The recorder's level meter
-# --------------------------------------------------------------------------
 
 SIGNAL_CASES: list[dict[str, Any]] = [
     {"case": "silence", "blocks": [[0, 0, 0, 0]]},
@@ -112,11 +64,6 @@ def capture_signal() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# What miniaudio is asked to open
-# --------------------------------------------------------------------------
-
-
 class _FakeDevice:
     def __init__(self, opened: list[dict[str, Any]], **keywords: Any) -> None:
         opened.append({key: str(value) for key, value in sorted(keywords.items())})
@@ -129,15 +76,13 @@ class _FakeDevice:
 
 
 class _FakeMiniaudio:
-    """The three entry points the recorder and the player look up."""
-
     class SampleFormat:
         SIGNED16 = "SIGNED16"
 
     def __init__(self) -> None:
         self.opened: list[dict[str, Any]] = []
 
-    def Devices(self) -> Any:  # noqa: N802 - the name the reference calls
+    def Devices(self) -> Any:  # noqa: N802
         return SimpleNamespace(get_captures=lambda: ["mic"], get_playbacks=lambda: ["speaker"])
 
     def CaptureDevice(self, **keywords: Any) -> Any:  # noqa: N802
@@ -197,16 +142,10 @@ def capture_devices() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# WAV decoding
-# --------------------------------------------------------------------------
-
-
 def _wav_cases() -> list[dict[str, Any]]:
     mono = _pcm([0, 1000, -1000, 32767, -32768, 12, -12, 7])
     stereo = _pcm([1, -1, 2, -2, 3, -3, 4, -4])
     with_list = bytearray(wav(16000, 1, 2, mono))
-    # A LIST chunk ahead of the data chunk, as an encoder may write one.
     data_at = with_list.index(b"data")
     extra = b"LIST" + struct.pack("<I", 4) + b"INFO"
     with_list[data_at:data_at] = extra
@@ -257,19 +196,7 @@ def capture_decode_wav() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# The realtime client over a scripted websocket
-# --------------------------------------------------------------------------
-
-
 class _ScriptedSocket:
-    """The connection the SDK's opener would answer with, playing a script.
-
-    `send` steps deliver a server frame, `await` steps hold the server until
-    the client has sent a frame of that type, and `close` ends the connection
-    the way a server's normal close ends `websockets`' iteration.
-    """
-
     def __init__(self, script: list[dict[str, Any]]) -> None:
         self._script = list(script)
         self.sent: list[dict[str, Any]] = []
@@ -296,8 +223,6 @@ class _ScriptedSocket:
             if step.get("close"):
                 self._closed = True
                 return None
-        # The script is spent: the server stays silent until the client
-        # closes, as a live endpoint would.
         await asyncio.Event().wait()
         return None
 
@@ -321,8 +246,6 @@ class _ScriptedSocket:
         self._closed = True
 
 
-#: The session every scripted server announces, complete enough for the SDK's
-#: model to accept it: a frame it rejects is replayed as an unknown event.
 CREATED = {
     "type": "session.created",
     "session": {
@@ -438,8 +361,6 @@ TRANSCRIBE_CASES: list[dict[str, Any]] = [
     },
 ]
 
-#: The metadata the transcription cases are opened with, authored here so the
-#: header's serialization is what is compared.
 TRANSCRIBE_METADATA = {"session_id": "fixture-session", "note": "café \"quoted\""}
 
 
@@ -502,8 +423,6 @@ async def capture_transcribe_stream(sentinel: str) -> list[dict[str, Any]]:
                         case TranscribeError(message=message):
                             events.append({"type": "error", "message": prose(message)})
             except Exception as error:
-                # The manager reports an escaping exception by its text, as it
-                # reports an error event, so both are recorded the same way.
                 events.append({"type": "error", "message": prose(str(error))})
 
         try:
@@ -529,11 +448,6 @@ async def capture_transcribe_stream(sentinel: str) -> list[dict[str, Any]]:
             "headers": headers,
         })
     return records
-
-
-# --------------------------------------------------------------------------
-# The dictation lifecycle
-# --------------------------------------------------------------------------
 
 
 class _ScriptedRecorder:
@@ -585,9 +499,6 @@ class _ScriptedRecorder:
 
 
 class _ScriptedTranscribeClient:
-    """Yields the scripted events; `awaitEnd` drains the recording first,
-    `hang` never returns and `raise` fails with the given text."""
-
     def __init__(self, script: list[dict[str, Any]]) -> None:
         self._script = script
 
@@ -759,9 +670,7 @@ VOICE_CASES: list[dict[str, Any]] = [
     },
 ]
 
-#: The text an unavailable backend is raised with, authored here.
 BACKEND_DETAIL = "fixture backend detail"
-#: The drain timeout the timed-out case runs under, so it settles at once.
 SHORT_DRAIN_TIMEOUT = 0.05
 
 
@@ -853,11 +762,6 @@ async def capture_voice_manager() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# The read-aloud lifecycle
-# --------------------------------------------------------------------------
-
-
 class _ScriptedSummary:
     def __init__(self, answers: list[Any]) -> None:
         self._answers = list(answers)
@@ -879,7 +783,7 @@ class _ScriptedSummary:
 
 
 class FixtureSpeechError(Exception):
-    """The class a scripted speech failure is raised as."""
+    pass
 
 
 class _ScriptedSpeech:
@@ -900,8 +804,6 @@ class _ScriptedSpeech:
 
 
 class _ScriptedPlayer:
-    """Plays until told to finish; `fail` names the class `play` raises."""
-
     def __init__(self, fail: str | None) -> None:
         self._fail = fail
         self.is_playing = False
@@ -1090,10 +992,6 @@ async def capture_narrator() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# The turn summary request
-# --------------------------------------------------------------------------
-
 NARRATION_CASES: list[dict[str, Any]] = [
     {
         "case": "summarized",
@@ -1142,17 +1040,6 @@ NARRATION_CASES: list[dict[str, Any]] = [
 
 
 async def capture_narration_service(sentinel: str, build_config: Any) -> list[dict[str, Any]]:
-    """The turn summary request, taken where the app server hands it off.
-
-    At v3 ``NarrationService.summarize`` no longer opens a backend of its own:
-    it calls ``complete_once`` (``vibe/core/llm/completion.py``), which passes
-    the request to the Harness provider adapters, compiled outside the Python
-    package. That call is the last Python seam, so it is replaced here and
-    every argument the service decides is recorded from it. The user agent the
-    request carried through schema 3 is now set inside the Harness adapters,
-    which no Python seam exposes, so it is no longer recorded.
-    """
-
     import vibe.app_server._narration as narration_module
     from vibe.app_server.protocol import NarrationSummarizeParams
     from vibe.core.config import ProviderConfig
@@ -1169,10 +1056,6 @@ async def capture_narration_service(sentinel: str, build_config: Any) -> list[di
                 calls.append(keywords)
                 if answer.get("raise"):
                     raise RuntimeError("fixture backend failure")
-                # The Harness answers a reply without text with an empty
-                # string, never None (``UtilityReply`` in the
-                # ``mistralai_vibe_local_harness`` package the reference
-                # depends on), so a scripted answer without content does too.
                 return SimpleNamespace(text=answer["content"] or "")
 
             narration_module.complete_once = complete  # type: ignore[assignment]
@@ -1229,10 +1112,6 @@ async def capture_narration_service(sentinel: str, build_config: Any) -> list[di
         narration_module.complete_once = original  # type: ignore[assignment]
     return records
 
-
-# --------------------------------------------------------------------------
-# The editor's voice extension
-# --------------------------------------------------------------------------
 
 BRIDGE_CASES: list[dict[str, Any]] = [
     {
@@ -1305,7 +1184,6 @@ BRIDGE_CASES: list[dict[str, Any]] = [
     },
 ]
 
-#: What the narrate calls send, authored here.
 BRIDGE_USER_MESSAGE = "write the parser"
 BRIDGE_ASSISTANT_TEXT = "Parser written."
 

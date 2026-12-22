@@ -1,30 +1,11 @@
-"""The cases ``llm_backends.py`` drives through the pinned reference.
-
-A probe case and a completion case drive the utility model's availability probe
-and one background completion against the scripted HTTP stand-in. Every
-provider, model, message, response and key here is authored for the corpus;
-none is read from the reference.
-"""
-
 from __future__ import annotations
 
 from typing import Any
 
 KEY_VARIABLE = "ORACLE_API_KEY"
-#: The variable the Mistral client reads a key from when it is handed none.
 CLIENT_KEY_VARIABLE = "MISTRAL_API_KEY"
 KEY = "oracle-key"
 SESSION_ID = "session-oracle"
-
-
-# --------------------------------------------------------------------------
-# Scenario vocabulary
-# --------------------------------------------------------------------------
-
-
-# --------------------------------------------------------------------------
-# Response builders, one per dialect
-# --------------------------------------------------------------------------
 
 
 USAGE = {"prompt_tokens": 12, "completion_tokens": 5, "total_tokens": 17}
@@ -50,17 +31,8 @@ def chat_json(content: Any = "Hi there.", finish: str = "stop", usage: dict[str,
     }
 
 
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
-
-
-#: The two names the fast utility model is asked for under, in preference order
-#: (reference ``FAST_MODEL_CANDIDATES``).
 FAST_CANDIDATES = ("mistral-vibe-cli-fast", "mistral-small-latest")
-#: The wall clock the availability cache reads, frozen so ages are exact.
 PROBE_NOW = 1_800_000_000
-#: The probe budget every probe case runs with unless it names another.
 PROBE_BUDGET = 1.0
 
 
@@ -85,15 +57,6 @@ def probe_case(name: str, *, rounds: list[dict[str, Any]], responses: list[dict[
                seed: list[dict[str, Any]] | None = None, raw_file: str | None = None,
                models: list[dict[str, Any]] | None = None,
                utility: dict[str, str] | None = None) -> dict[str, Any]:
-    """One availability case: a cache seeded before the first round, then rounds.
-
-    A seed entry is ``{"model", "available", "age"}``, stored under the key the
-    case's Mistral provider and credential give that model, or ``{"raw",
-    "value"}``, stored under a key of its own. A round may ``advance`` both
-    clocks first, ``seed`` the file again (another process writing it), turn
-    probing off with ``disabled``, pick its ``features`` and its ``budget``.
-    """
-
     return {
         "name": name,
         "providers": providers if providers is not None
@@ -200,11 +163,8 @@ def probe_cases() -> list[dict[str, Any]]:
     ]
 
 
-#: The launch an attributed utility completion reports.
 LAUNCH = {"agent_entrypoint": "cli", "agent_version": "9.9.9", "client_name": "vibe_cli",
           "client_version": "9.9.9", "terminal_emulator": "kitty"}
-#: Authored here, so they may be recorded verbatim; the user content measures
-#: characters, not bytes.
 UTILITY_SYSTEM = "Answer with a short label."
 UTILITY_USER = "Résumé of the café session 🚀"
 
@@ -216,8 +176,6 @@ def completion_case(name: str, *, feature: str | None = None, call_type: str | N
                     models: list[dict[str, Any]] | None = None,
                     utility: dict[str, str] | None = None,
                     responses: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """One ``run_utility_completion`` call, its arguments and the stand-in's answers."""
-
     return {
         "name": name,
         "providers": providers if providers is not None

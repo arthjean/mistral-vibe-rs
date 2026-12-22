@@ -1,24 +1,3 @@
-"""What a black-box capture of the Vibe Code surfaces drives the app server with.
-
-Teleport and the project picker reach past the model to the account, the Vibe
-Code API and the datalake. This module holds what their captures share: one
-stand-in that plays every one of those endpoints on top of the chat
-completions (:class:`Backend`), the answers a scenario scripts for it, the
-configuration that points a server at it, the Git environment of a scenario's
-checkouts (:func:`git_env`, :func:`write_gitconfig`), and the normalizer of
-what those endpoints carry (:class:`Normalizer`). Nothing here imports the
-reference.
-
-A checkout's ``origin`` names a GitHub repository, and every HTTPS fetch of it
-goes through the stand-in as its proxy, which refuses every tunnel at once. A
-loopback port nothing listens on does not fail the same way on every host: in
-WSL's mirrored networking a connection to ``127.0.0.1:9`` is dropped rather
-than refused, so the fetch a run starts with hangs until a bound gives up, and
-a capture records that host's network instead of the server.
-:func:`write_gitconfig` therefore proves the refusal once per checkout before
-any server runs.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -42,15 +21,7 @@ import subagent_client
 EVENT_TIMEOUT = 40.0
 API_KEY = "oracle-key"
 GITHUB_URL = "https://github.com/oracle/repo.git"
-#: How long the refused fetch :func:`write_gitconfig` makes may take. The
-#: stand-in answers a tunnel at once, so only a fetch that reached past it
-#: comes near this bound.
 REFUSAL_SECONDS = 5.0
-
-
-# --------------------------------------------------------------------------
-# The stand-in
-# --------------------------------------------------------------------------
 
 
 def project(identifier: str, name: str | None = None, repos: list[str] | None = None,
@@ -91,9 +62,6 @@ def started(url: str = "https://chat.mistral.ai/code/session-1",
 
 
 class Backend(stand_in.Backend):
-    """The chat-completions stand-in, also playing the account, the Vibe Code
-    API and the datalake, and logging every request they receive."""
-
     def __init__(self, code: dict[str, Any]) -> None:
         super().__init__()
         self.pages: dict[str, Any] = json.loads(json.dumps(code.get("pages", {"": page()})))
@@ -102,10 +70,8 @@ class Backend(stand_in.Backend):
         self.whoami: Any = code.get("whoami", ok({"plan_type": "API", "plan_name": "Scale"}))
         self.code_log: list[dict[str, Any]] = []
         self.telemetry: list[dict[str, Any]] = []
-        #: The hosts a fetch asked the proxy to tunnel to, all of them refused.
         self.tunnels: list[str] = []
         self.release = threading.Event()
-        # Patched in place: the stand-in grafts its routes onto the class.
         handler: Any = self.server.RequestHandlerClass
         backend = self
         chat = handler.do_POST
@@ -124,7 +90,6 @@ class Backend(stand_in.Backend):
                         "authorized": authorized(self),
                     })
                     answer = backend.pages.get(query.get("cursor", ""), page())
-                    # A list answers in order, its last answer repeating.
                     if isinstance(answer, list):
                         answer = answer.pop(0) if len(answer) > 1 else answer[0]
                 backend.answer(self, answer)
@@ -166,8 +131,6 @@ class Backend(stand_in.Backend):
             chat(self)
 
         def do_connect(self: Any) -> None:
-            # The proxy side: no tunnel is ever opened, so a fetch fails with
-            # the refusal instead of reaching the network.
             with backend.lock:
                 backend.tunnels.append(self.path)
             self.close_connection = True
@@ -185,7 +148,6 @@ class Backend(stand_in.Backend):
         if answer.get("delay"):
             time.sleep(float(answer["delay"]))
         if answer.get("drop"):
-            # The connection closes with no response at all.
             handler.close_connection = True
             try:
                 handler.connection.shutdown(2)
@@ -207,17 +169,11 @@ class Backend(stand_in.Backend):
             pass
 
 
-# --------------------------------------------------------------------------
-# The checkout and the server's configuration
-# --------------------------------------------------------------------------
-
-
 def git_env(world: blackbox.World) -> dict[str, str]:
     return {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(world.home),
         **host_env.windows_base(str(world.home)),
-        # The fixture home carries the `.gitconfig` the scenario lays out.
         **host_env.git_isolated(
             None,
             GIT_AUTHOR_DATE="2026-01-01T00:00:00Z",
@@ -228,16 +184,6 @@ def git_env(world: blackbox.World) -> dict[str, str]:
 
 
 def write_gitconfig(world: blackbox.World, backend: Backend) -> None:
-    """Writes the fixture home's ``.gitconfig``, with ``backend`` as the proxy
-    of every HTTPS fetch, then proves a fetch of the GitHub remote is refused
-    there at once.
-
-    Raises :class:`OracleError` when the fetch outlives
-    :data:`REFUSAL_SECONDS`, succeeds, or fails without asking the stand-in
-    for a tunnel: each means git reached past the proxy, and a scenario run
-    there would measure the host's network.
-    """
-
     (world.home / ".gitconfig").write_text(
         "[user]\n\tname = Oracle\n\temail = oracle@example.com\n"
         "[init]\n\tdefaultBranch = main\n"
@@ -293,25 +239,16 @@ def base_config(backend: Backend, scenario: dict[str, Any]) -> str:
     )
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
-#: Identifier keys this surface adds to the shared set.
 TELEPORT_ID_KEYS = {"pickerId", "idempotencyKey", "conversationId"}
 
 
 def decode_diff(content: str) -> dict[str, Any]:
-    """A diff as the start carries it: the frame header's content-size flag and
-    the patch it decompresses to, reduced to a digest."""
-
     try:
         raw = base64.b64decode(content, validate=True)
     except (ValueError, TypeError):
         return {"invalid": "base64"}
     try:
-        import zstandard  # the reference interpreter carries it
+        import zstandard
 
         decompressed = zstandard.ZstdDecompressor().decompress(raw, max_output_size=64 * 1024 * 1024)
     except Exception:  # noqa: BLE001
@@ -320,8 +257,6 @@ def decode_diff(content: str) -> dict[str, Any]:
                 ["zstd", "-d", "-c"], input=raw, capture_output=True, check=True
             ).stdout
         except (OSError, subprocess.CalledProcessError):
-            # A host without the CLI (a stock Windows one) still has the
-            # standard library's decoder from Python 3.14 on.
             try:
                 from compression import zstd
 

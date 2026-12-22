@@ -59,30 +59,14 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = REPOSITORY / "crates/vibe-app-server/tests/unified-harness-parity/corpus.json"
 SCHEMA_VERSION = 1
 
-#: Unified sessions answer a little slower than legacy ones: a turn commits a
-#: store generation before it settles.
 QUIET_SECONDS = 0.8
 
 
-# --------------------------------------------------------------------------
-# What a request carried
-# --------------------------------------------------------------------------
-
-
-#: Request metadata that names the machine the capture ran on.
 HOST_METADATA = {"os", "arch", "os_version", "terminal_emulator"}
-#: Request metadata that names the build, each side's own release.
 VERSION_METADATA = {"version", "agent_version"}
 
 
 def request_view(body: dict[str, Any], utility: bool) -> dict[str, Any]:
-    """A model request: its parameters, its tools and its conversation.
-
-    A utility request (a title, a classification, a summary) keeps the count
-    of what it carried and its parameters, since its prompt is the server's
-    own prose.
-    """
-
     parameters = {
         key: value for key, value in body.items() if key not in {"messages", "tools"}
     }
@@ -117,21 +101,12 @@ def request_view(body: dict[str, Any], utility: bool) -> dict[str, Any]:
     return view
 
 
-# --------------------------------------------------------------------------
-# What the store holds
-# --------------------------------------------------------------------------
-
-
 GENERATION = re.compile(r"^\d{16}$")
 DIGEST = re.compile(r"^[0-9a-f]{64}(\.json)?$")
-#: A background process's directory, named after its session-derived ID.
 PROCESS_DIRECTORY = re.compile(r"^process-[0-9a-f]{12}-[0-9a-f]{24}$")
 
 
 def layout(directory: Path) -> list[str]:
-    """The files a session directory holds, generations, journal segments and
-    chunks reduced to their shape."""
-
     shapes: set[str] = set()
     for path in sorted(directory.rglob("*")):
         if not path.is_file():
@@ -157,8 +132,6 @@ def read_json(path: Path) -> Any:
 
 
 def keyed(document: Any) -> Any:
-    """A JSON object with the order its keys were written in."""
-
     if isinstance(document, dict):
         return {"keys": list(document), "value": document}
     return document
@@ -200,22 +173,11 @@ def session_store(directory: Path) -> dict[str, Any]:
     }
 
 
-#: How long the store must read the same before :func:`persisted` takes it,
-#: and how long it waits for that at most.
 SETTLE_SECONDS = 0.25
 SETTLE_DEADLINE = 5.0
 
 
 def persisted(world: blackbox.World) -> dict[str, Any]:
-    """The store once it reads the same twice :data:`SETTLE_SECONDS` apart.
-
-    A server writes a session's metadata and projection after the turn it
-    reports settled, from a task of its own, so a read right after the turn
-    can land before the last write; a slow host (windows-2022 under the full
-    suite) caught the port that way with `end_time` still unset. Waiting for
-    two equal reads holds on both sides; past :data:`SETTLE_DEADLINE` the last
-    read stands, and the replay reports what it holds."""
-
     deadline = time.monotonic() + SETTLE_DEADLINE
     last = store(world)
     while time.monotonic() < deadline:
@@ -228,9 +190,6 @@ def persisted(world: blackbox.World) -> dict[str, Any]:
 
 
 def store(world: blackbox.World) -> dict[str, Any]:
-    """Every unified session the store holds, in the order they started, and
-    any legacy session directory beside them."""
-
     root = world.vibe_home / "logs/session"
     unified = root / "unified"
     sessions = []
@@ -252,31 +211,17 @@ def store(world: blackbox.World) -> dict[str, Any]:
     }
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
-#: A loop's ID and its clock, as the `cron` tool writes them into its answer:
-#: eight random hex digits and seconds since the epoch.
 LOOP_ID_TEXT = re.compile(
     r"""(?<=["']id["']: ["'])[0-9a-f]{8}(?=["'])|(?<=loop )[0-9a-f]{8}\b|(?<=ID: )[0-9a-f]{8}\b""")
-#: A loop pydantic reports, its repr cut around the clock it was stamped
-#: with: where the cut falls depends on how many digits that float printed.
 ELIDED_LOOP = re.compile(r"\{'id': '[0-9a-f]{8}', 'inter\.\.\.[^}]*\}")
-#: A loop's next run as the `cron` tool and `/loop` print it, in local time.
 LOCAL_TIME = re.compile(r"\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [A-Z][A-Za-z0-9+-]{1,5}\b")
 EPOCH_SECONDS = re.compile(r"""\b1[7-9]\d{8}\.\d+\b|(?<=["']next_fire_at["']: )\d+\.\d+""")
-#: The day a system prompt says it is, whose weekday changes its length.
 TODAYS_DATE = re.compile(
     r"\b\d{4}-\d{2}-\d{2} \((?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\)")
 
 
-#: Keys whose string values are identities, beyond the loop's.
 ID_KEYS = loop_capture.ID_KEYS | {"message_id", "action_id", "lease_id", "inputEntryId",
                                 "queueItemId", "latestTurnId", "processId"}
-#: Keys whose values are wall-clock readings: a unified session's archive mark
-#: and its retry are times like its pin.
 TIME_KEYS = app_server_client.TIME_KEYS | {"archivedAt", "retryAt"}
 
 
@@ -309,9 +254,6 @@ def reduce_turn(scenario: dict[str, Any], messages: list[dict[str, Any]]) -> lis
 
 
 def reduce_code_mode(requests: list[dict[str, Any]], steps: list[Any]) -> None:
-    """Applies the two views above to what the model was sent, and drops the
-    ranking-derived count a ``best_match`` discovery entry shows."""
-
     for request in requests:
         for message in request.get("conversation") or []:
             if message.get("role") != "tool" or not isinstance(message.get("content"), str):
@@ -338,16 +280,11 @@ def reduce_code_mode(requests: list[dict[str, Any]], steps: list[Any]) -> None:
     walk(steps)
 
 
-#: A background process ID, which hashes the session and the call that
-#: started it.
 PROCESS_ID = re.compile(r"process-[0-9a-f]{12}-[0-9a-f]{24}")
 CHILD_ID = re.compile(r"child-[0-9a-f]{24}")
 
 
 def rename_processes(run: dict[str, Any]) -> dict[str, Any]:
-    """The run with every background process ID, and the eight-character
-    short form a display shows, replaced by its order of first appearance."""
-
     text = json.dumps(run)
     names: dict[str, str] = {}
     for found in PROCESS_ID.findall(text):
@@ -355,7 +292,6 @@ def rename_processes(run: dict[str, Any]) -> dict[str, Any]:
     for process_id, name in names.items():
         text = text.replace(process_id, name)
         text = re.sub(rf"\bprocess {process_id[-8:]}\b", f"process {name}", text)
-    # A child session's ID is random, and its name defaults to the ID's head.
     children: dict[str, str] = {}
     for found in CHILD_ID.findall(text):
         children.setdefault(found, f"child-session-{len(children) + 1}")
@@ -366,16 +302,6 @@ def rename_processes(run: dict[str, Any]) -> dict[str, Any]:
 
 
 def split_children(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """A step's notifications without its child summaries, and what those
-    summaries showed of each child.
-
-    A child's turn runs beside its parent's, so where a summary lands among
-    the parent's events, and which of them a summary already reflects, is a
-    race the two processes settle by speed. What each child went through is
-    not: the statuses it passed through, repeats folded, and its last
-    summary.
-    """
-
     parent: list[dict[str, Any]] = []
     children: dict[str, Any] = {}
     for message in messages:
@@ -413,8 +339,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
             response = copy.deepcopy(step["response"])
             if "result" in response:
                 response["result"] = loop_capture.reduce_result(response["result"], step.get("pick"))
-                # The reference lists a runtime's tools in the order of a
-                # Python set.
                 runtime = response["result"].get("runtime") if isinstance(response["result"], dict) else None
                 if isinstance(runtime, dict) and isinstance(runtime.get("tools"), list):
                     runtime["tools"].sort(key=lambda tool: str((tool or {}).get("name")))
@@ -423,8 +347,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
                 "response": response,
                 "notifications": reduce_turn(scenario, step["notifications"]),
             })
-    # A utility request races the model steps it runs beside, so the model
-    # requests keep their order and the utility ones follow in theirs.
     requests = sorted(copy.deepcopy(run["requests"]), key=lambda request: request["utility"])
     reduce_code_mode(requests, reduced)
     callbacks = [
@@ -453,9 +375,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
 
 
 def shared_tools(requests: list[Any]) -> list[Any]:
-    """Requests whose tool list repeats an earlier request's name that one
-    instead of carrying the list again."""
-
     for index, request in enumerate(requests):
         tools = request.get("tools")
         if not isinstance(tools, list):
@@ -467,20 +386,7 @@ def shared_tools(requests: list[Any]) -> list[Any]:
     return requests
 
 
-# --------------------------------------------------------------------------
-# Running a scenario
-# --------------------------------------------------------------------------
-
-
 class Session(loop_capture.Session):
-    """What a scenario learned, plus what a unified session names by a random ID.
-
-    A step names the loops a response created as ``$L1``, ``$L2``, ... in the
-    order they appeared, the turns that started as ``$R1``, ``$R2``, ..., the
-    queued turns as ``$Q1``, ``$Q2``, ... and the child sessions as ``$K1``,
-    ``$K2``, ...
-    """
-
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self.loops: list[str] = []
@@ -528,11 +434,6 @@ def run_scenario(scenario: dict[str, Any], command: list[str], quiet: float) -> 
         persisted=persisted,
         request_view=request_view,
     )
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

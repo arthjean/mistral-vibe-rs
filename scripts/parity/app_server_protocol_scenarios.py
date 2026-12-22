@@ -1,13 +1,3 @@
-"""The scenarios ``app_server_protocol.py`` drives an app server with, the
-reference's or this port's.
-
-A scenario is a list of steps: the frames the client writes, the requests and
-notifications it sends, the turns it starts, and what the chat-completions
-stand-in answers them with. The per-method probes stay in the driver because
-they are derived from the committed surface census rather than authored. Every
-value here is authored for the corpus.
-"""
-
 from __future__ import annotations
 
 from typing import Any
@@ -22,7 +12,6 @@ def send(method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 def exact(step: dict[str, Any]) -> dict[str, Any]:
-    """A step whose result is compared by value, not only by shape."""
     return {**step, "exact": True}
 
 
@@ -131,8 +120,6 @@ def context_entry(text: str) -> dict[str, Any]:
 
 
 def queue_flows() -> list[dict[str, Any]]:
-    """The turn queue: what a queued turn does to an idle session and to a
-    busy one, how an interrupt pauses the queue, and what it refuses."""
     read = exact(send("session/turn/queue/read", {"sessionId": "$S1"}))
     return [
         {"name": "flows/turn-lifecycle",
@@ -236,8 +223,6 @@ def queue_flows() -> list[dict[str, Any]]:
 
 
 def session_flows() -> list[dict[str, Any]]:
-    """The session methods a probe only reaches the validation of, driven
-    with parameters that pass it."""
     def on(method: str, **params: Any) -> dict[str, Any]:
         return send(method, {"sessionId": "$S1", **params})
 
@@ -259,8 +244,6 @@ def session_flows() -> list[dict[str, Any]]:
          ]},
         {"name": "flows/workspace-prompt",
          "files": {"notes.txt": "one\n", "shot.png": "not an encoded image\n"},
-         # The image is snapshot into the session's directory, which exists
-         # once a turn has been written.
          "backend": [{"text": "Noted."}],
          "steps": [
              INIT, START,
@@ -404,9 +387,6 @@ def session_flows() -> list[dict[str, Any]]:
              {"sleep": 1.0},
              on("session/history/get"),
          ]},
-        # The catalog's `connector_catalog/authRequired` reaches the client
-        # from a background task after the auth request answers, so it waits
-        # for a longer silence before the next step.
         {"name": "flows/connector-catalog", "quiet": 2.0,
          "config": '[[connectors]]\nname = "Drive"\ndisabled_tools = ["list"]\n\n[[connectors]]\nname = "Ghost"\ndisabled = true\n\n[[connectors]]\nname = "Mail_box"\n',
          "gets": {"/v1/connectors/bootstrap": {"connectors": [
@@ -442,10 +422,6 @@ def session_flows() -> list[dict[str, Any]]:
              on("connectors/refresh", name="Nope"),
              on("connector_catalog/read"),
          ]},
-        # The reference reloads a written skill through its watcher, which
-        # debounces for 300 ms (`vibe/app_server/_skill_watch.py`), so the
-        # `runtime/updated` it answers with trails the response by more than
-        # the default silence.
         {"name": "flows/skills-registry", "quiet": 2.0,
          "gets": {
              "/v1/skills/sk-1": {

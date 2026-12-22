@@ -30,8 +30,6 @@ from typing import IO, Any
 
 
 def describe(line: bytes, sender: str) -> dict[str, Any]:
-    """What the log keeps of one message line."""
-
     try:
         message = json.loads(line)
     except ValueError:

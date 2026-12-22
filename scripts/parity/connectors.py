@@ -83,27 +83,17 @@ import subagent_client  # noqa: E402
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = REPOSITORY / "crates/vibe-app-server/tests/connectors-parity/corpus.json"
-#: Where ``--family programs`` writes its family.
 UNIFIED_OUTPUT = REPOSITORY / "crates/vibe-app-server/tests/connectors-parity/unified-corpus.json"
 SCHEMA_VERSION = 1
 
 QUIET_SECONDS = 0.5
-#: The cache file both servers keep the account's bootstrap in.
 CACHE_FILE = "connector_bootstrap_cache.json"
 
 GATEWAY = re.compile(r"^/v1/connectors-gateway/(?P<id>[^/]+)/mcp$")
 AUTH_URL = re.compile(r"^/v1/connectors/(?P<id>[^/]+)/auth_url$")
 
 
-# --------------------------------------------------------------------------
-# The stand-in, playing the model and the three connector endpoints
-# --------------------------------------------------------------------------
-
-
 class Backend(stand_in.Backend):
-    """The chat-completions stand-in, also serving the connector endpoints a
-    scenario scripts, and logging every request they receive."""
-
     def __init__(self, connectors: dict[str, Any]) -> None:
         super().__init__()
         self.bootstraps: list[Any] = list(connectors.get("bootstrap", []))
@@ -149,8 +139,6 @@ class Backend(stand_in.Backend):
     def post(self, handler: stand_in.Handler, path: str, body: Any) -> None:
         match = GATEWAY.match(path)
         if match is None:
-            # Telemetry and anything else the servers post: the scripted
-            # completions are only the model's.
             super().post(handler, path, body)
             return
         self.gateway_exchange(handler, match.group("id"), body)
@@ -169,9 +157,6 @@ class Backend(stand_in.Backend):
 
     @staticmethod
     def answer(handler: Any, answer: Any) -> None:
-        """A scripted answer: `{"status", "body"}` sends that status, anything
-        else is a 200 carrying it."""
-
         if isinstance(answer, dict) and "status" in answer and set(answer) <= {"status", "body", "raw"}:
             if "raw" in answer:
                 payload = str(answer["raw"]).encode()
@@ -198,7 +183,6 @@ class Backend(stand_in.Backend):
             self.answer(handler, failure)
             return
         if not isinstance(message, dict) or "id" not in message:
-            # A notification or a response: accepted, nothing to answer.
             handler.send_response(202)
             handler.send_header("content-length", "0")
             handler.end_headers()
@@ -225,30 +209,15 @@ class Backend(stand_in.Backend):
         handler.reply(200, {"jsonrpc": "2.0", "id": message["id"], "result": result})
 
 
-# --------------------------------------------------------------------------
-# Running a scenario
-# --------------------------------------------------------------------------
-
-
 def fingerprint(base: str) -> str:
-    """Reference `connector_cache_fingerprint`: the key a provider's catalog
-    is cached under."""
-
     return hashlib.sha256(f"{base.rstrip('/')}\0{API_KEY}".encode()).hexdigest()
 
 
 def registry_key(base: str) -> str:
-    """Reference `_bootstrap_cache_key`: the key the self-bootstrapping
-    registry caches its payload under."""
-
     return hashlib.sha256(f"{base}\0{API_KEY}\0supports_mcp=true".encode()).hexdigest()
 
 
 def seed_cache(world: blackbox.World, base: str, entries: dict[str, Any]) -> None:
-    """Writes a cache file before the server starts. `$FP` and `$RK` name the
-    two keys this provider's entries are filed under, and `$NOW` offsets are
-    seconds from now."""
-
     now = int(time.time())
 
     def resolve(value: Any) -> Any:
@@ -281,9 +250,6 @@ def run_scenario(scenario: dict[str, Any], command: list[str], quiet: float) -> 
                 "enable_update_checks = false\n",
                 "enable_update_checks = false\n" f'console_base_url = "{backend.base}"\n',
             )
-            # The base keys lead and its tables close the file, so the scenario's
-            # top-level keys and tables sit between them and neither side lands
-            # inside a table of the other.
             split = base_config.index("\n[[")
             (world.vibe_home / "config.toml").write_text(
                 base_config[:split] + "\n" + session.substitute(scenario.get("config", ""))
@@ -400,7 +366,6 @@ def run_steps(
             path = world.vibe_home / CACHE_FILE
             steps.append({
                 "cacheFile": json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None,
-                # What else the cache left beside itself: its lock, no temporary.
                 "siblings": sorted(
                     entry.name for entry in world.vibe_home.iterdir()
                     if entry.name.startswith(f".{CACHE_FILE}")
@@ -421,7 +386,6 @@ def run_steps(
             } if isinstance(parsed, dict) else parsed})
             continue
         if "bootstrap" in step:
-            # The account's catalog changes from here on.
             with backend.lock:
                 backend.bootstraps = list(step["bootstrap"])
                 backend.served = 0
@@ -447,21 +411,10 @@ def run_steps(
         })
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
-#: Notification fields that count or date events, which every other part of
-#: the server moves.
 DROPPED = {"emittedAt", "eventId"}
 
 
 def connector_view(runtime: Any) -> Any:
-    """The part of a runtime snapshot connectors decide: the MCP state (every
-    source is a connector here, no server being configured), the counts and the
-    connector tools the session lists."""
-
     if not isinstance(runtime, dict):
         return runtime
     return {
@@ -485,9 +438,6 @@ def reduce_result(method: str, result: Any, pick: list[str] | None) -> Any:
 
 
 def reduce_notification(message: dict[str, Any]) -> dict[str, Any] | None:
-    # A clock-only operation comes and goes with timing, and since v3.0.0 the
-    # order of commuting operations follows interpreter hashing; both are
-    # dropped or fixed as `app_server_client` explains.
     cleared = app_server_client.without_clock(message)
     if cleared is None:
         return None
@@ -523,9 +473,6 @@ def reduce_notification(message: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def request_view(body: dict[str, Any]) -> dict[str, Any]:
-    """What a model request carries that connectors decide: the connector
-    tools it offers, as the model reads them, and the conversation."""
-
     tools = []
     for tool in body.get("tools") or []:
         function = tool.get("function") if isinstance(tool, dict) else None
@@ -564,11 +511,6 @@ class Normalizer(subagent_client.Normalizer):
 
 
 def cache_view(cache: Any, keys: dict[str, str]) -> Any:
-    """A cache file with its timestamps reduced to whether they are fresh and
-    its entries ordered by their normalized keys: the provider fingerprints
-    derive from the scripted backend's random port, so the file's own key
-    order is not stable from one run to the next."""
-
     if not isinstance(cache, dict):
         return cache
     view: dict[str, Any] = {}
@@ -581,25 +523,16 @@ def cache_view(cache: Any, keys: dict[str, str]) -> Any:
             view[keys[key] if key in keys else key] = entry
         else:
             unknown.append((key, entry))
-    # Since v3.0.0 the reference files its catalog under a key that also
-    # covers the credential's principal and the built-in connectors
-    # (`connector_cache_fingerprint` in `vibe/app_server/connector_catalog.py`),
-    # which the two keys above do not reproduce. Such a key still derives from
-    # the random port, so each is numbered by what its entry holds, with the
-    # minted identifiers left out, rather than by its own spelling.
     unknown.sort(key=lambda item: json.dumps(without_ids(item[1]), sort_keys=True))
     for index, (_, entry) in enumerate(unknown, start=1):
         view[f"<cache-key-{index}>"] = entry
     return dict(sorted(view.items()))
 
 
-#: A cache key the reference derives with SHA-256.
 CACHE_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def without_ids(value: Any) -> Any:
-    """``value`` with every ``id`` field dropped, for ordering entries whose
-    identifiers a run mints."""
     if isinstance(value, dict):
         return {k: without_ids(v) for k, v in value.items() if k != "id"}
     if isinstance(value, list):
@@ -632,10 +565,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
                 "notifications": [n for n in (reduce_notification(m) for m in step["notifications"]) if n],
             })
     if scenario.get("asyncNotifications"):
-        # A sign-in request is answered at once and its status notifications
-        # follow while the server reaches the backend, so which request a
-        # notification lands after depends on timing. The scenario keeps them
-        # all, sorted, as one pool rather than per request.
         pooled: list[Any] = []
         for step in steps:
             if "notifications" in step and step.get("method") != "session/start":
@@ -658,16 +587,7 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
     return normalizer.value(observed)
 
 
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
-
-
 def unified_view(run: dict[str, Any]) -> dict[str, Any]:
-    """A unified run as ``unified_harness.py`` reads one: patches by path with
-    the clock's operations dropped, and a program's failure without the frames
-    that name lines of each side's own sandbox."""
-
     for step in run["steps"]:
         for key in ("turn", "notifications"):
             if isinstance(step.get(key), list):
@@ -753,8 +673,6 @@ def main() -> int:
         if arguments.check:
             committed = json.loads(arguments.output.read_text(encoding="utf-8"))
             by_name = {entry["name"]: entry for entry in committed["scenarios"]}
-            # A capture holds tuples where the corpus holds lists, so both
-            # sides are compared as JSON.
             differing = [
                 entry["name"]
                 for entry in captured

@@ -1,21 +1,3 @@
-"""The normalization half of the sensitivity pass.
-
-A replay's sensitivity pass (`crates/vibe-core/src/parity/sensitivity.rs`)
-mutates the port's normalized observations and asks whether the replay would
-have failed. What it cannot see is a change the driver's normalization erased
-before the replay ever compared anything: an integer where the reference sends
-a timestamp string, a counter that resets, a list that lost its order. This
-module measures that layer. A black-box driver run with `--raw` keeps beside
-each normalized observation the raw run it came from; the same driver run
-with `--renormalize <raw> --mutate <operator>` re-normalizes mutated copies of
-those raw runs, without starting the subject again, and reports for every
-operator how many mutations the normalization erased (the normalized
-observation came out unchanged) and where.
-
-The operators, the site ranking and the seed are the ones the Rust pass uses,
-so the same raw document samples the same sites on every host.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -26,13 +8,9 @@ from pathlib import Path
 import sys
 from typing import Any
 
-#: The seed every pass samples from; `SEED` in the Rust module.
 SEED = 0x5E25_1717_AB1E_0023
-#: How many sites per operator a pass mutates by default.
 DEFAULT_SAMPLES = 24
-#: The key the add-key operator inserts.
 PROBE_KEY = "__sensitivityProbe"
-#: The operators, in the order the matrix lists them.
 OPERATORS = (
     "delete-key",
     "add-key",
@@ -47,8 +25,6 @@ MASK = (1 << 64) - 1
 
 
 def rank(seed: int, parts: list[str]) -> int:
-    """The Rust pass's `rank`: FNV-1a over the parts, each followed by a zero
-    byte, then the SplitMix64 finalizer."""
     value = 0xCBF2_9CE4_8422_2325 ^ seed
     for part in parts:
         for byte in [*part.encode("utf-8"), 0]:
@@ -73,7 +49,6 @@ def escape(key: str) -> str:
 
 
 def sites(value: Any, operator: str, pointer: str = "") -> list[str]:
-    """The pointers of `value` at which `operator` applies."""
     found: list[str] = []
     scalar = operator in ("change-value", "change-type", "change-length")
     if is_digest(value):
@@ -153,8 +128,6 @@ def _changed_scalar(value: Any, operator: str) -> Any:
 
 
 def mutate(value: Any, operator: str, pointer: str) -> Any:
-    """A copy of `value` with `operator` applied at `pointer`, a site
-    :func:`sites` returned."""
     mutated = copy.deepcopy(value)
     segments = _segments(pointer)
     if operator in ("delete-key", "drop-element"):
@@ -183,7 +156,6 @@ def mutate(value: Any, operator: str, pointer: str) -> Any:
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
-    """The two flags every black-box driver that keeps `--raw` accepts."""
     parser.add_argument(
         "--renormalize",
         type=Path,
@@ -219,8 +191,6 @@ def renormalize(
     samples: int | None,
     driver: str,
 ) -> dict[str, Any]:
-    """What normalization erases: for every operator, the mutations of the
-    raw runs `raw` holds whose normalized observation came out unchanged."""
     entries = [entry for entry in raw.get("scenarios", []) if "raw" in entry]
     if not entries:
         raise ValueError("the capture holds no raw run; capture it again with --raw")
@@ -247,7 +217,7 @@ def renormalize(
                 continue
             try:
                 observed = normalize(entry["scenario"], mutated)
-            except Exception:  # noqa: BLE001 - a raw run the normalizer cannot read is visible
+            except Exception:  # noqa: BLE001
                 refused += 1
                 continue
             if observed == baseline[index]:
@@ -263,9 +233,6 @@ def renormalize(
 
 
 def main(arguments: argparse.Namespace, normalize: Normalize, driver: str) -> int | None:
-    """Runs `--renormalize` when the driver was asked for it, writing the
-    report to `--output` (or stdout), and returns the exit status; returns
-    `None` when the flag is absent, so the driver captures as usual."""
     if arguments.renormalize is None:
         return None
     raw = json.loads(arguments.renormalize.read_text(encoding="utf-8"))

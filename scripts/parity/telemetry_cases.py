@@ -1,20 +1,8 @@
-"""The cases ``telemetry.py`` drives the pinned reference's telemetry and
-observability over.
-
-A case names the configuration document a credential is resolved from, the
-metadata, exporter and tracing setups, the provider names, the span attribute
-sets the redaction policy sees, and the log lines, files and environments the
-logging code is driven over. Every value here is authored for the corpus.
-"""
-
 from __future__ import annotations
 
 from typing import Any
 
 
-#: Every environment variable this capture names, with the sentinel it is set to
-#: first. A value here never reaches the corpus: what is recorded is the variable
-#: a credential came from.
 SENTINELS: dict[str, str] = {
     "MISTRAL_API_KEY": "oracle-default-sentinel",
     "ORACLE_MISTRAL_KEY": "oracle-mistral-sentinel",
@@ -22,19 +10,9 @@ SENTINELS: dict[str, str] = {
     "ORACLE_THIRD_PARTY_KEY": "oracle-third-party-sentinel",
 }
 
-#: Named but deliberately left unset, so the "no credential" branch is reached
-#: through a variable the corpus can name.
 UNSET_VARIABLES = ("ORACLE_ABSENT_KEY",)
 
 
-#: Provider stacks every telemetry scenario resolves a credential from. Names,
-#: bases and variables are authored here; the corpus records the variable a key
-#: came from and never the key.
-#: Provider stacks every telemetry scenario resolves a credential from, authored
-#: as the documents both sides load: the reference validates the parsed table,
-#: and the Rust replay writes the same TOML to a scratch configuration home.
-#: Names, bases and variables are authored here; the corpus records the variable
-#: a key came from and never the key.
 CONFIGURATIONS: list[dict[str, str]] = [
     {
         "id": "mistral-active",
@@ -204,8 +182,6 @@ alias = "oracle"
 ]
 
 
-#: Every combination the metadata builders are driven over. Each entry names
-#: what it varies, so a divergence reports a rule rather than an index.
 METADATA_CASES: list[dict[str, Any]] = [
     {"case": "full-launch-context", "launchContext": True, "session": True,
      "parentSession": True, "experiments": {"ab": "on"}, "userPlan": "oracle-plan"},
@@ -281,11 +257,6 @@ PROVIDER_NAMES = (
 )
 
 
-#: Attribute sets a span carries into the redaction policy. Every value is
-#: authored here, so what the corpus records is which key survived and which
-#: value was replaced, never a secret. The second set carries a credential-shaped
-#: string, which is what separates the key-oriented mode from the pattern-oriented
-#: one: the first set has nothing for a pattern to match.
 REDACTION_SETS: dict[str, dict[str, Any]] = {
     "content-attributes": {
         "gen_ai.operation.name": "chat",
@@ -340,12 +311,10 @@ PARSE_LINES = (
 )
 
 
-#: The file every pagination case is read from, authored here line by line.
 PAGINATION_LINES = [
     f"2026-02-21T10:28:{index:02d}.100000+00:00 12 34 WARNING oracle entry {index}"
     for index in range(12)
 ]
-#: Interleaved lines no pattern matches, so a page still returns.
 PAGINATION_NOISE = {3: "oracle wrote this by hand", 8: ""}
 
 PAGINATION_CASES = (

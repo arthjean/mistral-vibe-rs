@@ -43,18 +43,12 @@ from pathlib import Path
 import sys
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import INTERPRETER_VARIABLE, OracleError, reexecute_pinned
 from reference import add_commit_argument
 
 SCHEMA_VERSION = 6
 DEFAULT_OUTPUT = Path("crates/vibe-core/tests/permission-surface/vocabulary.json")
-#: Token lists whose session pattern is recorded. They cover the three shapes
-#: the table produces (a prefix longer than the arity, a prefix equal to it, a
-#: first token absent from the table) plus the empty list, which the reference
-#: answers with the empty string rather than by raising.
 SESSION_PATTERN_CASES: tuple[tuple[str, ...], ...] = (
     (),
     ("ls",),
@@ -78,9 +72,6 @@ SESSION_PATTERN_CASES: tuple[tuple[str, ...], ...] = (
     ("bun", "x", "vite", "build"),
 )
 
-#: ``(invocation pattern, session pattern)`` pairs whose verdict is recorded.
-#: They cover the plain glob, the trailing-argument form the reference accepts
-#: with and without its arguments, and the near misses that must stay refused.
 WILDCARD_CASES: tuple[tuple[str, str], ...] = (
     ("npm run build", "npm run *"),
     ("npm run", "npm run *"),
@@ -104,20 +95,6 @@ WILDCARD_CASES: tuple[tuple[str, str], ...] = (
 )
 
 
-#: ``(pattern, absolute path)`` pairs whose verdict is recorded under the three
-#: matchers the reference uses. ``sensitive_patterns`` is matched with
-#: ``matches_sensitive_pattern``, which folds case and then runs
-#: ``PurePath.match``, right-anchored and component by component
-#: (``vibe/core/tools/utils.py:45-48`` at the pin). The allowlist is matched with
-#: ``path_pattern_matches`` since v2.25.8 (``vibe/core/tools/utils.py:161-163``),
-#: which anchors an absolute glob at the root, and the denylist stays on
-#: ``fnmatch``, whose ``*`` crosses a separator and whose match is whole-string.
-#: The pairs are chosen so most of them answer differently under two of the
-#: three, which is what makes the corpus able to fail a port that runs one
-#: matcher for all of them. The last two
-#: separate ``**`` from ``*`` at the root, where only the first stands in for a
-#: component that is not there, and pin ``**`` to a single component rather than
-#: to a run of them.
 SENSITIVE_CASES: tuple[tuple[str, str], ...] = (
     ("**/.env", "/srv/app/.env"),
     ("**/.env.*", "/srv/app/.env.local"),
@@ -141,10 +118,6 @@ SENSITIVE_CASES: tuple[tuple[str, str], ...] = (
     ("[", "/srv/app/.env"),
 )
 
-#: ``(pattern, relative path)`` pairs run through the whole file-tool chain,
-#: with the path inside the working directory so the sensitive branch is the
-#: only thing that can require a permission. They are the end-to-end half of
-#: :data:`SENSITIVE_CASES`: the matcher answers above, the chain answers here.
 SENSITIVE_CHAIN_CASES: tuple[tuple[str, str], ...] = (
     ("**/.env", ".env"),
     (".env", "app/.env"),
@@ -155,11 +128,6 @@ SENSITIVE_CHAIN_CASES: tuple[tuple[str, str], ...] = (
 )
 
 
-#: ``(path, scope)`` pairs whose encoded grant is recorded. They cover the
-#: POSIX normalization (repeated and trailing separators, ``.`` and ``..``,
-#: the empty path), a glob character kept literal, and the Windows paths the
-#: reference recognizes by a drive, a leading pair of separators or a
-#: backslash, which it folds to lowercase backslashes.
 PATH_GRANT_ENCODING_CASES: tuple[tuple[str, str], ...] = (
     ("/srv/app/notes.txt", "exact"),
     ("/srv/app/", "directory_recursive"),
@@ -180,12 +148,6 @@ PATH_GRANT_ENCODING_CASES: tuple[tuple[str, str], ...] = (
     ("\\Windows\\..\\x", "exact"),
 )
 
-#: ``(path, pattern)`` pairs whose ``path_pattern_matches`` verdict is
-#: recorded: the exact and recursive grants, the separator a recursive grant
-#: stops at, malformed encodings, which fall back to the glob reading, the
-#: absolute globs it anchors at the root and the relative ones it reads as
-#: ``fnmatch`` does, and the same questions over Windows paths, matched
-#: without case.
 PATH_MATCH_CASES: tuple[tuple[str, str], ...] = (
     ("/srv/app/a.txt", "vibe-path:exact:/srv/app/a.txt"),
     ("/srv/app/b.txt", "vibe-path:exact:/srv/app/a.txt"),
@@ -236,12 +198,6 @@ PATH_MATCH_CASES: tuple[tuple[str, str], ...] = (
     ("/srv/a", "vibe-path:exact://srv/a"),
 )
 
-#: ``(rule scope, rule pattern, requirement scope, invocation pattern,
-#: literal)`` cases whose ``PermissionStore.covers`` verdict is recorded. An
-#: outside-directory requirement is matched by path since v2.25.8
-#: (``vibe/core/tools/permissions.py:41-42``), so a path glob stops at a
-#: separator and ``literal`` does not apply; every other scope keeps the
-#: wildcard rule and the literal reading.
 COVERS_CASES: tuple[tuple[str, str, str, str, bool], ...] = (
     ("outside_directory", "vibe-path:exact:/srv/app/a.txt", "outside_directory", "/srv/app/a.txt", False),
     ("outside_directory", "vibe-path:exact:/srv/app/a.txt", "outside_directory", "/srv/app/b.txt", False),
@@ -259,12 +215,6 @@ COVERS_CASES: tuple[tuple[str, str, str, str, bool], ...] = (
     ("file_pattern", "/srv/app/[.]env", "file_pattern", "/srv/app/.env", False),
 )
 
-#: ``(list, pattern, path)`` cases run through the whole file-tool chain with
-#: the pattern as the tool's only ``allowlist`` or ``denylist`` entry.
-#: ``{workdir}`` and ``{outside}`` stand for the working directory and a
-#: directory outside it, which the corpus records under those names. They pin
-#: that the allowlist reads the encoded grant a permanent approval writes there
-#: and anchors an absolute glob, while the denylist keeps ``fnmatch``.
 LIST_CHAIN_CASES: tuple[tuple[str, str, str], ...] = (
     ("allowlist", "{workdir}/notes/*", "notes/a.txt"),
     ("allowlist", "{workdir}/notes/*", "notes/sub/a.txt"),
@@ -280,14 +230,6 @@ LIST_CHAIN_CASES: tuple[tuple[str, str, str], ...] = (
     ("allowlist", "vibe-path:exact:{outside}/secret.txt", "{outside}/other.txt"),
 )
 
-#: Requirement lists an approval could carry, each requirement written as
-#: ``(scope, invocation pattern, path scope root)``. The initial session
-#: pattern is the exact encoded grant for an outside path and the invocation
-#: itself otherwise, as the tools raise them. They cover no outside path, a
-#: file, a directory that is its own root (spelled with a trailing separator
-#: and with ``.`` and ``..`` too), a root that is not the target, a file beside
-#: a directory, two directories, other scopes beside a directory, and a Windows
-#: directory whose root differs only in case and separators.
 PATH_SCOPE_CASES: tuple[tuple[tuple[str, str, str | None], ...], ...] = (
     (),
     (("command_pattern", "git status", None),),
@@ -304,29 +246,13 @@ PATH_SCOPE_CASES: tuple[tuple[tuple[str, str, str | None], ...], ...] = (
     (("outside_directory", "C:\\Work\\File.txt", None),),
 )
 
-#: The choices an operator can send with a lasting approval: none, then each
-#: scope.
 PATH_SCOPE_SELECTIONS: tuple[str | None, ...] = (None, "exact", "directory_recursive")
 
 
-#: The targets outside the working directory the chain is asked about: a file
-#: that does not exist, one that does, and a directory, the one shape that
-#: offers a recursive grant root.
 OUTSIDE_TARGETS: tuple[str, ...] = ("missing-file", "file", "directory")
 
 
-# --------------------------------------------------------------------------
-# Capture
-# --------------------------------------------------------------------------
-
-
 def capture_vocabulary() -> dict[str, Any]:
-    """The scope values and the requirement fields, with their wire aliases.
-
-    A field the model excludes from serialization is recorded with
-    ``excluded`` set, since it is declared on the model and read on input but
-    never crosses the wire: ``literal`` at ``vibe/permissions.py:27``.
-    """
     from vibe.permissions import PathGrantScope, PermissionScope, RequiredPermission
 
     scopes = [str(member.value) for member in PermissionScope]
@@ -354,7 +280,6 @@ def capture_vocabulary() -> dict[str, Any]:
 
 
 def capture_arity() -> dict[str, int]:
-    """The arity table, keyed by the command prefix it answers for."""
     from vibe.core.tools.arity import ARITY
 
     if not ARITY:
@@ -363,7 +288,6 @@ def capture_arity() -> dict[str, int]:
 
 
 def capture_session_patterns() -> list[dict[str, Any]]:
-    """What ``build_session_pattern`` answers for the recorded cases."""
     from vibe.core.tools.arity import build_session_pattern
 
     return [
@@ -373,7 +297,6 @@ def capture_session_patterns() -> list[dict[str, Any]]:
 
 
 def capture_wildcard_matches() -> list[dict[str, Any]]:
-    """What ``wildcard_match`` answers for the recorded cases."""
     from vibe.core.tools.permissions import wildcard_match
 
     return [
@@ -383,21 +306,6 @@ def capture_wildcard_matches() -> list[dict[str, Any]]:
 
 
 def capture_file_tool_labels() -> dict[str, Any]:
-    """The requirements the shared file-tool chain composes.
-
-    They are recorded as format strings this repository re-derives rather than
-    as reference prose: each is a fixed word joined to a value the call itself
-    carries, which is an observation of the shape and not of any authored text.
-    The sensitive requirement names the resolved file and its ``glob.escape``
-    form (``vibe/core/tools/utils.py:217-227`` at the pin), so the temporary
-    working directory is recorded as ``<workdir>``. The outside requirement names
-    the resolved path itself since v2.25.8 (``vibe/core/tools/utils.py:230-242``
-    at the pin) rather than a glob over its parent, grants it by its exact
-    encoded path and names the directory a recursive grant would reach, so the
-    temporary outside directory is recorded as ``<outside>`` whatever the
-    requirement builds on it. One case is asked per target shape, each under a
-    directory of its own.
-    """
     import glob
     import tempfile
 
@@ -478,16 +386,6 @@ def capture_file_tool_labels() -> dict[str, Any]:
 
 
 def capture_sensitive_matches() -> list[dict[str, Any]]:
-    """What each matcher answers for the recorded pattern and path pairs.
-
-    ``resolve_file_tool_permission`` runs ``matches_sensitive_pattern`` over
-    ``sensitive_patterns``, ``path_pattern_matches`` over the allowlist and
-    ``fnmatch`` over the denylist, so the three verdicts are captured side by
-    side, each through the function the reference itself calls. A pattern the
-    sensitive matcher refuses outright is recorded as the exception it raised
-    rather than as a verdict, which is what says the sensitive branch has an
-    unmatchable input to survive.
-    """
     import fnmatch
 
     from vibe.core.tools.utils import matches_sensitive_pattern
@@ -498,7 +396,7 @@ def capture_sensitive_matches() -> list[dict[str, Any]]:
         entry: dict[str, Any] = {"pattern": pattern, "path": path}
         try:
             entry["sensitiveMatches"] = bool(matches_sensitive_pattern(path, [pattern]))
-        except Exception as error:  # noqa: BLE001 - the refusal is the measurement
+        except Exception as error:  # noqa: BLE001
             entry["sensitiveMatches"] = None
             entry["sensitiveRaises"] = type(error).__name__
         entry["allowMatches"] = bool(path_pattern_matches(path, pattern))
@@ -508,13 +406,6 @@ def capture_sensitive_matches() -> list[dict[str, Any]]:
 
 
 def capture_sensitive_chain() -> list[dict[str, Any]]:
-    """Whether the whole file-tool chain requires a permission for each case.
-
-    Every path here is inside the working directory, so the workdir branch adds
-    nothing and the only requirement a case can carry is the sensitive one. What
-    is recorded is the resolved permission and the scope of each requirement,
-    which are enum values rather than authored text.
-    """
     import tempfile
 
     from vibe.core.tools.base import ToolPermission
@@ -556,11 +447,6 @@ def capture_sensitive_chain() -> list[dict[str, Any]]:
 
 
 def capture_path_grants() -> dict[str, Any]:
-    """What ``path_grant_pattern`` and ``path_pattern_matches`` answer.
-
-    Both are pure functions of strings, so the cases are recorded as written
-    and replayed without a filesystem.
-    """
     from vibe.permissions import PathGrantScope, path_grant_pattern, path_pattern_matches
 
     return {
@@ -580,7 +466,6 @@ def capture_path_grants() -> dict[str, Any]:
 
 
 def capture_covers() -> list[dict[str, Any]]:
-    """What ``PermissionStore.covers`` answers for one stored rule."""
     from vibe.core.tools.models import ApprovedRule
     from vibe.core.tools.permissions import PermissionStore
     from vibe.permissions import PermissionScope, RequiredPermission
@@ -616,13 +501,6 @@ def capture_covers() -> list[dict[str, Any]]:
 
 
 def capture_list_chain() -> list[dict[str, Any]]:
-    """What the whole file-tool chain answers with one list entry configured.
-
-    The answer is the resolved permission and the scope of each requirement,
-    or ``None`` when the chain decided nothing and the configured permission
-    would. The working directory and the outside directory are temporary, so
-    the cases are recorded with their placeholders rather than their paths.
-    """
     import tempfile
 
     from vibe.core.tools.base import ToolPermission
@@ -667,14 +545,6 @@ def capture_list_chain() -> list[dict[str, Any]]:
 
 
 def capture_path_scopes() -> list[dict[str, Any]]:
-    """Which scopes an approval offers and what each choice grants.
-
-    For every requirement list: what ``available_path_scopes`` offers, the
-    session patterns ``scope_required_permissions`` writes under each scope,
-    and, for each choice an operator may send, the session patterns
-    ``approval_grant_permissions`` grants or which of its two refusals it
-    raises. The refusal is recorded by its cause, never by its sentence.
-    """
     from types import SimpleNamespace
 
     from vibe.app_server._approval_permissions import (

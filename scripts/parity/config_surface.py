@@ -42,8 +42,6 @@ import sys
 import tomllib
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import INTERPRETER_VARIABLE, OracleError, reexecute_pinned
 from reference import add_commit_argument
@@ -68,31 +66,11 @@ from config_surface_cases import (
 
 SCHEMA_VERSION = 7
 DEFAULT_OUTPUT = Path("crates/vibe-core/tests/config-surface/corpus.json")
-#: The strategies the reference vocabulary declares but no field adopts. The
-#: census asserts this stays true. v2.25.5 gave four fields ``WithShallowMerge``
-#: (``merge``) and v2.25.7 a fifth, so only ``conflict`` is left
-#: (``vibe/core/config/vibe_schema.py:346``, ``:347``, ``:618``, ``:621``,
-#: ``:624``).
-#:
-#: Schema version 5 adds the shallow-merge, allowlist, routed and vision
-#: scenarios, the layer stack and its writes, the environment layer, the agent
-#: profile layer, the global dotenv file and the browser sign-in origin
-#: rewrite. Schema version 7 adds ``migrations``, the field migrations run over
-#: documents an older client wrote, which is where the census tells a renamed
-#: field from a withdrawn one.
 UNREACHABLE_STRATEGIES = ("conflict",)
-#: Stands in for the machine-dependent vibe home in the captured default
-#: document, so the corpus stays identical on every workstation.
 VIBE_HOME_PLACEHOLDER = "{vibe_home}"
 
 
-# --------------------------------------------------------------------------
-# MCP scenarios
-# --------------------------------------------------------------------------
-
-
 def capture_mcp() -> dict[str, Any]:
-    """How the reference names, addresses and decodes an MCP entry."""
     os.environ[MCP_TOKEN_VARIABLE] = MCP_TOKEN_VALUE
     from pydantic import TypeAdapter, ValidationError
 
@@ -205,11 +183,6 @@ def capture_mcp() -> dict[str, Any]:
     }
 
 
-# --------------------------------------------------------------------------
-# Layer stack scenarios
-# --------------------------------------------------------------------------
-
-#: Stands in for the per-scenario temporary root in recorded values.
 ROOT_PLACEHOLDER = "{root}"
 
 
@@ -292,8 +265,6 @@ async def _stack_capture(scenario: dict[str, Any]) -> dict[str, Any]:
 
 
 def _scrubbed_environment_from(environment: dict[str, str]) -> dict[str, str]:
-    """`environment` without any `VIBE_` variable, so a variable the capturing
-    shell exported cannot reach the environment layer."""
     return {
         key: value
         for key, value in environment.items()
@@ -315,15 +286,7 @@ def capture_stack() -> dict[str, list[dict[str, Any]]]:
     }
 
 
-# --------------------------------------------------------------------------
-# Environment, agent profile, dotenv and sign-in rewrite scenarios
-# --------------------------------------------------------------------------
-
-
 def capture_migrations() -> list[dict[str, Any]]:
-    """What the reference migration leaves of each document an older client
-    wrote (``migrate_config``, ``vibe/core/config/_migration.py``), run on the
-    parsed document as a layer hands it over."""
     from vibe.core.config._migration import migrate_config
 
     captured = []
@@ -420,11 +383,6 @@ def capture_origin_rewrite() -> list[dict[str, Any]]:
     return captured
 
 
-# --------------------------------------------------------------------------
-# Capture
-# --------------------------------------------------------------------------
-
-
 def capture_fields() -> list[dict[str, Any]]:
     from vibe.app_server._config_introspect import POPULAR_SETTINGS, classify_annotation
     from vibe.core.config.schema import MergeFieldMetadata
@@ -479,11 +437,9 @@ async def merge_scenario(layers: list[tuple[str, str]]) -> tuple[dict[str, Any],
         layer = OverridesLayer(data=parsed, name=name)
         builder.add_layer(layer)
         raw = (await layer.load()).model_dump()
-        # `ConfigBuilder.build` skips a layer that loads to nothing.
         if raw:
             layer_data.append(_LayerData(name=name, data=raw))
 
-    # v3 also returns the entries each layer defines per keyed field.
     merged, _origins, _defined = builder._merge_fields(VibeConfigSchema, layer_data)
     dropped = sorted(supplied - set(merged))
     return dict(merged), dropped
@@ -496,11 +452,6 @@ async def validated_models(layers: list[tuple[str, str]]) -> dict[str, Any]:
     from vibe.core.config.models import normalize_model_configs
     from vibe.core.config.vibe_schema import VibeConfigSchema
 
-    # No validation context: the builder stopped taking one, and the API-key
-    # check it used to turn off is no longer a validator. It is a method that
-    # callers invoke after the build (``vibe/core/config/builder.py:46``,
-    # ``vibe/core/config/vibe_schema.py:724``, ``vibe/cli/cli.py:102``,
-    # ``vibe/core/agent_loop/_loop.py:625``, ``vibe/app_server/_runtime.py:1449``).
     from pydantic import ValidationError
 
     from vibe.core.config.layers.admin import AdminConfigLayer
@@ -509,21 +460,15 @@ async def validated_models(layers: list[tuple[str, str]]) -> dict[str, Any]:
     builder.add_layer(DefaultConfigLayer(schema=VibeConfigSchema))
     for name, document in layers:
         data = tomllib.loads(document)
-        # The admin layer is named for what `validate_merged` reads: the origin
-        # of the global compaction threshold.
         if name == "admin":
             builder.add_layer(AdminConfigLayer(data=data))
         else:
-            # Named and read as the file layers the stack stands for, which
-            # load `[[models]]` as an alias map (`layers/_base.py:107`), so the
-            # settings rows below report the origin a client reads.
             if "models" in data:
                 data["models"] = normalize_model_configs(data["models"])
             builder.add_layer(OverridesLayer(data=data, name=FILE_LAYER_NAMES[name]))
     try:
         config = await builder.build()
     except (ValidationError, ValueError):
-        # Only the verdict: the message is reference-authored prose.
         return {"rejected": True}
     fields = await settings_rows(config, builder.layers)
 
@@ -555,46 +500,28 @@ async def validated_models(layers: list[tuple[str, str]]) -> dict[str, Any]:
             alias: model.model_dump(mode="json")
             for alias, model in config.models.items()
         },
-        # The compaction and vision models are `ModelConfig`s too, so they
-        # carry the same alias rule and the same per-entry defaults; `null`
-        # where the document declares none.
         "compactionModel": dump(config.compaction_model),
         "visionModel": dump(config.vision_model),
         "routedExtraModels": [dump(model) for model in config.routed_extra_models],
         "availableModels": list(config.available_models()),
         "defaultModelAlias": config.resolve_default_model_alias(),
         "activeModelAlias": active_alias,
-        # The routed definition is a field of its own, which keeps the
-        # `ModelConfig` defaults its injected copy in `models` resolves.
         "routedModelConfig": dump(config.routed_model_config),
-        # The model a compaction runs on: the configured one while it shares
-        # the active model's provider, the active model otherwise.
         "compactionModelAlias": compaction_alias,
         "utilityModels": {
             feature.value: utility_alias(feature) for feature in UtilityFeature
         },
-        # Only the count: the warning text is reference-authored prose and
-        # ``NOTICE`` forbids committing it.
         "validationWarnings": len(config.validation_warnings),
         "fields": fields,
     }
 
 
-#: The layer each scenario layer name stands for, by its reference name.
 FILE_LAYER_NAMES = {"user": "user-toml", "project": "project-toml"}
 
-#: The settings rows whose value the reference reads off the active model
-#: rather than off the field, compared by value as well as by origin.
 MODEL_SCOPED_ROWS = ("auto_compact_threshold", "max_context_length")
 
 
 async def settings_rows(config: Any, layers: list[Any]) -> list[dict[str, Any]]:
-    """What ``config/fields/read`` answers over the validated stack, without
-    the descriptions, which are reference-authored prose: the name, path and
-    the layers its value comes from of every row some layer above the defaults
-    sets, plus the value and the per-layer values of the two rows read off the
-    active model. Which rows exist and in what order is recorded once, by
-    ``capture_settings_order``."""
     from vibe.app_server._config_introspect import (
         HIDDEN_SETTINGS,
         POPULAR_SETTINGS,
@@ -622,8 +549,6 @@ async def settings_rows(config: Any, layers: list[Any]) -> list[dict[str, Any]]:
 
 
 def capture_settings_order() -> list[str]:
-    """The rows ``config/fields/read`` answers over the shipped defaults, in
-    the order it lists them."""
     from vibe.app_server._config_introspect import (
         HIDDEN_SETTINGS,
         POPULAR_SETTINGS,
@@ -656,9 +581,6 @@ def capture_settings_order() -> list[str]:
 def capture_model_scenarios() -> list[dict[str, Any]]:
     from vibe.core.config.harness_files import init_harness_files_manager
 
-    # The prompt-id validators reach the harness-files singleton; it resolves
-    # the builtin prompts shipped inside the checkout, so the capture stays
-    # machine-independent.
     init_harness_files_manager()
 
     async def run() -> list[dict[str, Any]]:
@@ -679,7 +601,6 @@ def capture_model_scenarios() -> list[dict[str, Any]]:
 
 
 def capture_defaults() -> dict[str, Any]:
-    """The document ``create_default_config`` ships, minus discovered tools."""
     from vibe.core.paths import SESSION_LOG_DIR
     from vibe.core.config.vibe_schema import create_default_config
 
@@ -693,9 +614,6 @@ def capture_defaults() -> dict[str, Any]:
     logging["save_dir"] = f"{VIBE_HOME_PLACEHOLDER}/logs/session"
     return {
         "document": document,
-        # Compared for shape only: both implementations fill `tools` from their
-        # own tool discovery, so only the key set is an observation worth
-        # recording.
         "toolNames": sorted(tools),
     }
 

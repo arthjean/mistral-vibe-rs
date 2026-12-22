@@ -75,11 +75,6 @@ QUIET_SECONDS = 0.4
 STORE = "projects.toml"
 
 
-# --------------------------------------------------------------------------
-# The directories
-# --------------------------------------------------------------------------
-
-
 def git(world: blackbox.World, directory: Path, *args: str, check: bool = True) -> str:
     result = subprocess.run(
         ["git", *args], cwd=directory, env=git_env(world),
@@ -91,10 +86,6 @@ def git(world: blackbox.World, directory: Path, *args: str, check: bool = True) 
 
 
 def make_repository(world: blackbox.World, path: Path, spec: dict[str, Any]) -> None:
-    """A checkout at ``path``: a commit on ``main`` unless ``commits`` is off,
-    the remotes ``spec`` names (one GitHub ``origin`` by default), and
-    ``origin/HEAD`` naming ``origin/main`` unless ``originHead`` is off."""
-
     path.mkdir(parents=True, exist_ok=True)
     if spec.get("bare"):
         git(world, path, "init", "-q", "--bare")
@@ -151,11 +142,6 @@ def substitute(value: Any, world: blackbox.World, session: app_server_client.Ses
     return session.substitute(value)
 
 
-# --------------------------------------------------------------------------
-# Running a scenario
-# --------------------------------------------------------------------------
-
-
 def store_view(world: blackbox.World) -> dict[str, Any]:
     path = world.vibe_home / STORE
     if not path.exists():
@@ -184,8 +170,6 @@ def run_scenario(scenario: dict[str, Any], command: list[str], quiet: float) -> 
             if (seed := scenario.get("store")) is not None:
                 path = world.vibe_home / STORE
                 if os.name == "nt":
-                    # The seed is TOML, whose basic strings read a Windows
-                    # separator as an escape.
                     for token, directory in (
                         ("$VH", world.vibe_home), ("$HOME", world.home),
                         ("$WS", world.workspace), ("$ROOT", world.root),
@@ -230,7 +214,6 @@ def run_scenario(scenario: dict[str, Any], command: list[str], quiet: float) -> 
             }
         finally:
             backend.close()
-            # A scenario may leave a store it made read-only.
             for path in (world.vibe_home / STORE, world.vibe_home):
                 if path.exists():
                     path.chmod(0o700)
@@ -295,11 +278,6 @@ def run_steps(
         })
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
 class Normalizer(vibe_code.Normalizer):
     pass
 
@@ -313,8 +291,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
         if "store" in step:
             view = dict(step["store"])
             if "text" in view:
-                # The store is the scenario's own values under the reference's
-                # key names, so it is kept as text, only its paths replaced.
                 view["text"] = [normalizer.text(line) for line in view["text"]]
             steps.append({"store": view})
         else:
@@ -324,11 +300,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> dict[str, An
         "steps": steps,
         "code": [normalizer.value(vibe_code.code_view(entry)) for entry in run["code"]],
     }
-
-
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
 
 
 def send(method: str, **params: Any) -> dict[str, Any]:
@@ -395,8 +366,6 @@ def local(directory: str, project_id: str = "proj-1", name: str = "Local") -> di
 
 
 def store(*entries: dict[str, Any], head: str = "version = 1\n") -> str:
-    """A hand-written store: one ``[[projects]]`` table per entry."""
-
     text = head
     for entry in entries:
         text += "\n[[projects]]\n"
@@ -407,8 +376,6 @@ def store(*entries: dict[str, Any], head: str = "version = 1\n") -> str:
 
 ONE_PROJECT = {"pages": {"": page(project("proj-1", "Repo"))}}
 
-#: Projects over two pages: the saved one on the first, a multi-repository
-#: match, a read-only one and one for another repository, then a second page.
 TWO_PAGES = {"pages": {
     "": page(
         project("proj-b", "beta"),
@@ -421,7 +388,6 @@ TWO_PAGES = {"pages": {
     "c2": page(project("proj-c", "Gamma"), project("proj-ro2", "Read only 2", read_only=True)),
 }}
 
-#: A second page holding nothing selectable, so paging carries on to a third.
 SKIPPING_PAGES = {"pages": {
     "": page(project("proj-1", "Repo"), cursor="c2"),
     "c2": page(project("proj-other", "Elsewhere", repos=[OTHER_URL]),
@@ -430,8 +396,6 @@ SKIPPING_PAGES = {"pages": {
     "c4": page(project("proj-last", "Last")),
 }}
 
-#: No Mistral key. The port's fixture still needs a credential for its own
-#: turns, which ``VIBE_ORACLE_CREDENTIAL`` names; the reference ignores both.
 NO_KEY = {"env": {"MISTRAL_API_KEY": None, "OTHER_KEY": "other",
                   "VIBE_ORACLE_CREDENTIAL": "OTHER_KEY"}}
 
@@ -446,7 +410,6 @@ def scenarios() -> list[dict[str, Any]]:
     def add(name: str, steps: list[dict[str, Any]], **extra: Any) -> None:
         found.append({"name": name, "steps": steps, **extra})
 
-    # --------------------------------------------------------------- store
     add("store/absent", [listing(), STORE_STEP])
     add("store/save-creates", [save("$ROOT/plain", None), STORE_STEP],
         layout={"plain": "plain"})
@@ -498,7 +461,6 @@ def scenarios() -> list[dict[str, Any]]:
         layout={"repo": {}, "plain": "plain"},
         store=store(remote("$ROOT/repo", url=OTHER_URL)), storeMode=0o444)
 
-    # ---------------------------------------------------------------- list
     add("list/empty-store", [listing()], store=store())
     add("list/grouped",
         [listing()],
@@ -514,7 +476,6 @@ def scenarios() -> list[dict[str, Any]]:
     add("list/without-key", [listing()], layout=REPO,
         store=store(remote("$ROOT/repo")), **NO_KEY)
 
-    # ------------------------------------------------------------- resolve
     resolve_layout = {
         "repo": {"nested": ["deep/er"]},
         "plain": "plain",
@@ -567,7 +528,6 @@ def scenarios() -> list[dict[str, Any]]:
     add("resolve/inspect-stale-clear-fails", [inspect("$ROOT/repo"), STORE_STEP],
         layout=REPO, store=store(remote("$ROOT/repo", url=OTHER_URL)), storeMode=0o444)
 
-    # -------------------------------------------------------------- picker
     add("picker/first-page", [load(), STORE_STEP], layout=REPO, code=TWO_PAGES)
     add("picker/saved-link-first", [load()], layout=REPO, code=TWO_PAGES,
         store=store(remote("$ROOT/repo", "proj-b", "beta")))
@@ -619,7 +579,6 @@ def scenarios() -> list[dict[str, Any]]:
         code={"pages": {"c2": page(project("proj-ro", "RO", read_only=True), cursor="c3"),
                         "c3": failure(500)}})
 
-    # -------------------------------------------------------------- create
     add("create/links-the-new-project", [create("  Fresh  ", " main "), STORE_STEP, listing()],
         layout=REPO, code={**ONE_PROJECT, "create": [ok(project("proj-new", "Fresh"))]})
     add("create/replaces-a-saved-link", [create(), STORE_STEP], layout=REPO,
@@ -645,7 +604,6 @@ def scenarios() -> list[dict[str, Any]]:
     add("create/plain-directory", [create(path="$ROOT/plain")],
         layout={"plain": "plain"}, code=ONE_PROJECT)
 
-    # ---------------------------------------------------------------- link
     add("link/validated-target", [link("proj-c"), STORE_STEP, inspect("$ROOT/repo")],
         layout=REPO, code=TWO_PAGES)
     add("link/unknown", [link("proj-zz"), STORE_STEP], layout=REPO, code=TWO_PAGES)
@@ -659,7 +617,6 @@ def scenarios() -> list[dict[str, Any]]:
     add("link/plain-directory", [link("proj-1", path="$ROOT/plain")],
         layout={"plain": "plain"}, code=ONE_PROJECT)
 
-    # ---------------------------------------------------------------- save
     add("save/plain-local", [save("$ROOT/plain", None), STORE_STEP, listing(),
                              inspect("$ROOT/plain")], layout={"plain": "plain"})
     add("save/plain-with-expected", [save("$ROOT/plain", GITHUB_URL), STORE_STEP],
@@ -679,7 +636,6 @@ def scenarios() -> list[dict[str, Any]]:
     add("save/read-only-store", [save("$ROOT/plain", None)],
         layout={"plain": "plain"}, store=store(), storeMode=0o444)
 
-    # -------------------------------------------------------------- unlink
     add("unlink/live-repository", [unlink("$ROOT/repo"), STORE_STEP], layout=REPO,
         store=store(remote("$ROOT/repo"), local("$ROOT/other", "proj-2", "Other")))
     add("unlink/nested-in-repository", [unlink("$ROOT/repo/sub"), STORE_STEP],
@@ -704,9 +660,6 @@ def scenarios() -> list[dict[str, Any]]:
     add("unlink/remote-on-plain-kind-agnostic", [unlink("$ROOT/plain"), STORE_STEP],
         layout={"plain": "plain"}, store=store(remote("$ROOT/plain")))
 
-    # ------------------------------------------------------------ teleport
-    # The session picker reads the checkout the server runs in, so these make
-    # the workspace itself the repository.
     session_open = send("vibeCode/projects/open", sessionId="$S1", purpose="configure")
     in_workspace: dict[str, Any] = {"workspace": {}}
     add("teleport/local-link-is-not-saved",
@@ -735,11 +688,6 @@ def scenarios() -> list[dict[str, Any]]:
         layout=in_workspace, code=ONE_PROJECT, store=store(local("$WS", "proj-1", "Repo")))
 
     return found
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:

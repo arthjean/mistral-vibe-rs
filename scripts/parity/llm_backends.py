@@ -86,11 +86,8 @@ from llm_backends_scenarios import (  # noqa: E402
 SCHEMA_VERSION = 4
 DEFAULT_CORPUS = Path("crates/vibe-core/tests/llm-backends/corpus.json")
 
-#: Headers a transport adds on its own, which say nothing about the backend.
 TRANSPORT_HEADERS = {"host", "content-length", "accept-encoding", "connection"}
 
-#: The configuration a utility completion's transport reads, left at the
-#: schema's defaults.
 TRANSPORT_SETTINGS = (
     "api_timeout",
     "api_retry_max_elapsed_time",
@@ -103,18 +100,7 @@ def digest(text: str) -> dict[str, Any]:
     return {"prose": len(text), "sha256": hashlib.sha256(text.encode()).hexdigest()}
 
 
-# --------------------------------------------------------------------------
-# The scripted stand-in
-# --------------------------------------------------------------------------
-
-
 def sse_body(events: list[dict[str, Any]], crlf: bool = False) -> bytes:
-    """Server-sent events as the wire carries them.
-
-    An event is ``{"data": value}``, optionally with ``"event"``, ``"id"`` or
-    ``"comment"`` lines before it, or ``{"raw": text}`` written verbatim.
-    """
-
     newline = "\r\n" if crlf else "\n"
     out: list[str] = []
     for event in events:
@@ -134,11 +120,6 @@ def sse_body(events: list[dict[str, Any]], crlf: bool = False) -> bytes:
 
 
 def as_stream(completion: dict[str, Any]) -> list[dict[str, Any]]:
-    """The server-sent events a chat completion API answers a streaming request
-    with, for the same completion: one chunk carrying the whole message as its
-    delta, the finish reason and the usage, then the terminator.
-    """
-
     chunks = []
     for choice in completion.get("choices", []):
         chunks.append({
@@ -159,16 +140,6 @@ def as_stream(completion: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def wants_stream(body: Any, response: dict[str, Any]) -> bool:
-    """Whether a scripted chat completion is answered as a stream.
-
-    Since 3.0.0 the reference's utility calls and probes ask for a stream
-    (``"stream": true``), and a chat completion API answers such a request with
-    server-sent events whatever else it would have said. The scenarios script
-    each answer once, as the completion object; the stand-in serves it in the
-    dialect the request asked for, so a capture measures the client rather than
-    a stand-in that ignored the request's own flag.
-    """
-
     return (
         isinstance(body, dict)
         and body.get("stream") is True
@@ -179,11 +150,8 @@ def wants_stream(body: Any, response: dict[str, Any]) -> bool:
 
 
 class StandIn(Loopback):
-    """Serves scripted responses in order and records every request."""
-
     def __init__(self, responses: list[dict[str, Any]]) -> None:
         self.responses = copy.deepcopy(responses)
-        #: Everything the scenario scripted, which is what may be recorded verbatim.
         self.served = copy.deepcopy(responses)
         self.requests: list[dict[str, Any]] = []
         self.lock = threading.Lock()
@@ -220,7 +188,6 @@ class StandIn(Loopback):
                 if response.get("delay"):
                     time.sleep(float(response["delay"]))
                 if response.get("drop"):
-                    # The connection closes without an answer.
                     self.close_connection = True
                     try:
                         self.connection.shutdown(socket.SHUT_RDWR)
@@ -247,7 +214,6 @@ class StandIn(Loopback):
                 for name, value in extra.items():
                     self.send_header(name, value)
                 if response.get("truncate"):
-                    # The stream stops mid-body: the declared length is never met.
                     self.send_header("content-length", str(len(payload) + 64))
                     self.end_headers()
                     self.wfile.write(payload)
@@ -266,21 +232,12 @@ class StandIn(Loopback):
 
 
 def closed_port() -> int:
-    """A loopback port nothing listens on, for a connection that is refused."""
-
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
 
 
-# --------------------------------------------------------------------------
-# The fake clock every wait runs on
-# --------------------------------------------------------------------------
-
-
 class FakeClock:
-    """Time that only moves when something sleeps on it."""
-
     def __init__(self) -> None:
         self.now = 1_000.0
         self.sleeps: list[dict[str, Any]] = []
@@ -311,13 +268,7 @@ def install_clock(clock: FakeClock) -> None:
         time=clock.time, sleep=lambda seconds: None
     )
     sdk_retries.asyncio = SimpleNamespace(sleep=clock.retry_sleep)  # type: ignore[attr-defined]
-    # The SDK adds up to a second of jitter; the midpoint is what both sides use.
     sdk_retries.random = SimpleNamespace(uniform=lambda low, high: (low + high) / 2)  # type: ignore[attr-defined]
-
-
-# --------------------------------------------------------------------------
-# Running a scenario against the reference
-# --------------------------------------------------------------------------
 
 
 def substitute(value: Any, base: str, closed: str) -> Any:
@@ -341,8 +292,6 @@ def normalize_text(value: Any, base: str, version: str) -> Any:
 
 
 def retry_delays() -> list[dict[str, Any]]:
-    """``_next_delay`` over attempts, factors and caps, without a server."""
-
     from vibe.core.utils.retry import _next_delay
 
     out: list[dict[str, Any]] = []
@@ -355,18 +304,7 @@ def retry_delays() -> list[dict[str, Any]]:
     return out
 
 
-# --------------------------------------------------------------------------
-# The utility model and the availability probe
-# --------------------------------------------------------------------------
-
-
 class ProbeClock:
-    """The wall and monotonic clocks ``model_probe`` reads, moved by hand.
-
-    The probe's own deadline is the event loop's, which stays real, so a slow
-    answer still exhausts a budget measured in real seconds.
-    """
-
     def __init__(self) -> None:
         self.wall = float(PROBE_NOW)
         self.mono = 5_000.0
@@ -387,8 +325,6 @@ class ProbeClock:
 
 
 def isolate_availability(home: Path) -> ProbeClock:
-    """A fresh vibe home, an empty availability cache, no keyring and a hand clock."""
-
     import vibe.utils.api_keys as api_keys
     from vibe.core.llm import model_probe
 
@@ -404,19 +340,6 @@ def isolate_availability(home: Path) -> ProbeClock:
 
 def utility_config(providers: list[Any], active: Any, allowed: list[str],
                    models: list[Any] | None = None, utility: dict[str, str] | None = None) -> Any:
-    """The slice of ``VibeConfigSchema`` utility selection reads.
-
-    ``get_mistral_provider``, ``available_models`` and ``get_utility_model``
-    are the reference's own methods bound to this namespace, over the active
-    model and ``models`` keyed by alias, and the ``[utility_models]`` table
-    ``utility``; the allowlist is never an administrator's.
-
-    Since 3.0.0 a utility completion also reads the session's transport limits
-    (``CompletionTransport.from_config`` in ``vibe/core/llm/completion.py``)
-    before it overrides the timeout and the retry budget with its own, so the
-    namespace carries those settings at their schema defaults too.
-    """
-
     import types
 
     from vibe.core.config import VibeConfigSchema
@@ -469,12 +392,6 @@ def selection_record(config: Any, feature: Any = None) -> dict[str, Any]:
 
 
 def utility_selections(home: Path) -> list[dict[str, Any]]:
-    """Which model and provider a background nicety runs on.
-
-    ``verdicts`` are remembered in the availability cache first, under the
-    Mistral provider the configuration resolves, as a probe would have left them.
-    """
-
     from vibe.core.config import ModelConfig, ProviderConfig
     from vibe.core.llm.model_probe import MODEL_AVAILABILITY
 
@@ -597,8 +514,6 @@ def utility_selections(home: Path) -> list[dict[str, Any]]:
 
 
 def availability_keys(home: Path) -> list[dict[str, Any]]:
-    """The cache key a verdict is stored under, per endpoint, backend, model and key."""
-
     from vibe.core.config import ModelConfig, ProviderConfig
     from vibe.core.llm.model_probe import _cache_key
 
@@ -650,8 +565,6 @@ def write_seed(config: Any, seed: list[dict[str, Any]], now: float) -> None:
     for item in seed:
         if "raw" in item:
             key = labels.get(FAST_CANDIDATES[0], "") if item["raw"] == "$FIRST" else item["raw"]
-            # In the order the committed corpus keeps it, which sorts keys, so
-            # a replay seeds the same bytes.
             entries[key] = json.loads(json.dumps(item["value"], sort_keys=True))
         else:
             entries[labels[item["model"]]] = {
@@ -662,10 +575,6 @@ def write_seed(config: Any, seed: list[dict[str, Any]], now: float) -> None:
 
 
 def file_record(config: Any) -> Any:
-    """The cache file byte for byte, with the keys the case's own provider gives
-    each candidate written as the candidate's name: they hash the stand-in's
-    address, which changes every run."""
-
     from vibe.core.paths import UTILITY_MODEL_CACHE_FILE
 
     path = UTILITY_MODEL_CACHE_FILE.path
@@ -678,8 +587,6 @@ def file_record(config: Any) -> Any:
 
 
 def normalize_platform(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The platform a request names is the capturing machine's, not the backend's."""
-
     for request in requests:
         metadata = (request.get("body") or {}).get("metadata")
         if isinstance(metadata, dict):
@@ -748,8 +655,6 @@ async def capture_probes(home: Path) -> list[dict[str, Any]]:
 
 
 class RecordingTelemetry:
-    """Records what the reference's ``send_request_sent`` would have sent."""
-
     def __init__(self) -> None:
         self.events: list[dict[str, Any]] = []
 
@@ -795,7 +700,7 @@ async def run_completion_case(entry: dict[str, Any], home: Path) -> dict[str, An
                 session_id=entry["session"],
                 telemetry=telemetry,  # type: ignore[arg-type]
             )
-        except Exception as error:  # noqa: BLE001 - the class is the observation
+        except Exception as error:  # noqa: BLE001
             content = {"error": type(error).__name__}
     finally:
         stand_in.close()

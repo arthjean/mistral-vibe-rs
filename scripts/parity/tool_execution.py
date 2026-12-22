@@ -92,8 +92,6 @@ import sys
 import tempfile
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from inprocess import SocketGuard
 from pin import DEFAULT_REFERENCE
 from reference import DEFAULT_CACHE, OracleError, reexecute_pinned
@@ -104,30 +102,15 @@ SCHEMA_VERSION = 3
 DEFAULT_OUTPUT = Path(".parity/tool-execution-corpus.json")
 DEFAULT_CORPUS = Path("crates/vibe-app-server/tests/tool-execution/corpus.json")
 
-#: The session every case runs in. Each case builds a fresh executor, so the
-#: name only has to be stable, not unique.
 SESSION_ID = "parity-session"
 
-#: An identifier-shaped token: an enum member, a status word, a protocol error
-#: code. The bright line is that it carries no whitespace and no punctuation
-#: beyond the hyphen, so no sentence can pass for one, while the names the
-#: corpus may carry stay readable in a divergence report.
 _IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 
 
-#: One guard for the process, consulted by ``main`` after the capture. Nothing
-#: the todo executor does has a reason to open a socket.
 GUARD = SocketGuard()
 
 
-# --------------------------------------------------------------------------
-# Driving the reference
-# --------------------------------------------------------------------------
-
-
 async def run_case(case: dict[str, Any], storage: Path) -> dict[str, Any]:
-    """Drives one case through the provided-tool executor and records its event."""
-
     from mistralai_vibe_local_harness.protocol import (
         RustProvidedToolCall,
         RustProvidedToolCallAction,
@@ -144,7 +127,6 @@ async def run_case(case: dict[str, Any], storage: Path) -> dict[str, Any]:
     if case["tool"] != TODO_TOOL_NAME:
         raise OracleError(f"no executor in the reference's vibe package runs {case['tool']}")
 
-    # The limit the app server reads when `[tools.todo]` sets nothing.
     limit = resolved_max_todos(None)
     execute = VibeProvidedTools().executor_factory(storage, max_todos=lambda: limit)(
         SESSION_ID
@@ -173,9 +155,6 @@ async def run_case(case: dict[str, Any], storage: Path) -> dict[str, Any]:
             block.text for block in event.result.content if hasattr(block, "text")
         )
     else:
-        # A failure records the protocol code and whether a message came with
-        # it. The text itself stays out of the committed projection, which
-        # `project_case` enforces, so no reference sentence ships.
         error = event.result.error
         record["outcome"] = "raised"
         record["error"] = {"type": error.code, "message": error.message}
@@ -183,8 +162,6 @@ async def run_case(case: dict[str, Any], storage: Path) -> dict[str, Any]:
 
 
 async def capture() -> list[dict[str, Any]]:
-    """Every case, each against an executor of its own."""
-
     records = []
     with tempfile.TemporaryDirectory(prefix="vibe-parity-") as scratch:
         for index, case in enumerate(cases()):
@@ -194,26 +171,15 @@ async def capture() -> list[dict[str, Any]]:
     return records
 
 
-# --------------------------------------------------------------------------
-# The committed projection
-# --------------------------------------------------------------------------
-
-
 def sha256(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def digest(value: str) -> dict[str, Any]:
-    """Prose as its length in code points and its SHA-256, never its content:
-    the ``{prose, sha256}`` shape `vibe_core::parity::replay` compares as one
-    value."""
-
     return {"prose": len(value), "sha256": sha256(value)}
 
 
 def literal_values(value: Any, into: set[str]) -> None:
-    """Every string the case's own arguments supplied, at any depth."""
-
     if isinstance(value, dict):
         for item in value.values():
             literal_values(item, into)
@@ -225,29 +191,12 @@ def literal_values(value: Any, into: set[str]) -> None:
 
 
 def keeps_literal(value: str, authored: set[str]) -> bool:
-    """Whether a captured string may be committed as it stands.
-
-    Two shapes may: a value this corpus supplied as an argument and is only
-    reading back, and an identifier-shaped token such as an enum member. Both
-    are names, which is what ``NOTICE`` allows. Anything else is treated as
-    reference-authored prose, including a short error message, and is committed
-    as a digest.
-    """
-
     if value in authored:
         return True
-    # An identifier carries no sentence: prose has spaces or punctuation long
-    # before it reaches this shape.
     return bool(_IDENTIFIER.fullmatch(value))
 
 
 def project(value: Any, authored: set[str]) -> Any:
-    """The committable form: names verbatim, prose as a digest.
-
-    A digest still fails the replay on any change, so the corpus stays a
-    conformance target while shipping none of the reference's text.
-    """
-
     if isinstance(value, dict):
         return {key: project(item, authored) for key, item in value.items()}
     if isinstance(value, list):
@@ -258,17 +207,6 @@ def project(value: Any, authored: set[str]) -> Any:
 
 
 def project_case(record: dict[str, Any]) -> dict[str, Any]:
-    """One case projected, with its own arguments as the authored vocabulary.
-
-    An error *message* is recorded as its presence and its digest, never as its
-    content. The digest is what makes a re-pin that reworded a message visible
-    in this file's diff; it is deliberately not a conformance target, because
-    the PRD lists byte-identical error text as a non-goal for the same licensing
-    reason as tool descriptions: a message must name the same cause, value and
-    limit, not reproduce the reference's wording. The full text stays in the
-    gitignored artifact for a human to read.
-    """
-
     authored: set[str] = set()
     literal_values(record.get("arguments"), authored)
     projected = {
@@ -304,11 +242,6 @@ def build_corpus(records: list[dict[str, Any]], reference: dict[str, str]) -> di
         ),
         "cases": [project_case(record) for record in records],
     }
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -350,7 +283,6 @@ def rendered_corpus(records: list[dict[str, Any]], reference: dict[str, str]) ->
 
 def main() -> int:
     arguments = parse_arguments()
-    # No capture may read this machine's stored credentials.
     os.environ.setdefault("VIBE_TEST_DISABLE_KEYRING", "1")
     try:
         commit, _ = reexecute_pinned(
@@ -363,8 +295,6 @@ def main() -> int:
         GUARD.install()
         records = asyncio.run(capture())
         if GUARD.attempts:
-            # Checked before anything is written, so a capture that reached for
-            # the network leaves no partial corpus behind.
             raise OracleError(
                 "the capture attempted network access: " + "; ".join(sorted(set(GUARD.attempts)))
             )

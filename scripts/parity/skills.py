@@ -55,8 +55,6 @@ import sys
 import tempfile
 from typing import Any
 
-#: The pin and the checkout path come from the one place this repository writes
-#: them, so a re-pin does not have to find this script.
 from pin import DEFAULT_REFERENCE
 from reference import DEFAULT_CACHE, OracleError, add_commit_argument, reexecute_pinned
 from skills_cases import (
@@ -78,9 +76,6 @@ import host_env  # noqa: E402
 
 SCHEMA_VERSION = 2
 DEFAULT_OUTPUT = Path("crates/vibe-core/tests/skills/corpus.json")
-#: Stands where the registry store's own fallback description was, so the
-#: corpus records the structure of the generated file without a byte of the
-#: reference's sentence. The digest travels beside it.
 FALLBACK_DESCRIPTION_MARK = "{fallbackDescription}"
 
 NOTE = (
@@ -96,18 +91,7 @@ NOTE = (
 )
 
 
-# --------------------------------------------------------------------------
-# Small helpers
-# --------------------------------------------------------------------------
-
-
 def jsonable(value: Any, context: str) -> Any:
-    """``value`` if JSON can carry it verbatim, or a loud failure.
-
-    PyYAML resolves some scalars into types JSON cannot represent (dates,
-    binary). No authored case uses them, and this guard keeps that true.
-    """
-
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     if isinstance(value, list):
@@ -118,12 +102,6 @@ def jsonable(value: Any, context: str) -> Any:
 
 
 class StubTrust:
-    """Trust store double: every folder trusted, or none.
-
-    ``HarnessFilesManager`` only calls ``is_trusted``, so the double keeps the
-    scenario hermetic without touching the real trusted-folders file.
-    """
-
     def __init__(self, trusted: bool) -> None:
         self._trusted = trusted
 
@@ -131,17 +109,10 @@ class StubTrust:
         return self._trusted
 
 
-# --------------------------------------------------------------------------
-# Family: frontmatter (parse_skill_markdown)
-# --------------------------------------------------------------------------
-
-
 def capture_frontmatter() -> list[dict[str, Any]]:
     from vibe.core.skills.parser import SkillParseError, parse_skill_markdown
 
     def error_kind(reason: str) -> str:
-        # The reason strings are reference-authored; only the branch that
-        # raised is recorded, never the sentence.
         if reason.startswith("Missing or invalid"):
             return "boundary"
         if reason.startswith("Invalid YAML"):
@@ -164,11 +135,6 @@ def capture_frontmatter() -> list[dict[str, Any]]:
     return captured
 
 
-# --------------------------------------------------------------------------
-# Family: metadata (SkillMetadata.model_validate)
-# --------------------------------------------------------------------------
-
-
 def capture_metadata() -> list[dict[str, Any]]:
     from vibe.core.skills.models import SkillMetadata
 
@@ -180,10 +146,6 @@ def capture_metadata() -> list[dict[str, Any]]:
         }
         try:
             meta = SkillMetadata.model_validate(frontmatter)
-        # Broad on purpose: a `metadata:` list makes the reference's before
-        # validator raise a bare AttributeError, which the manager's equally
-        # broad `except Exception` turns into a skipped skill. The verdict is
-        # the observation; the exception class is an implementation detail.
         except Exception:
             record["accepted"] = False
         else:
@@ -193,13 +155,6 @@ def capture_metadata() -> list[dict[str, Any]]:
     return captured
 
 
-# --------------------------------------------------------------------------
-# Families over temporary trees: discovery and filtering
-# --------------------------------------------------------------------------
-
-
-#: The labels a discovery tree can address. ``home`` doubles as the scratch
-#: ``HOME`` and ``VIBE_HOME``'s parent, so ``~`` and the user roots land in it.
 _ROOT_LABELS = ("home", "project", "configured", "configured2")
 
 
@@ -255,14 +210,6 @@ def _build_manager(scenario: dict[str, Any], roots: dict[str, Path], case_root: 
     previous = Path.cwd()
     os.chdir(cwd)
     try:
-        # The config is built under the scenario's working directory, not the
-        # capture's. `skill_paths` carries a before-validator that resolves
-        # every entry at validation time (vibe/core/config/vibe_schema.py:225), so a relative
-        # entry anchors to whatever the cwd was when the document was
-        # validated. Production validates and discovers in one process at one
-        # cwd; building the config out here would record the launcher's
-        # directory instead of the scenario's, which is both wrong and not
-        # reproducible across machines.
         config = VibeConfigSchema(
             skill_paths=[
                 _expand_spec(spec, case_root, roots)
@@ -306,9 +253,6 @@ def capture_discovery(scratch: Path) -> list[dict[str, Any]]:
             (_label_path(issue.file, roots) or ("unknown", str(issue.file)))
             for issue in manager.config_issues
         )
-        # Each search path is a (root, scope) pair since the reference began
-        # scoping roots (vibe/core/skills/manager.py:86-115); the scope already
-        # travels on every published skill, so only the root is labeled here.
         search_paths = [
             list(_label_path(path, roots) or ("unknown", str(path)))
             for path, _scope in manager._search_paths
@@ -359,18 +303,11 @@ def capture_filtering(scratch: Path) -> list[dict[str, Any]]:
             "disabledSkills": scenario.get("disabled", []),
             "kept": sorted(manager.available_skills),
             "customSkillsCount": manager.custom_skills_count,
-            # get_skill and the filter can never disagree; recorded so the
-            # replay can hold the port's lookup to the same rule.
             "withheldLookupMisses": all(
                 manager.get_skill(name) is None for name in withheld
             ),
         })
     return captured
-
-
-# --------------------------------------------------------------------------
-# Family: projection (the SkillSummary wire shape)
-# --------------------------------------------------------------------------
 
 
 def capture_projection(scratch: Path) -> list[dict[str, Any]]:
@@ -380,9 +317,6 @@ def capture_projection(scratch: Path) -> list[dict[str, Any]]:
     captured: list[dict[str, Any]] = []
     for case, fields in PROJECTION_CASES:
         info = SkillInfo.model_validate(fields)
-        # The same dict _projection._skill_summary builds for
-        # project_skill_summaries at vibe/app_server/_projection.py:288-301,
-        # with its enabled and locked defaults, driven without an agent loop.
         summary = SkillSummary.model_validate({
             "name": info.name,
             "description": info.description,
@@ -400,11 +334,6 @@ def capture_projection(scratch: Path) -> list[dict[str, Any]]:
             "summary": jsonable(summary.model_dump(mode="json"), f"projection/{case}"),
         })
     return captured
-
-
-# --------------------------------------------------------------------------
-# Family: store (the registry version store)
-# --------------------------------------------------------------------------
 
 
 def _item(spec: dict[str, Any]):
@@ -502,7 +431,6 @@ def capture_store() -> dict[str, Any]:
                 record["tree"] = _tree_of(skill_root, mask)
             else:
                 record["tree"] = None
-            # No staging or backup directory may survive any outcome.
             record["leftoverEntries"] = sorted(
                 entry.name
                 for entry in skill_root.parent.iterdir()
@@ -534,11 +462,6 @@ def capture_store() -> dict[str, Any]:
         raise OracleError("the fallback-description case did not run")
     host_env.remove_tree(_store.store_root(), missing_ok=True)
     return {"fallbackDescription": fallback_description, "cases": cases}
-
-
-# --------------------------------------------------------------------------
-# Family: manifest (the two registry manifest scopes)
-# --------------------------------------------------------------------------
 
 
 def capture_manifest(scratch: Path) -> list[dict[str, Any]]:
@@ -684,13 +607,7 @@ def capture_manifest(scratch: Path) -> list[dict[str, Any]]:
     return captured
 
 
-# --------------------------------------------------------------------------
-# Family: loading (one skill's load, its invocation policy and its path)
-# --------------------------------------------------------------------------
-
-
 def _issue_kind(message: str) -> str:
-    # Classified by the branch that recorded it; the sentence is not recorded.
     if message.startswith("Failed to load"):
         return "load"
     if message.startswith("Model invocation disabled"):
@@ -699,10 +616,6 @@ def _issue_kind(message: str) -> str:
 
 
 def _label_skill_file(path: Path, roots: dict[str, Path]) -> tuple[str, str] | None:
-    """The label of a skill file as the reference records it: the directory
-    resolved and the file name kept, so a symlinked ``SKILL.md`` is labeled
-    where it was configured rather than where it points."""
-
     parent = _label_path(Path(path).parent, roots)
     if parent is None:
         return None
@@ -760,11 +673,6 @@ def capture_loading(scratch: Path) -> list[dict[str, Any]]:
     return captured
 
 
-# --------------------------------------------------------------------------
-# Family: installedMarks (the enabled and locked flags of a browser row)
-# --------------------------------------------------------------------------
-
-
 def capture_installed_marks() -> list[dict[str, Any]]:
     from vibe.app_server._projection import project_installed_skill_summaries
     from vibe.core.config import VibeConfigSchema
@@ -793,11 +701,6 @@ def capture_installed_marks() -> list[dict[str, Any]]:
             ],
         })
     return captured
-
-
-# --------------------------------------------------------------------------
-# Registry state shared by the lifecycle, sync and service families
-# --------------------------------------------------------------------------
 
 
 def _reset_vibe_home() -> Path:
@@ -833,15 +736,6 @@ def _registry_payload(skill_id: str, version: int, entry: dict[str, Any]) -> dic
 
 
 class FakeRegistry:
-    """The registry a scenario scripts, answered through the reference's own
-    client interface, recording every request it receives.
-
-    ``versions`` maps each version to its body; ``latest`` is the newest
-    version; ``aliases`` maps custom aliases to versions; ``fail`` answers
-    every request with a server error; ``metadataLatest`` overrides the
-    ``latestVersion`` the payload carries.
-    """
-
     def __init__(self, spec: dict[str, Any]) -> None:
         self.spec = spec
         self.requests: list[list[Any]] = []
@@ -973,11 +867,6 @@ def _skill_record(info: Any, roots: dict[str, Path]) -> dict[str, Any]:
     }
 
 
-# --------------------------------------------------------------------------
-# Family: lifecycle (what a session loads with the registry experiment on)
-# --------------------------------------------------------------------------
-
-
 def capture_lifecycle(scratch: Path) -> list[dict[str, Any]]:
     captured: list[dict[str, Any]] = []
     for scenario in LIFECYCLE_SCENARIOS:
@@ -1031,18 +920,10 @@ def capture_lifecycle(scratch: Path) -> list[dict[str, Any]]:
     return captured
 
 
-# --------------------------------------------------------------------------
-# Family: sync (the session-start registry sync and the pin ledger)
-# --------------------------------------------------------------------------
-
-
 def _patched_service(registry: FakeRegistry, endpoint: bool):
     from vibe.core.skills.registry import _service
 
     original = (_service._resolve_endpoint, _service.RegistrySkillsClient)
-    # Since the v3 line the endpoint carries a credential provider rather than
-    # a key, and the resolver takes the session's credential factory beside
-    # the config. The scripted client ignores both, so neither is modeled.
     _service._resolve_endpoint = (
         (
             lambda _config, _credentials=None: _service._Endpoint(
@@ -1108,11 +989,6 @@ def capture_sync(scratch: Path) -> list[dict[str, Any]]:
         })
     _reset_vibe_home()
     return captured
-
-
-# --------------------------------------------------------------------------
-# Family: service (what the skills/* methods call)
-# --------------------------------------------------------------------------
 
 
 def _entry_record(entry: Any) -> Any:
@@ -1220,11 +1096,6 @@ def capture_service(scratch: Path) -> list[dict[str, Any]]:
     return captured
 
 
-# --------------------------------------------------------------------------
-# Family: ledger (the per-repository pin records)
-# --------------------------------------------------------------------------
-
-
 def capture_ledger(scratch: Path) -> list[dict[str, Any]]:
     from vibe.core.skills.registry import _ledger
 
@@ -1269,20 +1140,7 @@ def capture_ledger(scratch: Path) -> list[dict[str, Any]]:
     return captured
 
 
-# --------------------------------------------------------------------------
-# Constants: the builtin catalog, by digest only
-# --------------------------------------------------------------------------
-
-
 def capture_builtins(scratch: Path) -> dict[str, Any]:
-    """The skills the packaged builtin plugin contributes.
-
-    The plugin resolver walks the packaged roots plus whatever plugins the user
-    and project layers install; the scratch home installs none, and the
-    project layer is left out, so every skill it answers comes from the
-    package. A skill from any other root fails the capture rather than
-    entering the catalog.
-    """
     from vibe.app_server._plugins import _resolve_installed, packaged_builtin_plugin_roots
     from vibe.core.config.harness_files import HarnessFilesManager
 
@@ -1313,15 +1171,7 @@ def capture_builtins(scratch: Path) -> dict[str, Any]:
     return {"count": len(catalog), "skills": skills}
 
 
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
-
-
 def build_corpus(commit: str, scratch: Path) -> dict[str, Any]:
-    # Config construction resolves the system prompt through the harness files
-    # singleton, so it must exist. Scoped to the scratch user layer: every path
-    # it can reach lives under the scratch HOME.
     from vibe.core.config.harness_files import init_harness_files_manager
 
     init_harness_files_manager("user")
@@ -1369,10 +1219,6 @@ def main() -> int:
         )
 
         with tempfile.TemporaryDirectory(prefix="vibe-skills-parity-") as raw_scratch:
-            # The scratch home isolates every path the capture touches: HOME
-            # feeds `~` and the `.agents` root, VIBE_HOME feeds the `.vibe`
-            # roots and the registry store. Set before any `vibe.core` import,
-            # because the agents home is frozen at import time.
             scratch = Path(raw_scratch)
             home = scratch / "home"
             home.mkdir()

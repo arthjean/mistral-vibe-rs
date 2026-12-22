@@ -38,7 +38,6 @@ import re
 import sys
 from typing import Any
 
-#: The workspace root, whichever directory this runs from.
 REPOSITORY = Path(__file__).resolve().parents[2]
 
 PROTOCOL = "vibe/app_server/protocol.py"
@@ -47,7 +46,6 @@ BUILTINS = "vibe/core/tools/builtins"
 CLI_SOURCES = "vibe/cli-rust/src"
 SCORECARD = REPOSITORY / "docs/parity.md"
 
-#: The boundaries a census records, in the order a summary lists them.
 BOUNDARIES = ("methods", "config", "tools", "cliFlags", "scorecardPaths")
 
 
@@ -126,9 +124,6 @@ def _base_names(node: ast.ClassDef) -> list[str]:
 
 
 def _declared_name(node: ast.ClassDef) -> str | None:
-    """A name the class returns from its own ``get_name``, when it is a
-    constant."""
-
     for statement in node.body:
         if isinstance(statement, ast.FunctionDef) and statement.name == "get_name":
             for inner in ast.walk(statement):
@@ -175,8 +170,6 @@ CITED = re.compile(r"`(?P<path>(?:vibe|harness|tests|build_backend)/[A-Za-z0-9_.
 
 
 def cited_paths(scorecard: Path = SCORECARD) -> list[str]:
-    """The reference paths the rows of the parity table cite."""
-
     paths: set[str] = set()
     inside = False
     for line in scorecard.read_text(encoding="utf-8").splitlines():
@@ -203,8 +196,6 @@ def census(tree: Path, scorecard: Path = SCORECARD) -> dict[str, Any]:
 
 
 def diff(older: dict[str, Any], newer: dict[str, Any]) -> dict[str, Any]:
-    """What ``newer`` adds and removes against ``older``, by boundary."""
-
     result: dict[str, Any] = {}
     for boundary in BOUNDARIES[:-1]:
         before, after = set(older.get(boundary, [])), set(newer.get(boundary, []))
@@ -214,8 +205,6 @@ def diff(older: dict[str, Any], newer: dict[str, Any]) -> dict[str, Any]:
 
 
 def summary(difference: dict[str, Any]) -> str:
-    """One clause per boundary, such as ``methods +33/-5``."""
-
     parts = [
         f"{boundary} +{len(difference[boundary]['added'])}/-{len(difference[boundary]['removed'])}"
         for boundary in BOUNDARIES[:-1]

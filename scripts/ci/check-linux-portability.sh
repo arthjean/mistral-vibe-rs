@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# Fails when a Linux release binary needs more than the reference's floor.
-#
-# The reference ships binaries built on manylinux_2_28, which run on glibc 2.28
-# and newer. A binary that references a newer glibc symbol version, or a shared
-# library outside the base system plus ALSA, would refuse to start on hosts the
-# reference supports, so both are checked on the built binaries.
 set -euo pipefail
-# `readelf` and `objdump` translate their labels, and the parsing below reads
-# the English ones.
 export LC_ALL=C
 
 floor="2.28"
@@ -24,9 +16,6 @@ allowed_libraries=(
     libasound.so.2
 )
 
-# A weak reference is one the binary resolves at run time when it can and does
-# without otherwise, which is how the Rust standard library reaches newer
-# kernel interfaces, so only the strong references set the floor.
 strong_symbols() {
     objdump -T "$1" | grep -Ev '^[0-9a-f]+[[:space:]]+w[[:space:]]'
 }

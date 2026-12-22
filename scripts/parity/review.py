@@ -61,28 +61,18 @@ import sensitivity  # noqa: E402
 from reference import OracleError, naming_scenarios, reference_command  # noqa: E402
 from reference import add_commit_argument  # noqa: E402
 
-# Turns name their user message, which a v3 rewind or fork resolves an entry
-# by (`Session.client_ids` in app_server_client.py).
 app_server_client.Session.client_ids = True
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = REPOSITORY / "crates/vibe-app-server/tests/review-parity/corpus.json"
 SCHEMA_VERSION = 1
 
-#: The keys whose strings are file content, which the scenario authored.
 CONTENT_KEYS = {"content", "baseline", "current"}
 
 TOKEN = re.compile(r"\$(O|V|N|P)(\d+)")
 
 
-# --------------------------------------------------------------------------
-# What a client learns from the answers
-# --------------------------------------------------------------------------
-
-
 class ReviewSession(app_server_client.Session):
-    """The shared app-server session, also learning what review answers name."""
-
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self.owners: list[dict[str, Any]] = []
@@ -106,8 +96,6 @@ class ReviewSession(app_server_client.Session):
                 reference = (region.get("versionIndex"), region.get("ordinal"))
                 if reference not in self.regions:
                     self.regions.append(reference)
-                # A turn still running owns regions before it has a scope, so
-                # an owner is also learned from the regions it produced.
                 owner = region.get("owner")
                 if isinstance(owner, dict) and owner not in self.owners:
                     self.owners.append(owner)
@@ -123,8 +111,6 @@ class ReviewSession(app_server_client.Session):
             }
             table = tables[kind]
             if index >= len(table):
-                # A token the answers never revealed stays as written, so the
-                # request still goes out and its refusal is the observation.
                 return value
             learned = table[index]
             if kind == "V":
@@ -138,14 +124,7 @@ class ReviewSession(app_server_client.Session):
         return substituted
 
 
-# --------------------------------------------------------------------------
-# Normalization
-# --------------------------------------------------------------------------
-
-
 class Normalizer(app_server_client.Normalizer):
-    #: Set while a review answer is normalized, the only place where
-    #: `CONTENT_KEYS` hold file content rather than a server's prose.
     verbatim = False
 
     def value(self, value: Any, key: str | None = None) -> Any:
@@ -189,11 +168,6 @@ def normalize_run(scenario: dict[str, Any], run: dict[str, Any]) -> list[Any]:
     return observed
 
 
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
-
-
 call = app_server_client.call
 
 
@@ -229,13 +203,10 @@ def bash(command: str, identifier: str) -> dict[str, Any]:
     return call("bash", {"command": command}, identifier)
 
 
-#: Three lines, so two turns can change different hunks of one file.
 NOTES = "alpha\nbeta\ngamma\n"
 FILES = {"notes.txt": NOTES}
 WATCHED = ["notes.txt", "created.txt"]
 
-#: Turn one creates a file and edits the first line of the notes, turn two edits
-#: the last line and then rewrites the first again, and turn three only talks.
 EDITING_BACKEND = [
     {"toolCalls": [
         write("created.txt", "made in turn one\n", "call_w1"),
@@ -264,12 +235,6 @@ COMPACTING_CONFIG = (
     'alias = "mistral-medium-3.5"\n'
     "auto_compact_threshold = 50000\n"
 )
-#: Turn one edits and reports more context than the threshold, so a compaction
-#: runs before the turn goes on, and turn two edits again after the boundary.
-#: From v3.0.0 the threshold has to fall within the model's window (at least
-#: 50000 tokens for this one), and the reference refuses this compaction as
-#: one whose replacement cannot fit the threshold
-#: (`compaction_replacement_too_large`), which the corpus records.
 COMPACTING_BACKEND = [
     {"toolCalls": [
         write("created.txt", "made in turn one\n", "call_w1"),
@@ -292,8 +257,6 @@ COMPACTING_STEPS = [
 
 
 def edited(name: str, *steps: dict[str, Any], **extra: Any) -> dict[str, Any]:
-    """A scenario over the three editing turns, then `steps`."""
-
     return {
         "name": name,
         "backend": copy.deepcopy(EDITING_BACKEND),
@@ -304,8 +267,6 @@ def edited(name: str, *steps: dict[str, Any], **extra: Any) -> dict[str, Any]:
 
 
 def compacted(name: str, *steps: dict[str, Any]) -> dict[str, Any]:
-    """A scenario over two editing turns with a compaction between them."""
-
     return {
         "name": name,
         "config": COMPACTING_CONFIG,
@@ -316,8 +277,6 @@ def compacted(name: str, *steps: dict[str, Any]) -> dict[str, Any]:
 
 
 def reads(path: str) -> list[dict[str, Any]]:
-    """Every read a panel makes about one file, for each owner."""
-
     return [
         send("review/baseline", path=path),
         send("review/hunks", path=path),
@@ -330,7 +289,6 @@ def reads(path: str) -> list[dict[str, Any]]:
 
 def scenarios() -> list[dict[str, Any]]:
     return [
-        # -- Reads ------------------------------------------------------------
         {
             "name": "read/before-any-session",
             "steps": [
@@ -359,7 +317,6 @@ def scenarios() -> list[dict[str, Any]]:
             send("review/turnDiff", path="notes.txt", owner="$O1"),
             send("review/turnDiff", path="$WS/missing.txt", owner="$O1"),
         ),
-        # -- Decisions ----------------------------------------------------------
         edited(
             "decide/region",
             approve({"kind": "region", "path": "$P1", "versionIndex": "$V1", "ordinal": "$N1"}),
@@ -431,7 +388,6 @@ def scenarios() -> list[dict[str, Any]]:
             {"files": WATCHED},
             state(),
         ),
-        # -- Hand edits, the shell and opaque files ---------------------------
         {
             "name": "manual/between-turns",
             "backend": [
@@ -584,11 +540,9 @@ def scenarios() -> list[dict[str, Any]]:
             "steps": [
                 {"start": {}},
                 {"turn": "Edit the first line"},
-                # CRLF line endings.
                 {"writeBytes": {"notes.txt": "414c5048410d0a626574610d0a67616d6d610d0a"}},
                 state(),
                 *reads("$P1"),
-                # A byte-order mark, then Latin-1, then UTF-16.
                 {"writeBytes": {"notes.txt": "efbbbf414c5048410a626574610a63616674c3a90a"}},
                 state(),
                 send("review/turnDiff", path="$P1", owner="$O3"),
@@ -604,7 +558,6 @@ def scenarios() -> list[dict[str, Any]]:
                 state(),
             ],
         },
-        # -- While a turn runs ------------------------------------------------
         {
             "name": "turn/reads-and-decisions-while-it-runs",
             "backend": [
@@ -614,7 +567,6 @@ def scenarios() -> list[dict[str, Any]]:
                     edit("notes.txt", "gamma", "GAMMA", "call_e2"),
                     write("created.txt", "made mid-turn\n", "call_w1"),
                 ]},
-                # Long enough for every read below to land while it waits.
                 {"text": "Turn two done.", "delay": 15.0},
             ],
             "files": FILES,
@@ -633,7 +585,6 @@ def scenarios() -> list[dict[str, Any]]:
                 state(),
             ],
         },
-        # -- Refusals -----------------------------------------------------------
         edited(
             "refuse/read-parameters",
             raw("review/state", {}),
@@ -671,7 +622,6 @@ def scenarios() -> list[dict[str, Any]]:
             {"files": WATCHED},
             state(),
         ),
-        # -- Across a compaction and a rewind --------------------------------
         compacted(
             "compaction/reads-across-the-boundary",
             *reads("$P1"),
@@ -706,11 +656,6 @@ def scenarios() -> list[dict[str, Any]]:
             state("$S2"),
         ),
     ]
-
-
-# --------------------------------------------------------------------------
-# Entry point
-# --------------------------------------------------------------------------
 
 
 def parse_arguments() -> argparse.Namespace:
