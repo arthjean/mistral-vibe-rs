@@ -109,7 +109,6 @@ fn keys_reach_the_child_as_xterm_sends_them() {
         Key::Esc,
     ];
     let expected: Vec<u8> = keys.iter().flat_map(|key| key.bytes(false, true)).collect();
-    // The shell turns bracketed paste on, so the paste arrives wrapped.
     let script = format!(
         "stty raw -echo; printf '\\033[?2004hready'; bytes=$(dd bs=1 count={} 2>/dev/null | od -An -tx1 | tr -d ' \\n'); \
          printf '\\r\\nhex %s end' \"$bytes\"; sleep 30",

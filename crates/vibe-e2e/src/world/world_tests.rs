@@ -64,7 +64,6 @@ fn the_config_points_the_provider_and_every_host_at_loopback() {
     );
 }
 
-/// A minimal reader for the top-level `key = value` lines the test checks.
 mod toml_like {
     pub struct Table(Vec<(String, String)>);
 
@@ -161,8 +160,6 @@ fn a_seed_path_outside_the_root_is_refused() {
         let error = world.write("work/link/escape", "x").unwrap_err();
         assert!(error.0.contains("work/link/escape"), "{error}");
 
-        // A refused seed creates nothing outside either, even a directory on
-        // the way to the file.
         let outside = World::new(Setup::default()).unwrap();
         std::os::unix::fs::symlink(outside.root(), world.work().join("out")).unwrap();
         let error = world.write("work/out/created/escape", "x").unwrap_err();

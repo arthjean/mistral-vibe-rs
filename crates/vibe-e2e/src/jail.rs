@@ -1,35 +1,18 @@
-//! The network jail every e2e process runs in on Linux.
-//!
-//! [`enter`] re-executes the test binary, with its arguments unchanged, under
-//! the first wrapper that works: `bwrap --unshare-net`, then a nested
-//! `unshare` (an outer user namespace maps root to bring loopback up, an inner
-//! one maps the invoking uid back). Inside, only loopback exists, so a trial
-//! cannot reach a real host whatever a binary does. The workspace forbids
-//! `unsafe`, which rules out entering namespaces in-process.
-
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 #[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
-/// Set by the harness on the re-executed binary.
 pub const JAILED_VARIABLE: &str = "VIBE_E2E_JAILED";
 
-/// Runs the trials without a jail, with the sentinel only.
 pub const UNJAILED_VARIABLE: &str = "VIBE_E2E_UNJAILED";
 
-/// Where the binary runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Jail {
-    /// Inside a network namespace that holds only loopback.
     Jailed,
-    /// Without a namespace, by opt-out or because the platform has none.
     Unjailed,
 }
 
-/// The bubblewrap prefix: a network namespace of its own, and an empty
-/// `/dev/snd`, so no trial reaches a sound card whatever its ALSA
-/// configuration names ([`crate::voice`]).
 #[cfg(target_os = "linux")]
 fn bwrap() -> Vec<String> {
     let mut prefix = vec!["bwrap", "--unshare-net", "--dev-bind", "/", "/"];
@@ -40,10 +23,8 @@ fn bwrap() -> Vec<String> {
     prefix.into_iter().map(str::to_owned).collect()
 }
 
-/// Where Linux exposes sound cards.
 pub const SOUND_DEVICES: &str = "/dev/snd";
 
-/// The sound devices a trial could open: none inside the bubblewrap jail.
 #[must_use]
 pub fn sound_devices() -> Vec<String> {
     std::fs::read_dir(SOUND_DEVICES)
@@ -56,7 +37,6 @@ pub fn sound_devices() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The wrapper prefixes, in order of preference.
 #[cfg(target_os = "linux")]
 fn wrappers() -> Vec<(&'static str, Vec<String>)> {
     let (uid, gid) = ids();
@@ -86,8 +66,6 @@ fn ids() -> (u32, u32) {
     )
 }
 
-/// Whether `prefix` starts a jailed `true` within one second, or the error it
-/// printed.
 #[cfg(target_os = "linux")]
 fn probe(prefix: &[String]) -> Result<(), String> {
     let mut child = Command::new(&prefix[0])
@@ -120,7 +98,6 @@ fn probe(prefix: &[String]) -> Result<(), String> {
     }
 }
 
-/// The network interfaces this process sees besides loopback.
 #[cfg(target_os = "linux")]
 pub fn foreign_interfaces() -> Vec<String> {
     std::fs::read_to_string("/proc/net/dev")
@@ -133,8 +110,6 @@ pub fn foreign_interfaces() -> Vec<String> {
         .collect()
 }
 
-/// Puts the binary in the jail, re-executing it when it is not there yet, or
-/// says why it cannot run. Never returns on a successful re-execution.
 #[cfg(target_os = "linux")]
 pub fn enter() -> Result<Jail, String> {
     use std::os::unix::process::CommandExt;
@@ -180,7 +155,6 @@ pub fn enter() -> Result<Jail, String> {
     ))
 }
 
-/// Other platforms have no network namespace: the sentinel alone guards egress.
 #[cfg(not(target_os = "linux"))]
 pub fn enter() -> Result<Jail, String> {
     eprintln!(

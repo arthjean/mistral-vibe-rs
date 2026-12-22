@@ -166,8 +166,6 @@ fn a_known_defect_is_ignored_for_the_port_and_announced() {
     );
 }
 
-/// Passed and ignored counts of a jailed run of [`suite`]: Windows skips the
-/// scenario that needs the jail by design.
 fn jailed_counts(passed: u64, ignored: u64) -> (u64, u64) {
     if cfg!(windows) {
         (passed - 1, ignored + 1)

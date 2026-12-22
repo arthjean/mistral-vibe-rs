@@ -1,13 +1,3 @@
-//! A world child on a pseudo-terminal (portable-pty), read into a terminal
-//! screen model (vt100), so a TUI scenario asserts on what the user sees.
-//!
-//! The driver plays the terminal: it answers the cursor position report and
-//! primary device attributes requests a client sends at startup, records the
-//! window titles an OSC 0 or 2 sequence sets, and encodes keys the way xterm
-//! sends them without keyboard enhancements, which it never acknowledges. At
-//! most [`LIVE_PTYS`] sessions are live at once in one process; a trial that
-//! opens another waits for a slot.
-
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
@@ -22,28 +12,16 @@ use crate::process::ChildRecord;
 use crate::world::World;
 use crate::{Failure, Outcome, scaled, tail};
 
-/// The most PTY sessions one process keeps live at once.
 pub const LIVE_PTYS: usize = 2;
 
-/// How much raw output a failed wait quotes.
 const QUOTED: usize = 8 * 1024;
 
-/// How long a wait goes on after the child exited, for its last output.
 const EXIT_DRAIN: Duration = Duration::from_millis(500);
 
-/// The pause after each key typed on Windows, a quick typist's pace. The port
-/// reads three key events within 8 ms there as a console paste
-/// (crates/vibe-cli/src/tui/paste_burst.rs), timed as it reads them, so keys
-/// that arrive while a frame is drawn read as one; 20 ms still let a debug
-/// build's frame gather a burst.
 const WINDOWS_KEY_PACE: Duration = Duration::from_millis(50);
 
-/// What the driver answers a primary device attributes request with: a VT220
-/// with ANSI color, the class xterm reports.
 const DEVICE_ATTRIBUTES: &[u8] = b"\x1b[?62;22c";
 
-/// The queries the driver answers, longest first so `ESC [ 0 c` is not read as
-/// `ESC [ c` followed by text.
 const QUERIES: [&[u8]; 3] = [b"\x1b[6n", b"\x1b[0c", b"\x1b[c"];
 
 struct Slots {
@@ -62,7 +40,6 @@ impl Slots {
     }
 }
 
-/// One of the [`LIVE_PTYS`] slots, given back when dropped.
 struct Slot;
 
 impl Slot {
@@ -87,16 +64,13 @@ impl Drop for Slot {
     }
 }
 
-/// The most PTY sessions this process has had live at once.
 #[cfg(all(test, unix))]
 pub(crate) fn peak_live() -> usize {
     SLOTS.lock().1
 }
 
-/// A key or input a scenario sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Key {
-    /// Characters typed one after another.
     Text(String),
     Enter,
     Esc,
@@ -107,16 +81,11 @@ pub enum Key {
     Down,
     Left,
     Right,
-    /// A control chord such as Ctrl+C (`Key::Ctrl('c')`).
     Ctrl(char),
-    /// Pasted text, inside bracketed paste markers while the client has the
-    /// mode on, as a terminal sends it.
     Paste(String),
 }
 
 impl Key {
-    /// The bytes xterm sends for the key, in normal or application cursor
-    /// mode, with bracketed paste on or off.
     #[must_use]
     pub fn bytes(&self, application_cursor: bool, bracketed_paste: bool) -> Vec<u8> {
         let arrow = |letter: u8| {
@@ -152,7 +121,6 @@ impl Key {
     }
 }
 
-/// A snapshot of the terminal screen.
 #[derive(Clone)]
 pub struct Screen(vt100::Screen);
 
@@ -163,8 +131,6 @@ impl std::fmt::Debug for Screen {
 }
 
 impl Screen {
-    /// The screen a terminal of `cols` by `rows` shows after `bytes`, for
-    /// tests of what reads a screen.
     #[cfg(test)]
     pub(crate) fn parse(cols: u16, rows: u16, bytes: &[u8]) -> Self {
         let (cols, rows) = size(cols, rows).unwrap_or((NonZeroU16::MIN, NonZeroU16::MIN));
@@ -173,13 +139,11 @@ impl Screen {
         Self(parser.screen().clone())
     }
 
-    /// The visible text, one line per row, trailing blanks trimmed.
     #[must_use]
     pub fn text(&self) -> String {
         self.rows().join("\n")
     }
 
-    /// The visible rows, trailing blanks trimmed.
     #[must_use]
     pub fn rows(&self) -> Vec<String> {
         let (_, cols) = self.0.size();
@@ -189,13 +153,11 @@ impl Screen {
             .collect()
     }
 
-    /// Whether `needle` appears on one row.
     #[must_use]
     pub fn contains(&self, needle: &str) -> bool {
         self.rows().iter().any(|row| row.contains(needle))
     }
 
-    /// The row and column (from 0) where `needle` first appears.
     #[must_use]
     pub fn find(&self, needle: &str) -> Option<(u16, u16)> {
         self.rows().iter().enumerate().find_map(|(row, text)| {
@@ -205,51 +167,43 @@ impl Screen {
         })
     }
 
-    /// The cell at `row` and `col` (from 0), with its attributes.
     #[must_use]
     pub fn cell(&self, row: u16, col: u16) -> Option<&vt100::Cell> {
         self.0.cell(row, col)
     }
 
-    /// The cursor's row and column, from 0.
     #[must_use]
     pub fn cursor(&self) -> (u16, u16) {
         self.0.cursor_position()
     }
 
-    /// Whether the client left the terminal cursor shown.
     #[must_use]
     pub fn cursor_visible(&self) -> bool {
         !self.0.hide_cursor()
     }
 
-    /// Columns and rows.
     #[must_use]
     pub fn size(&self) -> (u16, u16) {
         let (rows, cols) = self.0.size();
         (cols.get(), rows.get())
     }
 
-    /// Whether the client switched to the alternate screen.
     #[must_use]
     pub fn alternate(&self) -> bool {
         self.0.alternate_screen()
     }
 
-    /// Whether the client enabled bracketed paste.
     #[must_use]
     pub fn bracketed_paste(&self) -> bool {
         self.0.bracketed_paste()
     }
 
-    /// Whether the client switched the arrows to application cursor mode.
     #[must_use]
     pub fn application_cursor(&self) -> bool {
         self.0.application_cursor()
     }
 }
 
-/// Records the titles OSC 0 and 2 set.
 #[derive(Default)]
 struct Titles(Vec<String>);
 
@@ -262,8 +216,6 @@ impl vt100::Callbacks for Titles {
 struct Term {
     parser: vt100::Parser<Titles>,
     raw: Arc<Mutex<Vec<u8>>>,
-    /// The last bytes of the previous read, so a query split across two reads
-    /// is still found.
     carry: Vec<u8>,
     closed: bool,
 }
@@ -290,7 +242,6 @@ fn size(cols: u16, rows: u16) -> Outcome<(NonZeroU16, NonZeroU16)> {
     }
 }
 
-/// How the child on the terminal ended.
 #[derive(Debug, Clone)]
 pub struct TuiExit {
     pub code: u32,
@@ -307,7 +258,6 @@ impl std::fmt::Display for TuiExit {
     }
 }
 
-/// A world child running on a pseudo-terminal.
 pub struct Tui {
     label: String,
     child: Box<dyn portable_pty::Child + Send + Sync>,
@@ -352,8 +302,6 @@ impl Tui {
                 program.display()
             ))
         })?;
-        // The child holds the only slave descriptor left, so the reader sees
-        // the end of the stream once the child and its descendants let go.
         drop(pair.slave);
         let master = pair.master;
         let reader = master
@@ -397,35 +345,28 @@ impl Tui {
         })
     }
 
-    /// The current screen.
     #[must_use]
     pub fn screen(&self) -> Screen {
         Screen(self.shared.lock().parser.screen().clone())
     }
 
-    /// Every window title the client set, in order.
     #[must_use]
     pub fn titles(&self) -> Vec<String> {
         self.shared.lock().parser.callbacks().0.clone()
     }
 
-    /// Every byte the client wrote so far.
     #[must_use]
     pub fn raw(&self) -> Vec<u8> {
         let raw = Arc::clone(&self.shared.lock().raw);
         raw.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// How many bytes the client wrote so far.
     #[must_use]
     pub fn bytes_written(&self) -> usize {
         let raw = Arc::clone(&self.shared.lock().raw);
         raw.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
-    /// Sends keys in order. An Esc is followed by a pause, so the next key is
-    /// not read as an Alt chord, and on Windows every key typed is followed by
-    /// [`WINDOWS_KEY_PACE`], a person's pace.
     pub fn send(&mut self, keys: &[Key]) -> Outcome {
         for key in keys {
             match key {
@@ -451,17 +392,14 @@ impl Tui {
         Ok(())
     }
 
-    /// Types `text`.
     pub fn type_text(&mut self, text: &str) -> Outcome {
         self.send(&[Key::Text(text.to_owned())])
     }
 
-    /// Types `text`, then Enter.
     pub fn submit(&mut self, text: &str) -> Outcome {
         self.send(&[Key::Text(text.to_owned()), Key::Enter])
     }
 
-    /// Writes bytes to the terminal as typed.
     pub fn write_raw(&mut self, bytes: &[u8]) -> Outcome {
         let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         writer.write_all(bytes)?;
@@ -469,8 +407,6 @@ impl Tui {
         Ok(())
     }
 
-    /// Resizes the terminal and the screen model; the client receives
-    /// SIGWINCH.
     pub fn resize(&mut self, cols: u16, rows: u16) -> Outcome {
         let (width, height) = size(cols, rows)?;
         let mut term = self.shared.lock();
@@ -486,7 +422,6 @@ impl Tui {
         Ok(())
     }
 
-    /// The exit, once the child has exited.
     fn exited(&mut self) -> Option<(TuiExit, Instant)> {
         if self.exit.is_none()
             && let Ok(Some(status)) = self.child.try_wait()
@@ -509,9 +444,6 @@ impl Tui {
         )
     }
 
-    /// Waits until the screen satisfies `predicate`, and returns it. The trial
-    /// fails with the final screen and the last raw bytes when `deadline`
-    /// (scaled) expires, or soon after the child exits.
     pub fn wait_screen(
         &mut self,
         what: &str,
@@ -556,7 +488,6 @@ impl Tui {
         }
     }
 
-    /// Waits until `text` appears on one row.
     pub fn wait_text(&mut self, text: &str, deadline: Duration) -> Outcome<Screen> {
         self.wait_screen(
             &format!("{text:?}"),
@@ -565,8 +496,6 @@ impl Tui {
         )
     }
 
-    /// Waits for the child to exit within `deadline` (scaled), then for the
-    /// rest of its output.
     pub fn wait_exit(&mut self, deadline: Duration) -> Outcome<TuiExit> {
         let deadline = scaled(deadline);
         let until = Instant::now() + deadline;
@@ -590,7 +519,6 @@ impl Tui {
         }
     }
 
-    /// Ends the child's process group now.
     pub fn kill(&mut self) {
         if self.exited().is_some() {
             return;
@@ -619,21 +547,15 @@ impl Tui {
 
 impl Drop for Tui {
     fn drop(&mut self) {
-        // Killing first matters: dropping the writer sends an end of file
-        // to a child still reading the terminal.
         self.kill();
-        if let Some(reader) = self.reader.take() {
-            // A grandchild holding the terminal keeps the reader blocked, so
-            // it is left running rather than joined.
-            if reader.is_finished() {
-                let _ = reader.join();
-            }
+        if let Some(reader) = self.reader.take()
+            && reader.is_finished()
+        {
+            let _ = reader.join();
         }
     }
 }
 
-/// Reads the terminal until it closes, feeding the screen model and
-/// answering queries at the point of the stream where they arrive.
 fn read(mut reader: Box<dyn Read + Send>, shared: &Shared, writer: &Writer) {
     let mut buffer = [0_u8; 8192];
     loop {
@@ -662,11 +584,9 @@ fn read(mut reader: Box<dyn Read + Send>, shared: &Shared, writer: &Writer) {
             };
             let end = position + query.len();
             if end <= carried {
-                // Answered when the previous read ended with it.
                 position += 1;
                 continue;
             }
-            // A query that began in the carried bytes ends in this chunk.
             let chunk_end = end.saturating_sub(carried);
             if chunk_end > processed {
                 term.parser.process(&chunk[processed..chunk_end]);

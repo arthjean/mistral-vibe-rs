@@ -1,20 +1,8 @@
-//! The service routes the binaries contact besides chat completions, and the
-//! neutral answer each gives when a scenario does not override it.
-//!
-//! The table follows the redirect table in the crate documentation: one world
-//! points the provider, `vibe_base_url`, `console_base_url`,
-//! `vibe_code_sessions_base_url`, and `[experiments] api_host` at the same
-//! platform, so the paths below never collide. A neutral answer is the one
-//! that leaves startup as a run without the route would: no managed
-//! configuration, no account the console knows, no experiment, no connector,
-//! no newer release.
-
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-/// What a service route answers.
 #[derive(Debug, Clone)]
 pub struct RouteReply {
     pub(crate) status: u16,
@@ -24,7 +12,6 @@ pub struct RouteReply {
 }
 
 impl RouteReply {
-    /// A JSON body with `status`.
     pub fn json(status: u16, body: &Value) -> Self {
         Self {
             status,
@@ -34,7 +21,6 @@ impl RouteReply {
         }
     }
 
-    /// A body sent as given, with its content type.
     pub fn raw(status: u16, content_type: &str, body: impl Into<String>) -> Self {
         Self {
             status,
@@ -44,14 +30,12 @@ impl RouteReply {
         }
     }
 
-    /// Waits before answering.
     #[must_use]
     pub fn delay(mut self, milliseconds: u64) -> Self {
         self.delay = Duration::from_millis(milliseconds);
         self
     }
 
-    /// The answer a route gives when it is absent from a real service.
     pub fn not_found() -> Self {
         Self::json(404, &json!({"detail": "Not Found"}))
     }
@@ -62,11 +46,8 @@ pub(crate) struct Route {
     pub default: fn(&str, &BTreeMap<String, String>) -> RouteReply,
 }
 
-/// The version every release route reports, so no subject sees a newer one:
-/// the workspace version, which the reference's own version is not below.
 const RELEASED: &str = env!("CARGO_PKG_VERSION");
 
-/// The route that serves `method` on `path`, or [`None`].
 pub(crate) fn resolve(method: &str, path: &str) -> Option<Route> {
     fn route(
         name: &'static str,
@@ -84,19 +65,15 @@ pub(crate) fn resolve(method: &str, path: &str) -> Option<Route> {
         ("POST", ["v1", "datalake", "events"]) => {
             route("datalake", |_, _| RouteReply::json(200, &json!({})))
         }
-        // The speech API: a short silence, which the null sink plays.
         ("POST", ["v1", "audio", "speech"]) => route("speech", |_, _| {
             RouteReply::json(200, &crate::voice::speech_body())
         }),
-        // An OTLP collector (`otel_endpoint`); the journal decodes the spans.
         ("POST", ["v1", "traces"]) => route("traces", |_, _| {
             RouteReply::raw(200, "application/x-protobuf", "")
         }),
         ("POST", ["api", "eval", _]) => route("experiments", |_, _| {
             RouteReply::json(200, &json!({"features": {}}))
         }),
-        // Both GitHub gateways list the releases and pick the newest
-        // (`vibe/cli/update_notifier/adapters/github_update_gateway.py`).
         ("GET", ["repos", _, _, "releases"]) => route("release_github", |_, _| {
             RouteReply::json(
                 200,
@@ -107,11 +84,6 @@ pub(crate) fn resolve(method: &str, path: &str) -> Option<Route> {
         ("GET", ["pypi", _, "json"]) => route("release_pypi", |_, _| {
             RouteReply::json(200, &json!({"info": {"version": RELEASED}, "releases": {}}))
         }),
-        // The v3.1.0 harness reads the active model's card for its context
-        // window and vision (`harness/runtimes/python/.../completion_profile/
-        // catalogue.py`), and its client the account's billing. A card names
-        // the model asked for; a missing one shows a warning whose timing
-        // races the first screen.
         ("GET", ["v1", "models", _]) => route("model_card", |path, _| {
             let model = path.rsplit('/').next().unwrap_or_default();
             RouteReply::json(

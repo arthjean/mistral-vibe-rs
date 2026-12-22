@@ -20,7 +20,6 @@ fn request(platform: &Platform, method: &str, path: &str, body: &Value, extra: &
     stream
 }
 
-/// The raw response: status line and headers, then the body as sent.
 fn exchange(platform: &Platform, path: &str, body: &Value) -> (String, String) {
     let mut stream = request(platform, "POST", path, body, "");
     let mut raw = Vec::new();
@@ -30,7 +29,6 @@ fn exchange(platform: &Platform, path: &str, body: &Value) -> (String, String) {
     (head.to_owned(), body.to_owned())
 }
 
-/// The chunks of a chunked body, and whether the terminating chunk arrived.
 fn chunks(body: &str) -> (Vec<String>, bool) {
     let mut rest = body;
     let mut chunks = Vec::new();
@@ -290,7 +288,6 @@ fn a_gate_holds_its_response_until_released() {
 fn a_gate_before_an_event_holds_the_rest_of_the_stream() {
     let platform = Platform::start().unwrap();
     platform.reply(Reply::chunks(["one ", "two ", "three"]));
-    // Events: the role chunk, three text chunks, the final chunk, `[DONE]`.
     let gate = platform.gate_before(1, 3);
     let client = platform.clone();
     let answered = thread::spawn(move || exchange(&client, "/v1/chat/completions", &chat(true)).1);
@@ -421,7 +418,6 @@ fn paced_chunks_arrive_at_least_ninety_milliseconds_apart() {
 #[test]
 fn served_events_are_counted_while_a_paced_stream_is_written() {
     let platform = Platform::start().unwrap();
-    // The role chunk, five pieces, the finish chunk, and `[DONE]`.
     platform.reply(Reply::chunks(["a", "b", "c", "d", "e"]).paced(100));
     let client = platform.clone();
     let answered = thread::spawn(move || exchange(&client, "/v1/chat/completions", &chat(true)));

@@ -1,6 +1,3 @@
-//! What a failed trial leaves under `$CARGO_TARGET_TMPDIR/e2e-artifacts/`:
-//! enough to diagnose it without rerunning, within a fixed size.
-
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,10 +6,8 @@ use serde_json::Value;
 
 use crate::world::World;
 
-/// The most a failed trial may leave behind.
 pub(crate) const BUDGET: usize = 20 * 1024 * 1024;
 
-/// The directory name a trial's artifacts use.
 pub(crate) fn directory_name(trial: &str) -> String {
     trial
         .replace("::", "__")
@@ -27,7 +22,6 @@ pub(crate) fn directory_name(trial: &str) -> String {
         .collect()
 }
 
-/// Whether a variable's value is a credential and must not be written.
 pub(crate) fn is_secret(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     ["KEY", "TOKEN", "SECRET"]
@@ -67,7 +61,6 @@ impl Writer {
     }
 }
 
-/// A sized listing of the world, one `mode size path` line per entry.
 fn listing(root: &Path) -> String {
     let mut lines = Vec::new();
     let mut pending = vec![root.to_path_buf()];
@@ -150,8 +143,6 @@ fn world_artifacts(writer: &mut Writer, directory: &Path, world: &World) -> io::
     writer.copy_tree(&world.vibe_home().join("logs"), &directory.join("logs"))
 }
 
-/// Writes the artifacts of a failed trial into `directory`, replacing what a
-/// previous run left there.
 pub(crate) fn write(directory: &Path, worlds: &[World], failures: &[String]) -> io::Result<()> {
     if directory.exists() {
         fs::remove_dir_all(directory)?;

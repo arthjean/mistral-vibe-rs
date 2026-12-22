@@ -1,8 +1,3 @@
-//! Child processes of a world: started with a cleared environment and the null
-//! device as stdin, leading their own process group on Unix, captured by the
-//! harness, bounded by deadlines, and killed with their group on expiry or
-//! teardown.
-
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -15,10 +10,8 @@ use crate::pty::Tui;
 use crate::world::World;
 use crate::{DEFAULT_DEADLINE, Failure, Outcome, scaled, tail};
 
-/// How much output a deadline failure quotes from each stream.
 const QUOTED: usize = 4096;
 
-/// How long a terminated group gets before it is killed.
 #[cfg(unix)]
 const GRACE: Duration = Duration::from_secs(2);
 
@@ -31,7 +24,6 @@ fn snapshot(buffer: &Buffer) -> Vec<u8> {
         .clone()
 }
 
-/// What the world keeps about each child for failure artifacts.
 #[derive(Clone)]
 pub(crate) struct ChildRecord {
     pub label: String,
@@ -41,7 +33,6 @@ pub(crate) struct ChildRecord {
     pub stderr: Buffer,
 }
 
-/// A command a world will start.
 pub struct Command {
     world: World,
     program: PathBuf,
@@ -70,7 +61,6 @@ impl Command {
         }
     }
 
-    /// The program the command starts.
     #[must_use]
     pub fn program(&self) -> &std::path::Path {
         &self.program
@@ -92,43 +82,36 @@ impl Command {
         self
     }
 
-    /// Adds or replaces one variable on top of the world's environment.
     #[must_use]
     pub fn env(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.env.push((name.into(), value.into()));
         self
     }
 
-    /// Removes one variable of the world's environment.
     #[must_use]
     pub fn env_remove(mut self, name: impl Into<String>) -> Self {
         self.removed.push(name.into());
         self
     }
 
-    /// The working directory; the world's work tree by default.
     #[must_use]
     pub fn current_dir(mut self, directory: impl Into<PathBuf>) -> Self {
         self.cwd = directory.into();
         self
     }
 
-    /// Pipes stdin instead of the null device.
     #[must_use]
     pub fn stdin_piped(mut self) -> Self {
         self.stdin = true;
         self
     }
 
-    /// How long [`Child::wait`] waits, before [`scaled`] applies (30 s by
-    /// default).
     #[must_use]
     pub fn deadline(mut self, deadline: Duration) -> Self {
         self.deadline = deadline;
         self
     }
 
-    /// The world's environment with this command's removals and additions.
     fn environment(&self) -> Vec<(String, String)> {
         let mut env = self.world.env();
         env.retain(|(name, _)| !self.removed.contains(name));
@@ -139,8 +122,6 @@ impl Command {
         env
     }
 
-    /// Starts the command on a pseudo-terminal of `cols` by `rows` cells, with
-    /// `TERM=xterm-256color` unless the command sets `TERM` itself.
     pub fn spawn_tui(self, cols: u16, rows: u16) -> Outcome<Tui> {
         let mut env = self.environment();
         if !self.env.iter().any(|(name, _)| name == "TERM") {
@@ -214,7 +195,6 @@ impl Command {
         })
     }
 
-    /// Starts the command and waits for it within its deadline.
     pub fn run(self) -> Outcome<Output> {
         self.spawn()?.wait()
     }
@@ -235,7 +215,6 @@ fn capture(mut pipe: impl Read + Send + 'static, buffer: Buffer) -> JoinHandle<(
     })
 }
 
-/// What a finished child left.
 #[derive(Debug, Clone)]
 pub struct Output {
     pub status: ExitStatus,
@@ -253,7 +232,6 @@ impl Output {
     }
 }
 
-/// A running child of a world.
 pub struct Child {
     label: String,
     process: std::process::Child,
@@ -285,7 +263,6 @@ impl Child {
         self.write(format!("{line}\n"))
     }
 
-    /// Closes stdin, as an editor that hangs up does.
     pub fn close_stdin(&mut self) {
         self.stdin = None;
     }
@@ -306,12 +283,10 @@ impl Child {
         )
     }
 
-    /// The next complete stdout line, without its newline.
     pub fn next_line(&mut self, deadline: Duration) -> Outcome<String> {
         self.next_line_until(Instant::now() + scaled(deadline))
     }
 
-    /// [`Self::next_line`] against an instant already scaled.
     pub(crate) fn next_line_until(&mut self, until: Instant) -> Outcome<String> {
         let started = Instant::now();
         loop {
@@ -338,7 +313,6 @@ impl Child {
         }
     }
 
-    /// Waits until stdout satisfies `predicate`, and returns it.
     pub fn wait_for_stdout(
         &mut self,
         predicate: impl Fn(&str) -> bool,
@@ -364,7 +338,6 @@ impl Child {
         }
     }
 
-    /// The exit status as words, or `running`.
     fn status_text(&self) -> String {
         self.status
             .map_or_else(|| "running".to_owned(), |status| status.to_string())
@@ -377,7 +350,6 @@ impl Child {
         self.status.is_some()
     }
 
-    /// Kills the group and describes the wait that expired.
     fn expire(&mut self, deadline: Duration, what: &str) -> Failure {
         terminate(&mut self.process);
         self.status = self.process.try_wait().ok().flatten();
@@ -388,14 +360,11 @@ impl Child {
         ))
     }
 
-    /// Waits for the child within its command's deadline.
     pub fn wait(self) -> Outcome<Output> {
         let deadline = self.deadline;
         self.wait_within(deadline)
     }
 
-    /// Waits for the child within `deadline`, scaled; on expiry the group is
-    /// killed and the failure quotes the end of both streams.
     pub fn wait_within(mut self, deadline: Duration) -> Outcome<Output> {
         let until = Instant::now() + scaled(deadline);
         while !self.exited() {
@@ -405,8 +374,6 @@ impl Child {
             thread::sleep(Duration::from_millis(10));
         }
         self.stdin = None;
-        // A grandchild that inherited a pipe keeps it open past the exit, so
-        // the readers get a short while to drain and are then left running.
         let drained = Instant::now() + Duration::from_millis(500);
         while self.readers.iter().any(|r| !r.is_finished()) && Instant::now() < drained {
             thread::sleep(Duration::from_millis(5));
@@ -421,8 +388,6 @@ impl Child {
         })
     }
 
-    /// Sends SIGINT to the child alone, as a terminal's Ctrl+C reaches the
-    /// foreground process; a no-op elsewhere ([`NO_CONSOLE_INTERRUPT`]).
     pub fn interrupt(&self) -> Outcome {
         #[cfg(unix)]
         {
@@ -437,8 +402,6 @@ impl Child {
         Ok(())
     }
 
-    /// Kills the child's process group with SIGKILL at once, as a crash ends
-    /// a process, with no chance to clean up; terminates it elsewhere.
     pub fn crash(&mut self) {
         #[cfg(unix)]
         if let Ok(group) = i32::try_from(self.process.id()) {
@@ -446,15 +409,12 @@ impl Child {
                 nix::unistd::Pid::from_raw(group),
                 nix::sys::signal::Signal::SIGKILL,
             );
-            // Signaling the group again once its leader is reaped could reach
-            // a group that reused the id.
             self.status = self.process.wait().ok();
             return;
         }
         self.kill();
     }
 
-    /// Terminates the child's process group now.
     pub fn kill(&mut self) {
         terminate(&mut self.process);
         self.status = self.process.try_wait().ok().flatten();
@@ -469,8 +429,6 @@ impl Drop for Child {
     }
 }
 
-/// Ends a child and its group: SIGTERM, then SIGKILL after [`GRACE`] on Unix;
-/// `taskkill /T /F` on Windows.
 fn terminate(process: &mut std::process::Child) {
     #[cfg(unix)]
     {
@@ -507,8 +465,6 @@ fn terminate(process: &mut std::process::Child) {
     }
 }
 
-/// The processes whose environment carries `WORLD_VARIABLE=<world>`, with
-/// their command lines.
 #[cfg(target_os = "linux")]
 pub(crate) fn survivors(world: &str) -> Vec<(u32, String)> {
     let needle = format!("{}={world}", crate::world::WORLD_VARIABLE).into_bytes();
@@ -544,18 +500,12 @@ pub(crate) fn survivors(_world: &str) -> Vec<(u32, String)> {
     Vec::new()
 }
 
-/// The [`crate::Scenario::windows_ignore`] reason of a trial that interrupts
-/// a child with [`Child::interrupt`].
 pub const NO_CONSOLE_INTERRUPT: &str =
     "windows by design: a child on pipes has no console, so no Ctrl+C reaches it alone";
 
-/// The [`crate::Scenario::windows_ignore`] reason of a trial whose verdict is
-/// the survivor scan of teardown, which reads `/proc`.
 pub const NO_SURVIVOR_SCAN: &str =
     "windows by design: a process surviving teardown is found by a /proc scan";
 
-/// Kills every process still carrying the world's marker after a short
-/// settling time, and names each one.
 pub(crate) fn reap_survivors(world: &str) -> Vec<String> {
     let until = Instant::now() + Duration::from_secs(1);
     let mut found = survivors(world);

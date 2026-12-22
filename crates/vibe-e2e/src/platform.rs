@@ -1,14 +1,3 @@
-//! The scripted model platform a world points every host at.
-//!
-//! Chat completions are answered from scripted [`Reply`] queues: a probe queue
-//! for one-token requests that offer no tools, marker queues for requests
-//! whose messages carry a scenario's marker, a utility queue for other requests
-//! that offer no tools, and the turn queue for the rest.
-//! Every other path is a service route ([`crate::routes`]). Every request lands
-//! in one journal in arrival order, and anything a scenario did not script
-//! (an exhausted queue, an unknown path, a tool message answering a call no
-//! assistant message declared) becomes a failure the trial reports.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::io::BufReader;
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -25,7 +14,6 @@ use crate::routes::{self, RouteReply};
 use crate::voice::{self, Session, Transcription};
 use crate::{DEFAULT_DEADLINE, Failure, Outcome, scaled};
 
-/// One scripted answer to a chat-completions request.
 #[derive(Debug, Clone, Default)]
 pub struct Reply {
     text: Vec<String>,
@@ -54,7 +42,6 @@ enum Finish {
 }
 
 impl Reply {
-    /// An answer whose text arrives as one chunk.
     pub fn text(text: impl Into<String>) -> Self {
         Self {
             text: vec![text.into()],
@@ -62,7 +49,6 @@ impl Reply {
         }
     }
 
-    /// An answer whose text arrives as one chunk per piece.
     pub fn chunks<I, S>(pieces: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -74,19 +60,16 @@ impl Reply {
         }
     }
 
-    /// An answer that calls one tool with `arguments`.
     pub fn tool_call(name: impl Into<String>, arguments: Value) -> Self {
         Self::default().and_tool_call(name, arguments)
     }
 
-    /// Adds another tool call to the same answer.
     #[must_use]
     pub fn and_tool_call(mut self, name: impl Into<String>, arguments: Value) -> Self {
         self.tool_calls.push((name.into(), arguments.to_string()));
         self
     }
 
-    /// Adds a tool call whose arguments are sent verbatim, valid JSON or not.
     #[must_use]
     pub fn and_raw_tool_call(
         mut self,
@@ -97,43 +80,36 @@ impl Reply {
         self
     }
 
-    /// Streams generic `reasoning_content` before the text.
     #[must_use]
     pub fn reasoning(mut self, reasoning: impl Into<String>) -> Self {
         self.reasoning = Some(reasoning.into());
         self
     }
 
-    /// Streams a Mistral thinking chunk before the text.
     #[must_use]
     pub fn thinking(mut self, thinking: impl Into<String>) -> Self {
         self.thinking = Some(thinking.into());
         self
     }
 
-    /// The token counts the last chunk reports (default 10 and 5).
     #[must_use]
     pub fn usage(mut self, prompt: u64, completion: u64) -> Self {
         self.usage = Some((prompt, completion));
         self
     }
 
-    /// The finish reason the last chunk carries; by default `tool_calls` when
-    /// the answer calls a tool and `stop` otherwise.
     #[must_use]
     pub fn finish(mut self, reason: impl Into<String>) -> Self {
         self.finish = Finish::Reason(reason.into());
         self
     }
 
-    /// Leaves the finish reason out of the last chunk.
     #[must_use]
     pub fn no_finish(mut self) -> Self {
         self.finish = Finish::Absent;
         self
     }
 
-    /// Answers with an HTTP status and an optional body instead of a stream.
     pub fn status(status: u16) -> Self {
         Self {
             status: Some(status),
@@ -141,14 +117,12 @@ impl Reply {
         }
     }
 
-    /// The body an HTTP status answer carries.
     #[must_use]
     pub fn body(mut self, body: impl Into<String>) -> Self {
         self.body = Some(body.into());
         self
     }
 
-    /// A response header, such as `Retry-After`.
     #[must_use]
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers
@@ -156,8 +130,6 @@ impl Reply {
         self
     }
 
-    /// A stream of raw server-sent events, each written as given and followed
-    /// by a blank line.
     pub fn sse<I, S>(events: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -169,35 +141,30 @@ impl Reply {
         }
     }
 
-    /// Waits `milliseconds` before each event after the first.
     #[must_use]
     pub fn paced(mut self, milliseconds: u64) -> Self {
         self.pace = Duration::from_millis(milliseconds);
         self
     }
 
-    /// Inserts a data line that is not JSON before the last chunk.
     #[must_use]
     pub fn malformed(mut self) -> Self {
         self.malformed = true;
         self
     }
 
-    /// Leaves out the closing `[DONE]` event.
     #[must_use]
     pub fn no_done(mut self) -> Self {
         self.no_done = true;
         self
     }
 
-    /// Ends the stream cleanly before its last event.
     #[must_use]
     pub fn cut_before_last(mut self) -> Self {
         self.cut_before_last = true;
         self
     }
 
-    /// Drops the connection, without ending the body, after `events` events.
     #[must_use]
     pub fn drop_after(mut self, events: usize) -> Self {
         self.drop_after = Some(events);
@@ -238,7 +205,6 @@ impl Reply {
             .collect()
     }
 
-    /// The events of the stream, each a full `data:` block.
     fn events(&self, model: &str, ids: &[String]) -> Vec<String> {
         if let Some(raw) = &self.raw {
             return raw.clone();
@@ -311,21 +277,14 @@ impl Reply {
     }
 }
 
-/// One request the platform received.
 #[derive(Debug, Clone)]
 pub struct Entry {
-    /// Position in the journal, from 0.
     pub index: usize,
     pub method: String,
-    /// The path without its query string.
     pub path: String,
-    /// `turn`, `probe`, `when:<marker>`, `utility`, a route name, or `unknown`.
     pub queue: String,
-    /// Header names lowercased, in arrival order.
     pub headers: Vec<(String, String)>,
-    /// The body parsed as JSON, or as a string when it is not JSON.
     pub body: Value,
-    /// Milliseconds since the platform started.
     pub at_ms: u64,
 }
 
@@ -338,12 +297,10 @@ impl Entry {
             .map(|(_, value)| value.as_str())
     }
 
-    /// Whether this is a chat-completions request.
     pub fn is_chat(&self) -> bool {
         self.path.ends_with("/chat/completions")
     }
 
-    /// The `messages` array of a chat request.
     pub fn messages(&self) -> &[Value] {
         self.body
             .get("messages")
@@ -364,7 +321,6 @@ impl Entry {
     }
 }
 
-/// Holds one scripted turn response until the scenario releases it.
 #[derive(Clone)]
 pub struct Gate {
     turn: usize,
@@ -380,8 +336,6 @@ impl Gate {
     }
 }
 
-/// A scripted MCP server the platform serves at `/mcp/<name>`. A crash
-/// starts a new generation, whose session id the old one's no longer matches.
 #[derive(Default)]
 struct McpEndpoint {
     script: Value,
@@ -398,12 +352,9 @@ struct State {
     markers: Vec<(String, VecDeque<Reply>)>,
     journal: Vec<Entry>,
     chat: Vec<usize>,
-    /// Stream events written so far, per chat request in arrival order.
     served: Vec<usize>,
     failures: Vec<String>,
     exact: bool,
-    /// Per gated turn: the stream event it holds before, and whether it was
-    /// released.
     gates: BTreeMap<usize, (usize, bool)>,
     routes: BTreeMap<String, RouteReply>,
     mcp: BTreeMap<String, McpEndpoint>,
@@ -426,7 +377,6 @@ impl Shared {
     }
 }
 
-/// The loopback platform: one listener for the provider and every service.
 #[derive(Clone)]
 pub struct Platform {
     base: String,
@@ -435,7 +385,6 @@ pub struct Platform {
     _owner: Arc<Owner>,
 }
 
-/// Stops the listener when the last handle goes.
 struct Owner {
     address: SocketAddr,
     shared: Arc<Shared>,
@@ -482,7 +431,6 @@ impl Platform {
         })
     }
 
-    /// `http://127.0.0.1:<port>`, with no trailing slash.
     pub fn base(&self) -> &str {
         &self.base
     }
@@ -491,31 +439,22 @@ impl Platform {
         self.address
     }
 
-    /// Queues one turn response.
     pub fn reply(&self, reply: Reply) {
         self.shared.lock().turn.push_back(reply);
     }
 
-    /// Queues turn responses in order.
     pub fn replies(&self, replies: impl IntoIterator<Item = Reply>) {
         self.shared.lock().turn.extend(replies);
     }
 
-    /// Queues an answer for a one-token request that offers no tools.
     pub fn probe_reply(&self, reply: Reply) {
         self.shared.lock().probe.push_back(reply);
     }
 
-    /// Queues an answer for the next request that offers no tools, such as a
-    /// smart-approve classification, served after the marker queues and before
-    /// the turn queue. While this queue is empty, such requests take turn
-    /// responses.
     pub fn utility(&self, reply: Reply) {
         self.shared.lock().utility.push_back(reply);
     }
 
-    /// Queues an answer for the next request whose serialized messages contain
-    /// `marker`, served before the turn queue.
     pub fn when(&self, marker: impl Into<String>, reply: Reply) {
         let marker = marker.into();
         let mut state = self.shared.lock();
@@ -526,19 +465,14 @@ impl Platform {
         }
     }
 
-    /// Fails the trial when a scripted turn response is left unserved.
     pub fn exact(&self) {
         self.shared.lock().exact = true;
     }
 
-    /// Holds the `turn`-th turn response (from 1) until [`Gate::release`].
     pub fn gate(&self, turn: usize) -> Gate {
         self.gate_before(turn, 0)
     }
 
-    /// Streams the `turn`-th turn response (from 1) up to its `event`-th
-    /// stream event (from 0, the role chunk) and holds the rest until
-    /// [`Gate::release`].
     pub fn gate_before(&self, turn: usize, event: usize) -> Gate {
         self.shared.lock().gates.insert(turn, (event, false));
         Gate {
@@ -547,23 +481,18 @@ impl Platform {
         }
     }
 
-    /// Replaces what the service route `name` answers.
     pub fn route(&self, name: &str, reply: RouteReply) {
         self.shared.lock().routes.insert(name.to_owned(), reply);
     }
 
-    /// Replaces how the realtime transcription stand-in answers the sessions
-    /// opened from now on ([`crate::voice`]).
     pub fn transcription(&self, script: Transcription) {
         self.shared.lock().transcription = script;
     }
 
-    /// The realtime transcription sessions opened so far, in order.
     pub fn transcriptions(&self) -> Vec<Session> {
         self.shared.lock().sessions.clone()
     }
 
-    /// Serves `html` at `/pages/<name>`, for `web_fetch`.
     pub fn page(&self, name: &str, html: impl Into<String>) {
         self.shared
             .lock()
@@ -571,7 +500,6 @@ impl Platform {
             .insert(name.to_owned(), html.into());
     }
 
-    /// Serves `script` as a streamable HTTP MCP server at [`Self::mcp_url`].
     pub fn mcp(&self, name: &str, script: &Mcp) {
         self.shared.lock().mcp.insert(
             name.to_owned(),
@@ -582,18 +510,14 @@ impl Platform {
         );
     }
 
-    /// Serves `script` as the connector gateway of the connector `id`, whose
-    /// requests [`Self::mcp_requests`] lists under `gateway-<id>`.
     pub fn gateway(&self, id: &str, script: &Mcp) {
         self.mcp(&format!("gateway-{id}"), script);
     }
 
-    /// The URL of the MCP server [`Self::mcp`] declared as `name`.
     pub fn mcp_url(&self, name: &str) -> String {
         format!("{}/mcp/{name}", self.base)
     }
 
-    /// The requests the MCP server `name` received, in arrival order.
     pub fn mcp_requests(&self, name: &str) -> Vec<Entry> {
         let queue = format!("mcp:{name}");
         self.journal()
@@ -602,18 +526,14 @@ impl Platform {
             .collect()
     }
 
-    /// The URL of a page served by [`Self::page`].
     pub fn page_url(&self, name: &str) -> String {
         format!("{}/pages/{name}", self.base)
     }
 
-    /// Every request so far, in arrival order.
     pub fn journal(&self) -> Vec<Entry> {
         self.shared.lock().journal.clone()
     }
 
-    /// The bodies of the telemetry events the datalake route received, in
-    /// arrival order: `{"event": <name>, "properties": {...}}`.
     pub fn telemetry(&self) -> Vec<Value> {
         self.journal()
             .into_iter()
@@ -622,7 +542,6 @@ impl Platform {
             .collect()
     }
 
-    /// The chat-completions requests so far, in arrival order.
     pub fn chat_requests(&self) -> Vec<Entry> {
         let state = self.shared.lock();
         state
@@ -632,7 +551,6 @@ impl Platform {
             .collect()
     }
 
-    /// Waits until the `n`-th chat-completions request (from 1) is journaled.
     pub fn await_request(&self, n: usize, deadline: Duration) -> Outcome<Entry> {
         let until = Instant::now() + scaled(deadline);
         let mut state = self.shared.lock();
@@ -657,9 +575,6 @@ impl Platform {
         }
     }
 
-    /// Waits until the platform has written `events` stream events (the role
-    /// chunk counts as the first) in answer to the `n`-th chat-completions
-    /// request (from 1).
     pub fn await_events(&self, n: usize, events: usize, deadline: Duration) -> Outcome {
         let until = Instant::now() + scaled(deadline);
         let mut state = self.shared.lock();
@@ -685,8 +600,6 @@ impl Platform {
         }
     }
 
-    /// The stream events written so far in answer to the `n`-th
-    /// chat-completions request (from 1).
     pub fn events_served(&self, n: usize) -> usize {
         self.shared
             .lock()
@@ -696,8 +609,6 @@ impl Platform {
             .unwrap_or(0)
     }
 
-    /// What went wrong on the platform side, including scripted turn responses
-    /// left unserved when [`Self::exact`] was declared.
     pub fn failures(&self) -> Vec<String> {
         let state = self.shared.lock();
         let mut failures = state.failures.clone();
@@ -744,8 +655,6 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
     }
 }
 
-/// What the journal records of a request's body: a trace export decoded to
-/// its spans ([`crate::otlp`]), otherwise [`parsed_body`].
 fn journaled_body(request: &Request) -> Value {
     let protobuf = request
         .headers
@@ -779,8 +688,6 @@ fn journal(state: &mut State, shared: &Shared, request: &Request, queue: String)
     index
 }
 
-/// The tool-call ids a request's tool messages answer without an earlier
-/// assistant message declaring them, with the ids declared so far.
 pub(crate) fn orphan_tool_messages(messages: &[Value]) -> Vec<(String, Vec<String>)> {
     let mut declared: Vec<String> = Vec::new();
     let mut orphans = Vec::new();
@@ -928,8 +835,6 @@ fn chat(stream: &mut TcpStream, request: &Request, shared: &Arc<Shared>) {
     let _ = answer(stream, &reply, model, &ids, streamed, written);
 }
 
-/// Waits until the gate on turn response `turn` is released, or records that
-/// it never was.
 fn hold<'a>(
     shared: &'a Shared,
     mut state: MutexGuard<'a, State>,
@@ -1003,9 +908,6 @@ fn answer(
     body.finish()
 }
 
-/// The scripted MCP server a path reaches: `/mcp/<name>`, or the connector
-/// gateway `/v1/connectors-gateway/<id>/mcp` once [`Platform::gateway`]
-/// declared `<id>`, which otherwise falls to its neutral service route.
 fn mcp_name(path: &str, shared: &Shared) -> Option<String> {
     if let Some(name) = path.strip_prefix("/mcp/") {
         return Some(name.to_owned());
@@ -1017,9 +919,6 @@ fn mcp_name(path: &str, shared: &Shared) -> Option<String> {
     shared.lock().mcp.contains_key(&name).then_some(name)
 }
 
-/// Answers one streamable HTTP request to a scripted MCP server: JSON for a
-/// request, 202 for a notification, 405 for the event stream a client may
-/// open, and 404 for a session a crash ended.
 fn mcp_endpoint(stream: &mut TcpStream, request: &Request, name: &str, shared: &Arc<Shared>) {
     const SESSION: &str = "mcp-session-id";
     let json = [("content-type".to_owned(), "application/json".to_owned())];
@@ -1077,8 +976,6 @@ fn mcp_endpoint(stream: &mut TcpStream, request: &Request, name: &str, shared: &
     }
 }
 
-/// Journals a realtime transcription session and serves it with the
-/// stand-in's current script.
 fn transcription(stream: TcpStream, request: &Request, shared: &Arc<Shared>) {
     let (script, position) = {
         let mut state = shared.lock();

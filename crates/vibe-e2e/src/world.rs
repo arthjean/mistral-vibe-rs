@@ -1,7 +1,3 @@
-//! The world a scenario runs in: an isolated home, vibe home, temporary
-//! directory, and Git work tree under the system temporary directory, with a
-//! platform and an egress sentinel of its own.
-
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -16,42 +12,29 @@ use crate::suite::Subject;
 use crate::voice::{self, Capture};
 use crate::{Failure, Outcome};
 
-/// The variable every world child carries, valued with the world's name, so
-/// teardown finds a process the trial left behind.
 pub const WORLD_VARIABLE: &str = "VIBE_E2E_WORLD";
 
-/// Names the directory worlds are created in instead of the system temporary
-/// directory, which on Windows lies under the user profile.
 pub const WORLDS_VARIABLE: &str = "VIBE_E2E_WORLDS";
 
-/// The directory worlds are created in: [`WORLDS_VARIABLE`] when set, the
-/// system temporary directory otherwise.
 pub(crate) fn worlds_parent() -> PathBuf {
     std::env::var_os(WORLDS_VARIABLE)
         .filter(|value| !value.is_empty())
         .map_or_else(std::env::temp_dir, PathBuf::from)
 }
 
-/// The alias of the model every world configures as active.
 pub const MODEL_ALIAS: &str = "e2e-model";
 
-/// The key variable of the generic provider, and the fake key it holds.
 pub const PROVIDER_KEY_VARIABLE: &str = "E2E_PROVIDER_KEY";
 const FAKE_KEY: &str = "e2e-key";
 
-/// Which backend the world's provider declares.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Provider {
-    /// An OpenAI-style generic backend keyed by [`PROVIDER_KEY_VARIABLE`].
     #[default]
     Generic,
-    /// A Mistral backend keyed by `MISTRAL_API_KEY`, which also turns on the
-    /// account, managed configuration, experiment, and telemetry routes.
     Mistral,
 }
 
 impl Provider {
-    /// The model name the world's `[[models]]` entry declares.
     #[must_use]
     pub fn model_name(self) -> &'static str {
         match self {
@@ -61,7 +44,6 @@ impl Provider {
     }
 }
 
-/// How a scenario wants its world built.
 #[derive(Debug, Clone, Default)]
 pub struct Setup {
     provider: Provider,
@@ -72,7 +54,6 @@ pub struct Setup {
 }
 
 impl Setup {
-    /// A world whose provider is a Mistral backend.
     pub fn mistral() -> Self {
         Self {
             provider: Provider::Mistral,
@@ -80,15 +61,12 @@ impl Setup {
         }
     }
 
-    /// Points the provider at `api_base` instead of the platform.
     #[must_use]
     pub fn api_base(mut self, api_base: impl Into<String>) -> Self {
         self.api_base = Some(api_base.into());
         self
     }
 
-    /// TOML inserted into `config.toml` after the world's top-level keys and
-    /// before its tables.
     #[must_use]
     pub fn config(mut self, toml: impl Into<String>) -> Self {
         self.config.push_str(&toml.into());
@@ -96,15 +74,12 @@ impl Setup {
         self
     }
 
-    /// Declares audio providers on the platform and an ALSA configuration of
-    /// the world's own whose default device is `capture` ([`crate::voice`]).
     #[must_use]
     pub fn voice(mut self, capture: Capture) -> Self {
         self.voice = Some(capture);
         self
     }
 
-    /// A variable every child of the world receives.
     #[must_use]
     pub fn env(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.env.push((name.into(), value.into()));
@@ -112,7 +87,6 @@ impl Setup {
     }
 }
 
-/// Which binaries a world's commands resolve to.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Binaries {
     pub subject: Subject,
@@ -140,8 +114,6 @@ impl Binaries {
     }
 }
 
-/// A shared handle to one world; the world is removed when the last handle
-/// goes.
 #[derive(Clone)]
 pub struct World {
     inner: Arc<Inner>,
@@ -162,7 +134,6 @@ pub(crate) struct Inner {
 static NEXT_WORLD: AtomicU64 = AtomicU64::new(0);
 
 impl World {
-    /// A world whose commands resolve no subject binary, for harness tests.
     pub fn new(setup: Setup) -> Outcome<Self> {
         Self::create(setup, Binaries::default())
     }
@@ -170,8 +141,6 @@ impl World {
     pub(crate) fn create(setup: Setup, binaries: Binaries) -> Outcome<Self> {
         let platform = Platform::start()?;
         let sentinel = Sentinel::start()?;
-        // Fixed width, so a client that pads around the working directory it
-        // shows lays a screen out the same in every world of every process.
         let name = format!(
             "vibe-e2e-{:010}-{:04}",
             std::process::id(),
@@ -230,8 +199,6 @@ impl World {
         Ok(world)
     }
 
-    /// A world placed under the home or inside a Git work tree would change
-    /// config target selection and repository detection.
     fn check_placement(&self) -> Outcome {
         let root = self.root();
         for variable in ["HOME", "USERPROFILE"] {
@@ -326,7 +293,6 @@ impl World {
         &self.inner.root
     }
 
-    /// The world's name, which every child carries in [`WORLD_VARIABLE`].
     pub fn name(&self) -> &str {
         &self.inner.name
     }
@@ -355,7 +321,6 @@ impl World {
         self.inner.provider
     }
 
-    /// The variable the provider's key is read from.
     pub fn key_variable(&self) -> &'static str {
         match self.inner.provider {
             Provider::Generic => PROVIDER_KEY_VARIABLE,
@@ -363,12 +328,10 @@ impl World {
         }
     }
 
-    /// The subject this run spawns for a binary name.
     pub fn subject(&self) -> Subject {
         self.inner.binaries.subject
     }
 
-    /// The environment every child starts from, built from empty.
     pub fn env(&self) -> Vec<(String, String)> {
         let proxy = self.inner.sentinel.base().to_owned();
         let path = |p: PathBuf| p.to_string_lossy().into_owned();
@@ -394,11 +357,6 @@ impl World {
         env.push(("NO_PROXY".to_owned(), "127.0.0.1,localhost".to_owned()));
         env.push(("no_proxy".to_owned(), "127.0.0.1,localhost".to_owned()));
         env.push((WORLD_VARIABLE.to_owned(), self.name().to_owned()));
-        // Windows resolves the home from the profile directory, not HOME (the
-        // reference's `Path.home()` fails without it), the temporary directory
-        // from TEMP and TMP, not TMPDIR, and its credential store is the
-        // runner's own: the D-Bus address above keeps Linux children off the
-        // keyring, the reference's test hook keeps Windows children off it.
         if cfg!(windows) {
             env.push(("USERPROFILE".to_owned(), path(self.home())));
             env.push(("TEMP".to_owned(), path(self.tmp())));
@@ -410,8 +368,6 @@ impl World {
         env
     }
 
-    /// The path `relative` names inside the world, refused when it resolves
-    /// outside the root. Parent directories are created.
     pub fn path(&self, relative: impl AsRef<Path>) -> Outcome<PathBuf> {
         let relative = relative.as_ref();
         let root = self.root();
@@ -444,8 +400,6 @@ impl World {
             return Err(refuse());
         }
         if let Some(parent) = resolved.parent() {
-            // Only an existing component can be a symlink, so the deepest one
-            // decides where the missing ones would be created.
             let existing = parent.ancestors().find(|dir| dir.exists()).unwrap_or(root);
             if !dunce_canonical(existing)?.starts_with(root) {
                 return Err(refuse());
@@ -458,32 +412,25 @@ impl World {
         Ok(resolved)
     }
 
-    /// Writes a seed file inside the world.
     pub fn write(&self, relative: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> Outcome {
         let path = self.path(relative)?;
         fs::write(&path, contents)
             .map_err(|error| Failure(format!("cannot write {}: {error}", path.display())))
     }
 
-    /// A command for the subject's binary named `name` (`vibe`, `vibe-acp`).
     pub fn command(&self, name: &str) -> Outcome<Command> {
         self.command_for(self.subject(), name)
     }
 
-    /// A command for `name` as `subject` ships it, whatever this run's subject.
     pub fn command_for(&self, subject: Subject, name: &str) -> Outcome<Command> {
         let program = self.inner.binaries.resolve(subject, name)?;
         Ok(Command::new(self.clone(), program, name.to_owned()))
     }
 
-    /// The path of the subject's binary named `name`, for a scenario that
-    /// starts it through a shell.
     pub fn binary(&self, name: &str) -> Outcome<PathBuf> {
         self.inner.binaries.resolve(self.subject(), name)
     }
 
-    /// A command for any program, found on `PATH` when `program` is a bare
-    /// name, with the world's environment.
     pub fn program(&self, program: impl AsRef<OsStr>) -> Command {
         let program = PathBuf::from(program.as_ref());
         let label = program.file_name().map_or_else(
@@ -493,12 +440,10 @@ impl World {
         Command::new(self.clone(), program, label)
     }
 
-    /// Every `host:port` the sentinel recorded.
     pub fn egress(&self) -> Vec<String> {
         self.inner.sentinel.hosts()
     }
 
-    /// Waits until the sentinel records a host, and returns what it recorded.
     pub fn await_egress(&self, deadline: std::time::Duration) -> Outcome<Vec<String>> {
         let until = std::time::Instant::now() + crate::scaled(deadline);
         loop {
@@ -516,7 +461,6 @@ impl World {
         }
     }
 
-    /// Forgets recorded egress, after a self-test provoked it on purpose.
     pub fn clear_egress(&self) {
         self.inner.sentinel.clear();
     }
@@ -537,9 +481,6 @@ impl World {
             .clone()
     }
 
-    /// The trial's verdict on this world: processes still carrying its marker
-    /// (killed), platform failures, and recorded egress. A second call returns
-    /// nothing, so a self-test can take the verdict before the trial does.
     pub fn finish(&self) -> Vec<String> {
         if self.inner.finished.swap(true, Ordering::SeqCst) {
             return Vec::new();
@@ -564,7 +505,6 @@ impl Drop for Inner {
     }
 }
 
-/// Restores owner write access below `root`, then removes it.
 pub(crate) fn remove_tree(root: &Path) {
     make_writable(root);
     let _ = fs::remove_dir_all(root);
@@ -593,7 +533,6 @@ fn make_writable(directory: &Path) {
     }
 }
 
-/// Clears the read-only attribute, which is all Windows has for mode bits.
 #[cfg(not(unix))]
 #[allow(
     clippy::permissions_set_readonly_false,
@@ -603,7 +542,6 @@ fn clear_read_only(permissions: &mut fs::Permissions) {
     permissions.set_readonly(false);
 }
 
-/// `path` canonicalized without the `\\?\` prefix Windows adds.
 fn dunce_canonical(path: &Path) -> Outcome<PathBuf> {
     let canonical = fs::canonicalize(path)
         .map_err(|error| Failure(format!("cannot resolve {}: {error}", path.display())))?;
@@ -617,10 +555,6 @@ fn dunce_canonical(path: &Path) -> Outcome<PathBuf> {
     Ok(canonical)
 }
 
-/// What Windows itself reads in any child environment (see
-/// `crates/vibe-cli/tests/support/mod.rs`), and `PSModulePath`, without which
-/// Windows PowerShell 5.1 scans every module before its first line, as a
-/// user's environment never makes it; empty elsewhere.
 fn windows_base() -> impl Iterator<Item = (&'static str, std::ffi::OsString)> {
     const BASE: [&str; 6] = [
         "SystemRoot",

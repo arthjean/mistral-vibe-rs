@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use crate::rpc::{Answer, Rpc};
 use crate::world::{Setup, World};
 
-/// A peer running `script` under `sh`, with piped stdin.
 fn peer(world: &World, script: &str) -> Rpc {
     Rpc::new(
         world
@@ -22,7 +21,6 @@ fn peer(world: &World, script: &str) -> Rpc {
 #[test]
 fn responses_are_correlated_by_id_and_notifications_wait_in_order() {
     let world = World::new(Setup::default()).unwrap();
-    // Answers the second request first, around two notifications.
     let mut rpc = peer(
         &world,
         r#"read a; read b
@@ -50,7 +48,6 @@ fn responses_are_correlated_by_id_and_notifications_wait_in_order() {
 #[test]
 fn a_responder_answers_and_the_exchange_is_journaled() {
     let world = World::new(Setup::default()).unwrap();
-    // Asks the client twice, then echoes each answer back as a notification.
     let mut rpc = peer(
         &world,
         r#"echo '{"jsonrpc":"2.0","id":"s1","method":"fs/read_text_file","params":{"path":"a"}}'
@@ -78,7 +75,6 @@ fn a_responder_answers_and_the_exchange_is_journaled() {
     assert_eq!(echoed["params"]["id"], "s1");
     let follow = rpc.await_method("echo", Duration::from_secs(5)).unwrap();
     assert_eq!(follow["params"]["method"], "callback/result");
-    // An unanswered request waits for the scenario.
     let pending = rpc
         .await_request(|m| m["method"] == "terminal/create", Duration::from_secs(5))
         .unwrap();

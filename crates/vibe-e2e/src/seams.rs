@@ -1,12 +1,6 @@
-//! The port-only seams a scenario must not pass: a scenario configures the
-//! provider through `config.toml`, as a user does, unless it tests the seam
-//! itself and says so with `.tests_seam("<seam>")`.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Flags and variables the reference does not have, which bypass the
-/// configuration a user writes. `VIBE_TEST_` matches as a prefix.
 pub const PORT_ONLY_SEAMS: &[&str] = &[
     "--api-base",
     "--credential-environment",
@@ -26,7 +20,6 @@ fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
 }
 
-/// The seams `source` uses without declaring them, as `line: seam`.
 #[must_use]
 pub fn violations(source: &str) -> Vec<String> {
     let mut found = Vec::new();
@@ -68,8 +61,6 @@ fn sources(directory: &Path, into: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every undeclared seam in the scenario sources under
-/// `<workspace>/crates/*/tests/e2e/`, as `path:line: seam`.
 #[must_use]
 pub fn scan(workspace: &Path) -> Vec<String> {
     let mut files = Vec::new();

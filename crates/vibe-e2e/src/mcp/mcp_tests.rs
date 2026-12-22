@@ -61,7 +61,6 @@ fn initialize_echoes_the_version_and_lists_the_tools() {
     assert_eq!(answer(&script, &mut calls, &notification), Answer::Nothing);
 }
 
-/// Posts `body` to `path` on the platform and returns the status and body.
 fn post_path(platform: &Platform, path: &str, body: &Value) -> (u16, String) {
     let mut stream = TcpStream::connect(platform.address()).unwrap();
     stream
@@ -105,8 +104,6 @@ fn a_declared_connector_gateway_answers_as_an_mcp_server() {
     assert!(platform.failures().is_empty(), "{:?}", platform.failures());
 }
 
-/// Posts `body` to the platform's MCP server `name` and returns the status,
-/// the session header, and the body.
 fn post(
     platform: &Platform,
     name: &str,

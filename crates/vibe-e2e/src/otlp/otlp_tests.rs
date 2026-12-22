@@ -42,7 +42,6 @@ fn a_span_decodes_with_its_scope_attributes_and_status() {
         bytes(4, &[1; 8]),
         bytes(5, b"chat e2e-model"),
         number(6, 3),
-        // fixed64 start and end times, skipped.
         vec![7 << 3 | 1, 0, 0, 0, 0, 0, 0, 0, 1],
         attribute("gen_ai.request.model", bytes(1, b"e2e-model")),
         attribute("gen_ai.request.temperature", double),

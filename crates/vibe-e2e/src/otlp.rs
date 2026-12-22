@@ -1,16 +1,5 @@
-//! Decodes the OTLP trace exports both implementations post to the platform's
-//! trace route (`/v1/traces`, protobuf over HTTP), so the journal holds their
-//! spans as JSON instead of opaque bytes.
-//!
-//! Only the fields a scenario compares are read, following the field numbers
-//! of `opentelemetry/proto/trace/v1/trace.proto` and
-//! `opentelemetry/proto/common/v1/common.proto`; every other field is skipped
-//! by its wire type.
-
 use serde_json::{Map, Value, json};
 
-/// `{"spans": [{"name", "scope", "kind", "parent", "attributes", "status"}]}`
-/// for an `ExportTraceServiceRequest`, or [`None`] when `body` is not one.
 pub(crate) fn decode_export(body: &[u8]) -> Option<Value> {
     let mut spans = Vec::new();
     for (field, value) in fields(body)? {
@@ -106,7 +95,6 @@ fn decode_any(bytes: &[u8]) -> Option<Value> {
         value = match (field, wire) {
             (1, Wire::Bytes(text)) => json!(String::from_utf8_lossy(text)),
             (2, Wire::Varint(flag)) => json!(flag != 0),
-            // A two's-complement int64 travels as its unsigned varint.
             (3, Wire::Varint(number)) => json!(number.cast_signed()),
             (4, Wire::Fixed64(bits)) => json!(f64::from_bits(bits)),
             (5, Wire::Bytes(array)) => {
@@ -132,8 +120,6 @@ enum Wire<'a> {
     Bytes(&'a [u8]),
 }
 
-/// The `(field number, value)` pairs of one message, or [`None`] when the
-/// bytes are not a well-formed message.
 fn fields(mut bytes: &[u8]) -> Option<Vec<(u64, Wire<'_>)>> {
     let mut fields = Vec::new();
     while !bytes.is_empty() {

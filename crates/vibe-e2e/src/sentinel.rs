@@ -1,10 +1,3 @@
-//! The egress sentinel: a loopback proxy that refuses every request and
-//! remembers the host each one was for.
-//!
-//! A world exports it as `HTTPS_PROXY`, `HTTP_PROXY`, and `ALL_PROXY` with
-//! loopback exempted, so a binary that reaches for a real host reaches the
-//! sentinel instead, and the trial fails naming that host.
-
 use std::io::{BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,12 +45,10 @@ impl Sentinel {
         })
     }
 
-    /// The proxy URL a world exports.
     pub fn base(&self) -> &str {
         &self.base
     }
 
-    /// Every `host:port` a request was for, in arrival order.
     pub fn hosts(&self) -> Vec<String> {
         self.shared
             .hosts
@@ -66,8 +57,6 @@ impl Sentinel {
             .clone()
     }
 
-    /// Forgets what was recorded, for a self-test that provoked egress on
-    /// purpose and checked it.
     pub fn clear(&self) {
         self.shared
             .hosts
@@ -104,8 +93,6 @@ fn refuse(stream: TcpStream, shared: &Shared) {
     let _ = stream.flush();
 }
 
-/// The `host:port` a proxy request names: the authority of a `CONNECT`, or
-/// the authority of an absolute URI with the scheme's default port.
 pub(crate) fn target_host(method: &str, target: &str) -> Option<String> {
     if method.eq_ignore_ascii_case("CONNECT") {
         return Some(target.to_owned());

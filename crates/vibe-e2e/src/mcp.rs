@@ -1,16 +1,3 @@
-//! A scripted MCP server, over stdio or streamable HTTP.
-//!
-//! A scenario declares the tools an [`Mcp`] server publishes and the reaction
-//! each successive call of a tool gets: a result, a JSON-RPC error, a delay,
-//! or a crash. Over stdio the server is the e2e test binary itself, started
-//! again with [`SERVER_ARGUMENT`] first ([`serve_if_asked`]), so no fixture
-//! binary has to be built for it; it appends every message it reads, after
-//! the working directory and environment it started with, to a log. The
-//! argument rather than a variable selects the mode, so a launcher that
-//! rebuilds the environment can never start the binary as a test run. Over HTTP
-//! the [`crate::Platform`] serves it at `/mcp/<name>` and journals each request
-//! with its headers.
-
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -21,11 +8,8 @@ use serde_json::{Value, json};
 
 use crate::{Failure, Outcome, World};
 
-/// The first argument that starts the binary as a stdio server, followed by
-/// the script it answers from and the JSON-lines log it appends to.
 pub const SERVER_ARGUMENT: &str = "--vibe-e2e-mcp-server";
 
-/// The tools a server publishes and how each call is answered.
 #[derive(Debug, Clone, Default)]
 pub struct Mcp {
     tools: Vec<Value>,
@@ -38,8 +22,6 @@ impl Mcp {
         Self::default()
     }
 
-    /// Publishes a tool: `name`, its `inputSchema`, and an optional
-    /// `outputSchema` (a `description` is added when absent).
     #[must_use]
     pub fn tool(mut self, mut declaration: Value) -> Self {
         if declaration.get("description").is_none() {
@@ -49,10 +31,6 @@ impl Mcp {
         self
     }
 
-    /// Queues the reaction to the next call of `tool`; the last one repeats.
-    /// A reaction holds `result` (a `tools/call` result) or `error` (a
-    /// JSON-RPC error object), optionally `delayMs`, or `crash: true`, which
-    /// ends a stdio server and drops an HTTP connection without answering.
     #[must_use]
     pub fn react(mut self, tool: &str, reaction: Value) -> Self {
         self.reactions
@@ -62,7 +40,6 @@ impl Mcp {
         self
     }
 
-    /// Records the value of `variable` when a stdio server starts.
     #[must_use]
     pub fn record_env(mut self, variable: &str) -> Self {
         self.record.push(variable.to_owned());
@@ -74,24 +51,18 @@ impl Mcp {
     }
 }
 
-/// A text-only `tools/call` result.
 #[must_use]
 pub fn text_result(text: &str) -> Value {
     json!({"result": {"content": [{"type": "text", "text": text}]}})
 }
 
-/// Call counters per tool, so successive calls take successive reactions.
 #[derive(Debug, Default)]
 pub(crate) struct Calls(BTreeMap<String, usize>);
 
-/// What the server does with one message.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Answer {
-    /// Sends this response after waiting.
     Respond(Value, Duration),
-    /// A notification or a response: nothing to send.
     Nothing,
-    /// Ends without answering.
     Crash,
 }
 
@@ -161,8 +132,6 @@ pub(crate) fn answer(script: &Value, calls: &mut Calls, message: &Value) -> Answ
     }
 }
 
-/// Serves MCP over stdio when the first argument is [`SERVER_ARGUMENT`],
-/// which is how a world starts this binary as a server; [`None`] otherwise.
 pub(crate) fn serve_if_asked() -> Option<ExitCode> {
     let mut arguments = std::env::args_os().skip(1);
     if arguments.next()? != SERVER_ARGUMENT {
@@ -223,7 +192,6 @@ fn serve_stdio(script: &Path, log: &Path) -> Outcome<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// A stdio server a world declared: the command that starts it and its log.
 #[derive(Debug, Clone)]
 pub struct StdioMcp {
     name: String,
@@ -233,13 +201,10 @@ pub struct StdioMcp {
 }
 
 impl StdioMcp {
-    /// The `[[mcp_servers]]` entry that starts this server, with `extra` TOML
-    /// lines added to it.
     pub fn toml(&self, extra: &str) -> String {
         self.toml_with_env(extra, &[])
     }
 
-    /// [`Self::toml`] with an `env` table holding `env`.
     pub fn toml_with_env(&self, extra: &str, env: &[(&str, &str)]) -> String {
         let quote = |text: &str| Value::String(text.to_owned()).to_string();
         let mut entry = format!(
@@ -259,18 +224,14 @@ impl StdioMcp {
         entry
     }
 
-    /// The program that starts the server.
     pub fn command(&self) -> &str {
         &self.command
     }
 
-    /// The arguments the program takes to serve this script.
     pub fn args(&self) -> &[String] {
         &self.args
     }
 
-    /// Every record the server appended: one `start` per process, then one
-    /// `message` per message it read.
     pub fn log(&self) -> Vec<Value> {
         std::fs::read_to_string(&self.log)
             .unwrap_or_default()
@@ -279,7 +240,6 @@ impl StdioMcp {
             .collect()
     }
 
-    /// The messages the server read, across every process.
     pub fn messages(&self) -> Vec<Value> {
         self.log()
             .into_iter()
@@ -287,7 +247,6 @@ impl StdioMcp {
             .collect()
     }
 
-    /// The `start` record of each process the server ran as.
     pub fn starts(&self) -> Vec<Value> {
         self.log()
             .into_iter()
@@ -297,8 +256,6 @@ impl StdioMcp {
 }
 
 impl World {
-    /// Declares a stdio MCP server named `name` that answers from `script`:
-    /// the e2e binary running this trial, started again as a server.
     pub fn mcp_stdio(&self, name: &str, script: &Mcp) -> Outcome<StdioMcp> {
         let directory = format!("mcp/{name}");
         self.write(

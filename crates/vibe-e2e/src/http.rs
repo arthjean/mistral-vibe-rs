@@ -1,20 +1,12 @@
-//! The HTTP/1.1 the platform and the sentinel speak: one request per
-//! connection, answered with a length or as chunks, then closed.
-
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 
-/// The largest body a request may carry, well above a 300 KB prompt.
 const MAX_BODY: usize = 64 * 1024 * 1024;
 
-/// One parsed request.
 #[derive(Debug, Clone)]
 pub(crate) struct Request {
     pub method: String,
-    /// The request target as sent: a path with its query, or an absolute URI
-    /// or an authority when a client talks to a proxy.
     pub target: String,
-    /// Header names lowercased, in arrival order.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
@@ -27,14 +19,11 @@ impl Request {
             .map(|(_, value)| value.as_str())
     }
 
-    /// The target without its query string.
     pub fn path(&self) -> &str {
         self.target.split('?').next().unwrap_or_default()
     }
 }
 
-/// Reads the request line and headers, then the body by length or by chunks.
-/// [`None`] when the peer closed before sending a request line.
 pub(crate) fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>> {
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
@@ -144,7 +133,6 @@ fn head(status: u16, headers: &[(String, String)]) -> String {
     head
 }
 
-/// Writes a whole response with its length.
 pub(crate) fn respond(
     stream: &mut TcpStream,
     status: u16,
@@ -158,7 +146,6 @@ pub(crate) fn respond(
     stream.flush()
 }
 
-/// A response sent as chunks, each one flushed in its own write.
 pub(crate) struct Chunked<'s> {
     stream: &'s mut TcpStream,
 }
@@ -187,14 +174,11 @@ impl<'s> Chunked<'s> {
         self.stream.flush()
     }
 
-    /// Ends the body cleanly with the terminating chunk.
     pub fn finish(self) -> io::Result<()> {
         self.stream.write_all(b"0\r\n\r\n")?;
         self.stream.flush()
     }
 
-    /// Closes the connection without the terminating chunk, as a connection
-    /// that drops mid-stream does.
     pub fn drop_connection(self) {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
     }
