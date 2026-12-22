@@ -76,6 +76,12 @@ url = { version = "2.5.8", features = ["serde"] }
 vt100 = "0.18.1"
 zstd = "0.13.3"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
