@@ -1,9 +1,3 @@
-//! US-031: the telemetry events `vibe-acp` sends to the datalake route,
-//! compared as the multiset of event names the pinned reference sends for the
-//! same exchange (`vibe/core/telemetry/send.py`), measured at v3.1.0 on
-//! 2026-11-16. The legacy-harness sets keep what v2.26.0 sent
-//! ([`vibe_e2e::LEGACY_HARNESS`]).
-
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -11,17 +5,11 @@ use vibe_e2e::{Answer, Ctx, Outcome, Reply, RouteReply, Rpc, Scenario, Setup, Wo
 
 use crate::editor::{editor, new_session, prompt_ends};
 
-/// The plan `/api/vibe/whoami` reports, and the label the reference derives
-/// from it (`vibe/setup/auth/whoami.py`).
 const PLAN: (&str, &str) = ("chat", "INDIVIDUAL");
 const PLAN_LABEL: &str = "Pro";
 
-/// How long a forwarded event gets to reach the datalake route.
 const FORWARD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// A session that ran one prompt calling `bash`, then the editor hung up. On
-/// the default harness the session is titled after its first prompt, and that
-/// request counts; the legacy harness sent none.
 const UNIFIED_TOOL_PROMPT: &[(&str, usize)] = &[
     ("vibe.new_session", 1),
     ("vibe.ready", 1),
@@ -37,8 +25,6 @@ const LEGACY_TOOL_PROMPT: &[(&str, usize)] = &[
     ("vibe.session_closed", 1),
 ];
 
-/// A fresh `vibe-acp` that loaded that session, then the editor hung up: the
-/// default harness announces nothing, the legacy one announces the session.
 const UNIFIED_LOAD: &[(&str, usize)] = &[("vibe.session_closed", 1)];
 const LEGACY_LOAD: &[(&str, usize)] = &[
     ("vibe.new_session", 1),
@@ -46,8 +32,6 @@ const LEGACY_LOAD: &[(&str, usize)] = &[
     ("vibe.session_closed", 1),
 ];
 
-/// The event `_telemetry/send` forwards for a live session
-/// (`vibe/acp/agent.py`, `ext_notification`).
 const FORWARDED: &str = "vibe.at_mention_inserted";
 
 pub fn scenarios() -> Vec<Scenario> {
@@ -83,7 +67,6 @@ pub fn scenarios() -> Vec<Scenario> {
 
 const HARNESSES: [(&str, &[&str]); 2] = [("unified", &[]), ("legacy", &["--legacy-harness"])];
 
-/// A Mistral world whose console reports a plan.
 fn planned(ctx: &mut Ctx) -> Outcome<World> {
     let world = ctx.world_with(Setup::mistral())?;
     world.platform().route(
@@ -113,7 +96,6 @@ fn same_events(what: &str, events: &[Value], expected: &[(&str, usize)]) -> Outc
     })
 }
 
-/// Answers every permission request with "allow once".
 fn allow(rpc: &mut Rpc) {
     rpc.respond("session/request_permission", |_| {
         Answer::result(json!({"outcome": {"outcome": "selected", "optionId": "allow_once"}}))
@@ -129,14 +111,12 @@ fn tool_prompt_then_load(ctx: &mut Ctx, flags: &[&str]) -> Outcome {
     world.platform().exact();
     let unified = flags.is_empty();
     if unified {
-        // The title of the session, asked once its first prompt ended.
         world.platform().utility(Reply::text("E2E session title"));
     }
     let mut rpc = editor(&world, flags)?;
     allow(&mut rpc);
     let session = new_session(&mut rpc, &world)?;
     prompt_ends(&mut rpc, &session, "hello", "end_turn")?;
-    // The reference flushes its pending events before it exits.
     rpc.hang_up()?;
     let events = world.platform().telemetry();
     let expected = if unified {
@@ -165,8 +145,6 @@ fn tool_prompt_then_load(ctx: &mut Ctx, flags: &[&str]) -> Outcome {
     same_events("session/load", &loaded, expected)
 }
 
-/// A known event with a live session is forwarded; an unknown event and an
-/// event without a session are not.
 fn forwarded(ctx: &mut Ctx, flags: &[&str]) -> Outcome {
     let world = planned(ctx)?;
     let mut rpc = editor(&world, flags)?;
@@ -178,13 +156,10 @@ fn forwarded(ctx: &mut Ctx, flags: &[&str]) -> Outcome {
     ] {
         rpc.notify("_telemetry/send", params)?;
     }
-    // A request answered after the notifications proves they were read.
     let listed = rpc.request("session/list", json!({"cwd": world.work()}))?;
     ensure(listed.get("result").is_some(), || {
         format!("session/list answered {listed}")
     })?;
-    // The event is sent in the background; the editor waits for it before it
-    // hangs up, as an editor that stays open would see it.
     let deadline = std::time::Instant::now() + vibe_e2e::scaled(FORWARD_DEADLINE);
     while !world
         .platform()

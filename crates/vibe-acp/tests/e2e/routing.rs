@@ -1,6 +1,3 @@
-//! US-021: provider routing from `config.toml`, authentication, and the golden
-//! prompt.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -45,8 +42,6 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// Declares what stops every prompt on the port while E2E-D02 is open: the
-/// provider of `config.toml` is never the one a prompt reaches.
 pub fn prompting(scenario: Scenario) -> Scenario {
     scenario.known_defect(
         "E2E-D02",
@@ -56,11 +51,8 @@ pub fn prompting(scenario: Scenario) -> Scenario {
 
 #[derive(Clone, Copy)]
 enum Routed {
-    /// A Mistral backend on loopback.
     Mistral,
-    /// A generic backend keyed by its own variable.
     Generic,
-    /// A generic backend that names no key variable, as a local model does.
     Local,
 }
 
@@ -70,7 +62,6 @@ const PROVIDERS: [(&str, Routed); 3] = [
     ("local", Routed::Local),
 ];
 
-/// The turn requests, as opposed to probes and utility requests.
 pub fn turns(world: &World) -> Vec<vibe_e2e::Entry> {
     world
         .platform()
@@ -147,8 +138,6 @@ fn no_key(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// The content updates of the golden prompt, in the order the reference
-/// streams them; usage and command updates interleave as they come.
 const GOLDEN_ORDER: [&str; 5] = [
     "user_message_chunk",
     "agent_thought_chunk",
@@ -157,7 +146,6 @@ const GOLDEN_ORDER: [&str; 5] = [
     "agent_message_chunk",
 ];
 
-/// Updates the reference sends around the content, in no fixed position.
 const GOLDEN_ALSO: [&str; 3] = [
     "usage_update",
     "available_commands_update",
@@ -175,8 +163,6 @@ fn golden_prompt(ctx: &mut Ctx) -> Outcome {
     let mut rpc = editor(&world, &[])?;
     let session = new_session(&mut rpc, &world)?;
     prompt_ends(&mut rpc, &session, "read the seed", "end_turn")?;
-    // The command list is announced once the session settles, which may be
-    // after the prompt ends.
     if !update_kinds(&rpc)
         .iter()
         .any(|k| k == "available_commands_update")
@@ -229,8 +215,6 @@ fn unauthorized(ctx: &mut Ctx) -> Outcome {
     let mut rpc = editor(&world, &[])?;
     let session = new_session(&mut rpc, &world)?;
     let response = prompt(&mut rpc, &session, "hello")?;
-    // The reference answers with its authentication error code, naming the
-    // variable the key was read from, and does not retry.
     let error = &response["error"];
     ensure(
         error["code"] == -31002

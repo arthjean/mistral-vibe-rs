@@ -1,10 +1,3 @@
-//! The writer half of the transport, and the client port agent-initiated
-//! requests and notifications travel out through.
-//!
-//! Every frame goes through one unbounded queue, so a notification the agent
-//! produced before a response reaches the editor before it, which is the
-//! order the reference's single connection writes in.
-
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -37,8 +30,6 @@ impl StdioClientPort {
         }
     }
 
-    /// Hands a response the client sent to the request waiting on it. A
-    /// response nothing waits on is dropped.
     pub(crate) fn resolve(&self, value: &Value) {
         let Some(id) = value.get("id").and_then(Value::as_i64) else {
             return;
@@ -57,7 +48,6 @@ impl StdioClientPort {
         let _ = sender.send(result);
     }
 
-    /// Fails every request still waiting on the client.
     pub(crate) fn disconnect(&self) {
         for (_, sender) in std::mem::take(&mut *lock(&self.pending)) {
             let _ = sender.send(Err("the client disconnected".to_owned()));
@@ -69,7 +59,6 @@ impl StdioClientPort {
     }
 }
 
-/// Forgets a pending request whose caller stopped waiting.
 struct PendingGuard<'a> {
     pending: &'a Pending,
     id: i64,

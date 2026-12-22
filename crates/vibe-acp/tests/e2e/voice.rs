@@ -1,13 +1,3 @@
-//! US-033: dictation and narration through ACP's `_voice/*` extension, on a
-//! file-backed audio device and the platform's speech stand-ins
-//! ([`vibe_e2e::Capture`], [`vibe_e2e::Transcription`]).
-//!
-//! The expectations were measured against the pinned reference on 2026-10-29
-//! (`vibe/acp/voice.py`, `vibe/cli/voice_manager/`, `vibe/cli/narrator_manager/`).
-//! Narration summarizes through the provider named `mistral`
-//! (`vibe/app_server/_narration.py`), so these worlds declare a Mistral
-//! backend.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -18,11 +8,9 @@ use vibe_e2e::{
 
 use crate::editor::{editor, new_session};
 
-/// What the stand-in transcribes and the utility model summarizes.
 const DICTATED: &str = "e2e dictation";
 const SUMMARY: &str = "e2e summary of the answer";
 
-/// How long a dictation records before it is stopped.
 const RECORDING: Duration = Duration::from_millis(500);
 const NOTIFIED: Duration = Duration::from_secs(10);
 
@@ -66,7 +54,6 @@ pub fn scenarios() -> Vec<Scenario> {
     ]
 }
 
-/// An editor past `session/new` in a Mistral world whose audio is `capture`.
 fn voice_editor(ctx: &mut Ctx, capture: Capture) -> Outcome<(World, Rpc)> {
     let found = jail::sound_devices();
     ensure(found.is_empty(), || {
@@ -81,7 +68,6 @@ fn voice_editor(ctx: &mut Ctx, capture: Capture) -> Outcome<(World, Rpc)> {
     Ok((world, rpc))
 }
 
-/// Records for [`RECORDING`] and stops, returning both results.
 fn dictate(rpc: &mut Rpc) -> Outcome<(Value, Value)> {
     let started = rpc.request("_voice/transcribeStart", json!({}))?;
     std::thread::sleep(RECORDING);
@@ -89,14 +75,11 @@ fn dictate(rpc: &mut Rpc) -> Outcome<(Value, Value)> {
     Ok((started["result"].clone(), stopped["result"].clone()))
 }
 
-/// The first `_voice/transcriptionDelta` the editor received.
 fn first_delta(rpc: &mut Rpc) -> Outcome<Value> {
     rpc.await_method("_voice/transcriptionDelta", NOTIFIED)
         .map(|message| message["params"].clone())
 }
 
-/// The capture file's audio reached the stand-in: the device read the file,
-/// so it is the device the implementation opened.
 fn file_device(ctx: &mut Ctx) -> Outcome {
     let (world, mut rpc) = voice_editor(ctx, Capture::File)?;
     let (started, _) = dictate(&mut rpc)?;
@@ -162,8 +145,6 @@ fn dictation(ctx: &mut Ctx) -> Outcome {
     )
 }
 
-/// Asks for a narration and returns the `_voice/narration*` notifications up
-/// to the one that ends it.
 fn narrate(rpc: &mut Rpc) -> Outcome<Vec<Value>> {
     let answered = rpc.request(
         "_voice/narrate",
@@ -208,7 +189,6 @@ fn narration(ctx: &mut Ctx) -> Outcome {
         methods(&notified) == ["_voice/narrationPrep", "_voice/narrationDone"],
         || format!("the narration notified {notified:?}"),
     )?;
-    // The speech request precedes the notification that ends the narration.
     let journal = world.platform().journal();
     let summary = journal
         .iter()

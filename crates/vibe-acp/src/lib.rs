@@ -1,5 +1,3 @@
-//! Agent Client Protocol adapter over the public app-server contracts.
-
 #![cfg_attr(
     test,
     allow(

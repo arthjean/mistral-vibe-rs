@@ -1,5 +1,3 @@
-//! Building the canonical services one editor session runs over.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -19,12 +17,9 @@ use crate::client_tools::declared_client_tools;
 use crate::protocol::{AcpClientInfo, AcpError};
 use crate::session::AcpHarness;
 
-/// What the session's client descriptor names when the editor declared none.
 const ACP_CLIENT_NAME: &str = "vibe_acp_client";
 const ACP_CLIENT_VERSION: &str = "unknown";
 
-/// The name and version the session's client descriptor carries: the
-/// editor's own, or this adapter's when the editor declared none.
 fn client_name_and_version(client_info: Option<&AcpClientInfo>) -> (String, String) {
     client_info.map_or_else(
         || (ACP_CLIENT_NAME.to_owned(), ACP_CLIENT_VERSION.to_owned()),
@@ -36,20 +31,11 @@ impl<D> AcpAgent<D>
 where
     D: TurnDriver,
 {
-    /// The enrollment one session resolves, or [`None`] when this process
-    /// resolves none.
-    ///
-    /// Built before the session starts, because building it applies the
-    /// rollout cached for this user to the configuration the session is about
-    /// to read, as reference `_build_session_config` does.
     pub(in crate::agent) fn session_experiments(
         &self,
         service: &HeadlessService<D>,
     ) -> Option<Arc<SessionExperiments>> {
         let experiments = self.experiments.as_ref()?;
-        // Reference `_build_launch_context_from_services`: every session reports
-        // the client descriptor the app server was handed, which for an editor
-        // names the editor rather than this adapter.
         let (client_name, client_version) =
             client_name_and_version(self.lock_state().client_info.as_ref());
         let launch = LaunchContext {
@@ -71,8 +57,6 @@ where
         ))
     }
 
-    /// One adopted harness, with the enrollment [`Self::session_experiments`]
-    /// built for its service attached.
     pub(in crate::agent) fn adopt(
         service: HeadlessService<D>,
         session_id: &str,
@@ -107,9 +91,6 @@ where
                 Path::new(working_directory),
             )
             .with_allowed_roots(additional_directories.iter().map(PathBuf::from).collect());
-            // The editor session starts here, so an older configuration file is
-            // brought forward before the first read. A failure to write is
-            // carried by the configuration snapshot, not raised.
             workspace
                 .migrate_configuration()
                 .map_err(|error| AcpError::Configuration(error.to_string()))?;
@@ -127,8 +108,6 @@ where
                     terminal_emulator: TerminalEmulator::Unknown,
                 },
                 ClientCapabilities {
-                    // Reference `_client_descriptor`: approvals always, and
-                    // questions only for a client that renders a form.
                     callback_kinds: std::iter::once(CallbackKind::Approval)
                         .chain(
                             capabilities
@@ -137,21 +116,12 @@ where
                         )
                         .collect(),
                     client_tools: declared_client_tools(&capabilities),
-                    // The bridge renders every notification the server sends, so
-                    // it mutes none of them.
                     disabled_notifications: Vec::new(),
                 },
             )?,
         )
     }
 
-    /// Runs `work` against a throwaway service and stops that service on every
-    /// outcome.
-    ///
-    /// [`HeadlessService`] has no `Drop`: shutting it down is an explicit call,
-    /// so a probe whose work fails would otherwise be left running. The work's
-    /// own failure wins over a shutdown failure, since it is the one that
-    /// explains what happened.
     pub(crate) fn with_probe<T>(
         &self,
         working_directory: &str,
@@ -164,9 +134,6 @@ where
         result.and_then(|value| stopped.map(|()| value).map_err(AcpError::from))
     }
 
-    /// The one project service every session's server shares, so the
-    /// scheduled loops of every session live in one store. The project links
-    /// need nothing from it: each server reads them from its vibe home.
     fn shared_projects_service(&self) -> Option<ProjectsService> {
         self.shared_projects.then(|| {
             vibe_core::sync::lock(&self.projects)

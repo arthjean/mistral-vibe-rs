@@ -1,10 +1,3 @@
-//! Where the `vibe-acp` binary keeps its state when an editor starts it.
-//!
-//! It resolves the same home as `vibe` (`vibe_core::platform::vibe_home`): on
-//! Windows `USERPROFILE` decides and `HOME` is never read. The log file opens
-//! before the first request, so an editor that closes stdin at once still
-//! shows where the home resolved.
-
 #![allow(
     clippy::expect_used,
     reason = "an integration failure must terminate with the output the launch produced"

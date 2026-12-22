@@ -1,11 +1,3 @@
-//! The ACP agent: what an editor connection is opened with, the handshake,
-//! and the operations that do not belong to one of the surfaces beside this
-//! file.
-//!
-//! Reference `VibeAcpAgent` (`vibe/acp/agent.py`). It is a client of the app
-//! server: every session is one canonical session, and this adapter projects
-//! what the app server publishes onto the editor protocol.
-
 pub(crate) mod extensions;
 pub(crate) mod services;
 pub(crate) mod sessions;
@@ -53,33 +45,18 @@ where
     pub(in crate::agent) credential_environment: String,
     pub(in crate::agent) shared_projects: bool,
     pub(in crate::agent) projects: Mutex<Option<ProjectsService>>,
-    /// Where an event the editor records reaches the datalake. Every session's
-    /// app server is built over the same sink, so an editor-side event and a
-    /// turn's own travel through one client, as they do upstream.
     pub(in crate::agent) telemetry: Arc<dyn ClientTelemetry>,
-    /// What every session of this process needs to resolve its enrollment, or
-    /// [`None`] for an adapter that publishes no telemetry and therefore has no
-    /// census to fill.
     pub(in crate::agent) experiments: Option<AcpExperiments>,
-    /// The harness the launch flags picked, which every session's app server
-    /// reports.
     pub(in crate::agent) harness: HarnessSelection,
-    /// Reference `VibeAcpAgent._voice`.
     pub(in crate::agent) voice: voice::VoiceController,
 }
 
-/// The three things a session's enrollment is built from, installed once for
-/// the process.
 #[derive(Clone)]
 pub struct AcpExperiments {
     pub exposures: ExperimentExposures,
     pub credentials: Credentials,
     pub launch: LaunchContext,
-    /// Where the editor's own descriptor is declared once a session opens,
-    /// shared with the telemetry context every event reads.
     pub declared_launch: vibe_core::telemetry::DeclaredLaunch,
-    /// Where a session whose context is cleared is handed for its reset,
-    /// shared with the telemetry context that observes the clear.
     pub session_resets: vibe_core::telemetry::SessionResets,
 }
 
@@ -109,25 +86,18 @@ where
         })
     }
 
-    /// Replaces the microphone, the output device and the audio endpoints the
-    /// voice extension runs on, which is how a test scripts them.
     #[must_use]
     pub fn with_voice_backends(mut self, backends: voice::VoiceBackends) -> Self {
         self.voice = voice::VoiceController::new(backends);
         self
     }
 
-    /// Installs the telemetry client every session's app server ships a
-    /// client-recorded event through.
     #[must_use]
     pub fn with_client_telemetry(mut self, telemetry: Arc<dyn ClientTelemetry>) -> Self {
         self.telemetry = telemetry;
         self
     }
 
-    /// Installs what every session of this process resolves its enrollment
-    /// with. An adapter that installs none runs on the declared defaults and
-    /// reports no exposure, which is what a process without telemetry does.
     #[must_use]
     pub fn with_experiments(mut self, experiments: AcpExperiments) -> Self {
         self.experiments = Some(experiments);
@@ -147,16 +117,12 @@ where
         self
     }
 
-    /// Replaces the ambient authentication environment, which is how the
-    /// binary supplies the production home and the tests script the world.
     #[must_use]
     pub fn with_auth_environment(mut self, environment: Arc<dyn AcpAuthEnvironment>) -> Self {
         self.auth = AuthController::new(environment);
         self
     }
 
-    /// Names the dotenv variable the lazy cloud services read their
-    /// credential from.
     #[must_use]
     pub fn with_credential_environment(
         mut self,
@@ -185,8 +151,6 @@ where
         self
     }
 
-    /// Reference `initialize`: any protocol version is accepted and the
-    /// handshake may be repeated, each one replacing what the client declared.
     pub fn initialize_with(
         &self,
         request: AcpInitializeRequest,
@@ -221,10 +185,6 @@ where
         })
     }
 
-    /// The method set the reference advertises: the browser methods under the
-    /// provider predicate, the delegated variant and the terminal method under
-    /// their client-capability gates, and nothing at all for a JetBrains
-    /// client whose active provider is already usable.
     fn advertised_auth_methods(
         &self,
         request: &AcpInitializeRequest,
@@ -253,9 +213,6 @@ where
         Ok(auth_methods)
     }
 
-    /// Routes an `authenticate` call to the controller. Reference
-    /// `Agent.authenticate`: the two browser methods are served here, a
-    /// terminal method is executed by the client, and any other id is refused.
     pub async fn authenticate(
         &self,
         method_id: &str,
@@ -264,7 +221,6 @@ where
         self.auth.authenticate(method_id, arguments).await
     }
 
-    /// Sends a request to the client and waits for its answer.
     pub(crate) async fn call_client(&self, method: &str, params: Value) -> Result<Value, AcpError> {
         let client = self.client.as_ref().ok_or_else(|| {
             AcpError::Internal(format!("no client is connected to answer `{method}`"))
@@ -275,16 +231,11 @@ where
             .map_err(AcpError::ClientTool)
     }
 
-    /// The live session the client names, or the reference's
-    /// `SessionNotFoundError`.
     pub(crate) fn session_harness(&self, session_id: &str) -> Result<Arc<AcpHarness<D>>, AcpError> {
         self.find_live_session(session_id)
             .ok_or_else(|| AcpError::SessionNotFound(session_id.to_owned()))
     }
 
-    /// The live session the client names, if any. Reference
-    /// `_find_live_session`: a session is keyed by the one identity both the
-    /// client and the app server address it by.
     pub(crate) fn find_live_session(&self, session_id: &str) -> Option<Arc<AcpHarness<D>>> {
         self.lock_state().sessions.get(session_id).cloned()
     }

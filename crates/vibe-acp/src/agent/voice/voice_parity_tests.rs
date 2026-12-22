@@ -1,18 +1,3 @@
-//! Differential replay of the editor's voice extension.
-//!
-//! `scripts/parity/voice_behavior.py` drives the reference's `VoiceController`
-//! (`vibe/acp/voice.py`) over the terminal client's managers, with the
-//! recorder, the transcription client, the speech client, the player and the
-//! turn summary scripted, and records what each call answered and which
-//! notifications it raised. The `acpBridge` family of the voice corpus, which
-//! `vibe-voice` owns, is replayed here against [`VoiceController`] over the
-//! same scripts. A text the reference authors is held as its length and
-//! SHA-256, so this port's is reduced the same way.
-//!
-//! The reference hands its notifications to `Client.ext_notification`, which
-//! puts them on the wire with a leading underscore; this port's methods are
-//! the wire names, so the reference's are compared with that underscore.
-
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Mutex;
@@ -30,20 +15,12 @@ use vibe_voice::transcribe::{TranscribeEvent, TranscribeFuture};
 
 use super::*;
 
-/// The voice corpus, which the audio crate owns.
 const CORPUS_RELATIVE: &str = "../vibe-voice/tests/voice/corpus.json";
-/// The request identifier and the texts the oracle authored.
 const REQUEST_ID: &str = "fixture-request";
 const USER_MESSAGE: &str = "write the parser";
 const ASSISTANT_TEXT: &str = "Parser written.";
-/// How long a step is given to settle before it is observed, standing for the
-/// oracle's loop turns.
 const SETTLE: Duration = Duration::from_millis(40);
-/// How long a scripted summary takes to answer. A summary is a request to the
-/// app server, which answers after the call that asked for it has returned
-/// and its own notifications have been sent.
 const SUMMARY_LATENCY: Duration = Duration::from_millis(5);
-/// How long a `finish` step waits for the playback it ends to start.
 const PLAYBACK_DEADLINE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Deserialize)]
@@ -71,9 +48,6 @@ struct BridgeCase {
     spoken: Vec<String>,
 }
 
-/// The platform the committed corpus was captured on. The reference words a
-/// microphone failure for its host (`_mic_access_hint`), so a replay on another
-/// host swaps its own hint for the corpus platform's before reducing the text.
 const CORPUS_PLATFORM: &str = "linux";
 
 fn prose(text: &str) -> Value {
@@ -92,8 +66,6 @@ fn prose(text: &str) -> Value {
     })
 }
 
-/// A call's answer or a notification's parameters, with the error text
-/// reduced to prose.
 fn reduced(value: &Value) -> Value {
     let mut value = value.clone();
     if let Some(error) = value.get("error").and_then(Value::as_str) {
@@ -102,7 +74,6 @@ fn reduced(value: &Value) -> Value {
     value
 }
 
-/// The oracle's scripted recorder: one queued block, or the refusal it names.
 struct ScriptedRecorder {
     start_error: Option<RecorderError>,
     stream: Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
@@ -137,7 +108,6 @@ impl AudioRecorder for ScriptedRecorder {
     }
 }
 
-/// The oracle's scripted transcription client.
 struct ScriptedTranscription(Vec<Value>);
 
 impl TranscribeClient for ScriptedTranscription {
@@ -178,8 +148,6 @@ impl TranscribeClient for ScriptedTranscription {
     }
 }
 
-/// The oracle's scripted speech client, which records what it was asked to
-/// say.
 struct ScriptedSpeech {
     spoken: Mutex<Vec<String>>,
 }
@@ -194,15 +162,11 @@ impl SpeechClient for ScriptedSpeech {
     }
 }
 
-/// The oracle's scripted player, which plays until told to finish.
 struct ScriptedOutput {
     current: Mutex<Option<watch::Sender<bool>>>,
 }
 
 impl ScriptedOutput {
-    /// Ends the playback in flight, waiting up to [`PLAYBACK_DEADLINE`] for
-    /// one to start: the oracle finishes a playback its player is running, and
-    /// a loaded host can still be preparing the speech when the step arrives.
     async fn finish(&self) {
         let deadline = tokio::time::Instant::now() + PLAYBACK_DEADLINE;
         loop {
@@ -375,7 +339,6 @@ async fn bridge_case(case: &BridgeCase) -> Observation {
                 other => panic!("the replay calls no `{other}`"),
             };
             observed.insert("result".to_owned(), reduced(&result));
-            // The call's own notifications follow its answer.
             notices.extend(raised);
         }
         tokio::time::sleep(SETTLE).await;
@@ -401,8 +364,6 @@ async fn bridge_case(case: &BridgeCase) -> Observation {
     }
 }
 
-/// The reference's step as this replay records its own: the call or the
-/// playback ending, its answer, and the notifications under their wire names.
 fn wire_step(step: &Value) -> Value {
     let mut step = step.clone();
     if let Some(notices) = step.get_mut("notices").and_then(Value::as_array_mut) {

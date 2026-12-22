@@ -1,12 +1,3 @@
-//! Which handler a JSON-RPC method reaches, and how its parameters are read.
-//!
-//! The reference serves ACP through the `acp` package's router: a method with a
-//! leading underscore is an extension and reaches `ext_method` with the
-//! underscore stripped, any other request must name a route, and a route
-//! validates its parameters before the handler sees them. Members of a
-//! request's `_meta` object are handed to the handler as extra arguments,
-//! which is how a fork's `messageId` and a prompt's display content travel.
-
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -22,7 +13,6 @@ use crate::protocol::{
 };
 use crate::validation::validate_request;
 
-/// The standard requests the reference routes.
 const REQUEST_METHODS: [&str; 11] = [
     "initialize",
     "authenticate",
@@ -41,9 +31,6 @@ tokio::task_local! {
     static FOLLOWUPS: RefCell<Followups>;
 }
 
-/// What a request leaves to happen once its answer is written: notifications
-/// a reference handler scheduled with `asyncio.ensure_future`, and tasks that
-/// wait for the answer before they speak.
 #[derive(Default)]
 pub struct Followups {
     notifications: Vec<(String, Value)>,
@@ -51,8 +38,6 @@ pub struct Followups {
 }
 
 impl Followups {
-    /// Sends the notifications, then releases the waiting tasks, so both land
-    /// behind the answer already queued on `port`.
     pub fn deliver(self, port: &dyn AcpClientPort) {
         for (method, params) in self.notifications {
             port.notify(&method, params);
@@ -63,8 +48,6 @@ impl Followups {
     }
 }
 
-/// Resolves once the request being answered has been answered, or `None`
-/// outside of one.
 pub(crate) fn response_sent() -> Option<oneshot::Receiver<()>> {
     FOLLOWUPS
         .try_with(|followups| {
@@ -79,8 +62,6 @@ impl<D> AcpAgent<D>
 where
     D: TurnDriver + 'static,
 {
-    /// Sends `method` once the request being answered has been answered, or
-    /// right away outside of one.
     pub(crate) fn notify_after_response(&self, method: &str, params: Value) {
         let queued = FOLLOWUPS
             .try_with(|followups| {
@@ -100,9 +81,6 @@ impl<D> AcpAgent<D>
 where
     D: TurnDriver + 'static,
 {
-    /// Answers one request, with the notifications that must reach the
-    /// client only after the answer does: a reference handler schedules
-    /// those with `asyncio.ensure_future`, which runs once it has returned.
     pub async fn handle_request_with_followups(
         self: &Arc<Self>,
         method: &Value,
@@ -116,8 +94,6 @@ where
             .await
     }
 
-    /// Answers one request: the result on success, or the error the client
-    /// is told.
     pub async fn handle_request(
         self: &Arc<Self>,
         method: &Value,
@@ -214,9 +190,6 @@ where
         }
     }
 
-    /// Serves one notification. A notification is answered with nothing, so
-    /// whatever its handler raises is dropped, as the reference's connection
-    /// drops it.
     pub async fn handle_notification(self: &Arc<Self>, method: &Value, params: Value) {
         let Some(name) = method.as_str() else {
             return;
@@ -239,7 +212,6 @@ where
         }
     }
 
-    /// Sends one `session/update` notification to the client.
     pub(crate) fn send_update(&self, update: &AcpSessionUpdate) {
         if let Some(client) = self.client.as_ref()
             && let Ok(params) = serde_json::to_value(update)
@@ -248,7 +220,6 @@ where
         }
     }
 
-    /// Sends `update` about `session_id`.
     pub(crate) fn session_update(&self, session_id: &str, update: Value) {
         self.send_update(&AcpSessionUpdate {
             session_id: session_id.to_owned(),
@@ -257,7 +228,6 @@ where
     }
 }
 
-/// A string member the validator already checked, or empty when it is absent.
 fn string(params: &Value, key: &str) -> String {
     params
         .get(key)

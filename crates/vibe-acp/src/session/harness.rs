@@ -1,6 +1,3 @@
-//! One live session: its canonical service, what it is currently doing, and
-//! the cancellation every waiter observes.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -15,8 +12,6 @@ use vibe_core::sync::lock;
 use crate::client_tools::UpdateBarrier;
 use crate::protocol::AcpError;
 
-/// What a session is currently doing. Reserving has no turn to interrupt yet,
-/// which is why cancellation only latches a flag there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum ActivePhase {
     #[default]
@@ -30,31 +25,14 @@ where
     D: TurnDriver,
 {
     pub(crate) service: tokio::sync::Mutex<HeadlessService<D>>,
-    /// The one identity both the client and the app server address the
-    /// session by.
     pub(crate) session_id: String,
     pub(crate) cwd: String,
-    /// This session's enrollment, held so the lookup it detached is cancelled
-    /// before the session stops. Reference `AgentLoop` holds its experiments
-    /// task for the same reason.
     pub(crate) experiments: Option<Arc<SessionExperiments>>,
-    /// What the session is doing, and the lock that makes claiming work and
-    /// requesting cancellation mutually exclusive.
     active: Mutex<ActivePhase>,
-    /// Whether the current claim has been cancelled. A watch rather than a
-    /// flag plus a notification: every waiter observes the same edge, and a
-    /// waiter that arrives after the edge still sees the level.
     cancel: tokio::sync::watch::Sender<bool>,
-    /// The last version of every public history entry the client was told
-    /// about, which a revision is projected against.
     entries: Mutex<BTreeMap<String, Value>>,
-    /// Work spawned for this session, stopped when it closes.
     tasks: Mutex<Vec<AbortHandle>>,
-    /// What the session is titled, what its first message reads, and the
-    /// label the client was last told, which a title update is measured
-    /// against.
     title: Mutex<DisplayTitle>,
-    /// What orders a delegated tool request behind the updates before it.
     pub(crate) barrier: UpdateBarrier,
 }
 
@@ -88,11 +66,7 @@ where
         })
     }
 
-    /// Records `entry` as the version the client now holds, and returns the
-    /// one it replaces.
     pub(crate) fn remember_entry(&self, entry: &Value) -> Option<Value> {
-        // An effect is identified by its tool call, which a later turn may
-        // reuse, so the turn is part of the key.
         let id = entry.get("id")?.as_str()?;
         let turn = entry
             .get("turnId")
@@ -101,23 +75,18 @@ where
         lock(&self.entries).insert(format!("{turn}\u{0}{id}"), entry.clone())
     }
 
-    /// The last version of entry `id` of `turn` the client was told about.
     pub(crate) fn remembered_entry(&self, turn: &str, id: &str) -> Option<Value> {
         lock(&self.entries)
             .get(&format!("{turn}\u{0}{id}"))
             .cloned()
     }
 
-    /// Records a title the client set, as both the title and the label it
-    /// was last told.
     pub(crate) fn set_display_title(&self, value: &str) {
         let mut title = lock(&self.title);
         title.title = Some(value.to_owned());
         title.shown = Some(value.to_owned());
     }
 
-    /// Records the title and preview the session already has, which is what
-    /// the client was told when it was opened.
     pub(crate) fn seed_display_title(&self, session: &Value) {
         let text = |key: &str| {
             session
@@ -132,15 +101,11 @@ where
         title.shown = title.title.clone().or_else(|| title.preview.clone());
     }
 
-    /// The title and preview the session last published, which a listing
-    /// prefers to the stored ones while the session is open.
     pub(crate) fn names(&self) -> (Option<String>, Option<String>) {
         let title = lock(&self.title);
         (title.title.clone(), title.preview.clone())
     }
 
-    /// Takes the title and preview a Unified Harness session published, and
-    /// returns the label when it changed.
     pub(crate) fn observe_names(
         &self,
         published_title: Option<&str>,
@@ -159,10 +124,6 @@ where
         shown
     }
 
-    /// Folds `entry` into the session's label, and returns the label when it
-    /// changed. Reference `session_updates_for_event` on `SessionUpdated`: a
-    /// title notice names the session, and its first operator message
-    /// previews it until one does.
     pub(crate) fn observe_display_title(&self, entry: &PublicHistoryEntry) -> Option<String> {
         let mut title = lock(&self.title);
         match entry {
@@ -183,36 +144,24 @@ where
         shown
     }
 
-    /// Keeps `handle` so closing the session stops the work behind it.
     pub(crate) fn track(&self, handle: AbortHandle) {
         let mut tasks = lock(&self.tasks);
         tasks.retain(|task| !task.is_finished());
         tasks.push(handle);
     }
 
-    /// Stops every task spawned for this session.
     pub(crate) fn abort_tasks(&self) {
         for task in lock(&self.tasks).drain(..) {
             task.abort();
         }
     }
 
-    /// Attaches the enrollment this session resolves, and starts the lookup.
-    ///
-    /// Reference `start_initialize_experiments` detaches the lookup as soon as
-    /// the session exists, so an editor session reports the same enrollment a
-    /// terminal one does without waiting for it.
     pub(crate) fn resolving_experiments(mut self, experiments: Arc<SessionExperiments>) -> Self {
         experiments.start(&self.session_id);
         self.experiments = Some(experiments);
         self
     }
 
-    /// Claims the session for new work, or reports the conflict.
-    ///
-    /// Clearing the cancellation is part of the claim and happens under the
-    /// phase lock, so a cancel racing the end of the previous claim cannot
-    /// latch onto the next one.
     pub(crate) fn begin(&self, phase: ActivePhase) -> Result<(), AcpError> {
         let mut active = lock(&self.active);
         if *active != ActivePhase::Idle {
@@ -238,8 +187,6 @@ where
         lock(&self.active).clone()
     }
 
-    /// Turn ID of a canonically reserved turn, which is the only phase where
-    /// the driver has something to interrupt.
     pub(crate) fn running_turn_id(&self) -> Option<String> {
         match self.phase() {
             ActivePhase::Running(turn_id) => Some(turn_id),
@@ -247,10 +194,6 @@ where
         }
     }
 
-    /// Cancels whatever the session is doing and reports the phase the request
-    /// observed, which is what tells the caller whether a canonical turn still
-    /// needs interrupting. An idle session latches nothing: there is no claim
-    /// to cancel, and latching would leak into the next one.
     pub(crate) fn request_cancel(&self) -> ActivePhase {
         let active = lock(&self.active);
         if *active != ActivePhase::Idle {
@@ -263,12 +206,8 @@ where
         *self.cancel.borrow()
     }
 
-    /// Resolves once the current claim is cancelled. Safe to await from more
-    /// than one place at a time.
     pub(crate) async fn cancelled(&self) {
         let mut cancelled = self.cancel.subscribe();
-        // The sender outlives every receiver it hands out, so the wait only
-        // ends on the value this asks for.
         let _ = cancelled.wait_for(|cancelled| *cancelled).await;
     }
 }

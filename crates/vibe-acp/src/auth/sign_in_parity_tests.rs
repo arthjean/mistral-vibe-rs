@@ -1,15 +1,3 @@
-//! Differential replay of the editor-protocol sign-in against the reference.
-//!
-//! `scripts/parity/setup_auth.py` drives the reference's `AcpAuthController`
-//! (`vibe/acp/auth.py`) through its constructor ports and records, per case,
-//! the provider the sign-in service was built for, the key save, the tenant
-//! lookup and the batched credentials write, and the response meta or the
-//! JSON-RPC error code. This module replays every case through
-//! [`AuthController`] over an environment scripted the same way: the
-//! `/whoami` answer feeds the shared tenant adoption, and the persisters
-//! answer what the case scripts. The live recapture belongs to the setup-auth
-//! replay in `vibe-core`, which owns the corpus.
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -31,7 +19,6 @@ use super::{
 
 const CORPUS_RELATIVE: &str = "crates/vibe-core/tests/setup-auth/corpus.json";
 
-/// Fewer cases than this means the family stopped being captured.
 const MINIMUM_CASES: usize = 31;
 
 #[derive(Debug, Deserialize)]
@@ -84,8 +71,6 @@ fn provider_fields(provider: &Table) -> Value {
     })
 }
 
-/// The configured provider: the shipped Mistral entry with the case's
-/// overrides, or a generic provider that cannot browser sign-in.
 fn configured_provider(spec: &Value) -> Table {
     if spec == "generic" {
         let mut table = Table::new();

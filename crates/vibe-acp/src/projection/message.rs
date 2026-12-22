@@ -1,11 +1,7 @@
-//! Message and reasoning entries as message and thought chunks.
-
 use serde_json::{Value, json};
 
 use super::{object, text_field};
 
-/// The concatenated text of a message's text blocks, which is what a
-/// revision's delta is measured against.
 pub(super) fn message_text(entry: &Value) -> String {
     entry
         .get("content")

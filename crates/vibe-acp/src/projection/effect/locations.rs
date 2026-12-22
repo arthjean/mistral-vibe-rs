@@ -1,6 +1,3 @@
-//! Where an effect points the client: the files it touched, the matches it
-//! found, the pages it read.
-
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -8,8 +5,6 @@ use serde_json::{Value, json};
 use super::{detail, effect_kind, effect_output};
 use crate::projection::object;
 
-/// What the default read limit is, which decides whether a read renders as a
-/// file or as a line range.
 const DEFAULT_READ_LIMIT: i64 = 2_000;
 
 pub(super) fn effect_locations(entry: &Value) -> Option<Vec<Value>> {
@@ -168,8 +163,6 @@ fn read_result_location(output: &Value) -> Value {
     ])
 }
 
-/// An absolute, symlink-resolved path, the way `Path.resolve` answers even
-/// for a path that does not exist.
 pub(super) fn resolved_path(value: &str) -> String {
     let path = Path::new(value);
     let absolute = if path.is_absolute() {
@@ -177,7 +170,6 @@ pub(super) fn resolved_path(value: &str) -> String {
     } else {
         std::env::current_dir().unwrap_or_default().join(path)
     };
-    // Resolve the longest existing prefix and keep the rest as written.
     let mut existing = absolute.clone();
     let mut rest = Vec::new();
     loop {

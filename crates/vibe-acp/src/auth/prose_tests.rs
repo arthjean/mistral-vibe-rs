@@ -1,13 +1,3 @@
-//! `NOTICE` guard for the labels the authentication methods advertise.
-//!
-//! The reference names and describes each editor-protocol authentication
-//! method in authored prose this repository may not ship, so
-//! `scripts/parity/setup_auth.py` records each run as a length plus a SHA-256
-//! in the setup-auth corpus and nothing else. This module reads that corpus
-//! and holds every label [`super::browser_method`] and
-//! [`super::terminal_method`] publish permanently unequal to it: a label whose
-//! digest ever conforms is a label that was copied, and the test fails.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,8 +9,6 @@ use vibe_core::parity::is_pin_commit;
 
 use super::{browser_method, terminal_method};
 
-/// The corpus lives with the crate that captures it; this crate reads the same
-/// committed file rather than capturing a second copy of five digests.
 const CORPUS_RELATIVE: &str = "crates/vibe-core/tests/setup-auth/corpus.json";
 const CAPTURE_SCRIPT: &str = "scripts/parity/setup_auth.py";
 
@@ -78,7 +66,6 @@ fn recorded_runs() -> BTreeMap<String, Digested> {
         .collect()
 }
 
-/// What this build publishes, keyed by the surface the corpus records.
 fn published_runs() -> BTreeMap<String, String> {
     let browser = browser_method("browser-auth");
     let terminal = terminal_method();
@@ -123,8 +110,6 @@ fn every_advertised_label_is_this_ports_own_prose() {
         "the corpus and this build disagree on which labels exist, so a run would go unchecked"
     );
     for (surface, value) in &published {
-        // The key sets were just compared, so every published surface is
-        // recorded.
         let reference = recorded.get(surface).expect("the corpus records it");
         assert_ne!(
             &digested(value),
@@ -134,8 +119,6 @@ fn every_advertised_label_is_this_ports_own_prose() {
     }
 }
 
-/// The guard is only meaningful while the labels are real sentences: an empty
-/// or one-word label would differ from the reference for the wrong reason.
 #[test]
 fn every_advertised_label_is_a_sentence_of_this_ports_own() {
     for (surface, value) in published_runs() {

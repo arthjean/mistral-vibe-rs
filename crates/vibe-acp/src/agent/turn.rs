@@ -1,11 +1,3 @@
-//! `session/prompt`: a slash command or a turn, streamed to the client as it
-//! runs.
-//!
-//! Reference `VibeAcpAgent.prompt` and `_forward_event`. Every entry the app
-//! server adds or revises is projected through [`crate::projection`], the
-//! session title is re-announced when it changes, and the callbacks a turn
-//! raises are answered in [`callbacks`].
-
 pub(crate) mod callbacks;
 
 use std::sync::Arc;
@@ -29,14 +21,10 @@ use crate::protocol::AcpError;
 use crate::session::AcpHarness;
 use crate::session::harness::ActivePhase;
 
-/// Interval at which the canonical callback queue is drained while a turn runs.
 const CALLBACK_POLL: Duration = Duration::from_millis(5);
 
-/// The `_meta` key a client carries the rendered form of its prompt under.
-/// Reference `USER_DISPLAY_CONTENT_META_KEY`.
 const USER_DISPLAY_CONTENT_META_KEY: &str = "user_display_content";
 
-/// What a turn runs on.
 struct TurnInput {
     text: String,
     client_message_id: Option<String>,
@@ -46,7 +34,6 @@ struct TurnInput {
     injected: bool,
 }
 
-/// How a turn ended.
 enum TurnEnd {
     Completed(vibe_app_server::client::ProgrammaticTurn),
     Cancelled,
@@ -56,7 +43,6 @@ impl<D> AcpAgent<D>
 where
     D: TurnDriver + 'static,
 {
-    /// Reference `prompt`.
     pub async fn prompt_content(
         self: &Arc<Self>,
         session_id: &str,
@@ -96,8 +82,6 @@ where
         self.run_prompt_turn(&harness, input).await
     }
 
-    /// Reference `cancel`: the prompt the session runs stops, and a turn it
-    /// already started is interrupted.
     pub async fn cancel(&self, session_id: &str) -> Result<(), AcpError> {
         let harness = self.session_harness(session_id)?;
         self.record(
@@ -161,16 +145,12 @@ where
         Ok(response)
     }
 
-    /// Forwards one update of the running turn, with the usage report a
-    /// statistics change left pending once a tool call starts.
     async fn route_update(
         &self,
         harness: &AcpHarness<D>,
         update: ProgrammaticUpdate,
         usage_pending: &mut bool,
     ) {
-        // A Unified Harness session reports each accounting it publishes, as
-        // reference `_forward_event` answers every `StatsUpdated`.
         if let ProgrammaticUpdate::Accounting {
             stats,
             context_window,
@@ -198,7 +178,6 @@ where
         self.forward_update(harness, update);
     }
 
-    /// Reference `feedback.should_show`, recorded as asked when it answers yes.
     async fn should_show_feedback(&self, harness: &AcpHarness<D>) -> bool {
         let show = self
             .call(
@@ -248,9 +227,6 @@ where
             user_display_content: input.display,
             mention_stats: None,
         };
-        // Reference `_announce_turn_started` publishes the statistics as the
-        // turn opens, before the turn counts as a step; a Unified Harness
-        // session publishes its own once the turn has started.
         let opening_usage = if self.harness.use_unified {
             None
         } else {
@@ -292,10 +268,6 @@ where
         callback_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let run = driver.run(&reservation, observer);
         tokio::pin!(run);
-        // Reference `_forward_event` answers `StatsUpdated` with a usage update
-        // from a task of its own, which reads the statistics only once the
-        // prompt awaits something: a tool the model asked for, or the end of
-        // the turn. A usage report waits for the same moment here.
         let mut usage_pending = false;
         let (mut flushes, _barrier) = harness.barrier.install();
         let outcome: Result<TurnOutcome, DriverError> = loop {
@@ -314,8 +286,6 @@ where
                     let _ = acknowledge.send(());
                 }
                 _ = callback_poll.tick() => {
-                    // Everything the turn raised before the question reaches
-                    // the client before the question does.
                     while let Ok(update) = updates.try_recv() {
                         self.route_update(harness, update, &mut usage_pending).await;
                     }
@@ -332,8 +302,6 @@ where
                 }
             }
         };
-        // What the turn raised before it ended still reaches the client the
-        // way the loop routes it, accounting included.
         while let Ok(update) = updates.try_recv() {
             self.route_update(harness, update, &mut usage_pending).await;
         }
@@ -361,7 +329,6 @@ where
                 if cancelled {
                     return Ok(TurnEnd::Cancelled);
                 }
-                // The failed turn still publishes its statistics.
                 self.send_usage_update(harness);
                 let mapped = self.driver_error(harness, &error, code).await;
                 Err(TurnFailure::Turn(code, mapped))
@@ -369,7 +336,6 @@ where
         }
     }
 
-    /// Reference `from_public_error`: the ACP error a failed turn becomes.
     async fn driver_error(
         &self,
         harness: &AcpHarness<D>,
@@ -387,9 +353,6 @@ where
         if unauthorized {
             return AcpError::Configuration(error.to_string());
         }
-        // Reference `from_public_error` reads the provider, the model and a
-        // refusal's reasons off the published details; a failure that carries
-        // none names the active model.
         let details = vibe_app_server::client::turn_error_details(error);
         let detail = |name: &str| details.get(name).and_then(Value::as_str).map(str::to_owned);
         let (active_provider, active_model) = self.active_provider(harness).await;
@@ -423,7 +386,6 @@ where
         }
     }
 
-    /// The provider name and model name of the active model.
     async fn active_provider(&self, harness: &AcpHarness<D>) -> (String, String) {
         let config = self.config_view(harness).await.unwrap_or(Value::Null);
         let model = config
@@ -439,7 +401,6 @@ where
         (provider, model)
     }
 
-    /// Projects one update the app server published while a turn ran.
     pub(crate) fn forward_update(&self, harness: &AcpHarness<D>, update: ProgrammaticUpdate) {
         if let ProgrammaticUpdate::Renamed { title, preview } = &update {
             if let Some(shown) = harness.observe_names(title.as_deref(), preview.as_deref()) {
@@ -472,8 +433,6 @@ where
     }
 }
 
-/// Whether `update` is a tool call starting, which is where the reference's
-/// prompt first waits on something after a model response.
 fn starts_effect(update: &ProgrammaticUpdate) -> bool {
     let ProgrammaticUpdate::HistoryEntry { entry, .. } = update else {
         return false;
@@ -484,16 +443,11 @@ fn starts_effect(update: &ProgrammaticUpdate) -> bool {
     )
 }
 
-/// Why a turn did not end.
 enum TurnFailure {
-    /// The turn failed with a code a client branches on.
     Turn(TurnErrorCode, AcpError),
-    /// Something around the turn failed.
     Other(AcpError),
 }
 
-/// A reservation the app server refused: a session already running a turn is
-/// what the reference reports as an internal error.
 fn reserve_error(error: vibe_app_server::client::ClientError) -> AcpError {
     AcpError::Internal(error.to_string())
 }

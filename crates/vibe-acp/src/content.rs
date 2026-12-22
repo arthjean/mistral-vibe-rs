@@ -1,11 +1,3 @@
-//! A prompt's ACP blocks, read as the turn the app server runs.
-//!
-//! Reference `project_prompt` (`vibe/acp/content.py`) and
-//! `extract_image_attachments` (`vibe/acp/image_blocks.py`): the text blocks
-//! are joined, embedded and linked resources become user resources, images
-//! become inline attachments, and the blocks a client marked automatic are
-//! moved after the ones the user wrote.
-
 use base64::Engine;
 use serde_json::{Value, json};
 use vibe_core::pycompat::truthy;
@@ -13,12 +5,9 @@ use vibe_core::pycompat::truthy;
 use crate::projection::object;
 use crate::protocol::AcpError;
 
-/// Reference `MAX_IMAGES_PER_MESSAGE`.
 const MAX_IMAGES_PER_MESSAGE: usize = 8;
-/// Reference `MAX_IMAGE_BYTES`.
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 
-/// What a prompt is sent as.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ProjectedPrompt {
     pub(crate) text: String,
@@ -96,7 +85,6 @@ pub(crate) fn project_prompt(blocks: &[Value]) -> Result<ProjectedPrompt, AcpErr
     })
 }
 
-/// Reference `extract_image_attachments`.
 fn image_attachments(blocks: &[&Value]) -> Result<Vec<Value>, AcpError> {
     let images = blocks
         .iter()
@@ -169,8 +157,6 @@ fn image_attachment(block: &Value) -> Result<Value, AcpError> {
     }))
 }
 
-/// Reference `UserDisplayContent`: a version and a host that are not blank,
-/// and a list of objects, with nothing else.
 pub(crate) fn validate_display_content(value: &Value) -> Result<(), String> {
     let object = value
         .as_object()

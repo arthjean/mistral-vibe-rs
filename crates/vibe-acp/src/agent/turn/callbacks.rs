@@ -1,9 +1,3 @@
-//! The callbacks a turn raises, answered by asking the client.
-//!
-//! Reference `VibeAcpAgent._answer_callback` and `_answer_user_input`: an
-//! approval becomes a permission request, a question becomes a form
-//! elicitation, and anything the client cannot answer is denied.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -19,7 +13,6 @@ use crate::projection::updated_entry_updates;
 use crate::protocol::AcpError;
 use crate::session::AcpHarness;
 
-/// The feedback a rejected approval hands the model.
 const REJECTION_FEEDBACK: &str = "The user turned this tool call down; suggest another approach.";
 
 impl<D> AcpAgent<D>
@@ -42,8 +35,6 @@ where
             else {
                 continue;
             };
-            // Reference `EventProjector.open_callback`: the effect waiting on
-            // the answer is blocked until it comes, then runs again.
             let effect = detail.related_entry_id().map(|related| {
                 (
                     metadata.turn_id.clone().unwrap_or_default(),
@@ -65,9 +56,6 @@ where
                     let permissions = required_permissions
                         .iter()
                         .map(|permission| {
-                            // Reference `build_permission_options` dumps each
-                            // requirement with `exclude_none`, so a grant root
-                            // appears only when the target offers one.
                             let mut meta = json!({
                                 "scope": permission.scope,
                                 "invocation_pattern": permission.invocation_pattern,
@@ -103,8 +91,6 @@ where
                                 }),
                                 &message,
                             )?;
-                            // A refusal fails the turn, which settles the
-                            // effect; it never runs again.
                             continue;
                         }
                     }
@@ -122,8 +108,6 @@ where
         Ok(())
     }
 
-    /// Moves the effect `related` of `turn` to blocked on `callback`, or back
-    /// to running, and tells the client what changed.
     fn mark_effect(
         &self,
         harness: &AcpHarness<D>,
@@ -131,7 +115,6 @@ where
         related: &str,
         callback: Option<&str>,
     ) {
-        // A Unified Harness session publishes its effects' states itself.
         if self.harness.use_unified {
             return;
         }
@@ -161,10 +144,6 @@ where
         }
     }
 
-    /// Reference `_answer_callback` for an approval.
-    ///
-    /// `scoped` holds the lasting options of an approval that offers path
-    /// scopes, which replace the plain session and permanent ones.
     async fn answer_approval(
         &self,
         harness: &Arc<AcpHarness<D>>,
@@ -257,9 +236,6 @@ where
         Ok(output)
     }
 
-    /// Reference `_answer_user_input`: the questions as a form, and the
-    /// answers read back. The inner error is a reply the client gave that
-    /// does not answer the form.
     async fn answer_user_input(
         &self,
         harness: &Arc<AcpHarness<D>>,
@@ -301,19 +277,13 @@ where
     }
 }
 
-/// One lasting option of an approval that offers path scopes.
 struct ScopedOption {
     id: String,
     name: String,
-    /// The decision the option answers with.
     decision: &'static str,
     scope: PathGrantScope,
 }
 
-/// Reference `build_permission_options` for an approval that offers path
-/// scopes: one session option per scope, then one permanent option per scope,
-/// under the four option identifiers the reference's `ToolOption` declares.
-/// The names are this port's own, composed from [`path_scope_target`].
 fn scoped_permission_options(
     required_permissions: &[PermissionRequirement],
     path_scope_choices: &[PathGrantScope],
@@ -343,8 +313,6 @@ fn denied_question() -> Value {
     json!({"type": "user_input", "result": {"answers": [], "cancelled": true}})
 }
 
-/// Reference `_build_elicitation_schema`: one property per question, a
-/// single choice as a string and a multiple choice as an array.
 fn elicitation_schema(request: &UserQuestionRequest) -> Value {
     let mut properties = Map::new();
     for (index, question) in request.questions.iter().enumerate() {
@@ -375,8 +343,6 @@ fn elicitation_schema(request: &UserQuestionRequest) -> Value {
         properties.insert(format!("q{index}"), property);
     }
     let required = properties.keys().cloned().collect::<Vec<_>>();
-    // The reference's `ElicitationSchema` leaves its `type` default unset, so
-    // the wire object carries no `type` key.
     let mut schema = json!({
         "properties": properties,
         "required": required,
@@ -387,7 +353,6 @@ fn elicitation_schema(request: &UserQuestionRequest) -> Value {
     schema
 }
 
-/// Reference `_elicit_user_answers`.
 fn user_answers(
     request: &UserQuestionRequest,
     content: &Map<String, Value>,

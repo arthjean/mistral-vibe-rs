@@ -1,6 +1,3 @@
-//! US-022: permissions, cancellation, retries, MCP tools, and client
-//! delegation, as an editor drives them.
-
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -65,12 +62,9 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// What the editor answers a permission request with.
 #[derive(Clone, Copy, Debug)]
 enum Choice {
     Select(&'static str),
-    /// The editor closed the dialog: the `cancelled` outcome, without
-    /// canceling the prompt.
     Dismiss,
 }
 
@@ -87,12 +81,10 @@ impl Choice {
     }
 }
 
-/// Answers every permission request with `choice`.
 fn answer_permissions(rpc: &mut Rpc, choice: Choice) {
     rpc.respond("session/request_permission", move |_| choice.answer());
 }
 
-/// The permission requests the editor answered so far.
 fn asked(rpc: &Rpc) -> usize {
     rpc.exchanges()
         .iter()
@@ -100,8 +92,6 @@ fn asked(rpc: &Rpc) -> usize {
         .count()
 }
 
-/// `(case, answer, file written, asked again on the next call)`, measured
-/// against the reference on 2026-10-29.
 #[allow(clippy::type_complexity)]
 const ANSWERS: &[(&str, (Choice, bool, bool))] = &[
     ("allow_once", (Choice::Select("allow_once"), true, true)),
@@ -147,8 +137,6 @@ fn approval(ctx: &mut Ctx, (choice, written, asks_again): (Choice, bool, bool)) 
     })
 }
 
-/// The option ids the reference offers for a write outside the work tree,
-/// measured on 2026-10-29.
 const OUTSIDE_OPTIONS: [&str; 4] = [
     "allow_once",
     "allow_session_exact",
@@ -189,7 +177,6 @@ fn outside_options(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// Waits until `path` exists.
 fn await_file(path: &std::path::Path, deadline: Duration) -> Outcome {
     let until = Instant::now() + vibe_e2e::scaled(deadline);
     while !path.exists() {
@@ -213,8 +200,6 @@ fn cancel_running(ctx: &mut Ctx) -> Outcome {
         "session/prompt",
         json!({"sessionId": session, "prompt": [{"type": "text", "text": "wait"}]}),
     )?;
-    // Answered by hand: nothing reads the connection while the file is
-    // awaited.
     let request = rpc.await_request(|m| m["method"] == "session/request_permission", PROMPT)?;
     rpc.reply(&request, Choice::Select("allow_once").json())?;
     await_file(&world.work().join("started.txt"), PROMPT)?;
@@ -223,7 +208,6 @@ fn cancel_running(ctx: &mut Ctx) -> Outcome {
     ensure(response["result"]["stopReason"] == "cancelled", || {
         format!("the canceled prompt answered {response}")
     })?;
-    // The command would write its file 3 s after it started.
     let late = world.work().join("late.txt");
     let until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < until {
@@ -248,8 +232,6 @@ fn cancel_pending(ctx: &mut Ctx) -> Outcome {
         json!({"sessionId": session, "prompt": [{"type": "text", "text": "ask me"}]}),
     )?;
     let request = rpc.await_request(|m| m["method"] == "session/request_permission", PROMPT)?;
-    // Zed's order: the cancel first, then the cancelled answer to every
-    // pending request.
     rpc.notify("session/cancel", json!({"sessionId": session}))?;
     rpc.reply(&request, json!({"outcome": {"outcome": "cancelled"}}))?;
     let response = rpc.response_within(id, PROMPT)?;
@@ -295,7 +277,6 @@ fn retried(ctx: &mut Ctx, status: u16) -> Outcome {
     })
 }
 
-/// A stdio server `e2e` publishing `lookup`, which answers `forty-two`.
 fn lookup_server() -> Mcp {
     Mcp::new()
         .tool(json!({
@@ -306,7 +287,6 @@ fn lookup_server() -> Mcp {
         .react("lookup", json!({"result": text_result("forty-two")}))
 }
 
-/// The content of the tool message of the last turn request.
 fn last_tool_message(world: &World) -> Outcome<String> {
     let last = turns(world).pop().ok_or("no turn request")?;
     last.messages()
@@ -367,8 +347,6 @@ fn editor_mcp(ctx: &mut Ctx) -> Outcome {
         .ok_or_else(|| format!("session/new answered {created}"))?
         .to_owned();
     prompt_ends(&mut rpc, &session, "look it up", "end_turn")?;
-    // Measured on 2026-10-29: the reference starts the server again for the
-    // call, which reaches it, and reports the call as a transport failure.
     let message = last_tool_message(&world)?;
     ensure(message.contains("mcp_transport_failed"), || {
         format!("the call through the editor's MCP server returned {message}")
@@ -383,8 +361,6 @@ fn editor_mcp(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// The client requests a legacy-harness read, write, and command raise, in
-/// the reference's order, measured on 2026-10-29.
 const DELEGATED: &[&str] = &[
     "fs/read_text_file",
     "fs/write_text_file",

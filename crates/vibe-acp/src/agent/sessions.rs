@@ -1,9 +1,3 @@
-//! Opening, reattaching, forking, listing, and closing sessions.
-//!
-//! Reference `VibeAcpAgent.new_session`, `load_session`, `resume_session`,
-//! `fork_session`, `close_session`, `list_sessions`, `set_session_mode`, and
-//! `set_config_option`.
-
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -20,11 +14,8 @@ use crate::protocol::{AcpError, AcpForkSession, AcpLoadSession, AcpNewSession};
 use crate::router::response_sent;
 use crate::session::AcpHarness;
 
-/// The tools a client that cannot answer a question has disabled. Reference
-/// `NON_INTERACTIVE_DISABLED_TOOLS`.
 const NON_INTERACTIVE_DISABLED_TOOLS: [&str; 2] = ["ask_user_question", "exit_plan_mode"];
 
-/// Which session `create_session` opens.
 enum Intent<'a> {
     New,
     Resume(&'a str),
@@ -53,16 +44,12 @@ where
         }))
     }
 
-    /// Reference `load_session`: the saved session is opened, its transcript
-    /// replayed to the client, and its settings answered.
     pub async fn load_session(
         self: &Arc<Self>,
         request: AcpLoadSession,
     ) -> Result<Value, AcpError> {
         let live = self.lock_state().sessions.get(&request.session_id).cloned();
         if let Some(live) = live {
-            // The Unified Harness reopens a session from its store whoever
-            // holds it, and the client then follows the reopened one.
             if !self.harness.use_unified {
                 return Err(AcpError::Configuration(format!(
                     "session `{}` is already open",
@@ -103,8 +90,6 @@ where
         }))
     }
 
-    /// Reference `resume_session`: a session that is not live is opened
-    /// without replaying anything, and either way the answer is empty.
     pub async fn resume_session(
         self: &Arc<Self>,
         request: AcpLoadSession,
@@ -126,8 +111,6 @@ where
         Ok(json!({}))
     }
 
-    /// Reference `fork_session`: the live source is forked at the message the
-    /// client names, and the fork is opened as a session of its own.
     pub async fn fork_session(
         self: &Arc<Self>,
         request: AcpForkSession,
@@ -157,7 +140,6 @@ where
         }))
     }
 
-    /// Reference `close_session`: only a live session can be closed.
     pub async fn close_session(&self, session_id: &str) -> Result<(), AcpError> {
         let harness = self
             .lock_state()
@@ -168,19 +150,15 @@ where
         Ok(())
     }
 
-    /// Stops every live session, which is what a closing connection does.
     pub async fn disconnect(&self) -> Result<(), AcpError> {
         let sessions = std::mem::take(&mut self.lock_state().sessions);
         for harness in sessions.into_values() {
             stop_session(&harness).await;
         }
-        // Reference `VibeAcpAgent` closes its voice controller last.
         self.voice.close().await;
         Ok(())
     }
 
-    /// Reference `list_sessions`: every saved session, titled by its title or
-    /// else its first message.
     pub async fn list_sessions(&self, cwd: Option<&str>) -> Result<Value, AcpError> {
         let working_directory = std::env::current_dir()
             .map(|path| path.to_string_lossy().into_owned())
@@ -195,8 +173,6 @@ where
         let listed = self.with_probe(&working_directory, &[], |probe| {
             Ok(probe.public_call("internal/session/list", params)?)
         })?;
-        // The marker root names the vibe home; the transcripts live where its
-        // configuration saves them.
         let save_dir = self.session_root.as_deref().map(|root| {
             vibe_app_server::workspace::WorkspaceService::for_runtime_session_root(
                 root,
@@ -212,8 +188,6 @@ where
                 .filter(|text| !text.is_empty())
                 .map(ToOwned::to_owned)
         };
-        // A session is saved once it holds a message; the store keeps the
-        // record of an empty one, which the reference never wrote.
         let sessions = listed
             .get("sessions")
             .and_then(Value::as_array)
@@ -241,9 +215,6 @@ where
         Ok(json!({"sessions": sessions}))
     }
 
-    /// [`Self::list_sessions`] on the Unified Harness: reference
-    /// `HostResources.list_sessions` pages through `session/list`, and an
-    /// untitled session reads as its preview.
     fn list_unified_sessions(
         &self,
         working_directory: &str,
@@ -283,8 +254,6 @@ where
                         item.get("updatedAt").and_then(Value::as_u64).unwrap_or(0),
                     ),
                 });
-                // Reference `_live_listed_sessions`: one host serves every
-                // session there, so an open one is listed as it stands.
                 let live = item
                     .get("id")
                     .and_then(Value::as_str)
@@ -304,8 +273,6 @@ where
         Ok(json!({"sessions": sessions}))
     }
 
-    /// Reference `set_session_mode`: a mode the session does not offer is
-    /// ignored rather than refused.
     pub async fn set_mode(&self, session_id: &str, mode_id: &str) -> Result<(), AcpError> {
         let harness = self.session_harness(session_id)?;
         if !self.is_primary_mode(&harness, mode_id).await? {
@@ -320,7 +287,6 @@ where
         Ok(())
     }
 
-    /// Reference `set_config_option`.
     pub async fn set_config_option(
         &self,
         session_id: &str,
@@ -353,8 +319,6 @@ where
             ("thinking", Some(level))
                 if ["off", "low", "medium", "high", "max"].contains(&level) =>
             {
-                // Reference `model_config_write_ops`: thinking is stored on
-                // the active model's entry.
                 let config = self.config_view(&harness).await?;
                 let alias = config
                     .pointer("/activeModel/alias")
@@ -405,7 +369,6 @@ where
             }))
     }
 
-    /// The public state of the session, history included.
     pub(crate) async fn session_state(&self, harness: &AcpHarness<D>) -> Result<Value, AcpError> {
         Ok(self
             .call(harness, "session/read", json!({}))
@@ -414,8 +377,6 @@ where
             .unwrap_or(Value::Null))
     }
 
-    /// Reference `_create_session`: one canonical session under the client
-    /// this connection describes, registered and warmed up.
     async fn create_session(
         self: &Arc<Self>,
         cwd: &str,
@@ -458,8 +419,6 @@ where
             thinking: false,
             reasoning_effort: None,
             auto_approve: false,
-            // The reference declares the editor launch headless, as it does
-            // the programmatic one (`vibe/acp/entrypoint.py`).
             headless: true,
             resume: resume.clone(),
             continue_session: false,
@@ -513,13 +472,9 @@ where
         Ok(harness)
     }
 
-    /// Reference `_warm_up`: once the session's servers settle, the client is
-    /// told which MCP servers failed to connect.
     fn warm_up(self: &Arc<Self>, harness: &Arc<AcpHarness<D>>) {
         let agent = Arc::clone(self);
         let session = Arc::clone(harness);
-        // The reference spawns this and speaks only once the servers settle,
-        // which is always after the session's own answer.
         let answered = response_sent();
         let task = tokio::spawn(async move {
             let failures = {
@@ -539,8 +494,6 @@ where
                 lines.extend(failures.iter().map(|failure| format!("- {failure}")));
                 agent.command_message(&session, &lines.join("\n"), None);
             }
-            // Reference `_notify_mcp_auth`: the servers still waiting on an
-            // OAuth sign-in, by name.
             let sources = agent
                 .call(&session, "mcp/read", json!({}))
                 .await
@@ -570,8 +523,6 @@ where
         harness.track(task.abort_handle());
     }
 
-    /// Reference `_send_initial_commands`: the command catalog, shortly after
-    /// the session exists.
     fn send_initial_commands(self: &Arc<Self>, harness: &Arc<AcpHarness<D>>) {
         let agent = Arc::clone(self);
         let session = Arc::clone(harness);
@@ -583,7 +534,6 @@ where
     }
 }
 
-/// The title a session is shown under: its own, or else its first message.
 pub(crate) fn display_title(session: &Value) -> Option<String> {
     session
         .get("title")
@@ -598,7 +548,6 @@ pub(crate) fn display_title(session: &Value) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-/// The entries of a public session state.
 pub(crate) fn history_entries(state: &Value) -> Vec<Value> {
     state
         .get("history")
@@ -607,7 +556,6 @@ pub(crate) fn history_entries(state: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// How the reference reports a session that could not be opened.
 fn start_error(error: ClientError, resumed: Option<&str>) -> AcpError {
     match (&error, resumed) {
         (ClientError::Protocol(ProtocolErrorCode::NotFound, _), Some(session_id)) => {
@@ -621,8 +569,6 @@ fn start_error(error: ClientError, resumed: Option<&str>) -> AcpError {
     }
 }
 
-/// An app-server refusal, reported the way the reference reports it: as an
-/// invalid request carrying the server's message.
 pub(crate) fn invalid_request(error: AcpError) -> AcpError {
     match error {
         AcpError::AppServer(ClientError::Protocol(_, message)) => AcpError::InvalidParams(message),
@@ -630,8 +576,6 @@ pub(crate) fn invalid_request(error: AcpError) -> AcpError {
     }
 }
 
-/// Stops a session the agent no longer holds: its tasks, any turn it runs,
-/// and its canonical session.
 async fn stop_session<D>(harness: &AcpHarness<D>)
 where
     D: TurnDriver,

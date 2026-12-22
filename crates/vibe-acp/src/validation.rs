@@ -1,31 +1,17 @@
-//! Request validation in the shape the reference's router reports it.
-//!
-//! The reference validates every request against the ACP schema with pydantic
-//! before its handler runs, and answers a failure with `Invalid params` and the
-//! validator's error list under `data.errors`. That list is a client-visible
-//! contract: an editor can point at the exact field. This module holds the
-//! schema of the requests the agent routes, as the Agent Client Protocol
-//! publishes it, and reproduces the validator's lax conversions, its error
-//! vocabulary, its locations and its union reporting.
-
 use serde_json::{Map, Value, json};
 use vibe_core::pycompat::pydantic;
 
 use crate::protocol::AcpError;
 
-/// One accepted shape for a value.
 pub(crate) enum Ty {
     Str,
     Int,
     Float,
     Bool,
-    /// Anything at all, including a missing-but-required marker's input.
     Any,
     Dict,
     List(&'static Ty),
     Model(&'static Model),
-    /// A plain union: the first member that validates wins, and a value that
-    /// fits none reports every member's errors under the member's name.
     Union(&'static [&'static Model]),
     Literal(&'static str),
 }
@@ -33,7 +19,6 @@ pub(crate) enum Ty {
 pub(crate) struct Field {
     alias: &'static str,
     required: bool,
-    /// An optional field also accepts `null`.
     ty: Ty,
 }
 
@@ -252,8 +237,6 @@ static IMPLEMENTATION: Model = Model {
 static INITIALIZE: Model = Model {
     name: "InitializeRequest",
     fields: &[
-        // The schema coerces any value into a version it can answer with, so
-        // only its absence is refused.
         required("protocolVersion", Ty::Any),
         optional("clientCapabilities", Ty::Model(&CLIENT_CAPABILITIES)),
         optional("clientInfo", Ty::Model(&IMPLEMENTATION)),
@@ -347,8 +330,6 @@ static FORK_OR_RESUME: Model = Model {
     ],
 };
 
-/// The schema one standard method validates its parameters against, or
-/// `None` for a method the router does not serve.
 fn request_model(method: &str, params: &Value) -> Option<&'static Model> {
     Some(match method {
         "initialize" => &INITIALIZE,
@@ -360,8 +341,6 @@ fn request_model(method: &str, params: &Value) -> Option<&'static Model> {
         "session/set_mode" => &SET_MODE,
         "session/prompt" => &PROMPT,
         "session/set_config_option" => {
-            // The router picks the boolean form by its tag and every other
-            // payload is read as a selection.
             if params.get("type").and_then(Value::as_str) == Some("boolean") {
                 &SET_BOOLEAN_OPTION
             } else {
@@ -373,8 +352,6 @@ fn request_model(method: &str, params: &Value) -> Option<&'static Model> {
     })
 }
 
-/// Validates the parameters of a standard method, reporting every problem at
-/// once the way the reference's validator does.
 pub(crate) fn validate_request(method: &str, params: &Value) -> Result<(), AcpError> {
     let Some(model) = request_model(method, params) else {
         return Ok(());
@@ -489,7 +466,6 @@ fn validate_value(ty: &Ty, value: &Value, loc: &[Value], errors: &mut Vec<Value>
     }
 }
 
-/// Records the refusal of pydantic's lax reading, if it refused.
 fn refuse<T>(
     read: Result<T, pydantic::Refusal>,
     value: &Value,

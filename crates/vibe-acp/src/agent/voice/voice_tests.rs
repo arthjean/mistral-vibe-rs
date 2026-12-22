@@ -1,6 +1,3 @@
-//! The voice controller against scripted devices and endpoints: what each
-//! call answers and which `_voice/*` notifications it raises, in order.
-
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -41,8 +38,6 @@ impl AudioRecorder for FakeRecorder {
     }
 }
 
-/// An endpoint that says `words`, then fails with `error` or finishes once the
-/// recording has.
 struct FakeClient {
     words: &'static [&'static str],
     error: Option<&'static str>,
@@ -81,7 +76,6 @@ impl SpeechClient for WavClient {
     }
 }
 
-/// A device that plays until `finish` is sent.
 struct HeldOutput {
     finish: watch::Sender<bool>,
 }
@@ -187,7 +181,6 @@ impl Fixture {
         })
     }
 
-    /// Waits until `count` notifications were sent outside a response.
     async fn sent(&self, count: usize) -> Vec<Notice> {
         for _ in 0..400 {
             let sent = self.sent.lock().expect("the sent log").clone();
@@ -314,8 +307,6 @@ async fn a_failed_transcription_is_relayed_as_an_error_delta() {
     );
 }
 
-/// Reference `_NarratorListener`: preparation once the summary is asked for,
-/// done once a narration that spoke ends.
 #[tokio::test]
 async fn a_narration_prepares_speaks_and_ends_done() {
     let fixture = Fixture::new(
@@ -370,8 +361,6 @@ async fn a_narration_without_a_summary_failed_during_preparation() {
     );
 }
 
-/// Reference `narrate_cancel`: the cancelled narration ends as done, and done
-/// is sent once more.
 #[tokio::test]
 async fn cancelling_a_narration_ends_it_done_twice() {
     let fixture = Fixture::new(
@@ -397,8 +386,6 @@ async fn cancelling_a_narration_ends_it_done_twice() {
     );
 }
 
-/// Reference `narrate`: the narration still preparing is cancelled first,
-/// and the listener reads that as a failed preparation.
 #[tokio::test]
 async fn a_narration_replacing_one_in_preparation_reports_it_failed() {
     let fixture = Fixture::new(
@@ -441,8 +428,6 @@ async fn a_narration_replacing_one_in_preparation_reports_it_failed() {
     );
 }
 
-/// Reference `tts_client is None`: a configuration with no speech model
-/// never enters preparation, so nothing is sent.
 #[tokio::test]
 async fn no_speech_model_narrates_nothing() {
     let fixture = Fixture::new(

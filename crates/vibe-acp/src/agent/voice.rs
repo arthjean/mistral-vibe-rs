@@ -1,13 +1,3 @@
-//! Dictation and narration for an editor.
-//!
-//! Reference `VoiceController` (`vibe/acp/voice.py`): a thin adapter over the
-//! terminal client's voice and narrator managers, built the first time an
-//! editor asks for either and kept for the life of the process. Every
-//! callback the managers raise becomes a `_voice/*` notification: a
-//! transcription delta or error, and the narration's preparation, completion
-//! or failure as reference `_NarratorListener` reads them off the narrator's
-//! state changes.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -30,35 +20,23 @@ pub(crate) const NARRATION_PREP_METHOD: &str = "_voice/narrationPrep";
 pub(crate) const NARRATION_DONE_METHOD: &str = "_voice/narrationDone";
 pub(crate) const NARRATION_ERROR_METHOD: &str = "_voice/narrationError";
 
-/// What a narration that never spoke reports.
 const PREPARATION_FAILED: &str = "Narration failed during preparation";
 
-/// A notification for the editor: its method and its parameters.
 pub(crate) type Notice = (&'static str, Value);
-/// Sends a notification to the editor.
 pub(crate) type Notify = Arc<dyn Fn(&str, Value) + Send + Sync>;
 pub(crate) type SummaryFuture = Pin<Box<dyn Future<Output = Option<String>> + Send>>;
-/// Reference `NarrationResource.summarize` for the user message and the
-/// assistant text.
 pub(crate) type Summarizer = Arc<dyn Fn(String, String) -> SummaryFuture + Send + Sync>;
-/// Reference `TelemetryResource.log` for the session the managers serve.
 pub(crate) type Recorder = Arc<dyn Fn(&TelemetryRecord) + Send + Sync>;
 
-/// What the managers are built against: the session's configuration as it
-/// stands, with voice mode and narration forced on, its narration resource
-/// and its telemetry.
 pub(crate) struct VoiceSession {
     pub(crate) config: Value,
     pub(crate) summarizer: Summarizer,
     pub(crate) record: Recorder,
 }
 
-/// Builds the transcription client a configuration resolves to, if any.
 pub type TranscribeFactory = Arc<dyn Fn(&Value) -> Option<Arc<dyn TranscribeClient>> + Send + Sync>;
-/// Builds the speech transport a configuration resolves to.
 pub type SpeechFactory = Arc<dyn Fn(&Value) -> SpeechManager + Send + Sync>;
 
-/// The audio devices and remote clients the managers run on.
 #[derive(Clone)]
 pub struct VoiceBackends {
     pub recorder: Arc<dyn AudioRecorder>,
@@ -68,8 +46,6 @@ pub struct VoiceBackends {
 }
 
 impl VoiceBackends {
-    /// The default microphone and output device, and the configured endpoints.
-    /// The reference builds both clients without request metadata.
     #[must_use]
     pub fn production(vibe_home: &std::path::Path) -> Self {
         let credentials = ambient_credentials(vibe_home);
@@ -88,8 +64,6 @@ impl VoiceBackends {
     }
 }
 
-/// Reference `_NarratorListener`: which notification a narrator state change
-/// stands for.
 #[derive(Debug, Default)]
 struct NarratorListener {
     last: NarratorState,
@@ -147,7 +121,6 @@ struct Managers {
     tasks: Vec<JoinHandle<()>>,
 }
 
-/// Reference `VoiceController`.
 pub struct VoiceController {
     backends: VoiceBackends,
     managers: tokio::sync::Mutex<Option<Managers>>,
@@ -162,8 +135,6 @@ impl VoiceController {
         }
     }
 
-    /// Reference `_ensure_managers`: built once, against the session that
-    /// asked first.
     fn ensure<'a>(
         &self,
         managers: &'a mut Option<Managers>,
@@ -208,7 +179,6 @@ impl VoiceController {
         }
     }
 
-    /// Reference `transcribe_start`.
     pub(crate) async fn transcribe_start(
         &self,
         session: Option<VoiceSession>,
@@ -245,8 +215,6 @@ impl VoiceController {
         }
     }
 
-    /// Reference `transcribe_stop`: the transcription is drained, and its text
-    /// has already reached the editor as deltas.
     pub(crate) async fn transcribe_stop(&self) -> Value {
         let voice = self.voice().await;
         if let Some(voice) = voice {
@@ -255,7 +223,6 @@ impl VoiceController {
         json!({"ok": true, "text": ""})
     }
 
-    /// Reference `transcribe_cancel`.
     pub(crate) async fn transcribe_cancel(&self) -> Value {
         if let Some(voice) = self.voice().await {
             voice.cancel_recording();
@@ -271,9 +238,6 @@ impl VoiceController {
             .map(|managers| managers.voice.clone())
     }
 
-    /// Reference `narrate`: a running narration is cancelled, then the turn is
-    /// summarized and spoken. The notifications the call raises itself are
-    /// answered for the caller to send after its response.
     pub(crate) async fn narrate(
         &self,
         session: Option<VoiceSession>,
@@ -299,9 +263,6 @@ impl VoiceController {
         (json!({"ok": true}), answer.await.unwrap_or_default())
     }
 
-    /// Reference `narrate_cancel`: a narration under way ends as done, and
-    /// done is sent once more whatever was running, so the editor clears its
-    /// narrating state.
     pub(crate) async fn narrate_cancel(&self) -> (Value, Vec<Notice>) {
         let narration = self
             .managers
@@ -319,7 +280,6 @@ impl VoiceController {
         (json!({"ok": true}), notices)
     }
 
-    /// Reference `close`.
     pub(crate) async fn close(&self) {
         let Some(managers) = self.managers.lock().await.take() else {
             return;
@@ -339,8 +299,6 @@ fn no_session() -> Value {
     json!({"ok": false, "error": "No active session"})
 }
 
-/// Reference `_VoiceListener`: text and errors reach the editor, the events
-/// reach telemetry, and nothing else is relayed.
 async fn relay_voice(
     mut events: mpsc::UnboundedReceiver<VoiceEvent>,
     notify: Notify,
@@ -360,8 +318,6 @@ async fn relay_voice(
     }
 }
 
-/// The narrator and what it drives, owned by one task so a summary, a
-/// playback and an editor's request are applied one at a time.
 struct Narration {
     narrator: NarratorManager,
     speech: SpeechManager,
@@ -374,7 +330,6 @@ struct Narration {
 }
 
 impl Narration {
-    /// Reference `NarratorManager.cancel`, which always lands in idle.
     fn cancel(&mut self, notices: &mut Vec<Notice>) {
         if let Some(NarratorEffect::Stop) = self.narrator.cancel() {
             self.speech.stop();

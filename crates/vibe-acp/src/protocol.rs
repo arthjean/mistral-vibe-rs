@@ -1,5 +1,3 @@
-//! Wire types and errors for the ACP surface.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use thiserror::Error;
@@ -8,8 +6,6 @@ use vibe_protocol::ProtocolErrorCode;
 
 pub const ACP_PROTOCOL_VERSION: u16 = 1;
 
-/// What `initialize` carried, read the way the validator already accepted it:
-/// the version is not checked and the booleans take the lax spellings.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AcpInitializeRequest {
     pub client_capabilities: Option<AcpClientCapabilities>,
@@ -53,8 +49,6 @@ impl AcpInitializeRequest {
 pub struct AcpClientCapabilities {
     pub fs: AcpFilesystemCapabilities,
     pub terminal: bool,
-    /// Whether the client renders a form elicitation, which is what lets a
-    /// session ask the user a question.
     pub elicitation_form: bool,
     pub meta: Option<Value>,
 }
@@ -180,12 +174,6 @@ pub struct AcpForkSession {
     pub meta: Option<Value>,
 }
 
-/// The payload the `telemetry/send` extension notification carries.
-///
-/// Reference `TelemetryNotification` (`vibe/acp/agent.py:215-220`): the editor
-/// names the event, carries its own properties and the session they belong to.
-/// A field the model does not declare is ignored rather than refused, which is
-/// what its `extra="ignore"` config does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpTelemetryNotification {
@@ -202,27 +190,16 @@ pub struct AcpSessionUpdate {
     pub update: Value,
 }
 
-/// Every failure an ACP request can answer with.
-///
-/// The codes and the `data` payloads are the reference's contract
-/// (`vibe/acp/exceptions.py`, plus the JSON-RPC errors its router raises in
-/// the `acp` package); the messages are this port's own.
 #[derive(Debug, Error)]
 pub enum AcpError {
-    /// The router knows no such standard method.
     #[error("Method not found")]
     MethodNotFound(String),
-    /// An extension method family has no member by this name.
     #[error("the `{0}` extension is not served by this agent")]
     NotImplemented(String),
-    /// The parameters did not validate against the request schema; each item
-    /// is one error in the validator's own shape.
     #[error("Invalid params")]
     Validation(Vec<Value>),
     #[error("{0}")]
     Unauthenticated(String),
-    /// A request the agent understood but refuses, the reference's
-    /// `InvalidRequestError`.
     #[error("{0}")]
     InvalidParams(String),
     #[error("no live session is named `{0}`")]
@@ -254,12 +231,8 @@ pub enum AcpError {
         "the model `{0}` cannot read images; pick another model or enable image input for this one"
     )]
     ImagesNotSupported(String),
-    /// The reference's `InternalError`: a failure it reports with a message
-    /// and no data.
     #[error("{0}")]
     Internal(String),
-    /// An error the connected client answered one of our requests with, which
-    /// the reference lets propagate unchanged.
     #[error("{message}")]
     Client {
         code: i64,
@@ -278,8 +251,6 @@ pub enum AcpError {
     ClientTool(String),
     #[error("{0}")]
     Driver(String),
-    /// A failure the reference lets escape its handler, which its connection
-    /// answers as `Internal error` with the text under `details`.
     #[error("{0}")]
     Unexpected(String),
     #[error(transparent)]
@@ -293,8 +264,6 @@ pub enum AcpError {
 }
 
 impl AcpError {
-    /// The code of an app-server refusal, which the reference reads off
-    /// `AppServerResponseError.error.code`.
     pub(crate) fn protocol_code(&self) -> Option<ProtocolErrorCode> {
         match self {
             Self::AppServer(ClientError::Protocol(code, _)) => Some(*code),
@@ -302,8 +271,6 @@ impl AcpError {
         }
     }
 
-    /// The message of an app-server refusal, which the reference reads off
-    /// `AppServerResponseError.error.message`; any other failure's own text.
     pub(crate) fn app_server_message(&self) -> String {
         match self {
             Self::AppServer(ClientError::Protocol(_, message)) => message.clone(),
@@ -311,8 +278,6 @@ impl AcpError {
         }
     }
 
-    /// JSON-RPC error code carried on the wire. The match stays exhaustive so a
-    /// new variant cannot silently inherit the internal-error code.
     #[must_use]
     pub fn json_rpc_code(&self) -> i64 {
         match self {
@@ -345,8 +310,6 @@ impl AcpError {
         }
     }
 
-    /// The `data` member of the error object, which the reference always
-    /// publishes, as `null` when the failure carries none.
     #[must_use]
     pub fn json_rpc_data(&self) -> Value {
         match self {
@@ -373,8 +336,6 @@ impl AcpError {
                 serde_json::json!({"reason": reason})
             }
             Self::Client { data, .. } => data.clone(),
-            // A failure the reference never anticipated reaches its connection
-            // as a bare exception, which answers with the text under `details`.
             Self::Unexpected(_)
             | Self::InvalidResponse(_)
             | Self::ClientToolTimeout(_)
@@ -395,8 +356,6 @@ impl AcpError {
         }
     }
 
-    /// The message of the error object. An unanticipated failure is reported
-    /// the way the reference's connection reports a bare exception.
     #[must_use]
     pub fn json_rpc_message(&self) -> String {
         match self.json_rpc_data() {
@@ -405,7 +364,6 @@ impl AcpError {
         }
     }
 
-    /// The complete JSON-RPC error object.
     #[must_use]
     pub fn json_rpc_error(&self) -> Value {
         serde_json::json!({

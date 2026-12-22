@@ -1,11 +1,3 @@
-//! The editor answering for the filesystem and the terminal.
-//!
-//! The app server delegates a tool to the client that declared it by sending a
-//! `clientTool/*` request. Reference `AcpClientToolHandler`
-//! (`vibe/acp/tool_io.py`) answers each one by making the matching ACP
-//! request of the editor, under the session the client knows, and announces a
-//! terminal it created on the tool call that asked for it.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -26,13 +18,9 @@ pub type AcpClientFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>
 pub trait AcpClientPort: Send + Sync {
     fn request<'a>(&'a self, method: &'a str, params: Value) -> AcpClientFuture<'a>;
 
-    /// Sends a notification, queued behind everything already written so it
-    /// reaches the client in the order it was produced.
     fn notify(&self, method: &str, params: Value);
 }
 
-/// The tools the editor hosts, in the vocabulary the app server gates on.
-/// Reference `_client_descriptor`.
 pub(crate) fn declared_client_tools(
     capabilities: &AcpClientCapabilities,
 ) -> Vec<ClientToolCapability> {
@@ -52,15 +40,10 @@ pub(crate) fn declared_client_tools(
     .collect()
 }
 
-/// Holds a delegated request back until the running turn has forwarded every
-/// update raised before it, so the editor sees the tool call before the tool
-/// reaches for its files: the reference writes both on one connection, in the
-/// order they happen.
 #[derive(Clone, Default)]
 pub(crate) struct UpdateBarrier(Arc<Mutex<Option<mpsc::UnboundedSender<oneshot::Sender<()>>>>>);
 
 impl UpdateBarrier {
-    /// Hands the running turn the requests to flush, until the guard drops.
     pub(crate) fn install(&self) -> (mpsc::UnboundedReceiver<oneshot::Sender<()>>, BarrierGuard) {
         let (sender, receiver) = mpsc::unbounded_channel();
         *lock(&self.0) = Some(sender);
@@ -78,7 +61,6 @@ impl UpdateBarrier {
     }
 }
 
-/// Removes the barrier when the turn that installed it ends.
 pub(crate) struct BarrierGuard(UpdateBarrier);
 
 impl Drop for BarrierGuard {
@@ -87,16 +69,12 @@ impl Drop for BarrierGuard {
     }
 }
 
-/// Claims the write side of `bridge`, which must happen before the session
-/// registers its tools: a bridge with nowhere to send keeps them local.
 pub(crate) fn attach_client_tools(bridge: &ClientToolBridge) -> mpsc::UnboundedReceiver<Vec<u8>> {
     let (sender, frames) = mpsc::unbounded_channel::<Vec<u8>>();
     bridge.attach(sender);
     frames
 }
 
-/// Answers every `clientTool/*` request `bridge` sends for the session the
-/// client knows as `session_id`, until the bridge lets go.
 pub(crate) fn serve_client_tools(
     client: Arc<dyn AcpClientPort>,
     bridge: &Arc<ClientToolBridge>,
@@ -135,8 +113,6 @@ pub(crate) fn serve_client_tools(
     })
 }
 
-/// The ACP request one delegated call becomes, and the answer it is read
-/// back as.
 async fn answer(
     client: &dyn AcpClientPort,
     session_id: &str,

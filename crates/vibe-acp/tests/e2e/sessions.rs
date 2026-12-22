@@ -1,6 +1,3 @@
-//! US-023: sessions across restarts and clients, the extensions an editor
-//! calls, slash commands, and protocol robustness.
-
 use serde_json::{Value, json};
 use vibe_e2e::{Ctx, Outcome, Reply, Rpc, Scenario, Subject, World, ensure};
 
@@ -72,8 +69,6 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// The `session/new`, `session/load`, `session/fork`, and `session/resume`
-/// parameters for the world's work tree.
 fn opening(world: &World, session: Option<&str>) -> Value {
     let mut params = json!({"cwd": world.work(), "mcpServers": []});
     if let Some(session) = session {
@@ -82,7 +77,6 @@ fn opening(world: &World, session: Option<&str>) -> Value {
     params
 }
 
-/// The ids `session/list` returns for the world's work tree.
 fn listed(rpc: &mut Rpc, world: &World) -> Outcome<Vec<String>> {
     let result = rpc.call("session/list", json!({"cwd": world.work()}))?;
     Ok(result["sessions"]
@@ -93,8 +87,6 @@ fn listed(rpc: &mut Rpc, world: &World) -> Outcome<Vec<String>> {
         .collect())
 }
 
-/// `user:text` and `agent:text` for each message chunk received since
-/// notification `from`, with consecutive chunks of one side joined.
 fn replayed(rpc: &Rpc, from: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for message in &rpc.notifications()[from..] {
@@ -199,7 +191,6 @@ fn set_title(ctx: &mut Ctx) -> Outcome {
     rpc.hang_up().map(drop)
 }
 
-/// Runs `vibe -p` once and returns the session it saved.
 fn cli_turn(world: &World, answer: &str) -> Outcome<String> {
     world.platform().reply(Reply::text(answer));
     let output = world
@@ -249,7 +240,6 @@ fn delete_live(ctx: &mut Ctx) -> Outcome {
 
 fn trust(ctx: &mut Ctx) -> Outcome {
     let world = ctx.world()?;
-    // A project configuration is what a trust decision is about.
     world.write("work/.vibe/config.toml", "active_model = \"e2e-model\"\n")?;
     let mut rpc = editor(&world, &[])?;
     let status = |rpc: &mut Rpc| -> Outcome<Value> {
@@ -259,7 +249,6 @@ fn trust(ctx: &mut Ctx) -> Outcome {
     ensure(before == "untrusted", || {
         format!("_trust/status reported {before}")
     })?;
-    // A decision is anchored to a session Vibe created.
     let refused = rpc.request(
         "_trust/decision",
         json!({"cwd": world.work(), "decision": "trust_cwd"}),
@@ -350,8 +339,6 @@ fn rewind(ctx: &mut Ctx) -> Outcome {
     rpc.hang_up().map(drop)
 }
 
-/// The slash commands both implementations advertise to an editor,
-/// measured on 2026-10-29.
 const ADVERTISED: [&str; 14] = [
     "compact",
     "data-retention",
@@ -389,7 +376,6 @@ fn advertised_commands(ctx: &mut Ctx) -> Outcome {
     rpc.hang_up().map(drop)
 }
 
-/// Slash commands an editor runs without a model request.
 const LOCAL_COMMANDS: &[&str] = &["help", "log", "reload", "data-retention"];
 
 fn local_command(ctx: &mut Ctx, command: &str) -> Outcome {
@@ -426,8 +412,6 @@ fn agent_version(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// `(case, line written, error code of the answer to id 7 or null when the
-/// line is answered by nothing)`, measured on 2026-10-29.
 const WIRE_CASES: &[(&str, &str, Option<i64>)] = &[
     (
         "an_unknown_method",
@@ -445,8 +429,6 @@ fn wire_case(ctx: &mut Ctx, (line, code): (&str, Option<i64>)) -> Outcome {
     let world = ctx.world()?;
     let mut rpc = editor(&world, &[])?;
     rpc.write_raw(format!("{line}\n"))?;
-    // A request sent after the line tells an unanswered line from a slow
-    // answer, and shows the connection survived.
     let probe = rpc.send("session/list", json!({"cwd": world.work()}))?;
     let mut answers = Vec::new();
     loop {

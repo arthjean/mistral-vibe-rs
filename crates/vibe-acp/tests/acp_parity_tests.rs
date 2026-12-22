@@ -1,30 +1,3 @@
-//! Replays the committed ACP corpus against this port's `vibe-acp`.
-//!
-//! `scripts/parity/acp.py` captured the corpus from the pinned reference's own
-//! `vibe-acp`: every scenario starts the agent over stdio in a fresh home,
-//! behind a scripted stand-in for the chat-completions API, and records what
-//! the agent writes. Driving this crate's binary through the same script with
-//! `--agent` yields observations normalized the same way, and the replay
-//! compares the two scenario by scenario. It needs no reference checkout; only
-//! the live probe at the end, which recaptures the reference, does.
-//!
-//! Both sides reduce a string their agent authored to a length and a SHA-256.
-//! This port writes its own prose on purpose (`NOTICE`), so two digests that
-//! differ are a difference unless a prose ledger below names their pointer,
-//! counts it and finds the port's length within its band; everything else is
-//! compared exactly.
-//!
-//! The corpus also records how the entry point answers argument vectors that
-//! exit before it serves anything, which is compared with no ledger at all.
-//!
-//! From v3.0.0 the reference runs one backend, the Unified Harness, so one
-//! corpus records it; the legacy backend's corpus went with the escape hatch.
-//!
-//! Every difference the replay finds has to fall under a `LEDGER` entry or the
-//! corpus's measured debt (`vibe_core::parity::debt`), and every entry and
-//! every debt group has to still reproduce, so row 8 of `docs/parity.md` is a
-//! reading of the summaries this file prints.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
@@ -36,29 +9,21 @@ use vibe_core::parity::replay::{
     pinned_reference, scenarios,
 };
 
-/// The corpora, compiled in so a moved file fails the build rather than the run.
 const CORPUS: &str = include_str!("acp-parity/corpus.json");
 
-/// The corpora as `scripts/parity/manifest.json` lists them.
 const LISTED: &str = "crates/vibe-acp/tests/acp-parity/corpus.json";
 
-/// The accepted divergences the editor's prose stands on.
 const AUTH_LABELS: &str = "The ACP authentication method labels";
 const SERVER_PROSE: &str = "Server refusals and errors are this port's own prose";
 const HELP_LINES: &str = "The help document's authored lines";
 const OPTION_NAMES: &str = "A path scope's refusal and option names are this port's own";
 const EDITOR_PROSE: &str = "The editor adapter's own prose";
 
-/// A request whose parameters fail validation is refused with the field and
-/// the cause in a few words, where the reference relays pydantic's whole
-/// report, the offending input and a documentation link among it: a twelfth
-/// to a quarter of its length.
 const VALIDATION_BAND: Band = Band {
     low: 0.05,
     high: 2.0,
 };
 
-/// An own-words entry of the editor replay, which row 8 answers for.
 const fn own(
     scenarios: &'static [&'static str],
     pointer: &'static str,
@@ -79,7 +44,6 @@ const fn own(
     }
 }
 
-/// The refusal of one request the capture sends without the field it needs.
 const fn refusal(scenario: &'static [&'static str], pointer: &'static str) -> OwnProse {
     own(
         scenario,
@@ -92,9 +56,6 @@ const fn refusal(scenario: &'static [&'static str], pointer: &'static str) -> Ow
     )
 }
 
-/// The texts this port words its own way on both backends, by the same
-/// count. A replay takes the first entry that covers a difference, so the
-/// entries narrowed to a scenario or a step come before the broad ones.
 const COMMON_PROSE: &[OwnProse] = &[
     refusal(&["ext/connectors"], "/6/response/error/message"),
     refusal(&["ext/log-level"], "/6/response/error/message"),
@@ -197,7 +158,6 @@ const COMMON_PROSE: &[OwnProse] = &[
     ),
 ];
 
-/// The texts this port words its own way on the one backend v3.1.0 runs.
 const PROSE: &[OwnProse] = &[
     own(
         &["*"],
@@ -242,14 +202,8 @@ const PROSE: &[OwnProse] = &[
     ),
 ];
 
-/// The help text `-h` and `--help` print, which this port words its own way
-/// under the same usage line, options and order.
-/// No own-words entry holds the help of `vibe-acp` at v3.1.0: its length
-/// left the band, so the vectors' differences are the gaps below.
 const ARGV_PROSE: &[OwnProse] = &[];
 
-/// Why the argument vectors differ: the Open divergences row of the ACP part
-/// (`docs/parity.md`), measured in the corpus's debt.
 const ARGV_NOTES: &[Note] = &[Note {
     scenarios: &["argv/*"],
     pointers: &["/stdout", "/stderr"],
@@ -266,8 +220,6 @@ const CAPTURE: Capture = Capture {
     arguments: JOBS,
 };
 
-/// How many scenarios the capture script runs side by side. Each owns its
-/// directories, backend and agent process.
 const JOBS: &[&str] = &["--jobs", "6"];
 const LEDGER: &[Divergence] = &[
     Divergence {
@@ -300,8 +252,6 @@ fn the_port_answers_every_scenario_as_the_corpus_records_or_as_the_ledger_names(
 }
 
 fn replay(corpus: &str, capture: &Capture) {
-    // The manifest entry holds the floors of both the scenarios and the
-    // argument vectors, so a recapture that lost either fails here.
     let corpus_text = corpus;
     let mut tally = Tally::new(
         corpus,
@@ -316,9 +266,6 @@ fn replay(corpus: &str, capture: &Capture) {
         &["--agent", env!("CARGO_BIN_EXE_vibe-acp")],
         &Path::new(env!("CARGO_TARGET_TMPDIR")).join("acp-parity-port.json"),
     );
-    // The command line answers before any scenario runs: every vector exits
-    // the way the reference's argparse does, and only the help text, which
-    // this port words its own way, may differ.
     let argv = corpus["argv"]
         .as_array()
         .expect("the corpus records the command line");
@@ -354,9 +301,6 @@ fn every_ledger_entry_names_a_scorecard_row_and_a_recorded_scenario() {
     );
 }
 
-/// Recaptures the pinned reference and asserts the committed corpus is still
-/// what it answers. The replay above runs regardless, which
-/// is what keeps a missing checkout from failing `cargo test`.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     if let Some(root) = pinned_reference("ACP") {

@@ -1,10 +1,3 @@
-//! The slash commands the adapter answers itself instead of running a turn.
-//!
-//! Reference `AcpCommandController` and `AcpCommandRegistry`
-//! (`vibe/acp/commands/`): the built-in commands are advertised with the
-//! user-invocable skills, a prompt whose first word names one is echoed and
-//! answered here, and `/retry` hands a turn a prompt the user never typed.
-
 mod teleport;
 
 use std::sync::Arc;
@@ -19,11 +12,8 @@ use crate::protocol::AcpError;
 use crate::session::AcpHarness;
 use vibe_core::session_id::uuid_v4;
 
-/// What a command did with the prompt.
 pub(crate) enum CommandOutcome {
-    /// The prompt is answered.
     Response(Value),
-    /// A turn runs on this text instead of the prompt.
     Injected(String),
 }
 
@@ -49,7 +39,6 @@ struct Command {
     kind: Kind,
 }
 
-/// Reference `_build_commands`, in its declaration order.
 const COMMANDS: [Command; 11] = [
     Command {
         name: "help",
@@ -119,10 +108,8 @@ const COMMANDS: [Command; 11] = [
     },
 ];
 
-/// The hint a skill is advertised with.
 const SKILL_HINT: &str = "What the skill should do";
 
-/// Reference `DATA_RETENTION_MESSAGE`, in this project's words.
 const DATA_RETENTION_MESSAGE: &str = "## Data retention\n\n\
 Prompts, responses, and tool output are sent to the model provider you configured, \
 which keeps them according to its own retention policy and your plan's terms. \
@@ -133,8 +120,6 @@ fn find(name: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|command| command.name == name)
 }
 
-/// Reference `AcpCommandController.execute`: the first word of the prompt,
-/// lowercased, names a built-in command or nothing happens here.
 pub(crate) async fn execute<D>(
     agent: &Arc<AcpAgent<D>>,
     harness: &Arc<AcpHarness<D>>,
@@ -193,8 +178,6 @@ where
     Ok(Some(CommandOutcome::Response(response)))
 }
 
-/// Reference `build_retry_prompt`: a harness note asking the model to carry
-/// on where its response stopped, with the user's guidance appended.
 fn retry_prompt(instructions: &str) -> String {
     let mut message = "The last model response stopped before it was finished. Resume it \
 from the exact point where it stopped, without restating anything already written. If \
@@ -215,8 +198,6 @@ impl<D> AcpAgent<D>
 where
     D: TurnDriver + 'static,
 {
-    /// Reference `send_commands`: the built-in commands and the skills a user
-    /// can invoke, sorted by name.
     pub(crate) async fn send_commands(&self, harness: &AcpHarness<D>) -> Result<(), AcpError> {
         let mut commands = COMMANDS
             .iter()
@@ -260,8 +241,6 @@ where
         Ok(())
     }
 
-    /// Reference `message`: an agent message the command writes, under a
-    /// message ID of its own.
     pub(crate) fn command_message(
         &self,
         harness: &AcpHarness<D>,
@@ -279,15 +258,11 @@ where
         self.session_update(&harness.session_id, update);
     }
 
-    /// Reference `_reply`: the message, and the prompt response that ends the
-    /// command.
     fn reply(&self, harness: &AcpHarness<D>, text: &str, meta: Option<Value>) -> Value {
         self.command_message(harness, text, meta.as_ref());
         end_turn(meta)
     }
 
-    /// The user-invocable skills that no built-in command shadows, as
-    /// `(name, description)` sorted by name.
     async fn invocable_skills(&self, harness: &AcpHarness<D>) -> Vec<(String, String)> {
         let mut skills = self
             .session_skills(harness)
@@ -312,8 +287,6 @@ where
         skills
     }
 
-    /// Reference `_record_skill_command`: a prompt that invokes a skill is
-    /// recorded as a skill command.
     pub(crate) async fn record_skill_command(&self, harness: &AcpHarness<D>, text: &str) {
         let Some(name) = text
             .trim()
@@ -339,8 +312,6 @@ where
         }
     }
 
-    /// The skills the session's runtime holds, as reference
-    /// `resources.runtime.skills` reads them.
     async fn session_skills(&self, harness: &AcpHarness<D>) -> Vec<Value> {
         harness
             .service
@@ -359,7 +330,6 @@ where
             .collect()
     }
 
-    /// Reference `_help`.
     async fn help_text(&self, harness: &AcpHarness<D>) -> String {
         let mut commands = COMMANDS.iter().collect::<Vec<_>>();
         commands.sort_by_key(|command| command.name);
@@ -387,13 +357,11 @@ where
         lines.join("\n")
     }
 
-    /// Whether the session's history holds anything.
     async fn has_history(&self, harness: &AcpHarness<D>) -> Result<bool, AcpError> {
         let state = self.session_state(harness).await?;
         Ok(!history_entries(&state).is_empty())
     }
 
-    /// Reference `_compact`.
     async fn compact(
         &self,
         harness: &AcpHarness<D>,
@@ -453,7 +421,6 @@ where
         Ok(end_turn(None))
     }
 
-    /// Reference `_reload`.
     async fn reload(&self, harness: &AcpHarness<D>) -> Value {
         if let Err(error) = self
             .call(harness, "config/reload", json!({"reloadRuntime": true}))
@@ -481,7 +448,6 @@ where
         )
     }
 
-    /// Reference `_log`.
     async fn log(&self, harness: &AcpHarness<D>) -> Value {
         let runtime = self
             .call(harness, "runtime/read", json!({}))
@@ -501,7 +467,6 @@ where
         self.reply(harness, &message, None)
     }
 
-    /// Reference `_mcp`.
     async fn mcp(&self, harness: &AcpHarness<D>, arguments: &str) -> Value {
         let mut parts = arguments.trim().splitn(2, char::is_whitespace);
         let subcommand = parts
@@ -576,9 +541,6 @@ where
         if !known {
             return self.reply(harness, &format!("Unknown MCP server: `{alias}`"), None);
         }
-        // Reference `MCPResource.login`: the call answers once the browser
-        // comes back, and each URL it publishes on the way is relayed as it
-        // is published.
         let pending = harness.service.lock().await.begin_public_call(
             "mcp_catalog/login",
             json!({"sessionId": harness.session_id, "name": alias}),
@@ -593,8 +555,6 @@ where
         let name = alias.to_owned();
         let login = pending
             .with_listener(Arc::new(move |notification| {
-                // The catalog publishes `mcp/authUrl` beside the canonical
-                // name; reference `consume_notification` reads only this one.
                 if notification.method == "mcp_catalog/authUrl"
                     && notification.params.get("name").and_then(Value::as_str) == Some(&name)
                     && let Some(url) = notification.params.get("url").and_then(Value::as_str)
@@ -635,7 +595,6 @@ where
         }
     }
 
-    /// Reference `_proxy_setup`.
     async fn proxy_setup(
         &self,
         harness: &AcpHarness<D>,
@@ -690,7 +649,6 @@ where
         Ok(self.reply(harness, &message, None))
     }
 
-    /// Reference `_set_lean`.
     async fn set_lean(&self, harness: &AcpHarness<D>, installed: bool) -> Result<Value, AcpError> {
         let method = if installed {
             "agents/install"
@@ -710,7 +668,6 @@ where
     }
 }
 
-/// Reference `get_proxy_help_text`.
 fn proxy_help(settings: &Value) -> String {
     let mut lines = vec![
         "## Proxy Configuration".to_owned(),
@@ -751,7 +708,6 @@ fn proxy_help(settings: &Value) -> String {
     lines.join("\n")
 }
 
-/// A command's prompt response: no usage, since no model ran.
 fn end_turn(meta: Option<Value>) -> Value {
     let mut response = json!({"stopReason": "end_turn"});
     if let Some(meta) = meta {

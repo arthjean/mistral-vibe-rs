@@ -1,13 +1,3 @@
-//! US-029: `vibe-acp --setup` on a pseudo-terminal, the sign-in an editor
-//! starts when `session/new` asks for authentication.
-//!
-//! The reference's setup is its Textual onboarding (`run_onboarding`, reached
-//! from vibe/acp/entrypoint.py), which is not driven, so these trials run
-//! against the port alone and read the expectation from the reference source:
-//! the key lands in `VIBE_HOME/.env`, created 0600
-//! (`_save_api_key_to_env_file` in vibe/setup/auth/api_key_persistence.py),
-//! and setup exits.
-
 use std::time::Duration;
 
 use vibe_e2e::{Ctx, Key, Outcome, Scenario, Setup, ensure};

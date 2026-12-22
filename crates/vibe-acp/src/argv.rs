@@ -1,12 +1,5 @@
-//! The `vibe-acp` command line, read the way the reference's argparse parser
-//! reads it (`vibe/acp/entrypoint.py`, `parse_arguments`): long options match
-//! by unique prefix, short flags may be bundled, `--help` and `--version`
-//! answer as soon as they are read, and any other failure prints the usage and
-//! exits with status 2.
-
 use std::ffi::OsString;
 
-/// What the process was asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Arguments {
     pub(crate) setup: bool,
@@ -14,12 +7,9 @@ pub(crate) struct Arguments {
     pub(crate) legacy_harness: bool,
 }
 
-/// A parse that ends the process before the server starts.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Exit {
-    /// Printed to stdout, status 0.
     Print(String),
-    /// Printed to stderr, status 2.
     Error(String),
 }
 
@@ -46,8 +36,6 @@ pub(crate) fn parse(argv: impl IntoIterator<Item = OsString>) -> Result<Argument
         .next()
         .and_then(|first| {
             let path = std::path::Path::new(&first);
-            // A Windows launch names the binary with its `.exe` suffix, which
-            // the reference's launcher never shows in its usage or version.
             let executable = cfg!(windows)
                 && path
                     .extension()
@@ -70,7 +58,6 @@ pub(crate) fn parse(argv: impl IntoIterator<Item = OsString>) -> Result<Argument
             continue;
         }
         if word == "--" {
-            // argparse keeps the separator among the arguments it rejects.
             positional_only = true;
             unrecognized.push(word);
             continue;
@@ -114,7 +101,6 @@ pub(crate) fn parse(argv: impl IntoIterator<Item = OsString>) -> Result<Argument
             }
             vec![flag]
         } else {
-            // Every bundled short option exits, so the first letter decides.
             match word.chars().nth(1) {
                 Some('h') => vec![Flag::Help],
                 Some('v') => vec![Flag::Version],
@@ -162,7 +148,6 @@ pub(crate) fn parse(argv: impl IntoIterator<Item = OsString>) -> Result<Argument
     Ok(arguments)
 }
 
-/// How argparse names an option in an error: every spelling it declares.
 fn display(option: &str) -> &'static str {
     match option {
         "--help" => "-h/--help",

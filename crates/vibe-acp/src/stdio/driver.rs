@@ -1,10 +1,3 @@
-//! A turn driver built on first use.
-//!
-//! An editor opens sessions before any credential is available, so building
-//! the live driver eagerly would refuse work the adapter can still serve. The
-//! driver is therefore built on the first turn that needs it, and a build that
-//! fails is retried by the next one.
-
 use std::sync::{Arc, Mutex, OnceLock};
 
 use vibe_app_server::client::{
@@ -19,7 +12,6 @@ pub(crate) struct DeferredTurnDriver<D> {
     lazy: Arc<Lazy<D>>,
 }
 
-/// The driver once built, and how to build it.
 struct Lazy<D> {
     driver: OnceLock<Arc<D>>,
     initialize: Mutex<()>,
@@ -45,9 +37,6 @@ impl<D> DeferredTurnDriver<D> {
 }
 
 impl<D> Lazy<D> {
-    /// The built driver, building it if this is the first call. The mutex is
-    /// what [`OnceLock`] cannot express on its own: a fallible initialization
-    /// that stores nothing when it fails, so a later call can try again.
     fn resolve(&self) -> Result<&Arc<D>, DriverError> {
         if let Some(driver) = self.driver.get() {
             return Ok(driver);
@@ -61,8 +50,6 @@ impl<D> Lazy<D> {
     }
 }
 
-/// The driver's own model, reached on first use like the driver itself: the
-/// Unified Harness answers every turn through it.
 struct DeferredProvider<D> {
     lazy: Arc<Lazy<D>>,
     provider: OnceLock<Arc<dyn CompletionProvider>>,

@@ -1,10 +1,3 @@
-//! `/teleport`: hand the session to Vibe Code on the web.
-//!
-//! Reference `AcpCommandController._teleport` and
-//! `vibe/acp/commands/teleport.py`: a tool call follows the operation, a push
-//! the workflow needs is put to the client as a permission request, and the
-//! prompt response carries the outcome under `_meta.teleport`.
-
 use serde_json::{Value, json};
 use vibe_app_server::client::{ClientError, ProgrammaticTeleportEvent, TurnDriver};
 
@@ -18,7 +11,6 @@ use vibe_core::session_id::uuid_v4;
 const PUSH_OPTION_ID: &str = "teleport_push_and_continue";
 const CANCEL_OPTION_ID: &str = "teleport_cancel";
 
-/// Reference `teleport_field_meta`.
 fn field_meta(
     status: &str,
     url: Option<&str>,
@@ -42,7 +34,6 @@ fn status_meta(status: &str) -> Value {
     field_meta(status, None, None, None)
 }
 
-/// Reference `_progress`.
 fn progress(
     call_id: &str,
     title: &str,
@@ -79,7 +70,6 @@ fn failed_update(call_id: &str, message: &str) -> Value {
     )
 }
 
-/// Reference `teleport_push_question`.
 fn push_question(unpushed_count: u64, branch_not_pushed: bool) -> String {
     if branch_not_pushed {
         return "This branch is not on the remote yet. Push it and continue?".to_owned();
@@ -88,7 +78,6 @@ fn push_question(unpushed_count: u64, branch_not_pushed: bool) -> String {
     format!("{unpushed_count} local commit{plural} are not pushed. Push them and continue?")
 }
 
-/// Reference `teleport_event_update`.
 fn event_update(call_id: &str, event: &ProgrammaticTeleportEvent) -> Value {
     let step = |title: &str, status: &str| {
         progress(

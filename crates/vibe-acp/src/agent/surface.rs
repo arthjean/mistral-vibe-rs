@@ -1,10 +1,3 @@
-//! What the client is told about a session besides its transcript: the modes
-//! and options it can pick from, whether its workspace is trusted, and how
-//! much of the context it has used.
-//!
-//! Reference `vibe/acp/utils.py` (`build_mode_state`, `build_model_config`,
-//! `make_thinking_response`) and `VibeAcpAgent._send_usage_update`.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -16,8 +9,6 @@ use crate::agent::AcpAgent;
 use crate::protocol::AcpError;
 use crate::session::AcpHarness;
 
-/// How long a new session waits before announcing its commands. Reference
-/// `INITIAL_AVAILABLE_COMMANDS_DELAY_SECONDS`.
 pub(crate) const INITIAL_COMMANDS_DELAY: std::time::Duration =
     std::time::Duration::from_millis(100);
 
@@ -25,8 +16,6 @@ impl<D> AcpAgent<D>
 where
     D: TurnDriver + 'static,
 {
-    /// Calls an app-server method about `harness`, naming the session it
-    /// runs under unless the parameters already name one.
     pub(crate) async fn call(
         &self,
         harness: &AcpHarness<D>,
@@ -41,9 +30,6 @@ where
         Ok(harness.service.lock().await.public_call(method, params)?)
     }
 
-    /// Calls an app-server method that answers from the host rather than about
-    /// a session, through `harness`'s connection and naming no session: the
-    /// two trust reads refuse a `sessionId`, as upstream's parameter models do.
     pub(crate) async fn call_unscoped(
         &self,
         harness: &AcpHarness<D>,
@@ -53,8 +39,6 @@ where
         Ok(harness.service.lock().await.public_call(method, params)?)
     }
 
-    /// [`Self::call`] for the methods the app server answers asynchronously,
-    /// with the notifications they raised.
     pub(crate) async fn call_async(
         &self,
         harness: &AcpHarness<D>,
@@ -74,9 +58,6 @@ where
             .await?)
     }
 
-    /// The modes a session offers and the matching selector. Reference
-    /// `build_mode_state`: the primary agents, plus the active one when a
-    /// rollout gate hides it.
     pub(crate) async fn mode_state(
         &self,
         harness: &AcpHarness<D>,
@@ -133,7 +114,6 @@ where
         ))
     }
 
-    /// Whether `mode_id` names one of the modes the session offers.
     pub(crate) async fn is_primary_mode(
         &self,
         harness: &AcpHarness<D>,
@@ -150,7 +130,6 @@ where
             }))
     }
 
-    /// The effective configuration view the session runs under.
     pub(crate) async fn config_view(&self, harness: &AcpHarness<D>) -> Result<Value, AcpError> {
         Ok(self
             .call(harness, "config/read", json!({}))
@@ -159,7 +138,6 @@ where
             .unwrap_or(Value::Null))
     }
 
-    /// The three selectors a session publishes: mode, model, and thinking.
     pub(crate) async fn config_options(
         &self,
         harness: &AcpHarness<D>,
@@ -195,8 +173,6 @@ where
             "currentValue": field(&active, "thinking"),
             "category": "thinking",
             "type": "select",
-            // Reference `make_thinking_response`: the levels the active model
-            // offers, each named by `str.capitalize`.
             "options": active
                 .get("thinkingLevels")
                 .and_then(Value::as_array)
@@ -209,7 +185,6 @@ where
         Ok(vec![mode, model, thinking])
     }
 
-    /// The `_meta` a new or loaded session carries: its workspace trust.
     pub(crate) async fn trust_meta(
         &self,
         harness: &AcpHarness<D>,
@@ -226,7 +201,6 @@ where
         }))
     }
 
-    /// The token usage a prompt response reports: the session's totals.
     pub(crate) async fn usage(&self, harness: &AcpHarness<D>) -> Value {
         let stats = self.stats(harness).await.0;
         let input = stats.session_prompt_tokens;
@@ -238,7 +212,6 @@ where
         })
     }
 
-    /// Reference `runtime.stats`, or nothing when the session cannot be read.
     async fn stats(&self, harness: &AcpHarness<D>) -> (AgentStatsSnapshot, u64) {
         harness
             .service
@@ -248,14 +221,11 @@ where
             .unwrap_or_default()
     }
 
-    /// The `usage_update` the session's statistics read as now.
     pub(crate) async fn usage_update(&self, harness: &AcpHarness<D>) -> Value {
         let (stats, context_window) = self.stats(harness).await;
         usage_update_of(&stats, context_window)
     }
 
-    /// Announces the session's usage from a task of its own, the way the
-    /// reference spawns it.
     pub(crate) fn send_usage_update(self: &Arc<Self>, harness: &Arc<AcpHarness<D>>) {
         let agent = Arc::clone(self);
         let session = Arc::clone(harness);
@@ -266,8 +236,6 @@ where
         harness.track(task.abort_handle());
     }
 
-    /// Re-announces the selectors after something the client did not ask for
-    /// changed them.
     pub(crate) async fn send_config_options(
         &self,
         harness: &AcpHarness<D>,
@@ -281,7 +249,6 @@ where
     }
 }
 
-/// The `usage_update` `stats` and `context_window` read as.
 pub(crate) fn usage_update_of(stats: &AgentStatsSnapshot, context_window: u64) -> Value {
     let prompt = stats.session_prompt_tokens;
     let completion = stats.session_completion_tokens;
@@ -318,7 +285,6 @@ pub(crate) fn usage_update_of(stats: &AgentStatsSnapshot, context_window: u64) -
     update
 }
 
-/// Python `str.capitalize` for the lowercase ASCII words a thinking level is.
 fn capitalize(word: &str) -> String {
     let mut chars = word.chars();
     chars.next().map_or_else(String::new, |first| {

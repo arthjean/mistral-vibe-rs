@@ -1,5 +1,3 @@
-//! Projection of ACP MCP server declarations onto the public app-server shape.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -21,7 +19,6 @@ fn project_server(server: &Value) -> Result<Value, AcpError> {
     let object = server
         .as_object()
         .ok_or_else(|| AcpError::InvalidParams("MCP server must be an object".to_owned()))?;
-    // ACP tags every transport but stdio, so an untagged server is stdio.
     let transport = object
         .get("type")
         .and_then(Value::as_str)
@@ -68,8 +65,6 @@ fn string_array(value: Option<&Value>, message: &str) -> Result<Vec<String>, Acp
         .collect()
 }
 
-/// `[{"name": ..., "value": ...}]` pairs, which both stdio environments and
-/// HTTP headers use.
 fn named_values(value: Option<&Value>, label: &str) -> Result<BTreeMap<String, String>, AcpError> {
     entries(value)
         .map(|entry| {

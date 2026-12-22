@@ -1,6 +1,3 @@
-//! The `vibe-acp` binary: what one editor session is started with, before the
-//! stdio transport takes over.
-
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod argv;
@@ -54,32 +51,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     if arguments.setup {
-        // Reference `run_onboarding`: the setup flow ships in the `vibe`
-        // binary, so this hands the terminal to it and exits with its status.
         let status = std::process::Command::new(setup_command())
             .arg("--setup")
             .status()?;
         std::process::exit(status.code().unwrap_or(1));
     }
-    // Refused before anything is written: on a Windows host without a profile
-    // directory the fallback would be the editor's working directory.
     vibe_core::platform::vibe_home(&std::env::current_dir().unwrap_or_default())?;
     let vibe_home = default_vibe_home();
     let session_root = vibe_home.join("sessions");
-    // `{vibe_home}/.env` stands in for an unset process variable, which is what
-    // the reference startup leaves behind after loading the file.
     let dotenv = DotenvValues::global(&vibe_home);
-    // Reference `vibe/acp/entrypoint.py` loads the file into `os.environ`,
-    // which every child process then inherits.
     dotenv.publish_to_children();
-    // The log file opens before the first session, so an editor that never sees
-    // stderr still leaves a trace on disk for the operator who reads one.
     install_file_logging(&vibe_home);
     let credential_environment = dotenv
         .variable("VIBE_CREDENTIAL_ENV")
         .unwrap_or_else(|| "MISTRAL_API_KEY".to_owned());
-    // The span exporter is installed before the first session is opened, and
-    // its guard lives as long as this process: dropping it flushes the batch.
     let _tracing = install_tracing(&vibe_home, &dotenv);
     let routing = ambient_workspace(&vibe_home)
         .and_then(|workspace| workspace.layered_config().load().ok())
@@ -108,7 +93,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_else(|| "mistral-medium-3.5".to_owned()),
         api: routing.api,
         system_prompt: "You are Mistral Vibe.".to_owned(),
-        // The configured save directory, read where the driver runs.
         session_root: None,
         input_price_per_million_micros: price_from_dotenv(&dotenv, "VIBE_INPUT_PRICE", 1_500_000)?,
         output_price_per_million_micros: price_from_dotenv(
@@ -117,10 +101,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             7_500_000,
         )?,
     };
-    // One client carries the editor session's events: the turn's own, through
-    // the driver, and the ones an editor records, through the app server.
-    // The exposures are created before the client so a rollout resolved by any
-    // session of this process reaches the census of every event it sends.
     let exposures = ExperimentExposures::default();
     let declared_launch = vibe_core::telemetry::DeclaredLaunch::default();
     let session_resets = vibe_core::telemetry::SessionResets::default();
@@ -174,18 +154,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     .await
 }
 
-/// How a variable becomes a credential for this process: the same resolution
-/// every provider read goes through, as the handle a detached lookup carries.
 fn acp_credentials(vibe_home: &Path) -> Credentials {
     let environment = DotenvValues::global(vibe_home).environment();
     let store = KeyringStore::native();
     Arc::new(move |name: &str| vibe_core::auth::resolve_api_key(name, &environment, &store))
 }
 
-/// What this binary reports about itself on every event. Reference
-/// `build_launch_context` at [acp/entrypoint.py:82-87], whose entrypoint is
-/// `acp` and whose client is `vibe_acp` with no terminal emulator, since an
-/// editor session is attached to none.
 fn acp_launch_context() -> LaunchContext {
     LaunchContext {
         agent_entrypoint: "acp".to_owned(),
@@ -196,10 +170,6 @@ fn acp_launch_context() -> LaunchContext {
     }
 }
 
-/// The configuration this process reads before any session exists: the merged
-/// document under `vibe_home`, resolved against the directory the editor
-/// launched the adapter from. Both the telemetry client and the span exporter
-/// read the same one.
 fn ambient_workspace(vibe_home: &Path) -> Option<WorkspaceService> {
     WorkspaceService::new(
         WorkspacePaths {
@@ -228,14 +198,6 @@ fn acp_telemetry_context(
     }
 }
 
-/// The client every event of this editor session travels through.
-///
-/// Nothing here decides whether telemetry is on: [`TelemetryConfig::resolve`]
-/// re-reads `enable_telemetry` and the Mistral provider from the merged
-/// configuration on every send, which is the same key the reference reads on
-/// this path (`vibe/acp/entrypoint.py:99-100`). A home that publishes no
-/// configuration, or a transport that cannot be built, installs no client and
-/// the editor session runs without telemetry.
 fn acp_telemetry_observer(
     vibe_home: &Path,
     dotenv: &DotenvValues,
@@ -247,8 +209,6 @@ fn acp_telemetry_observer(
     let configuration = ambient_workspace(vibe_home)?.layered_config();
     let environment = dotenv.environment();
     let store = KeyringStore::native();
-    // Reference `resolve_api_key`: the environment the dotenv load left behind
-    // first, then the OS keyring, which is where onboarding puts the key.
     let credentials =
         move |name: &str| vibe_core::auth::resolve_api_key(name, &environment, &store);
     let config: TelemetryConfigGetter = Arc::new(move || match configuration.load() {
@@ -262,10 +222,6 @@ fn acp_telemetry_observer(
     )))
 }
 
-/// Installs the span exporter this editor session exports through, when the
-/// merged configuration asks for one. Reference reads `enable_telemetry` on the
-/// ACP path too, and this port reads the same document the terminal client
-/// reads.
 fn install_tracing(vibe_home: &Path, dotenv: &DotenvValues) -> Option<TracingGuard> {
     let snapshot = ambient_workspace(vibe_home)?.layered_config().load().ok()?;
     let credentials = |variable: &str| dotenv.variable(variable).filter(|value| !value.is_empty());
@@ -287,9 +243,6 @@ fn install_tracing(vibe_home: &Path, dotenv: &DotenvValues) -> Option<TracingGua
     }
 }
 
-/// Reference `init_file_logging`, called from the ACP entrypoint before the
-/// first session. A file that cannot be opened is reported once and the editor
-/// session starts anyway.
 fn install_file_logging(vibe_home: &Path) {
     let path = vibe_home.join("logs").join("vibe.log");
     if let Err(error) = init_file_logging(&path, &|name| std::env::var(name).ok()) {
@@ -297,8 +250,6 @@ fn install_file_logging(vibe_home: &Path) {
     }
 }
 
-/// A startup degradation, told to the editor on stderr and left on disk for the
-/// operator who reads the log afterward.
 fn report_degradation(message: &str) {
     eprintln!("{message}");
     log(LogLevel::Warning, message);

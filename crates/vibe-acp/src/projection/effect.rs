@@ -1,6 +1,3 @@
-//! Effect entries as tool calls: the call, its progress, and the plan a todo
-//! effect publishes.
-
 mod locations;
 
 use serde_json::{Map, Value, json};
@@ -8,7 +5,6 @@ use serde_json::{Map, Value, json};
 use super::{is_completed, object, text_content, text_delta};
 use locations::{effect_locations, resolved_path};
 
-/// The ACP tool kind an effect kind renders as.
 fn tool_kind(effect_kind: &str) -> &'static str {
     match effect_kind {
         "shell" | "process" => "execute",
@@ -43,8 +39,6 @@ fn state_status(entry: &Value) -> &str {
         .unwrap_or_default()
 }
 
-/// The typed input an effect was called with, as the reference's
-/// `effect_input_json` publishes it.
 fn effect_input(entry: &Value) -> Value {
     detail(entry).get("input").cloned().unwrap_or(Value::Null)
 }
@@ -186,7 +180,6 @@ fn result_effect_content(entry: &Value, output_delta: &str) -> Vec<Value> {
     let mut content = Vec::new();
     match effect_kind(entry) {
         "shell" if state_status(entry) == "completed" => {
-            // The output already carries the transcript, so a trailer would only echo its end.
             return content;
         }
         "file_edit" => {
@@ -276,7 +269,6 @@ fn call_effect_content(entry: &Value) -> Option<Vec<Value>> {
         .map(|text| vec![text_content(text)])
 }
 
-/// The typed result of a completed effect, when it published one.
 pub(super) fn effect_output(entry: &Value) -> Option<Value> {
     if state_status(entry) != "completed" {
         return None;
@@ -329,7 +321,6 @@ fn output_text(entry: &Value) -> &str {
     }
 }
 
-/// Reference `EffectResultDisplay.text`: the verb and the message.
 fn result_display_text(entry: &Value) -> String {
     let display = match state_status(entry) {
         "completed" | "failed" | "cancelled" | "skipped" => state(entry).get("display"),

@@ -1,6 +1,3 @@
-//! The stdio transport: one editor connection, read as newline-delimited
-//! JSON-RPC frames and answered on a single writer.
-
 pub(crate) mod client;
 pub(crate) mod driver;
 
@@ -19,7 +16,6 @@ use vibe_core::telemetry::{ReqwestTelemetryTransport, TelemetryEventObserver};
 
 use crate::stdio::client::{StdioClientPort, WriterMessage, writer_loop};
 
-/// What one editor session is opened with, beyond its transport and its driver.
 pub(crate) struct StdioOptions {
     pub(crate) session_root: Option<PathBuf>,
     pub(crate) credential_environment: String,
@@ -30,13 +26,6 @@ pub(crate) struct StdioOptions {
     pub(crate) harness: HarnessSelection,
 }
 
-/// Serves one editor connection until its input ends.
-///
-/// The reference's connection reads one JSON message per line: a line that is
-/// not JSON is skipped, a message without a method answers one of the agent's
-/// own requests, a message carrying an `id` member is a request, and any other
-/// message is a notification. Each request runs on its own task, so a prompt
-/// never holds up the cancellation sent after it.
 pub(crate) async fn run_stdio<R, W, D>(
     mut reader: R,
     writer: W,
@@ -91,9 +80,6 @@ where
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}
     agent.disconnect().await?;
-    // Reference `TelemetryClient.aclose`: a delivery already in flight is
-    // awaited before the process leaves, so a last event is not lost to the
-    // shutdown that raised it.
     if let Some(telemetry) = telemetry {
         telemetry.flush().await;
     }

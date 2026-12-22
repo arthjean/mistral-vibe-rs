@@ -11,8 +11,6 @@ repository.workspace = true
 name = "vibe-acp"
 path = "src/main.rs"
 
-# The end-to-end battery (`tasks/prd-e2e-test-battery.md` EP-001) runs on its
-# own harness, which enters the network jail before any trial runs.
 [[test]]
 name = "e2e"
 path = "tests/e2e/main.rs"

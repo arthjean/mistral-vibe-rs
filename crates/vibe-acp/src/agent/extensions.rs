@@ -1,11 +1,3 @@
-//! The `_`-prefixed extension methods an editor calls beside the protocol.
-//!
-//! Reference `VibeAcpAgent.ext_method` and the `_*_extension` helpers it
-//! dispatches to. Each family validates its parameters the way the
-//! reference's request model does, then delegates to the app server: the
-//! session's own service when one is named, a throwaway one otherwise, which
-//! is what the reference's passive host is for.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -25,8 +17,6 @@ impl<D> AcpAgent<D>
 where
     D: TurnDriver + 'static,
 {
-    /// Reference `ext_method`. `method` is the name without its leading
-    /// underscore.
     pub(crate) async fn ext_method(
         self: &Arc<Self>,
         method: &str,
@@ -65,8 +55,6 @@ where
         }
     }
 
-    /// Runs `work` against a service no session is attached to, started in the
-    /// process's working directory.
     async fn host_call(&self, method: &str, params: Value) -> Result<Map<String, Value>, AcpError> {
         let cwd = std::env::current_dir()
             .map(|path| path.to_string_lossy().into_owned())
@@ -77,7 +65,6 @@ where
         Ok(result?.result.into_iter().collect())
     }
 
-    /// Reference `_config_schema`.
     async fn config_schema(&self) -> Result<Value, AcpError> {
         let mut result = self.host_call("config/schema", json!({})).await?;
         Ok(json!({
@@ -86,8 +73,6 @@ where
         }))
     }
 
-    /// Reference `session/set_title`: a live session is renamed through its
-    /// own service, any other saved session through the host.
     async fn set_title(&self, params: &Map<String, Value>) -> Result<Value, AcpError> {
         let session_id = text(params, "sessionId")?;
         let title = text(params, "title")?;
@@ -113,8 +98,6 @@ where
             .get("title")
             .and_then(Value::as_str)
             .map_or(title.clone(), ToOwned::to_owned);
-        // A Unified Harness rename answers no time, which the reference then
-        // leaves off the update.
         let updated_at = match renamed.get("updatedAt") {
             Some(Value::Number(millis)) => millis.as_u64().map(format_iso_millis),
             Some(Value::String(stamp)) => Some(stamp.clone()),
@@ -122,8 +105,6 @@ where
             _ => Some(format_iso_millis(vibe_core::clock::now_millis())),
         };
         if let Some(harness) = &live {
-            // Reference `_forward_unsolicited_events`: the session update the
-            // rename published reaches the client before the answer's own.
             let published = harness
                 .service
                 .lock()
@@ -156,11 +137,7 @@ where
         Ok(json!({}))
     }
 
-    /// Reference `_delete_session`: a live session is closed first and its
-    /// saved transcript deleted after.
     async fn delete_session(&self, session_id: &str) -> Result<(), AcpError> {
-        // The Unified Harness host refuses a session it does not hold, which
-        // the reference lets escape as an unanticipated failure.
         let unified = self.harness.use_unified;
         let missing = move |error: AcpError| {
             if !unified {
@@ -187,7 +164,6 @@ where
             .or_else(missing)
     }
 
-    /// Reference `_trust_extension`.
     async fn trust_extension(
         &self,
         method: &str,
@@ -207,8 +183,6 @@ where
         }
         let response = if method == "trust/status" {
             match &harness {
-                // Reference `trust_status` asks about the session's own
-                // directory when the client names none.
                 Some(harness) => self
                     .call_unscoped(harness, "workspace/trust/status", {
                         located.entry("cwd").or_insert_with(|| json!(harness.cwd));
@@ -244,7 +218,6 @@ where
         }))
     }
 
-    /// Reference `_loops_extension`.
     async fn loops_extension(
         &self,
         method: &str,
@@ -279,7 +252,6 @@ where
         })
     }
 
-    /// Reference `_rewind_extension`.
     async fn rewind_extension(
         &self,
         method: &str,
@@ -330,9 +302,6 @@ where
         }))
     }
 
-    /// Reference `_review_extension`: a malformed request and a refused
-    /// approval or revert answer as invalid, anything else the app server
-    /// refuses escapes as an internal error.
     async fn review_extension(
         &self,
         method: &str,
@@ -366,8 +335,6 @@ where
         Ok(Value::Object(result.into_iter().collect()))
     }
 
-    /// Reference `_connectors_extension`: mutations answer with the list the
-    /// change produced.
     async fn connectors_extension(
         &self,
         method: &str,
@@ -440,8 +407,6 @@ where
                     Some(_) => json!(text(params, "toolName")?),
                 };
                 let harness = self.session_harness(&session_id)?;
-                // Reference `MCPResource.toggle` toggles a connector through
-                // its catalog.
                 self.call_async(
                     &harness,
                     "connector_catalog/toggle",
@@ -463,8 +428,6 @@ where
         Ok(connectors_list(&state))
     }
 
-    /// Reference `_project_links_extension`: stateless calls keyed on the
-    /// absolute root the editor holds.
     async fn project_links_extension(
         &self,
         method: &str,
@@ -508,7 +471,6 @@ where
         Ok(Value::Object(result))
     }
 
-    /// Reference `_whoami_extension`.
     async fn whoami_extension(
         &self,
         method: &str,
@@ -549,7 +511,6 @@ where
         }
     }
 
-    /// Reference `_log_level_extension`.
     async fn log_level_extension(
         &self,
         method: &str,
@@ -594,10 +555,6 @@ where
         }
     }
 
-    /// Reference `_voice_extension`: dictation and narration run against the
-    /// session opened first, its configuration read with voice mode and
-    /// narration forced on, since the editor gates both on its own settings
-    /// before it calls.
     async fn voice_extension(
         &self,
         method: &str,
@@ -641,8 +598,6 @@ where
         Ok(result)
     }
 
-    /// What the voice managers are built against, from the session opened
-    /// first, or `None` when no session is open.
     async fn voice_session(&self) -> Result<Option<voice::VoiceSession>, AcpError> {
         let Some(harness) = self.lock_state().first_session() else {
             return Ok(None);
@@ -668,8 +623,6 @@ where
             let harness = Arc::clone(&harness);
             let session_id = session_id.clone();
             Box::pin(async move {
-                // The call is begun under the session's lock and awaited
-                // outside it, so a slow summary never holds a turn back.
                 let pending = harness
                     .service
                     .lock()
@@ -699,8 +652,6 @@ where
     }
 }
 
-/// Reference `ConnectorsListResponse.from_state`: only connector sources, each
-/// split into whether the user wants it and whether it is reachable.
 fn connectors_list(state: &Value) -> Value {
     let connectors = state
         .get("sources")
@@ -759,8 +710,6 @@ fn log_level_payload() -> Value {
     })
 }
 
-/// A level name the chain can hold. The reference stores any text and fails
-/// when it applies it; this port refuses it before storing anything.
 fn parse_level(level: Option<&str>) -> Result<Option<LogLevel>, AcpError> {
     level
         .map(|level| {
@@ -770,8 +719,6 @@ fn parse_level(level: Option<&str>) -> Result<Option<LogLevel>, AcpError> {
         .transpose()
 }
 
-/// A required text parameter, trimmed and non-empty, the way the reference's
-/// request models (`str_strip_whitespace`, `min_length=1`) read it.
 fn text(params: &Map<String, Value>, key: &str) -> Result<String, AcpError> {
     match params.get(key) {
         Some(Value::String(value)) if !value.trim().is_empty() => Ok(value.trim().to_owned()),

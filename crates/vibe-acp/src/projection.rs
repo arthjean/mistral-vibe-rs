@@ -1,12 +1,3 @@
-//! Public history entries as ACP session updates.
-//!
-//! Reference `vibe/acp/session_updates.py`: an entry the app server adds is
-//! announced in full, a revision of one is projected as the delta between the
-//! two versions, and a saved transcript is replayed through the same
-//! announcement path. The projection reads the entries in their wire form, which
-//! is the shape both implementations publish, so every rule here names the same
-//! camelCase field the reference model aliases.
-
 mod effect;
 mod message;
 
@@ -15,8 +6,6 @@ use serde_json::{Map, Value, json};
 use effect::{effect_progress_updates, effect_start, plan_update};
 use message::{message_text, message_updates, reasoning_updates};
 
-/// The updates a saved transcript replays as: the display title first, then
-/// every entry except the title notices the title already stands for.
 pub(crate) fn replay_session_updates(
     title: Option<&str>,
     updated_at: u64,
@@ -35,7 +24,6 @@ pub(crate) fn replay_session_updates(
     updates
 }
 
-/// The updates one entry is announced with.
 pub(crate) fn replay_history_entry(entry: &Value) -> Vec<Value> {
     match kind(entry) {
         "message" => message_updates(entry, None),
@@ -54,7 +42,6 @@ pub(crate) fn replay_history_entry(entry: &Value) -> Vec<Value> {
     }
 }
 
-/// The updates an entry the app server just added is announced with.
 pub(crate) fn added_entry_updates(entry: &Value) -> Vec<Value> {
     if is_title_notice(entry) {
         return Vec::new();
@@ -62,7 +49,6 @@ pub(crate) fn added_entry_updates(entry: &Value) -> Vec<Value> {
     replay_history_entry(entry)
 }
 
-/// The updates a revision of an entry is projected as.
 pub(crate) fn updated_entry_updates(previous: &Value, entry: &Value) -> Vec<Value> {
     match (kind(previous), kind(entry)) {
         ("message", "message") => {
@@ -87,8 +73,6 @@ pub(crate) fn updated_entry_updates(previous: &Value, entry: &Value) -> Vec<Valu
     }
 }
 
-/// A session title as the client renders it, stamped with the session's
-/// update time.
 pub(crate) fn session_info_update(title: Option<&str>, updated_at_ms: u64) -> Value {
     let mut update = Map::new();
     update.insert("sessionUpdate".to_owned(), json!("session_info_update"));
@@ -129,14 +113,10 @@ fn is_completed(entry: &Value) -> bool {
     entry.get("generationStatus").and_then(Value::as_str) == Some("completed")
 }
 
-/// What `current` adds to `previous`, or all of it when it is not an
-/// extension.
 fn text_delta(previous: &str, current: &str) -> String {
     current.strip_prefix(previous).unwrap_or(current).to_owned()
 }
 
-/// An object without its `null` members, which is what a model serialized
-/// without its unset fields publishes.
 pub(crate) fn object<'a>(fields: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
     Value::Object(
         fields
@@ -147,7 +127,6 @@ pub(crate) fn object<'a>(fields: impl IntoIterator<Item = (&'a str, Value)>) -> 
     )
 }
 
-/// A text block as ACP tool call content.
 pub(crate) fn text_content(text: &str) -> Value {
     json!({"type": "content", "content": {"type": "text", "text": text}})
 }
@@ -194,8 +173,6 @@ fn checkpoint_update(entry: &Value, progress: bool) -> Value {
     ])
 }
 
-/// The label a checkpoint without a message is shown under: its kind, spaced
-/// and capitalized the way Python's `str.capitalize` does it.
 fn checkpoint_title(kind: &str) -> String {
     let spaced = kind.replace('_', " ");
     let mut characters = spaced.chars();
