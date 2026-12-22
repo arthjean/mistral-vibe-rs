@@ -12,7 +12,7 @@ user-visible output.
 
 | | |
 |---|---|
-| Parity against Mistral Vibe v3.1.0 | **40.7/100** Parity and **38.2/100** Conformance, weighted over 43 parts ([scorecard](docs/parity.md)) |
+| Parity against Mistral Vibe v3.1.0 | **40.7/100** Parity and **37.8/100** Conformance, weighted over 43 parts ([scorecard](docs/parity.md)) |
 | Parts at 100 | 4 of 43: worktrees, trusted folders and permissions, checkpoints, and setup. The scorecard explains the drop from 98.7 at v2.26.0 ([what the re-pin moved](docs/parity.md#what-the-re-pin-moved-v2260-to-v310)) |
 | Reference pin | [`c96a6db`](https://github.com/mistralai/mistral-vibe/releases/tag/v3.1.0), the v3.1.0 tag, upstream's newest release as of 2026-11-08 |
 | Default backend | The Unified Harness, the reference's only backend since v3.0.0. `--legacy-harness` selects this port's previous one |
@@ -45,7 +45,7 @@ Their captures are committed as normalized corpora that `cargo test` replays on
 every run, so a regression fails CI without the reference installed. When a
 checkout of the reference sits at the pinned commit, the tests also probe it
 live. Every divergence kept on purpose is recorded with the code that holds it
-in place, and [`docs/parity.md`](docs/parity.md) scores each of the 36 parts
+in place, and [`docs/parity.md`](docs/parity.md) scores each of the 43 parts
 with what its score rests on.
 
 ## Build from source
