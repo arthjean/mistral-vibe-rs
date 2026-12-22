@@ -16,7 +16,6 @@ mod child;
 pub mod clock;
 pub mod compaction;
 pub mod config;
-pub mod continuity;
 mod credential_cache;
 pub mod difflib;
 pub mod engine;

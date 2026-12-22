@@ -159,50 +159,6 @@ fn orphan_transaction_sidecars_are_recovered_without_touching_unrelated_files() 
 }
 
 #[test]
-fn integration_rollbacks_use_the_committed_fingerprint_without_clobbering_a_later_writer() {
-    let temporary = tempfile::tempdir().expect("temporary root");
-    let store = config(temporary.path());
-    fs::write(
-        store.paths.user_config(),
-        r#"
-[[mcp_servers]]
-name = "docs"
-url = "https://mcp.example.test/rpc"
-"#,
-    )
-    .expect("integration fixture");
-
-    let mcp_commit = store
-        .persist_mcp_state("docs", false, &BTreeSet::from(["search".to_owned()]))
-        .expect("MCP preference commit");
-    let mcp_target = mcp_commit.selected_target;
-    store
-        .batch_write(&[ConfigWrite {
-            target: mcp_target,
-            expected_fingerprint: mcp_commit.fingerprints[&mcp_target].clone(),
-            mutations: vec![ConfigMutation::set(
-                ["writer"],
-                Value::String("after-mcp".to_owned()),
-            )],
-        }])
-        .expect("interleaved MCP writer");
-    assert!(matches!(
-        store.persist_mcp_state_cas(
-            "docs",
-            true,
-            &BTreeSet::new(),
-            mcp_target,
-            mcp_commit.fingerprints[&mcp_target].clone(),
-        ),
-        Err(ConfigError::ConcurrentEdit { target }) if target == mcp_target
-    ));
-    assert_eq!(
-        store.load().expect("MCP conflict reloads").effective["writer"].as_str(),
-        Some("after-mcp")
-    );
-}
-
-#[test]
 fn runtime_and_agent_integration_overrides_win_over_selected_preferences() {
     let temporary = tempfile::tempdir().expect("temporary root");
     let store = config(temporary.path())
@@ -425,10 +381,13 @@ fn integration_mutations_persist_and_mcp_collisions_fail_before_overwrite() {
         declared: None,
     };
 
-    store.persist_mcp_add(&server).expect("MCP persists");
+    store.persist_mcp_server(&server).expect("MCP persists");
     store
-        .persist_mcp_state("docs", false, &BTreeSet::from(["search".to_owned()]))
+        .persist_mcp_toggle("docs", true, None)
         .expect("MCP state persists");
+    store
+        .persist_mcp_toggle("docs", true, Some("search"))
+        .expect("MCP tool state persists");
     let configured = store
         .load()
         .expect("configuration reloads")
@@ -441,12 +400,12 @@ fn integration_mutations_persist_and_mcp_collisions_fail_before_overwrite() {
         BTreeSet::from(["search".to_owned()])
     );
 
-    assert!(store.preflight_mcp_add(&server).is_err());
+    assert!(store.persist_mcp_server(&server).is_err());
     let same_url = McpServerConfig {
         alias: "other".to_owned(),
         ..server.clone()
     };
-    assert!(store.preflight_mcp_add(&same_url).is_err());
+    assert!(store.persist_mcp_server(&same_url).is_err());
 }
 
 #[test]
@@ -478,7 +437,7 @@ env = { API_TOKEN = "must-not-be-copied" }
     };
 
     store
-        .persist_mcp_add(&server)
+        .persist_mcp_server(&server)
         .expect("selected MCP persists");
     let aliases = store
         .load()
@@ -494,25 +453,12 @@ env = { API_TOKEN = "must-not-be-copied" }
     );
 
     store
-        .persist_mcp_state("inherited", false, &BTreeSet::from(["search".to_owned()]))
-        .expect("inherited MCP preference persists");
-    let inherited = store
-        .load()
-        .expect("preference reloads")
-        .mcp_servers(Path::new("/workspace"))
-        .expect("effective MCP configuration")
-        .into_iter()
-        .find(|config| config.alias == "inherited")
-        .expect("inherited MCP remains visible");
-    assert!(!inherited.enabled);
-    assert_eq!(
-        inherited.disabled_tools,
-        BTreeSet::from(["search".to_owned()])
-    );
+        .persist_mcp_toggle("inherited", true, Some("search"))
+        .expect("a server of another layer is left alone");
 
     let selected = fs::read_to_string(store.paths.user_config()).expect("selected file reads");
     assert!(selected.contains("selected"));
-    assert!(selected.contains("inherited"));
+    assert!(!selected.contains("inherited"));
     assert!(!selected.contains("/usr/bin/inherited"));
     assert!(!selected.contains("must-not-be-copied"));
 }

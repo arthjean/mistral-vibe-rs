@@ -39,9 +39,6 @@ impl WorkspaceService {
             source.metadata.statistics.clone(),
             now_millis(),
         );
-        self.continuity
-            .refresh(draft.clone())
-            .map_err(|error| WorkspaceServiceError::Storage(error.to_string()))?;
         lock(&self.drafts).insert(new_id, draft.clone());
         Ok(draft)
     }
@@ -60,9 +57,6 @@ impl WorkspaceService {
             .map_err(storage_error)?;
         drafts.remove(session_id);
         drop(drafts);
-        self.continuity
-            .refresh(published.clone())
-            .map_err(|error| WorkspaceServiceError::Storage(error.to_string()))?;
         Ok(Some(published))
     }
 
@@ -94,16 +88,11 @@ impl WorkspaceService {
                     .map_err(storage_error)?
             }
         };
-        self.continuity
-            .refresh(hydrated.clone())
-            .map_err(|error| WorkspaceServiceError::Storage(error.to_string()))?;
         Ok(hydrated)
     }
 
     pub(crate) fn discard_draft(&self, session_id: &str) {
-        if lock(&self.drafts).remove(session_id).is_some() {
-            self.continuity.remove(session_id);
-        }
+        lock(&self.drafts).remove(session_id);
     }
 
     pub fn update_runtime_settings(
@@ -121,9 +110,6 @@ impl WorkspaceService {
             .update_metadata(&hydrated.metadata)
             .map_err(storage_error)?;
         hydrated.current_config = hydrated.metadata.config.clone();
-        self.continuity
-            .refresh(hydrated.clone())
-            .map_err(|error| WorkspaceServiceError::Storage(error.to_string()))?;
         Ok(Some(hydrated))
     }
 
@@ -151,9 +137,6 @@ impl WorkspaceService {
             messages: Vec::new(),
             current_config: BTreeMap::new(),
         };
-        self.continuity
-            .refresh(hydrated.clone())
-            .map_err(|error| WorkspaceServiceError::Storage(error.to_string()))?;
         Ok(hydrated)
     }
 
@@ -220,9 +203,6 @@ impl WorkspaceService {
                 }
                 other => storage_error(other),
             })?;
-        self.continuity
-            .refresh(hydrated.clone())
-            .map_err(|error| WorkspaceServiceError::Storage(error.to_string()))?;
         Ok(hydrated_result(
             &hydrated,
             Some(runtime_attachment(&hydrated)),
@@ -246,9 +226,6 @@ impl WorkspaceService {
                 config_map(params.get("config"))?,
             )
             .map_err(|error| self.continuation_error(&cwd, error))?;
-        self.continuity
-            .refresh(hydrated.clone())
-            .map_err(|error| WorkspaceServiceError::Storage(error.to_string()))?;
         Ok(hydrated_result(
             &hydrated,
             Some(runtime_attachment(&hydrated)),
@@ -295,9 +272,6 @@ impl WorkspaceService {
             .store
             .fork_rewound(source, new_id, keep, BTreeMap::new(), now_millis())
             .map_err(storage_error)?;
-        self.continuity
-            .refresh(hydrated.clone())
-            .map_err(|error| WorkspaceServiceError::Storage(error.to_string()))?;
         Ok(hydrated)
     }
 
@@ -333,9 +307,6 @@ impl WorkspaceService {
             messages: Vec::new(),
             current_config: source.current_config.clone(),
         };
-        self.continuity
-            .refresh(hydrated.clone())
-            .map_err(|error| WorkspaceServiceError::Storage(error.to_string()))?;
         Ok(hydrated)
     }
 
@@ -360,9 +331,6 @@ impl WorkspaceService {
             .update_metadata(&metadata)
             .map_err(storage_error)?;
         let hydrated = self.store.open(session_id).map_err(storage_error)?;
-        self.continuity
-            .refresh(hydrated.clone())
-            .map_err(|error| WorkspaceServiceError::Storage(error.to_string()))?;
         Ok(hydrated)
     }
 }

@@ -4,7 +4,7 @@ use std::path::Path;
 use toml::{Table, Value};
 use url::Url;
 
-use super::mcp::{self, mcp_server_table, preflight_mcp_add};
+use super::mcp::{self, mcp_server_table};
 use super::{
     ConfigError, ConfigMutation, ConfigSnapshot, ConfigTarget, ConfigWrite, IntegrationPreference,
     JsonPointer, LayeredConfig, patch,
@@ -209,33 +209,6 @@ impl IntegrationCollection {
 }
 
 impl LayeredConfig {
-    pub fn preflight_mcp_add(&self, config: &McpServerConfig) -> Result<(), ConfigError> {
-        let snapshot = self.load()?;
-        preflight_mcp_add(&snapshot.effective, config)
-    }
-
-    pub fn persist_mcp_add(&self, config: &McpServerConfig) -> Result<ConfigSnapshot, ConfigError> {
-        let snapshot = self.load()?;
-        preflight_mcp_add(&snapshot.effective, config)?;
-        let collection = IntegrationCollection::McpServers;
-        let target = snapshot.selected_target;
-        config_array_for_target(&snapshot, target, collection)?;
-        let mutation = patch::resolve_upsert(
-            snapshot
-                .target_values
-                .get(&target)
-                .and_then(|values| values.get(collection.key())),
-            &JsonPointer::from_segments([collection.key()]),
-            "name",
-            mcp_server_table(config),
-        );
-        self.batch_write(&[ConfigWrite {
-            target,
-            expected_fingerprint: snapshot.fingerprints.get(&target).cloned().flatten(),
-            mutations: vec![mutation],
-        }])
-    }
-
     pub fn persist_mcp_server(
         &self,
         config: &McpServerConfig,
@@ -520,68 +493,6 @@ impl LayeredConfig {
             .flatten()
     }
 
-    pub fn persist_mcp_state(
-        &self,
-        alias: &str,
-        enabled: bool,
-        disabled_tools: &BTreeSet<String>,
-    ) -> Result<ConfigSnapshot, ConfigError> {
-        self.persist_integration_state(
-            IntegrationCollection::McpServers,
-            alias,
-            enabled,
-            disabled_tools,
-        )
-    }
-
-    pub fn persist_mcp_state_cas(
-        &self,
-        alias: &str,
-        enabled: bool,
-        disabled_tools: &BTreeSet<String>,
-        target: ConfigTarget,
-        expected_fingerprint: Option<String>,
-    ) -> Result<ConfigSnapshot, ConfigError> {
-        self.persist_integration_state_cas(
-            IntegrationCollection::McpServers,
-            alias,
-            enabled,
-            disabled_tools,
-            target,
-            expected_fingerprint,
-        )
-    }
-
-    fn persist_integration_state(
-        &self,
-        collection: IntegrationCollection,
-        name: &str,
-        enabled: bool,
-        disabled_tools: &BTreeSet<String>,
-    ) -> Result<ConfigSnapshot, ConfigError> {
-        let snapshot = self.load()?;
-        let target = snapshot.selected_target;
-        let expected_fingerprint = snapshot.fingerprints.get(&target).cloned().flatten();
-        let entries =
-            integration_entries(&snapshot, collection, name, enabled, disabled_tools, target)?;
-        self.replace_array_cas(target, expected_fingerprint, collection.key(), entries)
-    }
-
-    fn persist_integration_state_cas(
-        &self,
-        collection: IntegrationCollection,
-        name: &str,
-        enabled: bool,
-        disabled_tools: &BTreeSet<String>,
-        target: ConfigTarget,
-        expected_fingerprint: Option<String>,
-    ) -> Result<ConfigSnapshot, ConfigError> {
-        let snapshot = self.load()?;
-        let entries =
-            integration_entries(&snapshot, collection, name, enabled, disabled_tools, target)?;
-        self.replace_array_cas(target, expected_fingerprint, collection.key(), entries)
-    }
-
     fn replace_array_cas(
         &self,
         target: ConfigTarget,
@@ -624,50 +535,4 @@ fn apply_toggle(entry: &mut Table, disabled: bool, tool_name: Option<&str>) {
         "disabled_tools".to_owned(),
         Value::Array(tools.into_iter().map(Value::String).collect()),
     );
-}
-
-fn integration_entries(
-    snapshot: &ConfigSnapshot,
-    collection: IntegrationCollection,
-    name: &str,
-    enabled: bool,
-    disabled_tools: &BTreeSet<String>,
-    target: ConfigTarget,
-) -> Result<Vec<Value>, ConfigError> {
-    if collection == IntegrationCollection::McpServers
-        && !config_array(&snapshot.effective, collection)?
-            .iter()
-            .filter_map(Value::as_table)
-            .any(|entry| collection.identity_key(entry).as_deref() == Some(name))
-    {
-        return Err(collection.invalid(&format!("unknown MCP server `{name}`")));
-    }
-    let mut entries = config_array_for_target(snapshot, target, collection)?;
-    let position = entries
-        .iter()
-        .position(|entry| {
-            entry
-                .as_table()
-                .and_then(|entry| collection.identity_key(entry))
-                .as_deref()
-                == Some(name)
-        })
-        .unwrap_or_else(|| {
-            let mut entry = Table::new();
-            entry.insert("name".to_owned(), Value::String(name.to_owned()));
-            entries.push(Value::Table(entry));
-            entries.len().saturating_sub(1)
-        });
-    let entry = entries
-        .get_mut(position)
-        .and_then(Value::as_table_mut)
-        .ok_or_else(|| {
-            collection.invalid(&format!("{} entry must be a table", collection.key()))
-        })?;
-    entry.insert("disabled".to_owned(), Value::Boolean(!enabled));
-    entry.insert(
-        "disabled_tools".to_owned(),
-        Value::Array(disabled_tools.iter().cloned().map(Value::String).collect()),
-    );
-    Ok(entries)
 }

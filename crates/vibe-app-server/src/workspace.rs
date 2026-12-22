@@ -35,7 +35,6 @@ use vibe_core::config::{
     ConfigWrite, DotenvValues, JsonPointer, LayeredConfig, PatchOperation, ProxyEnvironmentStore,
     ProxyKey,
 };
-use vibe_core::continuity::SessionContinuity;
 use vibe_core::events::ModelMessage;
 use vibe_core::extensions::{
     AgentKind, AgentProfile, AgentRegistry, DiscoveryRoots, ExtensionCatalog, ExtensionSource,
@@ -147,7 +146,6 @@ pub struct WorkspaceService {
     config: LayeredConfig,
     tool_config: ToolConfigResolver,
     store: SessionStore,
-    continuity: SessionContinuity,
     discovery_roots: DiscoveryRoots,
     project_trusted: bool,
     allowed_roots: Vec<PathBuf>,
@@ -223,7 +221,6 @@ impl WorkspaceService {
         self.session_logging.save_dir.clone_from(&root);
         self.paths.session_root = root;
         self.store = self.session_logging.store();
-        self.continuity = SessionContinuity::new(self.store.clone());
         self
     }
 }
@@ -289,7 +286,6 @@ impl WorkspaceService {
             config,
             tool_config,
             store: store.clone(),
-            continuity: SessionContinuity::new(store),
             defaults,
             discovery_roots,
             project_trusted,

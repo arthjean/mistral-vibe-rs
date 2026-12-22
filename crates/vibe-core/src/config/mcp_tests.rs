@@ -146,7 +146,7 @@ url = "https://docs.example.com/mcp/"
     );
 
     let error = store
-        .preflight_mcp_add(&remote("other", "https://DOCS.example.com:443/mcp"))
+        .persist_mcp_server(&remote("other", "https://DOCS.example.com:443/mcp"))
         .expect_err("the same endpoint under another spelling is refused");
 
     assert!(
@@ -561,7 +561,9 @@ fn a_persisted_server_round_trips_through_the_file_it_was_written_to() {
     server.sampling_enabled = false;
     server.enabled = false;
 
-    store.persist_mcp_add(&server).expect("the entry persists");
+    store
+        .persist_mcp_server(&server)
+        .expect("the entry persists");
     let mut reloaded = store
         .load()
         .expect("the configuration reloads")
@@ -589,7 +591,9 @@ fn a_static_auth_entry_round_trips_without_the_defaults_it_never_set() {
         ..McpStaticAuth::default()
     });
 
-    store.persist_mcp_add(&server).expect("the entry persists");
+    store
+        .persist_mcp_server(&server)
+        .expect("the entry persists");
 
     let written = fs::read_to_string(temporary.path().join("home/.vibe/config.toml"))
         .expect("the written file reads back");
@@ -670,19 +674,15 @@ url = "https://docs.example/mcp"
         BTreeSet::from(["My_Server".to_owned()])
     );
 
-    store
-        .persist_mcp_state("My_Server", false, &BTreeSet::from(["search".to_owned()]))
-        .expect("the entry is found under the alias every reader sees");
-
-    let reloaded = store
-        .load()
-        .expect("the configuration reloads")
+    let reloaded = snapshot
         .mcp_servers(Path::new(WORKSPACE))
         .expect("the entry decodes");
-    assert_eq!(reloaded.len(), 1, "the write updated the entry in place");
-    assert!(!reloaded[0].enabled);
-    assert_eq!(
-        reloaded[0].disabled_tools,
-        BTreeSet::from(["search".to_owned()])
+    assert_eq!(reloaded.len(), 1);
+    assert_eq!(reloaded[0].alias, "My_Server");
+    assert!(
+        store
+            .persist_mcp_remove("My_Server")
+            .expect("the entry is found under the alias every reader sees")
+            .removed
     );
 }

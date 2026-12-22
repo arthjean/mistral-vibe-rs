@@ -27,7 +27,6 @@ pub(super) struct HandoffJournal {
 
 pub(super) struct HandoffPlan {
     current_config: BTreeMap<String, Value>,
-    config_overlay: BTreeMap<String, Value>,
     retain_parent: bool,
 }
 
@@ -38,25 +37,6 @@ impl SessionStore {
         new_id: &str,
         current_system_prompt: &str,
         current_config: BTreeMap<String, Value>,
-        now_ms: u64,
-    ) -> Result<HydratedSession, StorageError> {
-        self.fork_with_config_overlay(
-            selector,
-            new_id,
-            current_system_prompt,
-            current_config,
-            BTreeMap::new(),
-            now_ms,
-        )
-    }
-
-    pub fn fork_with_config_overlay(
-        &self,
-        selector: &str,
-        new_id: &str,
-        current_system_prompt: &str,
-        current_config: BTreeMap<String, Value>,
-        config_overlay: BTreeMap<String, Value>,
         now_ms: u64,
     ) -> Result<HydratedSession, StorageError> {
         let parent = self.load(selector)?;
@@ -71,7 +51,6 @@ impl SessionStore {
             messages,
             HandoffPlan {
                 current_config,
-                config_overlay,
                 retain_parent: true,
             },
             now_ms,
@@ -102,7 +81,6 @@ impl SessionStore {
             messages,
             HandoffPlan {
                 current_config: parent.metadata.config.clone(),
-                config_overlay: BTreeMap::new(),
                 retain_parent: true,
             },
             now_ms,
@@ -123,7 +101,6 @@ impl SessionStore {
             messages.to_vec(),
             HandoffPlan {
                 current_config: parent.config.clone(),
-                config_overlay: BTreeMap::new(),
                 retain_parent,
             },
             now_ms,
@@ -177,7 +154,6 @@ impl SessionStore {
             draft.messages.clone(),
             HandoffPlan {
                 current_config: draft.current_config.clone(),
-                config_overlay: BTreeMap::new(),
                 retain_parent: draft.metadata.parent_session_id.is_some(),
             },
             now_ms,
@@ -194,7 +170,6 @@ impl SessionStore {
     ) -> Result<HydratedSession, StorageError> {
         let HandoffPlan {
             current_config,
-            config_overlay,
             retain_parent,
         } = plan;
         validate_session_id(new_id)?;
@@ -229,7 +204,6 @@ impl SessionStore {
             child.statistics = parent.statistics.clone();
             child.experiment_state = parent.experiment_state.clone();
             child.config = current_config.clone();
-            child.config.extend(config_overlay);
             child.agent_profile = parent.agent_profile.clone();
             child.tools_available = parent.tools_available.clone();
             child.system_prompt = parent.system_prompt.clone();

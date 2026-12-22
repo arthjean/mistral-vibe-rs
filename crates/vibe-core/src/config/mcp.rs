@@ -6,8 +6,8 @@ use url::Url;
 
 use super::ConfigError;
 use super::integrations::{
-    IntegrationCollection, config_array, optional_mcp_bool, optional_mcp_environment_at,
-    optional_mcp_string, optional_mcp_strings, optional_mcp_timeout, required_mcp_string,
+    IntegrationCollection, optional_mcp_bool, optional_mcp_environment_at, optional_mcp_string,
+    optional_mcp_strings, optional_mcp_timeout, required_mcp_string,
 };
 use crate::mcp::{
     DEFAULT_MCP_API_KEY_FORMAT, DEFAULT_MCP_API_KEY_HEADER, DEFAULT_MCP_OAUTH_REDIRECT_PORT,
@@ -682,42 +682,6 @@ fn string_table(values: &BTreeMap<String, String>) -> Value {
 
 fn seconds(milliseconds: u64) -> Value {
     Value::Float(milliseconds as f64 / 1_000.0)
-}
-
-pub(super) fn preflight_mcp_add(
-    table: &Table,
-    config: &McpServerConfig,
-) -> Result<(), ConfigError> {
-    let requested_key =
-        crate::mcp::transport_url(&config.transport).map(|url| mcp_server_url_key(url.as_str()));
-    for entry in config_array(table, IntegrationCollection::McpServers)? {
-        let entry = entry
-            .as_table()
-            .ok_or_else(|| invalid("each mcp_servers entry must be a table"))?;
-        let name = entry
-            .get("name")
-            .and_then(Value::as_str)
-            .map(normalize_mcp_server_name);
-        if name.as_deref() == Some(config.alias.as_str()) {
-            return Err(invalid(format!(
-                "MCP server name `{}` is already configured",
-                config.alias
-            )));
-        }
-        let Some(requested_key) = &requested_key else {
-            continue;
-        };
-        let Some(existing_url) = entry.get("url").and_then(Value::as_str) else {
-            continue;
-        };
-        if &mcp_server_url_key(existing_url) == requested_key {
-            return Err(invalid(format!(
-                "the MCP server `{}` already uses this URL",
-                name.unwrap_or_else(|| FALLBACK_ALIAS.to_owned())
-            )));
-        }
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq)]

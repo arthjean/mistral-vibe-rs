@@ -123,9 +123,6 @@ impl WorkspaceService {
                 .update_metadata(&hydrated.metadata)
                 .map_err(storage_error)?;
         }
-        self.continuity
-            .refresh(hydrated.clone())
-            .map_err(|error| WorkspaceServiceError::Storage(error.to_string()))?;
         Ok(hydrated_result(
             &hydrated,
             Some(runtime_attachment(&hydrated)),
@@ -158,24 +155,9 @@ impl WorkspaceService {
         params: &BTreeMap<String, Value>,
     ) -> Result<WorkspaceDispatch, WorkspaceServiceError> {
         let session_id = required_string(params, "sessionId")?;
-        let snapshot = match self.store.load(session_id) {
-            Ok(snapshot) => Some(snapshot),
-            Err(StorageError::SessionNotFound(_)) => None,
-            Err(error) => return Err(storage_error(error)),
-        };
-        self.continuity.remove(session_id);
         match self.store.delete(session_id) {
             Ok(_) | Err(StorageError::SessionNotFound(_)) => {}
-            Err(error) => {
-                if let Some(snapshot) = snapshot
-                    && let Err(rollback) = self.continuity.refresh(snapshot)
-                {
-                    return Err(WorkspaceServiceError::Storage(format!(
-                        "session delete failed ({error}); continuity rollback failed ({rollback})"
-                    )));
-                }
-                return Err(storage_error(error));
-            }
+            Err(error) => return Err(storage_error(error)),
         }
         Ok(WorkspaceDispatch::result([("deleted", json!(true))]))
     }
@@ -199,9 +181,6 @@ impl WorkspaceService {
             .update_metadata(&metadata)
             .map_err(storage_error)?;
         let hydrated = self.store.open(&new_id).map_err(storage_error)?;
-        self.continuity
-            .refresh(hydrated.clone())
-            .map_err(|error| WorkspaceServiceError::Storage(error.to_string()))?;
         Ok(hydrated_result(
             &hydrated,
             Some(runtime_attachment(&hydrated)),
