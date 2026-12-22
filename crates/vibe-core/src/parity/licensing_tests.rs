@@ -531,7 +531,7 @@ fn baseline(root: &Path) -> BTreeMap<(String, u64, usize), usize> {
     let text = std::fs::read_to_string(&path).expect("the licensing baseline is committed");
     let mut entries = BTreeMap::new();
     for (number, line) in text.lines().enumerate() {
-        if line.is_empty() || line.starts_with('#') {
+        if line.is_empty() {
             continue;
         }
         let mut fields = line.split('\t');
@@ -555,12 +555,7 @@ fn baseline(root: &Path) -> BTreeMap<(String, u64, usize), usize> {
 
 /// The baseline `runs` would need, in the committed format.
 fn render(runs: &[Run]) -> String {
-    let mut text = String::from(
-        "# Runs of 8 or more words this repository shares with the pinned reference's prose,\n\
-         # known when the clean-room guard landed (crates/vibe-core/src/parity/licensing_tests.rs).\n\
-         # Each line is a file, the digest of the run's first shingle and its length in words.\n\
-         # Lines may only be removed: rewrite a run in original words, then delete its line.\n",
-    );
+    let mut text = String::new();
     for run in runs {
         let _ = writeln!(text, "{}\t{:016x}\t{}", run.file, run.first, run.words);
     }
@@ -602,7 +597,10 @@ fn no_tracked_file_shares_prose_with_the_reference_outside_the_baseline() {
         unlisted.is_empty(),
         "these tracked files share runs of prose with the reference at {} that \
          {LICENSING}/baseline.txt does not list; rewrite them in original words (NOTICE), and \
-         ledger a user-visible message under Accepted divergences in docs/parity.md:\n{}",
+         ledger a user-visible message under Accepted divergences in docs/parity.md. A run counts \
+         when at least half of its tokens, and {PROSE_WORDS} of them, are plain words. While \
+         PREVIOUS_COMMIT is set, a run is also admitted when it re-cuts a listed one, and the \
+         change that clears it commits the measured baseline and drops the previous digest set:\n{}",
         &REFERENCE_COMMIT[..12],
         unlisted
             .iter()

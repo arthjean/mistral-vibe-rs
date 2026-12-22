@@ -1,4 +1,0 @@
-# Runs of 8 or more words this repository shares with the pinned reference's prose,
-# known when the clean-room guard landed (crates/vibe-core/src/parity/licensing_tests.rs).
-# Each line is a file, the digest of the run's first shingle and its length in words.
-# Lines may only be removed: rewrite a run in original words, then delete its line.

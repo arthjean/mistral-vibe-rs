@@ -26,7 +26,10 @@ fn no_driver_imports_a_driver_and_every_table_imports_the_standard_library_only(
     let output = check(&repository());
     assert!(
         output.status.success(),
-        "the parity scripts break the import rules of AGENTS.md:\n{}",
+        "the parity scripts break the import rules of AGENTS.md. A driver is a module the \
+         manifest or repin_plan.json names, or one that parses a command line; a `*_cases.py` or \
+         `*_scenarios.py` table belongs to the driver it is named after; every other module is \
+         shared:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
     let summary = String::from_utf8_lossy(&output.stdout);

@@ -230,7 +230,7 @@ fn the_parity_scripts_are_linted_and_type_checked_at_one_version_of_each_tool() 
     let workflow = read(CI);
     let agents = read("AGENTS.md");
     let config = read("scripts/parity/pyproject.toml");
-    let requirements = read("scripts/parity/lint-requirements.txt");
+    let requirements = format!("\n{}", read("scripts/parity/lint-requirements.txt"));
     let ruff = pinned_version(&requirements, "\nruff==").expect("a pinned ruff");
     let mypy = pinned_version(&requirements, "\nmypy==").expect("a pinned mypy");
     assert!(

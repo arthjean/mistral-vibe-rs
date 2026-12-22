@@ -428,7 +428,8 @@ impl Debt {
         let problems = self.problems();
         assert!(
             problems.is_empty(),
-            "the measured debt of `{}` over {} ({}) moved:\n  {}",
+            "the measured debt of `{}` over {} ({}) moved, and it may only shrink while its corpus \
+             is unchanged:\n  {}",
             self.heading,
             self.listed,
             path_of(&self.listed),
