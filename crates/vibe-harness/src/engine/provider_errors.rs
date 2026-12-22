@@ -1,14 +1,9 @@
-//! What a failed model call reports: the code, message and details the
-//! reference's client failures carry.
-
 use serde_json::{Map, Value, json};
 use vibe_core::provider::ProviderError;
 
 use super::TurnEnvironment;
 use crate::state::PublicError;
 
-/// Reference `execute_completion`'s failure events: what a failed model call
-/// reports, which `harness_turn_error_code` later maps for clients.
 pub(super) fn turn_error(error: &ProviderError, environment: &TurnEnvironment) -> PublicError {
     let cause = backend_cause(error);
     let local = local_cause(error);
@@ -57,8 +52,6 @@ pub(super) fn turn_error(error: &ProviderError, environment: &TurnEnvironment) -
         _ => None,
     };
     if let Some(reason) = rejection {
-        // A 401 alone means the credential itself was rejected, and only then
-        // does naming its origin help.
         let origin = cause
             .filter(|_| reason == "http_unauthorized")
             .and_then(|cause| cause.api_key_origin.as_ref());
@@ -76,7 +69,6 @@ pub(super) fn turn_error(error: &ProviderError, environment: &TurnEnvironment) -
     }
 }
 
-/// Reference `invalid_api_key_message`.
 fn invalid_api_key_message(origin: Option<&vibe_core::llm::error::KeyOrigin>) -> String {
     use vibe_core::llm::error::KeySource;
     match origin {
@@ -91,7 +83,6 @@ fn invalid_api_key_message(origin: Option<&vibe_core::llm::error::KeyOrigin>) ->
     }
 }
 
-/// The class name the reference's client raises the failure as.
 fn exception_type(
     cause: Option<&vibe_core::llm::error::BackendError>,
     local: Option<&vibe_core::llm::error::LocalFailure>,
@@ -113,8 +104,6 @@ fn exception_type(
         .to_owned()
 }
 
-/// Reference `_failure_message`: the client's own rendering, with the
-/// provider's explanation appended when it does not already carry it.
 fn failure_message(
     error: &ProviderError,
     cause: Option<&vibe_core::llm::error::BackendError>,
@@ -147,7 +136,6 @@ fn failure_message(
     }
 }
 
-/// How the Mistral client's `SDKError` renders a refused answer.
 fn sdk_error_message(cause: &vibe_core::llm::error::BackendError, status: u16) -> String {
     const MAX_MESSAGE_LEN: usize = 10_000;
     let mut message = format!("API error occurred: Status {status}");
@@ -177,8 +165,6 @@ fn sdk_error_message(cause: &vibe_core::llm::error::BackendError, status: u16) -
     message.trim().to_owned()
 }
 
-/// Reference `_provider_message`: the explanation a provider put in an error
-/// body, the OpenAI-compatible `error.message` first.
 fn provider_message(body: &str) -> Option<String> {
     let payload: Value = serde_json::from_str(body).ok()?;
     let payload = payload.as_object()?;
@@ -205,7 +191,6 @@ fn header<'a>(cause: &'a vibe_core::llm::error::BackendError, name: &str) -> Opt
         .map(|(_, value)| value.as_str())
 }
 
-/// The backend failure a failed call carries, when it reached the provider.
 fn backend_cause(error: &ProviderError) -> Option<&vibe_core::llm::error::BackendError> {
     use vibe_core::llm::error::{CallFailure, WrappedCause};
     let ProviderError::Call(call) = error else {
@@ -238,7 +223,6 @@ fn local_cause(error: &ProviderError) -> Option<&vibe_core::llm::error::LocalFai
     }
 }
 
-/// The HTTP status a failed call carried, when it got that far.
 fn status_of(error: &ProviderError) -> Option<u16> {
     match error {
         ProviderError::HttpStatus { status } => Some(*status),

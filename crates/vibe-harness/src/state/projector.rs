@@ -1,6 +1,3 @@
-//! The projector: each snapshot derived from the one before and the
-//! observations of the step between them.
-
 use serde_json::{Value, json};
 
 use super::entries::{
@@ -14,18 +11,12 @@ use super::{
     TransitionTurn, TurnStatus, content_preview, first_user_message_preview,
 };
 
-/// Derives each snapshot from the one before.
-///
-/// The live snapshot carries provisional completion content the journal never
-/// holds; `durable` is the journaled view, and the watermark counts journaled
-/// advances only.
 #[derive(Debug, Clone)]
 pub struct Projector {
     pub state: HarnessState,
     pub watermark: u64,
 }
 
-/// Whether an advance is journaled or only published.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Advance {
     Journaled,
@@ -41,7 +32,6 @@ impl Projector {
         Self { state, watermark }
     }
 
-    /// The journaled view: everything but streamed content.
     #[must_use]
     pub fn durable(&self) -> HarnessState {
         let mut durable = self.state.clone();
@@ -56,7 +46,6 @@ impl Projector {
         kind
     }
 
-    /// Reference `apply_action_started`: a tool call's running entry.
     pub fn apply_action_started(&mut self, action: &ToolAction, observed_at: u64) -> Advance {
         let input_entry_id = self.state.active_input_entry_id(&action.turn_id);
         let entry =
@@ -66,8 +55,6 @@ impl Projector {
         self.advance(Advance::Journaled)
     }
 
-    /// Reference `SessionProjector.apply`: the step's observations in order,
-    /// then the session in the state `turn` leaves it.
     pub fn apply(
         &mut self,
         input_id: u64,
@@ -95,14 +82,12 @@ impl Projector {
             state.session.status,
             SessionStatus::Idle | SessionStatus::Failed { .. }
         ) {
-            // A provider retry only lives while a completion is in flight.
             state.retrying = None;
         }
         state.session.updated_at = observed_at;
         self.advance(Advance::Journaled)
     }
 
-    /// Reference `append_provisional_completion_content`.
     pub fn apply_completion_delta(&mut self, delta: &CompletionDelta, observed_at: u64) -> Advance {
         let session_id = self.state.session.id.clone();
         let input_entry_id = self.state.active_input_entry_id(&delta.turn_id);
@@ -175,7 +160,6 @@ impl Projector {
         self.advance(Advance::Provisional)
     }
 
-    /// Reference `apply_model_change`.
     pub fn apply_model_change(&mut self, model: &str, observed_at: u64) -> Advance {
         let sequence = count_checkpoints(&self.state.entries, "model_change") + 1;
         self.state.entries.push(json!({
@@ -196,7 +180,6 @@ impl Projector {
         self.advance(Advance::Journaled)
     }
 
-    /// Reference `apply_agent_change`.
     pub fn apply_agent_change(
         &mut self,
         agent: &str,
@@ -221,22 +204,18 @@ impl Projector {
         self.advance(Advance::Journaled)
     }
 
-    /// Reference `append_public_history_entries`.
     pub fn append_entries(&mut self, entries: Vec<Value>, observed_at: u64) -> Advance {
         self.state.entries.extend(entries);
         self.state.session.updated_at = observed_at;
         self.advance(Advance::Journaled)
     }
 
-    /// Adds `entry`, or replaces the entry it shares an identifier with,
-    /// without journaling it: a step still in flight.
     pub fn upsert_provisional(&mut self, entry: Value, observed_at: u64) -> Advance {
         upsert(&mut self.state.entries, entry);
         self.state.session.updated_at = observed_at;
         self.advance(Advance::Provisional)
     }
 
-    /// Reference `rename_session`.
     pub fn rename(&mut self, title: &str, source: &str, observed_at: u64) -> Advance {
         self.state.session.title = Some(title.to_owned());
         source.clone_into(&mut self.state.session.title_source);
@@ -244,17 +223,12 @@ impl Projector {
         self.advance(Advance::Journaled)
     }
 
-    /// A snapshot published without a step behind it, which only stamps the
-    /// session: reference `_advance` over an unchanged state with a new
-    /// observation time.
     pub fn touch(&mut self, observed_at: u64) -> Advance {
         self.state.session.updated_at = observed_at;
         self.advance(Advance::Journaled)
     }
 }
 
-/// Reference `settle_stalled_projection`: a running turn nothing owns any more
-/// reads as interrupted.
 pub fn settle_stalled(state: &mut HarnessState, observed_at: u64) {
     let Some(turn_id) = state.session.status.active_turn_id().map(str::to_owned) else {
         return;
@@ -268,7 +242,6 @@ pub fn settle_stalled(state: &mut HarnessState, observed_at: u64) {
 }
 
 impl HarnessState {
-    /// One observation of the step `input_id` folded into the snapshot.
     fn observe(&mut self, input_id: u64, observation: &Observation, observed_at: u64) {
         match observation {
             Observation::TurnStarted {
@@ -279,8 +252,6 @@ impl HarnessState {
                 client_message_id,
                 user_display_content,
             } => {
-                // An injected message reaches the model only: no entry
-                // shows it, and the turn answers none.
                 let input_entry_id = if *injected {
                     None
                 } else {
@@ -504,7 +475,6 @@ impl HarnessState {
         }
     }
 
-    /// The input entry of the turn `turn_id`, while it is the one running.
     fn active_input_entry_id(&self, turn_id: &str) -> Option<String> {
         self.latest_turn
             .as_ref()
@@ -516,7 +486,6 @@ impl HarnessState {
         self.session.token_usage = Some(self.session.token_usage.unwrap_or_default().added(usage));
     }
 
-    /// The compaction `compaction_id` settled with `message`.
     fn settle_compaction(
         &mut self,
         compaction_id: &str,
@@ -539,8 +508,6 @@ impl HarnessState {
         upsert(&mut self.entries, entry);
     }
 
-    /// The turn `turn_id` settled as `status`, keeping what the running
-    /// turn knew of itself; the caller records why it stopped.
     fn settle_turn(
         &mut self,
         turn_id: &str,
@@ -566,8 +533,6 @@ impl HarnessState {
     }
 }
 
-/// The ID of the user entry that starts the turn `turn_id`: the one
-/// `entries` already holds, else `entry`, added to them.
 fn turn_start_entry(entries: &mut Vec<Value>, turn_id: &str, entry: &MessageEntry<'_>) -> String {
     let existing = entries.iter().find(|candidate| {
         candidate["type"] == "message"
@@ -584,8 +549,6 @@ fn turn_start_entry(entries: &mut Vec<Value>, turn_id: &str, entry: &MessageEntr
     id
 }
 
-/// The steering entry a steered turn now answers: the one the client named,
-/// else the first after the turn's current input.
 fn steered_input_entry_id(
     entries: &[Value],
     turn_id: &str,

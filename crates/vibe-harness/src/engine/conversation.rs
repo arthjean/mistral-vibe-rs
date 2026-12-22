@@ -1,17 +1,10 @@
-//! The conversation a session's model reads, and how its content reaches a
-//! model call.
-
 use serde_json::{Value, json};
 use vibe_core::events::{ModelMessage, ModelToolCall};
 
-/// One message the model is sent back on the next call.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConversationMessage {
     User {
         content: Vec<Value>,
-        /// Written by the harness rather than typed: injected context, a
-        /// compaction's prompt and handoff. A compaction preserves only the
-        /// messages a person wrote.
         injected: bool,
     },
     Assistant {
@@ -27,10 +20,6 @@ pub enum ConversationMessage {
 }
 
 impl ConversationMessage {
-    /// The message as a model call sends it. A model that reads no image is
-    /// handed the file an image was read from in its place
-    /// (`image_delivery` `resource_link`); an inline image stays, which the
-    /// call then refuses.
     pub(crate) fn to_model(&self, native_images: bool) -> ModelMessage {
         match self {
             Self::User { content, .. } => {
@@ -73,8 +62,6 @@ impl ConversationMessage {
         }
     }
 
-    /// Whether the message still holds an image once delivered to a model
-    /// that reads them only when `native_images`.
     #[must_use]
     pub fn holds_image(&self, native_images: bool) -> bool {
         match self {
@@ -149,7 +136,6 @@ impl ConversationMessage {
     }
 }
 
-/// The text blocks of public content, joined as the adapter joins them.
 fn content_text(content: &[Value]) -> String {
     content
         .iter()
@@ -158,7 +144,6 @@ fn content_text(content: &[Value]) -> String {
         .join("\n\n")
 }
 
-/// Reference `_block_text`: what one block reads as, when it reads as text.
 fn block_text(block: &Value) -> Option<String> {
     match block["type"].as_str() {
         Some("text") => block["text"].as_str().map(ToOwned::to_owned),
@@ -170,12 +155,8 @@ fn block_text(block: &Value) -> Option<String> {
     }
 }
 
-/// Reference `FILE_IMAGE_RESOURCE_LINK_META_KEY`: where an image read from
-/// a file keeps the link a blind model is handed instead.
 pub const FILE_IMAGE_LINK: &str = "mistralai.vibe.harness/file-image-resource-link";
 
-/// `content` as a model call takes it: an image read from a file becomes
-/// the link to that file when the model reads no image.
 fn delivered_content(content: &[Value], native_images: bool) -> Vec<Value> {
     content
         .iter()
@@ -189,8 +170,6 @@ fn delivered_content(content: &[Value], native_images: bool) -> Vec<Value> {
         .collect()
 }
 
-/// The blocks of `content` as the chunks of a message that carries an
-/// image, in order; none when it carries none.
 fn image_parts(content: &[Value]) -> Vec<vibe_core::events::PublicContentBlock> {
     use vibe_core::events::PublicContentBlock;
     if !content.iter().any(|block| block["type"] == "image") {
@@ -209,9 +188,6 @@ fn image_parts(content: &[Value]) -> Vec<vibe_core::events::PublicContentBlock> 
         .collect()
 }
 
-/// Reference `_resource_text` (the harness's Mistral adapter): an embedded
-/// text resource as the model reads it, fenced by more backticks than it
-/// holds in a row; a link names its URI.
 fn resource_text(resource: &Value) -> Option<String> {
     let uri = resource["uri"].as_str()?;
     let Some(text) = resource["text"].as_str() else {
@@ -230,9 +206,6 @@ fn resource_text(resource: &Value) -> Option<String> {
     Some(format!("Resource: {escaped}\n{fence}\n{text}\n{fence}"))
 }
 
-/// Reference `_rust_content_blocks`: a message a client named carries its
-/// identifier on each text block, which is how the harness finds the message
-/// a rewind or a fork names.
 pub(super) fn tagged(content: &[Value], client_message_id: Option<&str>) -> Vec<Value> {
     let Some(id) = client_message_id else {
         return content.to_vec();
@@ -251,10 +224,8 @@ pub(super) fn tagged(content: &[Value], client_message_id: Option<&str>) -> Vec<
         .collect()
 }
 
-/// Where a client's message identifier rides a text block.
 const CLIENT_MESSAGE_KEY: &str = "vibe_client_message_id";
 
-/// The conversation position of the user message a client named `entry_id`.
 pub(super) fn client_message_position(
     conversation: &[ConversationMessage],
     entry_id: &str,
@@ -267,7 +238,6 @@ pub(super) fn client_message_position(
     })
 }
 
-/// `content` without the identifiers [`tagged`] put on it.
 pub(super) fn untagged(content: &[Value]) -> Vec<Value> {
     content
         .iter()

@@ -1,13 +1,3 @@
-//! The `run_typescript` sandbox.
-//!
-//! Reference `features/programmatic_tool_calling/` in `harness/core/src/core/`:
-//! a program is TypeScript defining `async function main()`, transpiled and
-//! run in a fresh V8 isolate with a small heap and a wall-clock deadline. Its
-//! tool calls never run inside the isolate. An evaluation runs the program
-//! until it asks for calls the record cannot answer, the host runs those, and
-//! the next evaluation replays the program from the start with their results
-//! recorded. The sandbox itself (`prelude.js`) is this port's own.
-
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once, mpsc};
@@ -22,15 +12,11 @@ use serde_json::{Value, json};
 
 const PRELUDE: &str = include_str!("code_mode/prelude.js");
 
-/// How long one evaluation may run.
 const DEADLINE: Duration = Duration::from_secs(2);
-/// The isolate's heap, as the reference sizes it.
 const INITIAL_HEAP: usize = 4 * 1024 * 1024;
 const MAX_HEAP_MIB: usize = 16;
-/// Reference `engine.rs` defaults for `settings.tools.programmatic`.
 pub const MAX_EFFECTS: usize = 128;
 
-/// One tool call a program made that the record answered or will answer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recorded {
     pub name: String,
@@ -51,26 +37,19 @@ impl Recorded {
     }
 }
 
-/// A call the program waits on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingCall {
-    /// `namespace.function`.
     pub name: String,
     pub arguments: Value,
 }
 
-/// How one evaluation ended.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Settled {
-    /// The program waits on these calls.
     Pending(Vec<PendingCall>),
-    /// `main` returned this value, as compact JSON.
     Returned(String),
-    /// The program threw: `{name, message, stack?}`.
     Threw(Value),
 }
 
-/// What one evaluation produced.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Evaluation {
     pub stdout: String,
@@ -78,23 +57,14 @@ pub struct Evaluation {
     pub settled: Settled,
 }
 
-/// What one evaluation is given beyond the program.
 #[derive(Debug, Clone)]
 pub struct Facts {
-    /// The functions each namespace offers.
     pub tools: Vec<(String, Vec<String>)>,
     pub record: Vec<Recorded>,
-    /// The clock the program reads, fixed for every evaluation of one call.
     pub now: u64,
     pub seed: u32,
 }
 
-/// Reference `transpile`: the TypeScript as JavaScript, every top-level
-/// statement that calls `main` emptied first, since the sandbox calls it.
-///
-/// # Errors
-///
-/// The program does not parse: `{name: "SyntaxError", message}`.
 pub fn transpile(code: &str) -> Result<String, Value> {
     let syntax = |message: String| json!({"name": "SyntaxError", "message": message});
     let parse = |text: &str| {
@@ -139,8 +109,6 @@ pub fn transpile(code: &str) -> Result<String, Value> {
         .map_err(|error| syntax(error.to_string()))
 }
 
-/// Whether `expression` runs `main`: called directly, awaited, voided,
-/// parenthesized, or with promise handlers chained onto the call.
 fn invokes_main(expression: &Expr) -> bool {
     match expression {
         Expr::Paren(inner) => invokes_main(&inner.expr),
@@ -164,18 +132,12 @@ fn invokes_main(expression: &Expr) -> bool {
     }
 }
 
-/// Why an evaluation stopped before the program settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stopped {
     Deadline,
     Memory { operations: usize },
 }
 
-/// Runs `javascript` once against `facts`, on the calling thread.
-///
-/// # Errors
-///
-/// The deadline passed or the heap filled before the program settled.
 pub fn evaluate(javascript: &str, facts: &Facts) -> Result<Evaluation, Stopped> {
     let facts_json = json!({
         "tools": facts.tools.iter().map(|(namespace, functions)| (namespace.clone(), json!(functions))).collect::<serde_json::Map<_, _>>(),
@@ -271,13 +233,10 @@ pub fn evaluate(javascript: &str, facts: &Facts) -> Result<Evaluation, Stopped> 
     })
 }
 
-/// The engine flags the reference's harness core starts V8 with.
 const V8_FLAGS: &str = "--no-validate-asm --turbo_fast_api_calls --harmony-temporal \
     --js-float16array --js-explicit-resource-management --js-source-phase-imports \
     --js-defer-import-eval --enable-queue-microtask";
 
-/// Starts V8 once per process. The platform is the unprotected one because
-/// an evaluation runs on whichever blocking thread the host hands it.
 fn initialize_v8() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
@@ -288,13 +247,9 @@ fn initialize_v8() {
 }
 
 thread_local! {
-    /// The running isolate's handle and whether its heap filled. V8 calls
-    /// the near-limit callback on the thread that runs the isolate.
     static HEAP_GUARD: RefCell<Option<(v8::IsolateHandle, bool)>> = const { RefCell::new(None) };
 }
 
-/// Stops the program once the heap nears its limit, raising the limit so
-/// the termination has room to unwind.
 extern "C" fn near_heap_limit(
     _data: *mut std::ffi::c_void,
     current_heap_limit: usize,
@@ -311,8 +266,6 @@ extern "C" fn near_heap_limit(
     current_heap_limit.saturating_mul(2)
 }
 
-/// Compiles and runs `source` as the script `name`, answering its value as
-/// a string or the exception it threw.
 fn run_script(scope: &mut v8::PinScope, name: &str, source: &str) -> Result<String, String> {
     v8::tc_scope!(let tc, scope);
     let (Some(source), Some(name)) = (v8::String::new(tc, source), v8::String::new(tc, name))
@@ -342,7 +295,6 @@ fn run_script(scope: &mut v8::PinScope, name: &str, source: &str) -> Result<Stri
     }
 }
 
-/// Reference `MemoryLimitError`'s message.
 #[must_use]
 pub fn memory_message(operations: usize) -> String {
     format!(
@@ -351,7 +303,6 @@ pub fn memory_message(operations: usize) -> String {
     )
 }
 
-/// The deadline's message.
 pub const DEADLINE_MESSAGE: &str = "TypeScript execution exceeded the process safety deadline";
 
 #[cfg(test)]

@@ -1,6 +1,3 @@
-//! A `run_typescript` program, evaluated in the code mode sandbox until it
-//! settles, its tool calls run as the turn's own.
-
 use std::sync::{Arc, Mutex};
 
 use futures_util::StreamExt;
@@ -15,10 +12,6 @@ use super::execute::{CallOutcome, gated_execute};
 use super::{SessionCore, Sink, TurnEnvironment};
 use crate::state::{Observation, ToolAction, ToolResult, TransitionTurn};
 
-/// Reference `programmatic_tool_calling`: runs a `run_typescript` program to
-/// its end. Each evaluation replays the program against the calls answered so
-/// far; the calls it then waits on run as tools of their own, each with its
-/// effect entry and its gate, and the next evaluation sees their results.
 pub(super) async fn run_program(
     core: &Arc<Mutex<SessionCore>>,
     environment: &TurnEnvironment,
@@ -88,8 +81,6 @@ pub(super) async fn run_program(
             }
             Settled::Pending(calls) => calls,
         };
-        // Calls whose arguments do not fit are refused without running;
-        // the others start in order and run together.
         let mut slots: Vec<Option<Result<Value, Value>>> = Vec::with_capacity(calls.len());
         let mut started = Vec::new();
         for (index, call) in calls.iter().enumerate() {
@@ -124,8 +115,6 @@ pub(super) async fn run_program(
             started.push((slots.len(), operation, action));
             slots.push(None);
         }
-        // The calls this round started are published, which is the step the
-        // reference's engine takes together with applying the last results.
         barriers.open_applied();
         let file_lane = tokio::sync::Semaphore::new(1);
         let file_lane = &file_lane;
@@ -172,25 +161,14 @@ pub(super) async fn run_program(
     CallOutcome::FailTurn("run_typescript never settled".to_owned())
 }
 
-/// The background processes a program started, held until it moves past them.
-///
-/// The reference's engine applies a call's result and starts the program's
-/// next calls in one step, and only then opens the barrier that lets the
-/// started process's end be published; a process that ends at once therefore
-/// shows after both. Here a result is committed and the next calls start in
-/// two publications, so a start is acknowledged after the second. A program
-/// that ends, fails or is dropped acknowledges every start it made.
 struct StartBarriers {
     manager: Arc<crate::processes::ProcessManager>,
     session_id: String,
-    /// Each `process.start` action started, with the process it names.
     started: Vec<(String, String)>,
     applied: Vec<String>,
 }
 
 impl StartBarriers {
-    /// `operation` is the call identifier the action runs under, which
-    /// [`crate::processes::process_id`] reads.
     fn started(&mut self, action: &ToolAction, operation: &str) {
         if action.tool_name == "process.start" {
             let process_id =
@@ -225,7 +203,6 @@ impl Drop for StartBarriers {
     }
 }
 
-/// The logs a program wrote, as the blocks after its result.
 fn program_logs(stdout: &str, stderr: &str) -> Vec<Value> {
     [("stdout", stdout), ("stderr", stderr)]
         .into_iter()
@@ -234,8 +211,6 @@ fn program_logs(stdout: &str, stderr: &str) -> Vec<Value> {
         .collect()
 }
 
-/// What a program that returned `value` (compact JSON) answers: the value,
-/// or the content blocks it returned, then its logs.
 fn program_success(value: &str, stdout: &str, stderr: &str) -> ToolResult {
     let parsed: Value = serde_json::from_str(value).unwrap_or(Value::Null);
     let blocks = parsed
@@ -261,7 +236,6 @@ fn is_content_block(value: &Value) -> bool {
     }
 }
 
-/// What a program that threw `error` answers.
 fn program_failure(error: &Value, stdout: &str, stderr: &str) -> ToolResult {
     let mut content =
         vec![json!({"type": "text", "text": format!("run_typescript failed: {}", compact(error))})];

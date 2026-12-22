@@ -1,12 +1,3 @@
-//! The `vibe` group: the tools Vibe provides a unified session itself.
-//!
-//! Reference `vibe/app_server/_provided_tools.py`: the todo list keeps the
-//! legacy tool's semantics (`vibe/core/tools/builtins/todo.py`) in memory per
-//! session, and the scratchpad (`vibe/app_server/_unified_scratchpad.py`)
-//! keeps notes as files under the session's own storage. A success carries
-//! the result twice, as `json.dumps` text and as structured content, every
-//! payload built with its keys in the order its model declares them.
-
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -19,8 +10,6 @@ const MAX_TODOS_DEFAULT: usize = 100;
 const TODO_STATUSES: [&str; 4] = ["pending", "in_progress", "completed", "cancelled"];
 const TODO_PRIORITIES: [&str; 3] = ["low", "medium", "high"];
 
-/// The answers a user-input callback returned, every default filled as the
-/// reference's `UserQuestionResult` model fills it.
 #[must_use]
 pub fn question_result(result: &Value) -> Value {
     let answers: Vec<Value> = result["answers"]
@@ -41,7 +30,6 @@ pub fn question_result(result: &Value) -> Value {
     })
 }
 
-/// A provided tool's success: the payload as text and as structure.
 fn succeeded(payload: Value) -> ToolResult {
     ToolResult::Success {
         content: vec![json!({"type": "text", "text": pycompat::dumps(&payload, Dumps::DEFAULT)})],
@@ -50,14 +38,12 @@ fn succeeded(payload: Value) -> ToolResult {
     }
 }
 
-/// The `vibe` tools [`VibeTools::execute`] runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VibeTool {
     Todo,
     Scratchpad,
 }
 
-/// What the `vibe` group keeps for one session.
 #[derive(Debug, Clone, Default)]
 pub struct VibeTools {
     pub todos: Vec<Value>,
@@ -75,7 +61,6 @@ impl VibeTools {
         }
     }
 
-    /// Runs one `vibe.*` call.
     pub fn execute(&mut self, tool: VibeTool, arguments: &Value) -> ToolResult {
         let outcome = match tool {
             VibeTool::Todo => self.todo(arguments),
@@ -121,8 +106,6 @@ impl VibeTools {
     }
 }
 
-/// The items of a `write`, defaults filled in, in the field order the
-/// reference's model dumps.
 fn todo_items(value: &Value) -> Result<Vec<Value>, String> {
     let Some(items) = value.as_array() else {
         if value.is_null() {
@@ -193,11 +176,6 @@ fn todo_items(value: &Value) -> Result<Vec<Value>, String> {
         .collect()
 }
 
-// --------------------------------------------------------------------------
-// The scratchpad
-// --------------------------------------------------------------------------
-
-/// Where a session's notes live: beside its store, outside the workspace.
 #[must_use]
 pub fn scratchpad_dir(storage_root: &Path, session_id: &str) -> PathBuf {
     let root = vibe_core::platform::canonicalize(storage_root)
@@ -307,8 +285,6 @@ fn hard_linked(path: &Path) -> bool {
     }
 }
 
-/// Every regular file the scratchpad holds, by relative name, kept inside
-/// it even through links.
 #[must_use]
 pub fn scratchpad_files(directory: &Path) -> Vec<String> {
     let Ok(root) = vibe_core::platform::canonicalize(directory) else {
@@ -349,13 +325,6 @@ const RESTATE_MAX_CHARS: usize = 8_000;
 const RESTATE_OPEN: &str = "<vibe-scratchpad";
 const RESTATE_CLOSE: &str = "</vibe-scratchpad>";
 
-/// The scratchpad block a turn carries, or nothing when the model already
-/// reads the current one.
-///
-/// A compaction replaces the model's messages with a summary, so the notes
-/// are restated as user content whenever they differ from the newest block
-/// the model can still see. Reference `scratchpad_block_to_restate`
-/// (`vibe/app_server/_unified_scratchpad.py`), in this port's own words.
 #[must_use]
 pub fn scratchpad_block_to_restate(directory: &Path, history: &[Value]) -> Option<String> {
     if !directory.is_dir() {
@@ -448,8 +417,6 @@ fn read_note(path: &Path) -> String {
     )
 }
 
-/// The digest of the newest block the model still reads: a completed
-/// compaction drops every block before it.
 fn latest_digest(history: &[Value]) -> Option<String> {
     let opening = format!("{RESTATE_OPEN} digest=\"");
     let mut latest = None;

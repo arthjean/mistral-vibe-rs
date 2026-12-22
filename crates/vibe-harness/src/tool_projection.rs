@@ -1,16 +1,3 @@
-//! Typed effect details for the calls the harness reports generically.
-//!
-//! The harness publishes every tool call under its namespaced key with a
-//! generic detail (`file_system.read_file`, `vibe.todo`); the adapter rewrites
-//! the ones a client renders richly into their typed detail and settles their
-//! results into the matching output models. Reference
-//! `vibe/app_server/_unified_tool_projection.py`, over the wire models of
-//! `vibe/app_server/_effect_models.py`.
-//!
-//! This module dispatches each call to its family's projection and holds the
-//! shapes they share; a namespaced tool with no richer projection only gets
-//! its human label.
-
 use serde_json::{Map, Value, json};
 
 use files::{project_read, project_search_replace, project_shell, project_skill, project_write};
@@ -30,18 +17,13 @@ mod session;
 #[cfg(test)]
 mod tool_projection_parity_tests;
 
-/// How a projected call's result settles.
 type SettleResult = Box<dyn Fn(&Value) -> Option<Value>>;
 
-/// A call rewritten into its typed detail, and how its result settles.
 struct Projected {
     detail: Value,
     result: Option<SettleResult>,
 }
 
-/// Re-projects one wire effect entry (already in wire shape, detail generic).
-/// An entry whose call this surface does not know, or whose arguments do not
-/// fit, stays as it is.
 pub fn project_effect(entry: &mut Value) {
     let Some(projected) = project_call(&entry["detail"]) else {
         return;
@@ -57,7 +39,6 @@ pub fn project_effect(entry: &mut Value) {
     entry["detail"] = projected.detail;
 }
 
-/// Re-projects the effect an approval callback describes.
 pub fn project_callback_effect(effect: &mut Value) {
     if let Some(projected) = project_call(effect) {
         *effect = projected.detail;
@@ -96,10 +77,6 @@ fn project_call(detail: &Value) -> Option<Projected> {
     label(name).map(|(verb, noun, settled)| project_labeled(detail, verb, noun, settled))
 }
 
-// --------------------------------------------------------------------------
-// Shapes
-// --------------------------------------------------------------------------
-
 fn call_display(
     summary: impl Into<String>,
     verb: &str,
@@ -120,7 +97,6 @@ fn call_display(
     })
 }
 
-/// Reference `EffectResultDisplay` with every default.
 #[must_use]
 pub fn result_display(success: bool, verb: &str, message: impl Into<String>) -> Value {
     json!({
@@ -145,8 +121,6 @@ fn meta(state: &Value) -> Option<&Map<String, Value>> {
     state["output"]["_meta"].as_object()
 }
 
-/// Reference `_completed_state`: the projected output and display, carrying
-/// over the approval note and warnings the incoming display had.
 fn completed_state(
     state: &Value,
     output: Value,
@@ -189,10 +163,6 @@ fn plural(count: u64, singular: &str, many: &str) -> String {
     }
 }
 
-// --------------------------------------------------------------------------
-// Labels
-// --------------------------------------------------------------------------
-
 fn project_labeled(
     detail: &Value,
     verb: &'static str,
@@ -217,7 +187,6 @@ fn project_labeled(
     }
 }
 
-/// The human header of a namespaced tool with no richer projection.
 fn label(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match name {
         "ui.ask_user_question" => ("Asking", "a question", "Asked"),

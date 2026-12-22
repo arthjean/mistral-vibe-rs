@@ -1,25 +1,3 @@
-//! Replays the tool-presentation corpus captured from the pinned reference.
-//!
-//! `scripts/parity/tool_presentation.py` hands the reference's unified tool
-//! projection (`vibe/app_server/_unified_tool_projection.py`,
-//! `project_unified_history_entry`) one generic effect entry per scenario, the
-//! way a harness reports a call, and records the typed detail and the settled
-//! state it makes of it. Each scenario carries the entry as the reference's
-//! wire model validated it, every default filled, so this module feeds the
-//! same entry to [`project_effect`] (or, for an approval request, to
-//! [`project_callback_effect`]) and compares the two through a [`Tally`].
-//!
-//! A string the reference authored is committed as a `{prose, sha256}` digest
-//! rather than as text, which `NOTICE` requires; this module digests its own
-//! side the same way before comparing, so a digest is still a conformance
-//! target. Everything the scenario supplied, every identifier and every path
-//! compares as it stands.
-//!
-//! The replay is unconditional: the projection is pure, so nothing here needs
-//! a reference checkout. Only
-//! [`the_committed_corpus_still_matches_the_pinned_reference`] does, and it
-//! skips when the attested environment is absent.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,13 +13,8 @@ use super::{project_callback_effect, project_effect};
 
 const CORPUS_RELATIVE: &str = "crates/vibe-harness/tests/tool-presentation/corpus.json";
 const CAPTURE_SCRIPT: &str = "scripts/parity/tool_presentation.py";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 3;
 
-/// Every family the capture records, as the scenario name prefix it is keyed
-/// by, with the floor of scenarios it may not fall below. A recapture that
-/// lost one fails here by name instead of reporting a smaller green run.
 const FAMILY_FLOORS: [(&str, usize); 9] = [
     ("call", 36),
     ("callback", 4),
@@ -54,8 +27,6 @@ const FAMILY_FLOORS: [(&str, usize); 9] = [
     ("unknown", 1),
 ];
 
-/// Why the port departs from the reference, one cause per constant, each
-/// shared by every entry it explains.
 const EDIT_RENAMED: &str = "v3 publishes the file edit tool as `edit` and `file_system.edit`, taking \
      `file_path`, `old_string` and `new_string`; this port still projects only the v2 \
      `search_replace` names, so the call stays generic and its result unsettled";
@@ -83,9 +54,6 @@ const DISPLAY_ROOTS: &str = "the reference shows a path relative to the first se
 const V3_LABELS: &str = "v3 labels `self.wait` and the `agents.*` tools that replaced `subagent.*`; \
      this port knows only the v2 labels, so these calls keep the raw key";
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[
     Note {
         scenarios: &[
@@ -443,18 +411,13 @@ struct Reference {
 struct Scenario {
     name: String,
     scenario: Inputs,
-    /// The projected detail, and for an effect the settled state, compared as
-    /// one observation.
     observed: Value,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Inputs {
-    /// The wire entry the harness reported, as the reference validated it.
     entry: Value,
-    /// The directories the reference shows a path relative to. This port's
-    /// projection takes none.
     display_roots: Vec<String>,
 }
 
@@ -483,12 +446,6 @@ fn corpus() -> Corpus {
     corpus
 }
 
-// --------------------------------------------------------------------------
-// Projection, mirroring the capture script
-// --------------------------------------------------------------------------
-
-/// Prose as the corpus records it: its length in code points and its
-/// SHA-256. Mirrors `digest`.
 fn digest(text: &str) -> Value {
     json!({
         "prose": text.chars().count(),
@@ -496,7 +453,6 @@ fn digest(text: &str) -> Value {
     })
 }
 
-/// An identifier-shaped token. Mirrors `_IDENTIFIER`.
 fn is_identifier(text: &str) -> bool {
     text.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
         && text.chars().count() <= 32
@@ -505,7 +461,6 @@ fn is_identifier(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
-/// A path or a size. Mirrors `_POINTER`.
 fn is_pointer(text: &str) -> bool {
     (1..=128).contains(&text.chars().count())
         && text
@@ -513,8 +468,6 @@ fn is_pointer(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | '/' | '-'))
 }
 
-/// Whether a captured string may be compared as it stands. Mirrors
-/// `keeps_literal`.
 fn keeps_literal(text: &str, authored: &BTreeSet<String>) -> bool {
     authored.contains(text) || is_identifier(text) || is_pointer(text)
 }
@@ -533,7 +486,6 @@ fn project(value: &Value, authored: &BTreeSet<String>) -> Value {
     }
 }
 
-/// Every string `value` holds, at any depth.
 fn strings(value: &Value, into: &mut BTreeSet<String>) {
     match value {
         Value::Object(fields) => fields.values().for_each(|item| strings(item, into)),
@@ -545,8 +497,6 @@ fn strings(value: &Value, into: &mut BTreeSet<String>) {
     }
 }
 
-/// The vocabulary one scenario supplied: its entry and its display roots.
-/// Mirrors the seeding in `project_record`.
 fn authored(inputs: &Inputs) -> BTreeSet<String> {
     let mut authored = BTreeSet::new();
     strings(&inputs.entry, &mut authored);
@@ -554,12 +504,6 @@ fn authored(inputs: &Inputs) -> BTreeSet<String> {
     authored
 }
 
-// --------------------------------------------------------------------------
-// Driving this port
-// --------------------------------------------------------------------------
-
-/// What this port makes of one scenario's entry, in the corpus's observation
-/// shape and projected the way the corpus is.
 fn port_observation(inputs: &Inputs) -> Value {
     let mut entry = inputs.entry.clone();
     let observed = match entry["type"].as_str() {
@@ -577,10 +521,6 @@ fn port_observation(inputs: &Inputs) -> Value {
     };
     project(&observed, &authored(inputs))
 }
-
-// --------------------------------------------------------------------------
-// The replay
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_corpus_covers_every_family_the_replay_claims() {
@@ -634,8 +574,6 @@ fn the_committed_corpus_carries_no_reference_prose() {
     );
 }
 
-/// Every committed string that `keeps_literal` would not have admitted, which
-/// is what a prose leak would look like.
 fn collect_literals(value: &Value, authored: &BTreeSet<String>, into: &mut Vec<String>) {
     match value {
         Value::Object(fields) => {
@@ -656,8 +594,6 @@ fn collect_literals(value: &Value, authored: &BTreeSet<String>, into: &mut Vec<S
 
 #[test]
 fn the_projection_agrees_with_the_capture_script() {
-    // Anchored on a value computed by the Python side with
-    // `hashlib.sha256(text.encode()).hexdigest()`.
     assert_eq!(
         digest("alpha one"),
         json!({
@@ -689,13 +625,6 @@ fn the_tool_projection_matches_the_reference() {
     tally.conclude("tool presentation parity:");
 }
 
-/// Recaptures against the attested reference environment and asserts the
-/// committed corpus is still what the pinned reference answers.
-///
-/// This is the only test here that needs the reference, and it skips naming
-/// why when this machine cannot act as the oracle. Everything above replays
-/// regardless, which is what keeps a missing environment from failing
-/// `cargo test`.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     let Some(root) = vibe_core::parity::replay::pinned_reference("tool presentation") else {

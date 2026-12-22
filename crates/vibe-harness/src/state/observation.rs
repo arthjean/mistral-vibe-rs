@@ -1,10 +1,7 @@
-//! What a step commits, as the projector reads it.
-
 use serde_json::{Map, Value, json};
 
 use super::{PublicError, TokenUsage};
 
-/// One reasoning part of a committed answer.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ReasoningPart {
     pub text: Vec<String>,
@@ -12,7 +9,6 @@ pub struct ReasoningPart {
     pub redacted: bool,
 }
 
-/// What a tool call came back with, in the harness's own result shape.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ToolResult {
     Success {
@@ -31,7 +27,6 @@ pub enum ToolResult {
 }
 
 impl ToolResult {
-    /// A failure with no content of its own.
     #[must_use]
     pub fn failed(code: &str, message: impl Into<String>) -> Self {
         Self::Failure {
@@ -64,7 +59,6 @@ impl ToolResult {
         }
     }
 
-    /// The result as `model_dump(exclude_none=True)` writes it.
     #[must_use]
     pub fn to_json(&self) -> Value {
         let mut out = Map::new();
@@ -110,12 +104,10 @@ impl ToolResult {
     }
 }
 
-/// One thing a step committed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Observation {
     TurnStarted {
         turn_id: String,
-        /// The content as the user sent it, public content blocks.
         content: Vec<Value>,
         injected: bool,
         queue_item_id: Option<String>,
@@ -136,7 +128,6 @@ pub enum Observation {
         turn_id: String,
         action_id: String,
         reasoning: Vec<ReasoningPart>,
-        /// Text, image and resource blocks, already public.
         content: Vec<Value>,
         usage: Option<TokenUsage>,
     },
@@ -181,7 +172,6 @@ pub enum Observation {
     },
 }
 
-/// The turn a transition leaves the session with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransitionTurn {
     Running(String),
@@ -189,17 +179,14 @@ pub enum TransitionTurn {
     Settled,
 }
 
-/// One running tool call, as a start entry names it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolAction {
     pub action_id: String,
     pub turn_id: String,
-    /// The harness name, `file_system.bash` or `vibe.todo`.
     pub tool_name: String,
     pub arguments: Value,
 }
 
-/// A fragment of a completion that is still streaming.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CompletionDelta {
     pub action_id: String,

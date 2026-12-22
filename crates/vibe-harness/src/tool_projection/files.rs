@@ -1,6 +1,3 @@
-//! Files, the shell and skills: `read_file`, `write_file`, `search_replace`,
-//! `bash` and `skill.read`.
-
 use serde_json::{Value, json};
 use vibe_core::events::detail::shell_transcript;
 
@@ -9,7 +6,6 @@ use super::{
     str_field, structured,
 };
 
-/// The page a read takes when the call names none.
 const DEFAULT_READ_LIMIT: u64 = 2000;
 
 const SEARCH_REPLACE_ANNOTATION: &str = "mistralai.vibe.sdk.search_replace";

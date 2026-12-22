@@ -1,31 +1,17 @@
-//! Notifications derived from two successive wire states.
-//!
-//! Reference `reconcile_snapshot` (`vibe/app_server/events.py`) and the
-//! adapter's `_translate_snapshot_update`, `_interleave_stats`,
-//! `_advance_stats` and `_record_unseen_transition`
-//! (`vibe/app_server/_unified_harness_backend_adapter.py`): every snapshot the
-//! harness publishes is diffed against the last one a client saw, the
-//! differences go out as entry, session and turn notifications, and the
-//! session's accounting follows behind them.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vibe_core::clock::now_millis;
 
 use crate::patch::{make_json_patch, patch_json};
 
-/// Paths whose string growth is published as an append.
 const STREAMING_TEXT_PATHS: &[&str] = &["/content/0/text", "/text", "/state/outputText"];
 
-/// One notification, ready for the wire.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notification {
     pub method: &'static str,
     pub params: Value,
 }
 
-/// Reference `AgentStatsSnapshot` (`vibe/app_server/models.py`): a session's
-/// accounting as `session/statsUpdated` and `runtime/read` publish it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentStatsSnapshot {
@@ -44,13 +30,11 @@ pub struct AgentStatsSnapshot {
     pub last_turn_prompt_tokens: u64,
     pub last_turn_completion_tokens: u64,
     pub last_turn_cached_tokens: u64,
-    /// Seconds.
     pub last_turn_duration: f64,
     pub tokens_per_second: f64,
 }
 
 impl AgentStatsSnapshot {
-    /// A session's opening accounting, priced by its model.
     #[must_use]
     pub fn priced(input: f64, output: f64, cached: Option<f64>) -> Self {
         Self {
@@ -66,8 +50,6 @@ impl AgentStatsSnapshot {
         json!(self)
     }
 
-    /// Reference `_seed_stats`: a resumed session takes over what it has
-    /// spent so far and the context size its final call reached.
     pub fn seed(&mut self, state: &Value) {
         let session = &state["session"];
         if let Some(usage) = session["tokenUsage"].as_object() {
@@ -85,8 +67,6 @@ fn context_tokens(usage: &Value) -> Option<u64> {
     Some(usage["inputTokens"].as_u64().unwrap_or(0) + usage["outputTokens"].as_u64().unwrap_or(0))
 }
 
-/// Translates successive wire states into notifications, keeping the event
-/// counter and the accounting a client reads.
 #[derive(Debug, Clone)]
 pub struct Translator {
     pub previous: Value,
@@ -120,9 +100,6 @@ impl Translator {
         self.previous["session"]["id"].clone()
     }
 
-    /// Reference `_record_unseen_transition` then `_translate_snapshot_update`.
-    /// The answer says whether the step turned the session unseen, which the
-    /// caller persists with the session's marks.
     pub fn translate(&mut self, mut current: Value) -> (Vec<Notification>, bool) {
         current["eventId"] = json!(self.event_id);
         let marked_unseen = should_mark_unseen(&self.previous, &current);
@@ -183,8 +160,6 @@ impl Translator {
         (out, marked_unseen)
     }
 
-    /// A session patch the host publishes on its own (a bump, a pin, a seen
-    /// mark): reference `_publish_session_metadata`.
     pub fn publish_session_patch(&mut self, operations: &[(&str, Value)]) -> Option<Notification> {
         let before = self.previous["session"].clone();
         let mut patch = Vec::new();
@@ -209,8 +184,6 @@ impl Translator {
         })
     }
 
-    /// Reference `_child_summary_events`: one event for every child whose
-    /// summary differs from the one last published, in `children` order.
     pub fn child_sessions_updated(&mut self, children: Vec<Value>) -> Vec<Notification> {
         let prior = self.previous["childSessions"]
             .as_array()
@@ -241,8 +214,6 @@ impl Translator {
         events
     }
 
-    /// Reference `_callback_events` for `callback_requested`: the callback
-    /// joins the history the client sees.
     pub fn callback_requested(&mut self, entry: Value) -> Notification {
         let id = self.next_id();
         if let Some(history) = self.previous["history"].as_array_mut() {
@@ -261,8 +232,6 @@ impl Translator {
         }
     }
 
-    /// Reference `_callback_events` for `callback_resolved`: the callback
-    /// completes, its whole state replaced.
     pub fn callback_resolved(&mut self, entry: Value) -> Notification {
         let id = self.next_id();
         if let Some(known) = self.previous["history"]
@@ -301,7 +270,6 @@ impl Translator {
         }
     }
 
-    /// Reference `_advance_stats`.
     fn advanced_stats(&self, current: &Value, steps: u64) -> AgentStatsSnapshot {
         let mut stats = self.stats.clone();
         stats.steps += steps;
@@ -336,8 +304,6 @@ fn stamp(params: &mut Value, event_id: u64) {
 }
 
 fn retrying_event(session_id: &Value, retrying: &Value) -> Notification {
-    // The notification names what is retrying; when the next attempt is due
-    // lives in the state alone.
     let params = json!({
         "sessionId": session_id,
         "category": retrying["category"],
@@ -349,8 +315,6 @@ fn retrying_event(session_id: &Value, retrying: &Value) -> Notification {
     }
 }
 
-/// Reference `reconcile_snapshot`, without the snapshot and child events the
-/// adapter drops.
 #[must_use]
 pub fn reconcile(previous: &Value, current: &Value) -> Vec<Notification> {
     let mut events = Vec::new();
@@ -417,7 +381,6 @@ pub fn reconcile(previous: &Value, current: &Value) -> Vec<Notification> {
     events
 }
 
-/// Reference `should_mark_session_unseen`, over wire states.
 #[must_use]
 pub fn should_mark_unseen(previous: &Value, current: &Value) -> bool {
     let status = |state: &Value| state["session"]["status"].clone();

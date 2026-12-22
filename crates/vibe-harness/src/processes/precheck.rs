@@ -1,6 +1,3 @@
-//! Reference `_process_actions` argument checks, which refuse a call before
-//! it is gated.
-
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -16,7 +13,6 @@ fn invalid(tool: &str, location: &str, kind: &str, message: &str) -> ToolResult 
     )
 }
 
-/// The refusal of `arguments` to `operation`, or `None` when they may run.
 #[must_use]
 pub fn precheck(operation: Operation, arguments: &Value, workspace: &Path) -> Option<ToolResult> {
     match operation {
@@ -114,8 +110,6 @@ pub fn precheck(operation: Operation, arguments: &Value, workspace: &Path) -> Op
     }
 }
 
-/// Where a process starts: its `cwd`, relative to the workspace, or the
-/// workspace.
 pub(super) fn start_directory(arguments: &Value, workspace: &Path) -> PathBuf {
     match arguments["cwd"]
         .as_str()

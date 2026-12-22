@@ -1,23 +1,10 @@
-//! Per-turn file snapshots that answer a rewind's restore.
-//!
-//! Reference `RewindFileSnapshots` (`vibe/app_server/_unified_harness_snapshots.py`):
-//! the harness never snapshots the files it writes, so the host keeps the
-//! state of the disk at every turn boundary the published state shows. Each
-//! turn hangs on the user entry that opens it, the entry a rewind points at. A file's state before a turn is the content a `write_file` replaced
-//! when its result says so, else what the file held when the turn began
-//! (for a path the previous turn touched) or when the turn first touched it.
-//! Snapshots live in memory: turns from before this process restore nothing.
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-/// A file's content, or `None` when it does not exist.
 pub type FileState = Option<Vec<u8>>;
 
-/// One recorded pre-state: the turn's checkpoint, the path, and what the
-/// path held before the turn wrote it.
 #[derive(Debug, Clone)]
 struct PreState {
     checkpoint: u64,
@@ -25,7 +12,6 @@ struct PreState {
     state: FileState,
 }
 
-/// What rewinding to one anchor would restore, and how a restore went.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Restored {
     pub errors: Vec<String>,
@@ -47,8 +33,6 @@ pub struct RewindSnapshots {
 }
 
 impl RewindSnapshots {
-    /// Reference `observe`: folds one published state (its wire shape) into
-    /// the log. `cwd` resolves the relative paths a write names.
     pub fn observe(&mut self, state: &Value, cwd: &str) {
         let active = active_turn(state);
         if active != self.observed_active {
@@ -56,8 +40,6 @@ impl RewindSnapshots {
             if let Some(turn) = &active
                 && !self.turns.iter().any(|(known, _)| known == turn)
             {
-                // A turn first seen already running is joined mid-flight: a
-                // read at its start would capture its own writes.
                 let clean = self.status_known && self.observed_active.is_none();
                 self.begin_turn(turn, state, clean);
             }
@@ -67,7 +49,6 @@ impl RewindSnapshots {
         self.record_file_effects(state, cwd);
     }
 
-    /// Reference `restorable_paths`: what a rewind to `anchor` would change.
     #[must_use]
     pub fn restorable_paths(&self, anchor: &str) -> Vec<String> {
         self.plan(anchor)
@@ -77,7 +58,6 @@ impl RewindSnapshots {
             .collect()
     }
 
-    /// Reference `restore`: the disk as it was before `anchor`'s turn.
     #[must_use]
     pub fn restore(&self, anchor: &str) -> Restored {
         let mut restored = Restored::default();
@@ -99,7 +79,6 @@ impl RewindSnapshots {
         restored
     }
 
-    /// Reference `drop_from`: forgets the turns a rewind to `anchor` cut.
     pub fn drop_from(&mut self, anchor: &str) {
         let Some(cut) = self.anchor(anchor) else {
             *self = Self {
@@ -126,8 +105,6 @@ impl RewindSnapshots {
         self.anchors.retain(|(_, checkpoint)| *checkpoint < cut);
     }
 
-    /// Reference `forked`: what a fork cut before `anchor` inherits, its
-    /// anchors renamed onto the fork's own entries.
     #[must_use]
     pub fn forked(&self, anchor: &str, renamed: &[(String, String)]) -> Self {
         let mut forked = Self {
@@ -172,8 +149,6 @@ impl RewindSnapshots {
             .map(|(_, checkpoint)| *checkpoint)
     }
 
-    /// Reference `_plan`: for each path a turn from `anchor`'s on wrote, the
-    /// state before the earliest of them; the open turn's carried reads too.
     fn plan(&self, anchor: &str) -> Vec<(String, FileState)> {
         let Some(cut) = self.anchor(anchor) else {
             return Vec::new();
@@ -198,7 +173,6 @@ impl RewindSnapshots {
         plan
     }
 
-    /// The paths the latest recorded turn wrote.
     fn last_turn_paths(&self) -> Vec<String> {
         let Some(last) = self.log.iter().map(|pre| pre.checkpoint).max() else {
             return Vec::new();
@@ -222,9 +196,6 @@ impl RewindSnapshots {
         if !clean {
             return;
         }
-        // Kept pending until the turn seals or a write reports the exact text it
-        // replaced (that text takes precedence), since this read may trail the
-        // turn's first write.
         for path in carried {
             if let Ok(read) = read(&path) {
                 self.pending.push((path, read));
@@ -285,8 +256,6 @@ impl RewindSnapshots {
                 continue;
             };
             self.seen_effects.insert(id.to_owned());
-            // Entries a fork inherits belong to no turn; without this check an
-            // idle session would pair them with an open turn that does not exist.
             if self.begun_turn.is_none()
                 || entry["turnId"].as_str() != self.begun_turn.as_deref()
                 || self.touched.contains(&path)
@@ -302,8 +271,6 @@ impl RewindSnapshots {
             let pre = match (replaced, carried) {
                 (Some(replaced), _) => Some(replaced),
                 (None, Some(carried)) => Some(carried),
-                // A first touch with no known state before it: tracked from
-                // here on.
                 (None, None) => read(&path).ok(),
             };
             if let Some(pre) = pre {
@@ -313,7 +280,6 @@ impl RewindSnapshots {
     }
 }
 
-/// Reference `_active_turn`.
 fn active_turn(state: &Value) -> Option<String> {
     let status = &state["session"]["status"];
     matches!(status["type"].as_str(), Some("running" | "blocked"))
@@ -321,7 +287,6 @@ fn active_turn(state: &Value) -> Option<String> {
         .flatten()
 }
 
-/// Reference `_turn_anchor`: the user entry that opened `turn`.
 fn turn_anchor(state: &Value, turn: &str) -> Option<String> {
     state["history"].as_array()?.iter().find_map(|entry| {
         (entry["type"] == "message" && entry["role"] == "user" && entry["turnId"] == turn)
@@ -330,8 +295,6 @@ fn turn_anchor(state: &Value, turn: &str) -> Option<String> {
     })
 }
 
-/// Reference `_file_touch`: a completed write's resolved path, and the exact
-/// state it replaced when its result says.
 fn file_touch(entry: &Value, cwd: &str) -> Option<(String, Option<FileState>)> {
     if entry["state"]["status"] != "completed" {
         return None;
@@ -348,7 +311,6 @@ fn file_touch(entry: &Value, cwd: &str) -> Option<(String, Option<FileState>)> {
     }
 }
 
-/// Reference `_replaced_state`.
 fn replaced_state(output: &Value) -> Option<FileState> {
     if !output["filePath"].is_string() || !output["content"].is_string() {
         return None;

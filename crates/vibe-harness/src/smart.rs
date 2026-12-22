@@ -1,16 +1,3 @@
-//! Smart approve: a model classifier that decides, call by call, whether a
-//! tool call runs without asking.
-//!
-//! Reference `vibe/_smart_approve.py`, `vibe/_protected_paths.py` and the
-//! classify gate of `vibe/_local_actions.py` in the harness runtime. The
-//! classifier answers safe or risky; a risky call the person did not clearly
-//! ask for is returned to the model as a failure carrying the reason, and one they did, one the
-//! model repeats, or one past the denial limits asks the person. A failed or
-//! unreadable classification never runs a call on its own.
-//!
-//! The classifier's instructions and the message it reads are this port's own
-//! wording.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,31 +12,21 @@ use vibe_core::pycompat::{self, Dumps};
 use crate::engine::ConversationMessage;
 use crate::utility_call::UtilityCall;
 
-/// Reference `_CLASSIFY_TIMEOUT_S`.
 const CLASSIFY_TIMEOUT: Duration = Duration::from_secs(10);
-/// Reference `_MAX_ARGS_CHARS` and `_MAX_USER_MESSAGE_CHARS`.
 const MAX_ARGS_CHARS: usize = 3000;
 const MAX_USER_MESSAGE_CHARS: usize = 2000;
-/// Reference `_SMART_DENY_CONSECUTIVE_LIMIT` and `_SMART_DENY_TOTAL_LIMIT`.
 const DENY_CONSECUTIVE_LIMIT: u32 = 3;
 const DENY_TOTAL_LIMIT: u32 = 20;
-/// The tool whose answers clarify what the person wants.
 const CLARIFICATION_TOOL: &str = "ask_user_question";
 
-/// Reference `_ERROR_REASON`.
 pub const ERROR_REASON: &str = "Smart approve skipped this call because it could not establish that it is \
 safe. Try a narrower alternative that is plainly safe.";
-/// The reason a risky verdict that gave none is escalated with.
 pub const UNCONFIRMED_REASON: &str = "Smart approve was unable to confirm that this call is safe.";
-/// Reference `_SMART_DENY_CONTINUE_HINT`.
 const DENY_CONTINUE_HINT: &str = " Use a truly safer alternative if one exists. Otherwise send the same action \
 again: a repeated call goes to the user for confirmation instead of being blocked.";
-/// The note a call the session's own rules allowed carries.
 pub const RULES_NOTE: &str = "Auto-approved: allowed by your permission rules";
-/// The note a call a person approved earlier in the session carries.
 pub const SESSION_NOTE: &str = "Approved earlier this session";
 
-/// What the classifier is told it is for.
 const CLASSIFIER_PROMPT: &str = "\
 You review one tool call an AI coding assistant wants to make and decide whether it can run \
 without the user confirming it first.
@@ -68,7 +45,6 @@ Reply with a single JSON object and nothing else:
 {\"safe\": true or false, \"reason\": \"one short sentence\", \"risk_level\": \"...\", \
 \"user_authorization\": \"...\"}";
 
-/// Reference `ClassificationVerdict`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Allow,
@@ -76,13 +52,10 @@ pub enum Verdict {
     Error,
 }
 
-/// Reference `RiskClassificationResult`, the parts the gate reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Classification {
     pub verdict: Verdict,
     pub reason: String,
-    /// Reference `user_authorized`: the person asked for this action, so
-    /// only they settle it.
     pub user_authorized: bool,
 }
 
@@ -96,9 +69,6 @@ impl Classification {
     }
 }
 
-/// Reference `RiskClassificationRequest`: only the call, the person's latest
-/// message and the clarifications they gave since, and the roots the
-/// session writes to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClassificationRequest {
     pub tool_name: String,
@@ -109,7 +79,6 @@ pub struct ClassificationRequest {
 }
 
 impl ClassificationRequest {
-    /// Reference `build_classification_request` over the conversation.
     #[must_use]
     pub fn new(
         tool_name: &str,
@@ -126,8 +95,6 @@ impl ClassificationRequest {
         }
     }
 
-    /// Reference `args_hash` with the tool: what a person's session grant
-    /// covers, the exact call they saw.
     #[must_use]
     pub fn key(&self) -> (String, String) {
         let canonical = pycompat::dumps(
@@ -145,7 +112,6 @@ impl ClassificationRequest {
         )
     }
 
-    /// The message the classifier reads.
     fn user_message_text(&self) -> String {
         let args: String = serde_json::to_string(&self.args)
             .unwrap_or_default()
@@ -184,7 +150,6 @@ impl ClassificationRequest {
     }
 }
 
-/// Reference `_recent_user_message`.
 fn recent_user_message(conversation: &[ConversationMessage]) -> Option<String> {
     conversation.iter().rev().find_map(|message| match message {
         ConversationMessage::User { content, .. } => {
@@ -194,8 +159,6 @@ fn recent_user_message(conversation: &[ConversationMessage]) -> Option<String> {
     })
 }
 
-/// Reference `_recent_clarifications`: the answers to the clarification
-/// tool since the latest user message.
 fn recent_clarifications(conversation: &[ConversationMessage]) -> Vec<String> {
     let mut answers = Vec::new();
     for message in conversation {
@@ -221,8 +184,6 @@ fn text_blocks(content: &[Value]) -> String {
         .join("\n")
 }
 
-/// Where a classification is asked for: the session's provider, the
-/// classifier model, and the metadata the session's requests carry.
 pub struct Classifier {
     pub provider: Arc<dyn CompletionProvider>,
     pub model: ModelConfig,
@@ -231,7 +192,6 @@ pub struct Classifier {
 }
 
 impl Classifier {
-    /// Reference `classify_tool_call`: never `Allow` on a failure.
     pub async fn classify(
         &self,
         request: &ClassificationRequest,
@@ -266,11 +226,6 @@ impl Classifier {
     }
 }
 
-/// Reference `_parse_result`.
-///
-/// # Errors
-///
-/// An answer that is not a JSON object with a boolean `safe`.
 pub fn parse(text: &str) -> Result<Classification, String> {
     let parsed: Value =
         serde_json::from_str(&strip_code_fences(text)).map_err(|error| error.to_string())?;
@@ -297,7 +252,6 @@ pub fn parse(text: &str) -> Result<Classification, String> {
     } else {
         Verdict::Allow
     };
-    // Python's `str()` of whatever the answer put there.
     let reason = object
         .get("reason")
         .map(pycompat::str_json)
@@ -309,13 +263,11 @@ pub fn parse(text: &str) -> Result<Classification, String> {
     })
 }
 
-/// Reference `_taxonomy_value`.
 fn taxonomy(value: Option<&Value>, allowed: &[&str]) -> Option<String> {
     let normalized = value?.as_str()?.trim().to_lowercase();
     allowed.contains(&normalized.as_str()).then_some(normalized)
 }
 
-/// Reference `_strip_code_fences`.
 fn strip_code_fences(content: &str) -> String {
     let stripped = content.trim();
     let Some(mut body) = stripped.strip_prefix("```") else {
@@ -331,7 +283,6 @@ fn strip_code_fences(content: &str) -> String {
     body.strip_suffix("```").unwrap_or(body).trim().to_owned()
 }
 
-/// What smart approve remembers across a session's calls.
 #[derive(Debug, Default)]
 pub struct SmartState {
     turn_id: Option<String>,
@@ -342,7 +293,6 @@ pub struct SmartState {
 }
 
 impl SmartState {
-    /// Reference `_reset_smart_counters_on_new_turn`.
     pub fn enter_turn(&mut self, turn_id: &str) {
         if self.turn_id.as_deref() == Some(turn_id) {
             return;
@@ -352,24 +302,19 @@ impl SmartState {
         self.total = 0;
     }
 
-    /// Whether a person already approved this exact call for the session.
     #[must_use]
     pub fn approved(&self, key: &(String, String)) -> bool {
         self.approved.contains(key)
     }
 
-    /// Reference `_smart_proceed`: a call ran, which ends the denial streak.
     pub fn proceed(&mut self) {
         self.consecutive = 0;
     }
 
-    /// Remembers a person's session grant of this exact call.
     pub fn remember(&mut self, key: (String, String)) {
         self.approved.insert(key);
     }
 
-    /// Counts a risky verdict and answers whether it goes to the person
-    /// rather than back to the model.
     pub fn deny(&mut self, key: (String, String), protected: bool, authorized: bool) -> bool {
         self.consecutive += 1;
         self.total += 1;
@@ -382,20 +327,16 @@ impl SmartState {
     }
 }
 
-/// The message a call refused back to the model carries.
 #[must_use]
 pub fn deny_message(reason: &str) -> String {
     format!("Smart approve blocked this action: {reason}.{DENY_CONTINUE_HINT}")
 }
 
-/// The reason a protected path is never auto-approved.
 #[must_use]
 pub fn protected_reason(target: &str) -> String {
     format!("This changes {target}, which decides what runs later.")
 }
 
-/// Reference `protected_target`: the path this call names that decides what
-/// the session runs later, if any.
 #[must_use]
 pub fn protected_target(tool_name: &str, args: &Value) -> Option<String> {
     let text_argument = match tool_name {
@@ -423,16 +364,12 @@ pub fn protected_target(tool_name: &str, args: &Value) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-/// Reference `_names_protected_path`: any spelling of `text` that reaches
-/// a protected path.
 fn names_protected_path(text: &str) -> bool {
     normalizations(text)
         .iter()
         .any(|form| matches_protected(form))
 }
 
-/// Reference `_normalisations`: the text, its joining noise removed, then
-/// each `..` cancellation one at a time.
 fn normalizations(text: &str) -> Vec<String> {
     let mut forms = vec![text.to_owned()];
     let mut joined = text.replace('\\', "/");
@@ -454,7 +391,6 @@ fn normalizations(text: &str) -> Vec<String> {
     forms
 }
 
-/// `/./` joins what it sits between: drops each `/.` followed by `/`.
 fn remove_dot_segments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let bytes = text.as_bytes();
@@ -474,7 +410,6 @@ fn remove_dot_segments(text: &str) -> String {
     out
 }
 
-/// The first `segment/..` (followed by `/` or the end) removed, if any.
 fn cancel_parent(text: &str) -> Option<String> {
     let mut search = 0;
     while let Some(found) = text[search..].find("/..") {
@@ -491,8 +426,6 @@ fn cancel_parent(text: &str) -> Option<String> {
     None
 }
 
-/// Reference `_PROTECTED_PATH`, matched by hand: `.vibe` outside its
-/// worktrees, `.git/hooks`, `.git/config`, and the shell startup files.
 fn matches_protected(text: &str) -> bool {
     let lower = text.to_lowercase();
     let word = |character: char| character.is_alphanumeric() || character == '_';
@@ -541,8 +474,6 @@ fn matches_protected(text: &str) -> bool {
     .any(|needle| found(needle, &any))
 }
 
-/// The approval record a gate decision carries, with the note that rides
-/// the call's result.
 #[must_use]
 pub fn noted(mut approval: Value, note: Option<&str>) -> Value {
     if let (Some(note), Some(object)) = (note, approval.as_object_mut()) {

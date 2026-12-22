@@ -1,6 +1,3 @@
-//! What a session keeps between turns, and the steps that open a turn,
-//! steer it and rewind the conversation.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -15,32 +12,18 @@ use crate::gate::CallbackBook;
 use crate::state::{Advance, HarnessState, Observation, Projector, TransitionTurn};
 use crate::tools::vibe::VibeTools;
 
-/// Everything a session keeps between turns.
 #[derive(Debug)]
 pub struct SessionCore {
     pub projector: Projector,
     pub conversation: Vec<ConversationMessage>,
     pub vibe: VibeTools,
-    /// The last input the core took; every turn start, model answer and tool
-    /// result takes one.
     pub inputs: u64,
-    /// What the session runs on, as its turns pinned it: `model` and
-    /// `reasoningEffort`.
     pub pins: BTreeMap<String, String>,
-    /// The callbacks the session waits on, which are published beside its
-    /// state and never journaled.
     pub callbacks: CallbackBook,
-    /// The background processes the session's programs started.
     pub processes: Arc<crate::processes::ProcessManager>,
-    /// The subagents the session's programs started.
     pub subagents: Arc<crate::subagents::SubagentManager>,
-    /// The prompts the session scheduled for itself.
     pub loops: Arc<crate::loops::ScheduledLoops>,
-    /// Steering accepted for the running turn that no model call carried
-    /// yet: each message's content and client message ID.
     pub pending_steer: Vec<(Vec<Value>, Option<String>)>,
-    /// Reference `PluginLockV1` left empty: a session imported from a legacy
-    /// transcript binds no plugins, now or on any later resume.
     pub without_plugins: bool,
 }
 
@@ -62,8 +45,6 @@ impl SessionCore {
         }
     }
 
-    /// Reference `UserMessageMode::Steer`: the message joins the history
-    /// at once and the model reads it on its next call.
     pub fn steer(&mut self, turn_id: &str, request: &TurnRequest) -> Advance {
         let input = self.next_input();
         let advance = self.projector.apply(
@@ -82,8 +63,6 @@ impl SessionCore {
         advance
     }
 
-    /// Hands the pending steering to the model, the turn now answering the
-    /// last message; nothing when none is pending.
     pub(super) fn deliver_steering(&mut self, turn_id: &str) -> Option<Advance> {
         if self.pending_steer.is_empty() {
             return None;
@@ -112,8 +91,6 @@ impl SessionCore {
         Some(advance)
     }
 
-    /// Reference `finish_turn`: steering the model never read stays in
-    /// its context, as the history already shows it.
     pub(super) fn keep_pending_steering(&mut self) {
         for (content, client_message_id) in std::mem::take(&mut self.pending_steer) {
             self.conversation.push(ConversationMessage::User {
@@ -123,8 +100,6 @@ impl SessionCore {
         }
     }
 
-    /// Reference `_drain_runtime_notifications`: what ended in the
-    /// background since the model last read reaches it as one user message.
     pub(super) fn deliver_notifications(&mut self) {
         let mut notifications: Vec<String> = self
             .processes
@@ -143,12 +118,10 @@ impl SessionCore {
         });
     }
 
-    /// Takes the process list into the public state.
     pub fn refresh_processes(&mut self) {
         self.projector.state.background_processes = self.processes.public();
     }
 
-    /// The session's state as published now, with `event` before it.
     #[must_use]
     pub fn publication(&self, advance: Advance, event: Option<CallbackEvent>) -> Publication {
         Publication {
@@ -159,8 +132,6 @@ impl SessionCore {
         }
     }
 
-    /// The input entry of the latest turn: the message its model calls
-    /// answer.
     pub(super) fn latest_input_entry_id(&self) -> Option<String> {
         self.projector
             .state
@@ -169,7 +140,6 @@ impl SessionCore {
             .and_then(|turn| turn.input_entry_id.clone())
     }
 
-    /// The input entry of the turn `turn_id`, when it is the latest one.
     pub(super) fn input_entry_of(&self, turn_id: &str) -> Option<String> {
         self.projector
             .state
@@ -184,14 +154,10 @@ impl SessionCore {
         self.inputs
     }
 
-    /// Commits a new turn: its user entry, and the session running it.
     pub fn begin_turn(&mut self, request: &TurnRequest) -> (String, HarnessState) {
         self.begin_turn_as(request, fresh_turn_id())
     }
 
-    /// Reference `_start_queued_turn`: a queued turn's context entries reach
-    /// the model ahead of its user entry, and the turn names the item. Its
-    /// message is never injected.
     pub fn begin_queued_turn(
         &mut self,
         request: &TurnRequest,
@@ -207,7 +173,6 @@ impl SessionCore {
         self.start_turn(request, fresh_turn_id(), false, Some(queue_item_id))
     }
 
-    /// [`Self::begin_turn`] under the turn ID `turn_id`.
     pub fn begin_turn_as(
         &mut self,
         request: &TurnRequest,
@@ -244,13 +209,6 @@ impl SessionCore {
         (turn_id, self.projector.state.clone())
     }
 
-    /// Reference `rewind` on the harness host: the conversation and the
-    /// history before the user message `entry_id`, closed by a `rewind`
-    /// checkpoint. Only a message a client named can be found.
-    ///
-    /// # Errors
-    ///
-    /// No user message carries that identifier.
     pub fn rewind(&mut self, entry_id: &str, now: u64) -> Result<Advance, String> {
         let position = client_message_position(&self.conversation, entry_id)
             .ok_or_else(|| format!("Cannot find user entry: {entry_id}"))?;

@@ -1,12 +1,7 @@
-//! `ui.ask_user_question`: the questions a call puts to the user, and their
-//! answers.
-
 use serde_json::{Value, json};
 
 use super::{Projected, call_display, completed_state, detail, result_display, structured};
 
-/// Reference `UserQuestionRequest` with its defaults, or `None` when the
-/// arguments do not validate.
 fn question_request(input: &Value) -> Option<Value> {
     let questions = input
         .get("questions")?

@@ -1,17 +1,9 @@
-//! The children a parent session publishes, as its history shows them.
-//!
-//! Reference `_state_with_child_summaries` and `_observe_child_metadata` in
-//! the unified adapter (`vibe/app_server/_unified_harness_backend_adapter.py`).
-
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-/// The children summaries a parent publishes, from what its history shows
-/// of each child.
 #[derive(Debug, Default, Clone)]
 pub struct ChildDirectory {
-    /// Each child's public session, as it last published it.
     pub sessions: BTreeMap<String, Value>,
     identities: BTreeMap<String, Identity>,
     stopped: BTreeMap<String, u64>,
@@ -26,14 +18,11 @@ struct Identity {
 }
 
 impl ChildDirectory {
-    /// The children the observed history spawned.
     #[must_use]
     pub fn known(&self) -> Vec<String> {
         self.identities.keys().cloned().collect()
     }
 
-    /// Reads the links `history` (wire entries) shows: spawns that name
-    /// their child, and stops that close one.
     pub fn observe(&mut self, history: &[Value]) {
         let mut preceding: Vec<String> = Vec::new();
         for entry in history {
@@ -92,7 +81,6 @@ impl ChildDirectory {
         }
     }
 
-    /// Every child's summary, oldest first.
     #[must_use]
     pub fn summaries(&self) -> Vec<Value> {
         let mut children: Vec<Value> = self

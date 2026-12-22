@@ -1,15 +1,5 @@
-//! The skills a unified session can read, and the check a `skill` call
-//! passes before it runs.
-//!
-//! Reference `harness/core/src/core/features/skills/`: a call naming a skill
-//! the session does not hold is an invalid call, answered with up to three
-//! close names and the full list, so the model can retry with an exact one.
-
-/// How many close names a refusal suggests.
 const SUGGESTIONS: usize = 3;
 
-/// Checks that `arguments` name one of `available`, in the order the session
-/// holds them.
 pub fn check_request(available: &[&str], arguments: &serde_json::Value) -> Result<(), String> {
     let requested = arguments
         .get("name")
@@ -44,7 +34,6 @@ pub fn check_request(available: &[&str], arguments: &serde_json::Value) -> Resul
     ))
 }
 
-/// The names most like `requested`, best first, ties kept in session order.
 fn closest<'a>(requested: &str, available: &[&'a str]) -> Vec<&'a str> {
     let mut scored: Vec<(&str, f64)> = available
         .iter()
@@ -59,9 +48,6 @@ fn closest<'a>(requested: &str, available: &[&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
-/// How alike two names read once only their letters and digits count, in
-/// lowercase: 1 when equal, 0.9 when one holds the other, otherwise one
-/// minus their edit distance over the longer length.
 fn similarity(left: &str, right: &str) -> f64 {
     let simplify = |text: &str| -> Vec<u8> {
         text.bytes()
@@ -91,7 +77,6 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-/// Levenshtein distance over bytes.
 fn edit_distance(left: &[u8], right: &[u8]) -> usize {
     let mut row: Vec<usize> = (0..=right.len()).collect();
     for (i, a) in left.iter().enumerate() {

@@ -1,18 +1,9 @@
-//! The tools a unified session declares to the model, and which harness tool
-//! each one runs.
-//!
-//! The names, the order and the parameter schemas are the reference's
-//! (`harness/core/src/core/features/` and the provided tools of
-//! `vibe/app_server/_provided_tools.py`); the descriptions are this port's own
-//! prose, which `NOTICE` requires and the parity ledger records.
-
 use serde_json::{Value, json};
 use vibe_core::tools::shell::CommandEnvironment;
 
 #[cfg(test)]
 mod catalog_tests;
 
-/// One declaration as the request carries it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelTool {
     pub name: &'static str,
@@ -20,7 +11,6 @@ pub struct ModelTool {
     pub parameters: Value,
 }
 
-/// The harness tool a model tool runs, when it runs one directly.
 #[must_use]
 pub fn harness_name(model_name: &str) -> Option<&'static str> {
     Some(match model_name {
@@ -37,8 +27,6 @@ pub fn harness_name(model_name: &str) -> Option<&'static str> {
     })
 }
 
-/// The arguments the harness tool takes for the ones the model sent, which
-/// already satisfy the model-visible schema.
 #[must_use]
 pub fn harness_arguments(model_name: &str, arguments: Value) -> Value {
     if model_name != "edit" {
@@ -54,11 +42,6 @@ pub fn harness_arguments(model_name: &str, arguments: Value) -> Value {
     })
 }
 
-/// What the `bash` tool tells the model about the shell it drives.
-///
-/// Reference `CommandEnvironment::profile` (`harness/core/src/core/tools/`)
-/// describes one tool per command environment, so a model on Windows learns
-/// which syntax its commands are read in; the prose here is this port's own.
 fn bash_description(environment: CommandEnvironment) -> &'static str {
     match environment {
         CommandEnvironment::Unix => {
@@ -79,8 +62,6 @@ fn bash_description(environment: CommandEnvironment) -> &'static str {
     }
 }
 
-/// Every declaration, in the order the reference sends them, with the shell
-/// tool described for the session's command `environment`.
 #[must_use]
 pub fn model_tools(environment: CommandEnvironment) -> Vec<ModelTool> {
     vec![
@@ -241,7 +222,6 @@ pub fn model_tools(environment: CommandEnvironment) -> Vec<ModelTool> {
     ]
 }
 
-/// The parameters of `read_file`, which `run_typescript` also takes.
 pub(crate) fn read_file_schema() -> Value {
     json!({
         "type": "object",
@@ -255,7 +235,6 @@ pub(crate) fn read_file_schema() -> Value {
     })
 }
 
-/// The parameters of `write_file`, which `run_typescript` also takes.
 pub(crate) fn write_file_schema() -> Value {
     json!({
         "type": "object",
@@ -268,7 +247,6 @@ pub(crate) fn write_file_schema() -> Value {
     })
 }
 
-/// The parameters of `edit`, which `run_typescript` also takes.
 pub(crate) fn edit_schema() -> Value {
     json!({
         "type": "object",
@@ -297,8 +275,6 @@ pub(crate) fn edit_schema() -> Value {
     })
 }
 
-/// The parameters of `bash`, the same in every command environment, which
-/// `run_typescript` also takes.
 pub(crate) fn bash_schema() -> Value {
     json!({
         "type": "object",
@@ -395,7 +371,6 @@ fn question_schema() -> Value {
     })
 }
 
-/// The parameters of `todo`, which `run_typescript` also takes.
 pub(crate) fn todo_schema() -> Value {
     json!({
         "type": "object",

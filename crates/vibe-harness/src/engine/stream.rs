@@ -1,6 +1,3 @@
-//! One streamed model call: its fragments published as they arrive, and the
-//! provider retries it waits on.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,20 +11,16 @@ use vibe_core::sync::lock;
 use super::{SessionCore, Sink, TurnEnvironment};
 use crate::state::{Advance, CompletionDelta, TokenUsage};
 
-/// How long streamed fragments gather before they are published together.
 const DELTA_INTERVAL: Duration = Duration::from_millis(75);
 
-/// What one model call answered.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Completion {
     pub(super) text: String,
     pub(super) reasoning: Option<String>,
-    /// Each call's ID, tool name and raw arguments.
     pub(super) tool_calls: Vec<(String, String, String)>,
     pub(super) usage: Option<TokenUsage>,
 }
 
-/// One model call, its fragments published as they stream in.
 pub(super) async fn stream_completion(
     core: &Arc<Mutex<SessionCore>>,
     environment: &TurnEnvironment,
@@ -120,13 +113,10 @@ pub(super) async fn stream_completion(
             flush(&mut pending, &mut flushed_at);
         }
     }
-    // What arrived since the last publication is published before the answer
-    // commits.
     flush(&mut pending, &mut flushed_at);
     if !reasoning.is_empty() {
         completion.reasoning = Some(reasoning);
     }
-    // Reference `_read_stream`: an answer with nothing in it is one space.
     if completion.text.is_empty()
         && completion.reasoning.is_none()
         && completion.tool_calls.is_empty()
@@ -136,9 +126,6 @@ pub(super) async fn stream_completion(
     Ok(completion)
 }
 
-/// Publishes the provider retries a model call waits on (reference
-/// `_set_provider_retry`): each one shows in the state until an attempt is
-/// answered or the turn ends.
 struct TurnRetries<'a> {
     core: &'a Arc<Mutex<SessionCore>>,
     sink: &'a Sink,
@@ -156,7 +143,6 @@ impl TurnRetries<'_> {
         (self.sink)(core.publication(Advance::Provisional, None));
     }
 
-    /// An attempt was answered, so nothing is retrying any more.
     fn recovered(&self) {
         if self.attempts.load(std::sync::atomic::Ordering::Relaxed) > 0 {
             self.publish(None);

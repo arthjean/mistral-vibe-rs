@@ -1,13 +1,3 @@
-//! Background session titles.
-//!
-//! Reference `vibe/_title.py` and `_maybe_schedule_title_generation` in
-//! `vibe/_session.py` of the harness runtime: as model steps accrue, a
-//! session a terminal or desktop client opened asks a model to name it from
-//! a transcript of its public history, at most twice, and keeps the title
-//! unless someone renamed the session meanwhile.
-//!
-//! The instructions the title model reads are this port's own wording.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +11,6 @@ use vibe_core::session_title::{clean_title, elide_transcript};
 
 use crate::utility_call::UtilityCall;
 
-/// Reference `TitlePolicy`.
 const CONFIRM_AFTER_STEPS: usize = 6;
 const MAX_GENERATIONS: u32 = 2;
 const INITIAL_MAX_STEPS: usize = 3;
@@ -30,7 +19,6 @@ const MAX_TOOL_CHARS: usize = 400;
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_TOKENS: u32 = 96;
 
-/// What the title model is told it is for.
 const SYSTEM_PROMPT: &str = "Name a coding-agent session. You read a transcript of a user working \
 with an AI coding assistant; answer with a short title for the work it is about.
 
@@ -53,7 +41,6 @@ something else, and sharpen it only with a topic the transcript reveals.
 
 Answer with the title alone, on one line.";
 
-/// Reference `TitleCadence`: when a session's title is due.
 #[derive(Debug, Default)]
 pub struct TitleCadence {
     generated: Option<String>,
@@ -63,14 +50,11 @@ pub struct TitleCadence {
 }
 
 impl TitleCadence {
-    /// Reference `is_manual`: a title this cadence did not produce.
     #[must_use]
     pub fn is_manual(&self, current: Option<&str>) -> bool {
         current.is_some_and(|current| self.generated.as_deref() != Some(current))
     }
 
-    /// Reference `begin_if_due`: whether a title is due, recording the
-    /// attempt when it is.
     pub fn begin_if_due(
         &mut self,
         step: usize,
@@ -98,14 +82,11 @@ impl TitleCadence {
         true
     }
 
-    /// Reference `record`.
     pub fn record(&mut self, title: &str) {
         self.generated = Some(title.to_owned());
     }
 }
 
-/// Reference `count_model_steps`: assistant messages and completed calls
-/// that answered something.
 #[must_use]
 pub fn count_model_steps(entries: &[Value]) -> usize {
     entries
@@ -123,7 +104,6 @@ pub fn count_model_steps(entries: &[Value]) -> usize {
         .count()
 }
 
-/// Reference `latest_compaction_id`.
 #[must_use]
 pub fn latest_compaction_id(entries: &[Value]) -> Option<String> {
     entries
@@ -137,7 +117,6 @@ pub fn latest_compaction_id(entries: &[Value]) -> Option<String> {
         .and_then(|entry| entry["id"].as_str().map(str::to_owned))
 }
 
-/// Reference `build_title_transcript`.
 #[must_use]
 pub fn transcript(entries: &[Value]) -> String {
     let blocks: Vec<String> = entries
@@ -220,7 +199,6 @@ fn tool_block(entry: &Value) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// Where a title is asked for.
 pub struct TitleRoute {
     pub provider: Arc<dyn CompletionProvider>,
     pub model: ModelConfig,
@@ -228,8 +206,6 @@ pub struct TitleRoute {
 }
 
 impl TitleRoute {
-    /// Reference `generate_session_title`: `None` on a failure, a timeout,
-    /// or an answer that names nothing.
     pub async fn generate(
         &self,
         session_id: &str,

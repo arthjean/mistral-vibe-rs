@@ -1,12 +1,3 @@
-// The sandbox one `run_typescript` evaluation runs in, written for this port.
-//
-// The host substitutes two JSON string literals before compiling it: the
-// program, already transpiled, and the evaluation's own facts (the operations
-// recorded so far, the tool namespaces, the clock, the random seed and the
-// budgets). A program runs from the start on every evaluation: a tool call
-// the record answers settles at once, and the first one it does not answer
-// suspends the program. Every unanswered call made before the suspension
-// lands is reported together, and the host runs them before evaluating again.
 (function () {
   "use strict";
   const facts = JSON.parse(__VIBE_FACTS__);
@@ -52,8 +43,6 @@
     const text = JSON.stringify(value === undefined ? {} : value);
     return text === undefined ? {} : JSON.parse(text);
   };
-  // A recorded failure with a message comes back as an Error carrying the
-  // record as its cause; any other rejection value is thrown as it is.
   const rebuilt = (recorded) => {
     if (!recorded || typeof recorded !== "object" || typeof recorded.message !== "string") return recorded;
     const error = new Error(recorded.message, { cause: recorded });
@@ -93,8 +82,6 @@
   }
   Object.freeze(tools);
 
-  // A program sees one clock and one random sequence on every evaluation,
-  // so replaying it takes the same branches.
   let seed = facts.seed >>> 0 || 0x9e3779b9;
   const random = () => {
     seed ^= seed << 13; seed >>>= 0;
@@ -151,7 +138,7 @@
     throw new Error("eval() is unavailable inside the sandbox.");
   };
   for (const name of ["Deno", "__bootstrap"]) {
-    try { delete globalThis[name]; } catch (_) { /* not configurable */ }
+    try { delete globalThis[name]; } catch (_) {}
   }
 
   const step = (callback) => callback();
@@ -187,8 +174,6 @@
       "step",
       "input",
       "console",
-      // The program starts on the body's second line and the check follows
-      // it on a line of its own, so stack positions read as the reference's.
       "\n" + source +
         "\nif (\"function\" !== typeof main) throw new Error(\"run_typescript code has to declare an async function main().\");\nreturn await main(input);",
     );

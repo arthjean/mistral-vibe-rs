@@ -1,12 +1,3 @@
-//! The `file_system` built-ins: reading, writing and editing text files.
-//!
-//! Reference `harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_file_tools.py`:
-//! paths resolve against the session's working directory and must stay inside
-//! its roots unless approvals are bypassed on the host shell, text decodes
-//! from a byte-order mark, then UTF-8, cp1252 and Latin-1, a read stops at its
-//! line limit or 50 KiB, and every write goes through a temporary file in the
-//! same directory.
-
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,7 +8,6 @@ use vibe_core::pycompat;
 use crate::state::ToolResult;
 
 const SNIFF_BYTES: usize = 4096;
-/// The page a read takes when the call names none.
 pub const DEFAULT_LINE_LIMIT: u64 = 2000;
 const MAX_READ_BYTES: usize = 50 * 1024;
 const MAX_WRITE_BYTES: usize = 64_000;
@@ -26,17 +16,13 @@ const MAX_EDIT_FILE_SIZE_BYTES: u64 = 512 * 1024 * 1024;
 const SEARCH_REPLACE_ANNOTATION: &str = "mistralai.vibe.sdk.search_replace";
 const WRITE_FILE_ANNOTATION: &str = "mistralai.vibe.sdk.write_file";
 
-/// Where file tools may act.
 #[derive(Debug, Clone)]
 pub struct Workspace {
     pub cwd: PathBuf,
     pub roots: Vec<PathBuf>,
-    /// Whether the roots bound a path: not when approvals are bypassed on the
-    /// host shell, where a command could read the file anyway.
     pub bounded: bool,
 }
 
-/// A tool failure as the runtime reports it.
 fn failed(message: impl Into<String>) -> ToolResult {
     ToolResult::failed("tool_failed", message)
 }
@@ -49,7 +35,6 @@ fn succeeded(structured: Value, meta: Option<Map<String, Value>>) -> ToolResult 
     }
 }
 
-/// The `file_system` tools [`execute`] runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileTool {
     ReadFile,
@@ -57,7 +42,6 @@ pub enum FileTool {
     SearchReplace,
 }
 
-/// Runs one `file_system` call.
 #[must_use]
 pub fn execute(tool: FileTool, arguments: &Value, workspace: &Workspace) -> ToolResult {
     let outcome = match tool {
@@ -75,7 +59,6 @@ fn string_argument<'a>(arguments: &'a Value, key: &str) -> Result<&'a str, Strin
         .ok_or_else(|| format!("{key}: Field required"))
 }
 
-/// Reference `_resolve_file_path`.
 pub fn resolve_path(raw: &str, workspace: &Workspace) -> Result<PathBuf, String> {
     if raw.trim().is_empty() {
         return Err("Path cannot be empty".to_owned());
@@ -104,8 +87,6 @@ pub fn resolve_path(raw: &str, workspace: &Workspace) -> Result<PathBuf, String>
     Ok(resolved)
 }
 
-/// `Path.resolve()`: symlinks followed as far as the path exists, `..`
-/// folded lexically past that.
 fn resolve_lexically(path: &Path) -> PathBuf {
     if let Ok(canonical) = vibe_core::platform::canonicalize(path) {
         return canonical;
@@ -131,10 +112,6 @@ fn resolve_lexically(path: &Path) -> PathBuf {
     }
     out
 }
-
-// --------------------------------------------------------------------------
-// Decoding
-// --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Encoding {
@@ -165,7 +142,6 @@ fn candidate_encodings(raw: &[u8]) -> Vec<Encoding> {
     out
 }
 
-/// The cp1252 bytes Python's codec leaves undefined.
 const CP1252_UNDEFINED: [u8; 5] = [0x81, 0x8d, 0x8f, 0x90, 0x9d];
 
 const CP1252_HIGH: [char; 32] = [
@@ -280,8 +256,6 @@ fn encode(text: &str, encoding: Encoding) -> Option<Vec<u8>> {
     }
 }
 
-/// Lines as a text-mode reader with `newline=""` yields them: split after
-/// `\n`, `\r` or `\r\n` only.
 fn reader_lines(text: &str) -> Vec<&str> {
     let mut lines = Vec::new();
     let bytes = text.as_bytes();
@@ -323,8 +297,6 @@ fn open_regular(path: &Path) -> Result<(fs::File, fs::Metadata), String> {
         Err(error) => return Err(pycompat::os_error(&error, Some(path))),
     };
     if link.is_ok_and(|meta| meta.file_type().is_symlink()) {
-        // Reference `_open_bytes` opens with `O_NOFOLLOW`, which refuses a
-        // link with the platform's `ELOOP`.
         #[cfg(unix)]
         return Err(pycompat::os_error(
             &std::io::Error::from_raw_os_error(nix::errno::Errno::ELOOP as i32),
@@ -350,10 +322,6 @@ fn open_regular(path: &Path) -> Result<(fs::File, fs::Metadata), String> {
     }
     Ok((file, metadata))
 }
-
-// --------------------------------------------------------------------------
-// The three tools
-// --------------------------------------------------------------------------
 
 fn read_file(arguments: &Value, workspace: &Workspace) -> Result<ToolResult, String> {
     let raw_path = string_argument(arguments, "path")?;
@@ -608,8 +576,6 @@ fn search_replace(arguments: &Value, workspace: &Workspace) -> Result<ToolResult
     ))
 }
 
-/// Reference `_atomic_write_text`: a temporary sibling, synced, then renamed
-/// over the target with the target's permissions.
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path

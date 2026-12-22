@@ -1,6 +1,3 @@
-//! The background process group: `process.start`, `stop`, `output`, `list`
-//! and `write`.
-
 use serde_json::{Value, json};
 
 use super::{
@@ -28,7 +25,6 @@ fn process_display(verb: &str, message: &str, settled: &str, status_text: Option
     )
 }
 
-/// Reference `_format_bytes`.
 fn format_bytes(count: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = 1024 * 1024;
@@ -43,10 +39,6 @@ fn format_bytes(count: u64) -> String {
     }
 }
 
-/// Reference `ProcessEffectOutput` as the adapter builds it: the model
-/// reads its fields under their Python names from a result keyed by their
-/// camelCase aliases, so only `status`, `output` and `processes` come through
-/// and every other field keeps its default.
 fn process_envelope(tool_name: &str, fields: &[(&str, Value)]) -> Value {
     let mut envelope = json!({
         "tool_name": tool_name,

@@ -7,7 +7,6 @@ use vibe_core::tools::shell::HostShells;
 
 use super::*;
 
-/// The shell context a session on `host` hands its processes.
 fn context(workspace: &Path, host: HostShells, configured: Option<&str>) -> ShellContext {
     ShellContext {
         cwd: workspace.to_path_buf(),
@@ -17,7 +16,6 @@ fn context(workspace: &Path, host: HostShells, configured: Option<&str>) -> Shel
     }
 }
 
-/// Waits for `process_id` to leave `running` and returns its whole output.
 #[cfg(windows)]
 fn settled_output(manager: &ProcessManager, process_id: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -120,8 +118,6 @@ fn a_stopped_process_reports_stopped_and_refuses_input() {
     assert_eq!(code, "unknown_process");
 }
 
-/// A manager whose listener takes `delay` to publish, as a busy session
-/// does, and the count of publications it has finished.
 #[cfg(unix)]
 fn slow_listener(delay: Duration) -> (Arc<ProcessManager>, Arc<std::sync::atomic::AtomicUsize>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -135,9 +131,6 @@ fn slow_listener(delay: Duration) -> (Arc<ProcessManager>, Arc<std::sync::atomic
     (manager, published)
 }
 
-/// Reference `_stop_process` answers only once the process's end is
-/// published (`_wait_for_terminal_updates`), so the session's snapshot of
-/// the stopped process always precedes the stop's result.
 #[cfg(unix)]
 #[test]
 fn a_stop_answers_after_the_end_it_caused_is_published() {
@@ -151,7 +144,6 @@ fn a_stop_answers_after_the_end_it_caused_is_published() {
         None,
         &context(workspace.path(), HostShells::detect(), None),
     );
-    // The engine acknowledges a start once it has moved past it.
     manager.acknowledge_start("process-s");
     assert_eq!(
         published.load(Ordering::SeqCst),
@@ -167,8 +159,6 @@ fn a_stop_answers_after_the_end_it_caused_is_published() {
     );
 }
 
-/// A write that ends its process (an end of file here) and sees it end
-/// answers after that end is published, as the stop above does.
 #[cfg(unix)]
 #[test]
 fn a_write_that_sees_its_process_end_answers_after_the_end_is_published() {
@@ -182,11 +172,8 @@ fn a_write_that_sees_its_process_end_answers_after_the_end_is_published() {
         None,
         &context(workspace.path(), HostShells::detect(), None),
     );
-    // The engine acknowledges a start once it has moved past it.
     manager.acknowledge_start("process-w");
     let _ = structured(manager.write(&json!({"processId": "process-w", "control": ["ctrl_d"]})));
-    // The write gives the process a short while to react; only an end it
-    // saw is bound to precede its answer.
     if manager.public()[0]["status"] != "running" {
         assert_eq!(
             published.load(Ordering::SeqCst),
@@ -196,10 +183,6 @@ fn a_write_that_sees_its_process_end_answers_after_the_end_is_published() {
     }
 }
 
-/// A process that ends while its start is still held (see
-/// [`ProcessManager::acknowledge_start`]) is not waited for: its end is
-/// published once the start is acknowledged, which the waiting call may
-/// itself be holding up.
 #[cfg(unix)]
 #[test]
 fn an_end_held_behind_its_start_does_not_hold_up_a_call() {
@@ -213,8 +196,6 @@ fn an_end_held_behind_its_start_does_not_hold_up_a_call() {
         None,
         &context(workspace.path(), HostShells::detect(), None),
     );
-    // The start is left unacknowledged, as within the program round that
-    // made it.
     let began = Instant::now();
     let stopped = structured(manager.stop(&json!({"processId": "process-h"})));
     assert_eq!(stopped["status"], "stopped");
@@ -246,8 +227,6 @@ fn a_configured_shell_that_does_not_exist_fails_the_start_naming_it() {
             .join(if cfg!(windows) { "bash.exe" } else { "zsh" });
     let missing = missing.to_string_lossy().into_owned();
     let mut host = HostShells::detect();
-    // A Windows host resolves the configured shell whichever family it
-    // publishes, so the case holds without Git Bash installed too.
     if host.platform == Platform::Windows {
         host.git_bash = Some(PathBuf::from("C:/Program Files/Git/bin/bash.exe"));
     }
@@ -273,9 +252,6 @@ fn a_configured_shell_that_does_not_exist_fails_the_start_naming_it() {
         Some(json!({"processId": "process-missing-shell", "stage": "shell_resolution"}))
     );
     assert!(message.contains(&missing), "{message}");
-    // The shell tool resolves through the same ladder and refuses the same
-    // path, which off Windows it reports as reference
-    // `PosixTerminalBackend.resolve_shell` words it, naming no path.
     let refused = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -389,8 +365,6 @@ fn a_windows_process_runs_under_powershell_without_git_bash() {
     );
 }
 
-/// US-017: stopping a process ends the job it left running in the
-/// background, within two seconds.
 #[cfg(windows)]
 #[test]
 fn a_stopped_windows_process_leaves_no_descendant() {

@@ -1,21 +1,10 @@
-//! The harness snapshot as a client reads it.
-//!
-//! Reference `_read_response`, `_public_session`, `_public_turn` and
-//! `_project_history_entries` in
-//! `vibe/app_server/_unified_harness_backend_adapter.py`: the harness's
-//! entries take the wire's typed shapes, its session gains what the host
-//! keeps beside it (the marks, the pins, the working directory), and its
-//! latest turn becomes the state's only turn.
-
 use serde_json::{Value, json};
 
 use crate::state::{HarnessSession, HarnessState, HarnessTurn, TokenUsage, TurnStatus};
 use crate::tool_projection::{project_callback_effect, project_effect, result_display};
 
-/// The wire format tag of a session state.
 pub const WIRE_STATE_FORMAT: &str = "vibe.public-session-state/v1";
 
-/// The marks the host keeps for a session, each in milliseconds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SessionMarks {
     pub bumped_at: Option<u64>,
@@ -24,7 +13,6 @@ pub struct SessionMarks {
     pub is_unseen: bool,
 }
 
-/// What the session runs, as the host pinned it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionPins {
     pub model: Option<String>,
@@ -32,12 +20,10 @@ pub struct SessionPins {
     pub agent: Option<Value>,
 }
 
-/// Everything besides the snapshot a wire state is composed from.
 #[derive(Debug, Clone, Default)]
 pub struct WireContext {
     pub cwd: Option<String>,
     pub event_id: u64,
-    /// How many entries the state publishes, the latest ones; `None` for all.
     pub history_limit: Option<usize>,
     pub marks: SessionMarks,
     pub pins: SessionPins,
@@ -45,7 +31,6 @@ pub struct WireContext {
     pub child_sessions: Vec<Value>,
 }
 
-/// The wire token usage, which drops the cached count.
 fn wire_usage(usage: Option<TokenUsage>) -> Value {
     usage.map_or(Value::Null, |usage| {
         json!({
@@ -56,7 +41,6 @@ fn wire_usage(usage: Option<TokenUsage>) -> Value {
     })
 }
 
-/// Reference `_public_session`.
 #[must_use]
 pub fn wire_session(session: &HarnessSession, context: &WireContext) -> Value {
     let status = match &session.status {
@@ -103,7 +87,6 @@ pub fn wire_session(session: &HarnessSession, context: &WireContext) -> Value {
     })
 }
 
-/// Reference `_public_turn`.
 #[must_use]
 pub fn wire_turn(turn: &HarnessTurn) -> Value {
     let error = turn.error.as_ref().map_or(Value::Null, |error| {
@@ -126,8 +109,6 @@ pub fn wire_turn(turn: &HarnessTurn) -> Value {
     })
 }
 
-/// Reference `_harness_turn_error_code`: the harness's own error vocabulary
-/// mapped onto the codes a client knows, any other code kept.
 fn harness_turn_error_code<'a>(code: &'a str, details: Option<&Value>) -> &'a str {
     if code == "model_stream_failed" {
         match details.and_then(|details| details["httpStatus"].as_u64()) {
@@ -145,7 +126,6 @@ fn harness_turn_error_code<'a>(code: &'a str, details: Option<&Value>) -> &'a st
     }
 }
 
-/// Reference `_read_response`.
 #[must_use]
 pub fn wire_state(state: &HarnessState, context: &WireContext) -> Value {
     let entries = &state.entries;
@@ -190,7 +170,6 @@ pub fn wire_state(state: &HarnessState, context: &WireContext) -> Value {
     })
 }
 
-/// A user-input request with every default its wire model fills.
 fn wire_question_request(request: &Value) -> Value {
     let questions: Vec<Value> = request["questions"]
         .as_array()
@@ -223,8 +202,6 @@ fn wire_question_request(request: &Value) -> Value {
     })
 }
 
-/// Reference `_project_history_entries`: one harness entry as the wire
-/// entries it publishes.
 #[must_use]
 pub fn wire_entries(entry: &Value) -> Vec<Value> {
     let mut normalized = entry.clone();
@@ -247,8 +224,6 @@ pub fn wire_entries(entry: &Value) -> Vec<Value> {
     vec![projected]
 }
 
-/// Reference `_public_content_block`: an image the harness holds reads as
-/// an inline attachment, whatever it was read from.
 fn public_content(content: &Value) -> Value {
     let Some(blocks) = content.as_array() else {
         return content.clone();
@@ -274,7 +249,6 @@ fn public_content(content: &Value) -> Value {
     )
 }
 
-/// One entry in its wire shape, with every default the wire model fills.
 #[must_use]
 pub fn wire_entry(entry: &Value) -> Value {
     let mut out = json!({
@@ -367,7 +341,6 @@ fn wire_notice_detail(detail: &Value) -> Value {
     detail.clone()
 }
 
-/// An effect detail with the call display's defaults filled.
 fn wire_detail(detail: &Value) -> Value {
     let mut out = detail.clone();
     if !out.is_object() {
@@ -414,7 +387,6 @@ fn wire_result_display(display: &Value) -> Value {
     out
 }
 
-/// A settled state with the wire model's defaults, durations as floats.
 fn wire_effect_state(state: &Value) -> Value {
     let status = state["status"].as_str().unwrap_or("running");
     let text = || {
@@ -480,8 +452,6 @@ fn wire_effect_state(state: &Value) -> Value {
     }
 }
 
-/// The output models each projected kind settles into, by the field names
-/// they declare (snake and camel, as pydantic accepts either).
 fn output_fields(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
         "shell" => &["stdout", "stderr", "output", "truncated"],
@@ -545,8 +515,6 @@ fn output_fields(kind: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-/// Reference `_normalize_effect_output`: a completed effect's output that no
-/// longer fits its kind's model (a hook replaced the result) degrades to null.
 fn normalize_effect_output(entry: &mut Value) {
     if entry["state"]["status"] != "completed" {
         return;

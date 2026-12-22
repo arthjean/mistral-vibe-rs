@@ -1,13 +1,3 @@
-//! `search_tool_functions`: what a model learns of the functions
-//! `run_typescript` can call.
-//!
-//! Reference `harness/core/src/core/features/tool_discovery/`: every callable
-//! function is one document, searched with BM25 over its names, description
-//! and declaration (`best_match`), listed per connector
-//! (`all_connector_capabilities`), or described in full by exact name
-//! (`details`). The answer is Markdown under a YAML front matter; the counts
-//! it states also feed the discovery entry the history shows.
-
 mod typescript;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -19,11 +9,8 @@ pub use typescript::safe_identifier;
 
 const MAX_FUNCTIONS: usize = 10;
 const MAX_CONNECTORS: usize = 10;
-/// How many ranked functions a `best_match` answer names.
 const MAX_CANDIDATES: usize = 20;
 
-/// The arguments the model sends. Unknown fields are ignored, as the
-/// reference's request type does.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SearchRequest {
     #[serde(default)]
@@ -59,12 +46,6 @@ impl Mode {
 }
 
 impl SearchRequest {
-    /// The request the arguments describe.
-    ///
-    /// # Errors
-    ///
-    /// The arguments do not deserialize, or a list is too long or holds an
-    /// empty name; the message is what the model reads.
     pub fn parse(arguments: &Value) -> Result<Self, String> {
         let invalid = |reason: String| format!("invalid search_tool_functions arguments: {reason}");
         let request: Self = serde_json::from_value(arguments.clone())
@@ -87,17 +68,12 @@ impl SearchRequest {
     }
 }
 
-/// One function a program can call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
-    /// The connector or group, as written.
     pub connector: String,
     pub connector_guidance: String,
-    /// The name the function was declared under.
     pub original: String,
-    /// `original` as an identifier.
     pub name: String,
-    /// `group.name`.
     pub lookup: String,
     pub description: String,
     pub declaration: String,
@@ -131,8 +107,6 @@ impl Function {
     }
 }
 
-/// What one search answered: the text the model reads and the counts the
-/// discovery entry shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Answer {
     pub content: String,
@@ -141,7 +115,6 @@ pub struct Answer {
     pub connector_notice_count: usize,
 }
 
-/// Runs `request` against `functions`.
 #[must_use]
 pub fn search(functions: &[Function], request: SearchRequest) -> Answer {
     let named: Vec<String> = request
@@ -368,8 +341,6 @@ fn unknown_connectors(connectors: &[String]) -> String {
     )
 }
 
-/// The functions of the named connectors, matched exactly or as
-/// identifiers, in connector order; every function when none is named.
 fn of_connectors<'a>(functions: &'a [Function], connectors: &[String]) -> Vec<&'a Function> {
     if connectors.is_empty() {
         return functions.iter().collect();
@@ -411,20 +382,16 @@ fn distinct_connectors(functions: &[&Function]) -> usize {
         .len()
 }
 
-/// The front matter every answer starts with.
 struct FrontMatter<'a> {
     mode: Mode,
     relevant: usize,
     related: usize,
     connectors: usize,
     notices: usize,
-    /// In details mode, how many functions were asked for and the ones
-    /// loaded.
     loading: Option<(usize, &'a [&'a Function])>,
 }
 
 impl FrontMatter<'_> {
-    /// The front matter of an answer that lists nothing.
     fn empty(mode: Mode) -> Self {
         Self {
             mode,
@@ -464,8 +431,6 @@ impl FrontMatter<'_> {
     }
 }
 
-/// `value` as YAML writes it: bare when that reads back as the same string,
-/// single-quoted otherwise.
 fn yaml_scalar(value: &str) -> String {
     if reads_back_bare(value) {
         value.to_owned()
@@ -528,7 +493,6 @@ fn described(function: &Function, index: usize) -> String {
     )
 }
 
-/// One function per connector that has guidance to give, first seen first.
 fn guidance_of<'a>(functions: &[&'a Function]) -> Vec<&'a Function> {
     let mut seen = HashSet::new();
     functions
@@ -568,8 +532,6 @@ fn guidance_section(functions: &[&Function]) -> String {
     )
 }
 
-/// `content` inside `<tag>`, with any tag of the same name it holds escaped
-/// so it cannot close the element early.
 fn xml(tag: &str, content: &str) -> String {
     let lower = content.to_ascii_lowercase();
     let opening = format!("<{tag}");
@@ -613,7 +575,6 @@ fn xml(tag: &str, content: &str) -> String {
     format!("<{tag}>{escaped}</{tag}>")
 }
 
-/// BM25 over each function's fields, names and description counting double.
 fn rank<'a>(functions: &[&'a Function], query: &str) -> Vec<(f64, &'a Function)> {
     let wanted: BTreeSet<String> = tokens(query).into_iter().collect();
     if functions.is_empty() || wanted.is_empty() {
@@ -704,7 +665,6 @@ fn rank<'a>(functions: &[&'a Function], query: &str) -> Vec<(f64, &'a Function)>
     ranked
 }
 
-/// Lowercase ASCII words, camelCase and acronym boundaries split apart.
 fn tokens(text: &str) -> Vec<String> {
     let characters: Vec<char> = text.chars().collect();
     let mut spaced = String::with_capacity(text.len());

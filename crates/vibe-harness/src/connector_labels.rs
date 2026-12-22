@@ -1,12 +1,3 @@
-//! Headers for the connector tools a Unified session reaches through
-//! `run_typescript`, keyed by their `connector_<name>.<function>` route.
-//!
-//! The harness reports them under that raw key; the adapter shows the verb
-//! and noun a person reads instead (reference `_TOOL_LABELS` in
-//! `vibe/app_server/_unified_tool_projection.py`). Each row is the live verb,
-//! the noun and the settled verb.
-
-/// The header of a connector tool this surface names, if any.
 pub(crate) fn label(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match name {
         "connector_github_app.add_comment_to_pending_review" => {

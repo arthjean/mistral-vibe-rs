@@ -1,6 +1,3 @@
-//! One background process: its lifecycle, the output it has written, and the
-//! signals that end it.
-
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -11,28 +8,19 @@ use vibe_core::sync::lock;
 
 use super::Status;
 
-/// Output kept per process; older bytes are dropped from the front.
 const RETAINED: usize = 64 * 1024 * 1024;
-/// How long a stop waits after each signal.
 const TERMINATION_WAIT: Duration = Duration::from_secs(2);
-/// How often a waiting read looks again.
 const POLL: Duration = Duration::from_millis(250);
-/// The most a call waits for an end it saw to be published, should the
-/// session's publication stall.
 const PUBLICATION_WAIT: Duration = Duration::from_secs(2);
 
-/// What a process has written so far.
 #[derive(Default)]
 pub(super) struct Output {
-    /// The retained bytes, starting at `start`.
     bytes: Vec<u8>,
     start: u64,
-    /// Whether the terminal has closed and nothing more will come.
     pub(super) finished: bool,
 }
 
 impl Output {
-    /// The output of a process that will write nothing more.
     pub(super) fn finished() -> Self {
         Self {
             finished: true,
@@ -48,14 +36,10 @@ impl Output {
 pub(super) struct Lifecycle {
     pub(super) status: Status,
     pub(super) exit_code: Option<i64>,
-    /// A stop is under way: an exit from now on counts as stopped.
     pub(super) stopping: bool,
-    /// The process has ended and the session is publishing that end: a call
-    /// that saw the end answers only once this clears.
     pub(super) publishing_end: bool,
 }
 
-/// One process.
 pub(super) struct Process {
     pub(super) id: String,
     pub(super) command: String,
@@ -64,14 +48,11 @@ pub(super) struct Process {
     pub(super) changed: Condvar,
     pub(super) output: Mutex<Output>,
     pub(super) writer: Mutex<Option<Box<dyn Write + Send>>>,
-    /// The process group, the root's own ID, which on Windows names the tree
-    /// a stop ends.
     pub(super) group: Option<i32>,
     pub(super) killer: Mutex<Option<Box<dyn portable_pty::ChildKiller + Send + Sync>>>,
     pub(super) directory: Option<PathBuf>,
 }
 
-/// One page of a process's output.
 pub(super) struct Page {
     pub(super) bytes: Vec<u8>,
     pub(super) start: u64,
@@ -113,7 +94,6 @@ impl Process {
         self.changed.notify_all();
     }
 
-    /// Writes `output-state.json` beside the segments.
     pub(super) fn persist_output_state(&self) {
         let Some(directory) = &self.directory else {
             return;
@@ -137,16 +117,11 @@ impl Process {
         );
     }
 
-    /// Records that the end is published (or held, see
-    /// `ProcessManager::acknowledge_start`) and wakes the calls waiting on it.
     pub(super) fn end_published(&self) {
         lock(&self.lifecycle).publishing_end = false;
         self.changed.notify_all();
     }
 
-    /// Reference `_wait_for_terminal_updates` for one process: once the
-    /// process has ended, waits until the session has published that end,
-    /// so a call's result never precedes the snapshot of the end it saw.
     pub(super) fn await_end_published(&self) {
         let deadline = Instant::now() + PUBLICATION_WAIT;
         let mut lifecycle = lock(&self.lifecycle);
@@ -163,7 +138,6 @@ impl Process {
         }
     }
 
-    /// Waits until the process ends or `wait` passes.
     pub(super) fn settle(&self, wait: Duration) {
         let deadline = Instant::now() + wait;
         let mut lifecycle = lock(&self.lifecycle);
@@ -180,8 +154,6 @@ impl Process {
         }
     }
 
-    /// Waits until bytes lie past `cursor`, the process ends, or `wait`
-    /// passes.
     pub(super) fn wait_past(&self, cursor: u64, wait: Duration) {
         let deadline = Instant::now() + wait;
         loop {
@@ -233,7 +205,6 @@ impl Process {
         })
     }
 
-    /// Ends the process group: a polite signal, then a forced one.
     pub(super) fn terminate(&self) {
         {
             let mut lifecycle = lock(&self.lifecycle);
@@ -280,8 +251,6 @@ impl Process {
         }
     }
 
-    /// Reference `request_termination` forces on Windows too: the root's whole
-    /// tree, then the root itself should the tree kill miss it.
     #[cfg(windows)]
     fn signal(&self, _force: bool) {
         if let Some(pid) = self.group.and_then(|pid| u32::try_from(pid).ok()) {

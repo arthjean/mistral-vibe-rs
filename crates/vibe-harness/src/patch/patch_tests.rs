@@ -1,8 +1,3 @@
-//! The cases below were answered by the reference's own `make_json_patch`
-//! (`vibe/app_server/_patch.py` over `jsonpatch` 1.33), with each patch's
-//! operations sorted by path: the package orders an object's keys as a
-//! Python set does, which changes between processes.
-
 use serde_json::{Value, json};
 
 use super::*;

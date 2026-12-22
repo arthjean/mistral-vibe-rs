@@ -1,6 +1,3 @@
-//! The tools a session keeps for itself: `todo`, the scratchpad and
-//! `cron`.
-
 use serde_json::{Map, Value, json};
 
 use super::{
@@ -8,7 +5,6 @@ use super::{
     structured,
 };
 
-/// A todo item with the wire's defaults, or `None` when it does not validate.
 fn todo_item(item: &Value) -> Option<Value> {
     let status = item.get("status").map_or(Some("pending"), Value::as_str)?;
     let priority = item.get("priority").map_or(Some("medium"), Value::as_str)?;
@@ -182,7 +178,6 @@ fn cron_schedule(interval: Option<i64>, cron: Option<&str>) -> Option<String> {
     }
 }
 
-/// Reference `_cron_prompt_summary`.
 fn cron_prompt_summary(prompt: &str) -> String {
     prompt
         .split_whitespace()

@@ -1,15 +1,9 @@
-//! New sessions started from a conversation: a fork of another session's,
-//! or a legacy transcript imported.
-
 use serde_json::{Value, json};
 
 use super::SessionCore;
 use super::conversation::{ConversationMessage, client_message_position, untagged};
 use crate::state::HarnessState;
 
-/// Reference `fork` on the harness host: a new session whose conversation
-/// is `source`'s, imported rather than recorded, so its public history
-/// numbers each message by position (`_public_state`) and holds no turns.
 #[must_use]
 pub fn fork_core(
     source: &SessionCore,
@@ -26,12 +20,6 @@ pub fn fork_core(
     )
 }
 
-/// Reference `fork` with an anchor left out: the conversation before the
-/// user message a client named `entry_id`.
-///
-/// # Errors
-///
-/// No user message carries that identifier.
 pub fn fork_core_before(
     source: &SessionCore,
     session_id: &str,
@@ -44,13 +32,6 @@ pub fn fork_core_before(
     Ok(fork_core_until(source, session_id, now, scratchpad, end))
 }
 
-/// Reference `fork` with the anchor kept (`include_entry=True`): the
-/// conversation through the turn the user message `entry_id` opened, up to
-/// the next user message.
-///
-/// # Errors
-///
-/// No user message carries that identifier.
 pub fn fork_core_through(
     source: &SessionCore,
     session_id: &str,
@@ -88,13 +69,10 @@ fn fork_core_until(
     core.conversation = conversation.to_vec();
     core.pins = source.pins.clone();
     core.without_plugins = source.without_plugins;
-    // Reference `copy_scheduled_loops`: a fork keeps its source's schedule.
     let _ = core.loops.replace(source.loops.list());
     core
 }
 
-/// Reference `import_legacy` on the harness host: a new root session whose
-/// conversation is a legacy transcript, imported as a fork's is.
 #[must_use]
 pub fn import_core(
     session_id: &str,
@@ -115,8 +93,6 @@ pub fn import_core(
     core
 }
 
-/// The public entries of an imported conversation: one per user or
-/// assistant message with content, tool messages and calls left out.
 fn imported_entries(
     conversation: &[ConversationMessage],
     session_id: &str,

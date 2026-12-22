@@ -9,10 +9,6 @@ repository.workspace = true
 
 [dependencies]
 base64.workspace = true
-# The code mode sandbox: the transpiler and the V8 build the reference's
-# harness core runs, at the versions its lock file pins, so a program behaves
-# and fails the same way on both. V8 is driven directly: the sandbox needs an
-# isolate, a context and two scripts, none of `deno_core`'s runtime.
 deno_ast = { version = "=0.53.3", features = ["transpiling"] }
 futures-util.workspace = true
 jiff.workspace = true

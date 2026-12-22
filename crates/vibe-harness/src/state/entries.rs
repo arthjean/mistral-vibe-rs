@@ -1,11 +1,7 @@
-//! The history entries the projector writes, and the edits it makes to the
-//! ones already there.
-
 use serde_json::{Map, Value, json};
 
 use super::{ReasoningPart, ToolAction, ToolResult};
 
-/// A message entry, as [`message_entry`] builds it.
 pub(super) struct MessageEntry<'a> {
     pub(super) session_id: &'a str,
     pub(super) turn_id: Option<&'a str>,
@@ -45,7 +41,6 @@ pub(super) fn message_entry(entry: &MessageEntry<'_>) -> Value {
     out
 }
 
-/// A user message entry the host appends on its own.
 #[must_use]
 pub fn public_message_entry(
     session_id: &str,
@@ -299,8 +294,6 @@ fn completed_effect_detail(existing: &Value, meta: Option<&Map<String, Value>>) 
     completed
 }
 
-/// The entry of a `search_tool_functions` call, which the engine answers
-/// itself: complete as soon as it is committed, with what it found.
 pub(super) fn discovery_entry(
     session_id: &str,
     turn_id: &str,
@@ -379,7 +372,6 @@ pub(super) fn terminal_compaction_entry(
     })
 }
 
-/// Reference `_running_compaction_entry`.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn running_compaction_entry(
@@ -414,7 +406,6 @@ pub fn running_compaction_entry(
     })
 }
 
-/// Reference `public_notice_entry`.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn public_notice_entry(
@@ -475,7 +466,6 @@ pub fn public_notice_entry(
     })
 }
 
-/// Whether an entry holds completion content still streaming, not yet committed.
 #[must_use]
 pub fn is_provisional(entry: &Value) -> bool {
     entry["generationStatus"] == "in_progress"

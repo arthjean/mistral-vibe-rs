@@ -1,5 +1,3 @@
-//! The shell tool tells the model which shell reads its commands.
-
 use vibe_core::tools::shell::{CommandEnvironment, HostShells};
 
 use super::model_tools;
@@ -12,8 +10,6 @@ fn bash_description(environment: CommandEnvironment) -> String {
         .expect("the shell tool is declared")
 }
 
-/// US-015: on Windows the description names the family the session resolved,
-/// and a Git Bash command runs as `bash -c`, not as a login shell.
 #[test]
 fn the_shell_tool_names_the_family_the_session_runs() {
     let git_bash = bash_description(CommandEnvironment::GitBash);
@@ -30,8 +26,6 @@ fn the_shell_tool_names_the_family_the_session_runs() {
     }
 }
 
-/// The family the description names is the one the shell tool and `process.*`
-/// run under on this host.
 #[test]
 fn the_described_family_is_the_one_the_host_resolves() {
     let host = HostShells::detect();

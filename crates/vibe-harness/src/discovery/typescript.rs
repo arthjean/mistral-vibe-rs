@@ -1,16 +1,8 @@
-//! The TypeScript declaration `search_tool_functions` shows for one function,
-//! rendered from its JSON Schemas the way reference
-//! `features/tool_discovery/declaration.rs` lays them out: one
-//! `declare namespace tools.<group>` block holding the shared aliases, the
-//! argument and result types, and the function itself.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-/// Deeper than this, a schema renders as `unknown`.
 const DEPTH_LIMIT: usize = 64;
-/// The constraints a JSDoc block states as `@keyword value` lines.
 const STATED_LIMITS: [&str; 8] = [
     "minimum",
     "maximum",
@@ -22,8 +14,6 @@ const STATED_LIMITS: [&str; 8] = [
     "maxProperties",
 ];
 
-/// `name` with every character an identifier cannot hold turned into `_`,
-/// and a leading `_` when it would start with a digit.
 pub fn safe_identifier(name: &str) -> String {
     let mut safe: String = name
         .chars()
@@ -43,7 +33,6 @@ pub fn safe_identifier(name: &str) -> String {
     safe
 }
 
-/// The declaration block for `namespace.name`.
 pub fn declaration(
     namespace: &str,
     name: &str,
@@ -82,13 +71,10 @@ pub fn declaration(
     )
 }
 
-/// Renders one schema, collecting the aliases its `$ref`s name.
 struct Renderer<'a> {
     root: &'a Value,
     prefix: &'static str,
-    /// Alias name to its JSDoc and its type.
     declared: BTreeMap<String, (Option<String>, String)>,
-    /// Reference to the alias it was given.
     named: BTreeMap<String, String>,
     taken: BTreeSet<String>,
     gave_up: bool,
@@ -106,8 +92,6 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// The type of `schema`, or `unknown` with no aliases when any part of
-    /// it could not be rendered.
     fn finish(&mut self, schema: &Value) -> String {
         let rendered = self.render(schema, 0);
         if self.gave_up {
@@ -282,7 +266,6 @@ impl<'a> Renderer<'a> {
     }
 }
 
-/// `values` deduplicated, in sorted order, as a union.
 fn one_of(values: Vec<String>) -> String {
     joined(values, " | ")
 }
@@ -317,7 +300,6 @@ fn property_name(name: &str) -> String {
     }
 }
 
-/// `snake_case` or a plain word as `PascalCase`.
 fn pascal_case(identifier: &str) -> String {
     let joined: String = identifier
         .split('_')
@@ -349,7 +331,6 @@ fn typed(name: &str, schema: &Value, value: &str) -> String {
     }
 }
 
-/// A schema's description and stated limits as a JSDoc block.
 fn schema_doc(schema: &Value) -> Option<String> {
     let mut lines: Vec<String> = schema["description"]
         .as_str()

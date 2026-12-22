@@ -1,14 +1,3 @@
-//! The functions a `run_typescript` program reaches through `tools.<group>`.
-//!
-//! Reference `features/programmatic_tool_calling/tools.rs` assembles them in
-//! a fixed order: the `file_system` group, `self.sleep`, the background
-//! process group, the subagent group, then the groups the app server provides
-//! (`vibe.todo` only: the scratchpad, cron and skills stay direct). The
-//! argument and result schemas are the reference's, as its schema generator
-//! emits them (`features/file_system/mod.rs`,
-//! `features/background_processes/tools.rs`, `features/subagents/tools.rs`);
-//! the descriptions and the connector guidance are this port's own prose.
-
 use std::borrow::Cow;
 
 use futures_util::future::BoxFuture;
@@ -18,7 +7,6 @@ use crate::catalog;
 use crate::discovery::Function;
 use crate::state::ToolResult;
 
-/// One function a program can call.
 #[derive(Debug, Clone)]
 pub struct Callable {
     pub group: Cow<'static, str>,
@@ -26,22 +14,16 @@ pub struct Callable {
     pub description: Cow<'static, str>,
     pub input: Value,
     pub output: Value,
-    /// The harness tool a call runs.
     pub runtime: Cow<'static, str>,
-    /// What the group tells a model about itself, for a group the host
-    /// provides; the harness's own groups describe themselves.
     pub guidance: Option<String>,
 }
 
 impl Callable {
-    /// `group.name`, the name a program's call records.
     #[must_use]
     pub fn qualified(&self) -> String {
         format!("{}.{}", self.group, self.name)
     }
 
-    /// The arguments the harness tool takes for the ones the program passed,
-    /// which already satisfy `input`.
     #[must_use]
     pub fn runtime_arguments(&self, arguments: Value) -> Value {
         if self.runtime == "file_system.search_replace" {
@@ -51,19 +33,12 @@ impl Callable {
     }
 }
 
-/// Runs the calls a program makes to the groups the host provides, by their
-/// `group.tool` route: reference `RustProvidedToolCallAction`, which the
-/// host's provided-tool executor answers (`_host.py`
-/// `execute_provided_tool`).
 pub trait ProvidedTools: Send + Sync {
-    /// Whether `route` is one of the host's.
     fn routes(&self, route: &str) -> bool;
 
-    /// Runs `route` with `arguments`, which already fit its input schema.
     fn call(&self, route: &str, arguments: Value) -> BoxFuture<'static, ToolResult>;
 }
 
-/// Every function, in the order the reference offers them.
 #[must_use]
 pub fn inventory() -> Vec<Callable> {
     let process_status = json!({"type": "string", "enum": ["running", "completed", "failed", "stopped", "orphaned"]});
@@ -440,7 +415,6 @@ pub fn inventory() -> Vec<Callable> {
     ]
 }
 
-/// An object schema whose properties are all required.
 fn object(properties: &[(&str, Value)]) -> Value {
     json!({
         "type": "object",
@@ -463,7 +437,6 @@ fn todo_result_schema() -> Value {
     schema
 }
 
-/// What each group tells a model about itself.
 fn guidance(group: &str) -> &'static str {
     match group {
         "file_system" => "Files and shell commands in the workspace: read, write, edit and run.",
@@ -475,7 +448,6 @@ fn guidance(group: &str) -> &'static str {
     }
 }
 
-/// The documents `search_tool_functions` searches.
 #[must_use]
 pub fn documents(callables: &[Callable]) -> Vec<Function> {
     callables
@@ -496,7 +468,6 @@ pub fn documents(callables: &[Callable]) -> Vec<Function> {
         .collect()
 }
 
-/// The groups and their functions, as the sandbox exposes them.
 #[must_use]
 pub fn namespaces(callables: &[Callable]) -> Vec<(String, Vec<String>)> {
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
@@ -512,9 +483,6 @@ pub fn namespaces(callables: &[Callable]) -> Vec<(String, Vec<String>)> {
     groups
 }
 
-/// Why `arguments` do not fit `callable`, shaped as Ajv reports it, or
-/// `None` when they do. Only the top-level `properties`, `required` and
-/// `additionalProperties` are checked, as the reference does.
 #[must_use]
 pub fn argument_error(callable: &Callable, arguments: &Value) -> Option<Value> {
     let mut schema = serde_json::Map::new();
@@ -654,13 +622,6 @@ fn ajv_errors(error: &jsonschema::ValidationError<'_>) -> Vec<Value> {
     vec![entry(params, message)]
 }
 
-/// What a program's call settles to: the value it resolves with, or the
-/// error it rejects with.
-///
-/// # Errors
-///
-/// The tool failed: `{name, message, details}`, plus the structured content
-/// it carried.
 pub fn settled_value(result: &ToolResult) -> Result<Value, Value> {
     match result {
         ToolResult::Success {

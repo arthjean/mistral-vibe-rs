@@ -1,36 +1,21 @@
-//! Skills a user invokes by typing `/name`.
-//!
-//! Since the harness cannot inject a made-up tool exchange, the host adds the
-//! rendered body of every skill the user called to the end of the user
-//! message, and lists those skills in a reserved `userDisplayContent` block.
-//! The public projection spots the bodies again and shows the prompt exactly
-//! as typed, then a settled `skill` effect for each called skill, the way a
-//! load the model started would look. Reference `vibe/app_server/_skill_invocation.py`.
-
 use serde_json::{Value, json};
 use vibe_core::skills::{
     SKILL_CONTENT_CLOSING, SKILL_CONTENT_MARKER_PREFIX, skill_already_loaded_name,
     skill_content_marker,
 };
 
-/// The `userDisplayContent` block type that records an invoked skill.
 pub const DISPLAY_BLOCK: &str = "vibe.skill_invocation";
 
 const TRAILING_PUNCTUATION: &[char] =
     &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"', '`'];
-/// What stands in for a code span, so no mention boundary can start there.
 const REMOVED_CODE: char = '\0';
 
-/// The slash command's skill name, casefolded.
 #[must_use]
 pub fn leading_skill_name(text: &str) -> Option<String> {
     let rest = text.trim().strip_prefix('/')?;
     rest.split_whitespace().next().map(str::to_lowercase)
 }
 
-/// The distinct names of `/name` mentions found outside code, first
-/// occurrence first. A `/name` opening the text is the slash command and does
-/// not count as a mention.
 #[must_use]
 pub fn mentioned_skill_names(text: &str) -> Vec<String> {
     let prose = without_inline_code(&without_fenced_code(text));
@@ -68,9 +53,6 @@ fn is_skill_name(name: &str) -> bool {
         })
 }
 
-/// Fenced blocks, from an opening run of three or more backticks or tildes
-/// at a line start to the next line that starts with the same run, or to the
-/// end, each replaced by one removed-code mark.
 fn without_fenced_code(text: &str) -> String {
     let line_end = |from: usize| text[from..].find('\n').map_or(text.len(), |at| from + at);
     let mut out = String::with_capacity(text.len());
@@ -106,8 +88,6 @@ fn fence_at(line: &str) -> Option<&str> {
     (run >= 3).then(|| &line[..run])
 }
 
-/// Inline spans: a run of backticks, text without a backtick or newline, and
-/// a run of the same length, each replaced by one removed-code mark.
 fn without_inline_code(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -148,7 +128,6 @@ fn without_inline_code(text: &str) -> String {
     out
 }
 
-/// The casefolded names a prompt calls, starting with its opening `/name`.
 #[must_use]
 pub fn invoked_skill_names(text: &str) -> Vec<String> {
     let mut names: Vec<String> = leading_skill_name(text).into_iter().collect();
@@ -160,7 +139,6 @@ pub fn invoked_skill_names(text: &str) -> Vec<String> {
     names
 }
 
-/// The display content with one marker per invoked skill appended.
 #[must_use]
 pub fn with_display(display: Option<Value>, names: &[String]) -> Option<Value> {
     if names.is_empty() {
@@ -180,7 +158,6 @@ pub fn with_display(display: Option<Value>, names: &[String]) -> Option<Value> {
     }
 }
 
-/// The names the display content records.
 #[must_use]
 pub fn display_names(display: &Value) -> Vec<String> {
     display["content"]
@@ -193,8 +170,6 @@ pub fn display_names(display: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The display content without its invocation markers, or nothing when
-/// they were all it held.
 #[must_use]
 pub fn without_display(display: &Value) -> Value {
     let Some(content) = display.get("content").and_then(Value::as_array) else {
@@ -213,11 +188,6 @@ pub fn without_display(display: &Value) -> Value {
     display
 }
 
-/// Where the appended bodies sit among a message's blocks, as
-/// `(block index, skill name)` in content order. `texts` carries the text of
-/// every text block and `None` for any other kind. A block counts when it renders or
-/// acknowledges a skill the display names (any name, before the display
-/// recorded them) and the rest of the text still invokes that skill.
 #[must_use]
 pub fn payloads(texts: &[Option<&str>], names: &[String]) -> Vec<(usize, String)> {
     let mut candidates: Vec<(usize, String)> = Vec::new();
@@ -270,7 +240,6 @@ fn content_name(text: &str) -> Option<&str> {
     Some(&rest[..end]).filter(|name| !name.is_empty())
 }
 
-/// A user message entry's text blocks, `None` for the others.
 fn block_texts(content: &[Value]) -> Vec<Option<&str>> {
     content
         .iter()
@@ -282,8 +251,6 @@ fn block_texts(content: &[Value]) -> Vec<Option<&str>> {
         .collect()
 }
 
-/// Reference `_project_history_entries`: a user message without its appended
-/// bodies, then one settled `skill` effect per invoked skill.
 #[must_use]
 pub fn expand_message(message: &Value) -> Vec<Value> {
     if message["role"] != "user" {
@@ -365,8 +332,6 @@ fn skill_effect(message: &Value, name: &str, output_text: &str) -> Value {
     })
 }
 
-/// Reference `_project_queued_entry`: a queued user entry without its
-/// appended bodies or invocation markers.
 pub fn project_queued_entry(entry: &mut Value) {
     if entry["type"] != "user_input" {
         return;
@@ -392,8 +357,6 @@ pub fn project_queued_entry(entry: &mut Value) {
     entry["content"] = Value::Array(kept);
 }
 
-/// Reference `public_session_preview`: a preview without the bodies the
-/// host appended, whole or cut.
 #[must_use]
 pub fn public_preview(preview: &str) -> String {
     let names = invoked_skill_names(preview);
@@ -426,8 +389,6 @@ fn truncated_marker_start(text: &str, name: &str) -> Option<usize> {
         .then_some(at)
 }
 
-/// Where the outermost rendered body for `name` opens, preferring one that
-/// closes at the end of the text.
 fn content_start(text: &str, name: &str) -> Option<usize> {
     let mut stack: Vec<Option<usize>> = Vec::new();
     let mut rendered: Vec<usize> = Vec::new();

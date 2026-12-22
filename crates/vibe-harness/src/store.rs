@@ -1,15 +1,3 @@
-//! The unified session store: one directory per session under
-//! `<session root>/unified/`.
-//!
-//! The layout is the reference's (`harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_storage.py`
-//! and the Host beside it): `CURRENT` names the newest generation, each
-//! generation holds a manifest over its checkpoint, runtime state and
-//! projection state, larger parts live in content-addressed chunks, a journal
-//! segment records the steps since the generation, and `meta.json` with
-//! `scheduled-loops.json` describe the session to listings. What a client can
-//! observe of it is the layout, the descriptors and the projected snapshot;
-//! the checkpoint, runtime state and journal records are this port's own.
-
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -27,13 +15,11 @@ use crate::state::{HarnessState, Projector};
 pub const STORE_FORMAT: &str = "mistral.vibe.unified-session-store/v1";
 pub const STORE_FORMAT_MINOR: u64 = 8;
 
-/// The directory every unified session lives under.
 #[must_use]
 pub fn unified_root(session_root: &Path) -> PathBuf {
     session_root.join("unified")
 }
 
-/// One session's directory.
 #[derive(Debug, Clone)]
 pub struct SessionStore {
     pub dir: PathBuf,
@@ -45,7 +31,6 @@ fn compact(value: &Value) -> Vec<u8> {
     serde_json::to_vec(value).unwrap_or_default()
 }
 
-/// Writes through a sibling temporary file, so a reader never sees half.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -58,20 +43,12 @@ fn generation_name(generation: u64) -> String {
 }
 
 impl SessionStore {
-    /// The store a session promoted to disk: its directory, metadata and
-    /// first generation.
-    ///
-    /// # Errors
-    ///
-    /// The directory or a file in it cannot be written.
     pub fn create(
         dir: PathBuf,
         meta: &Map<String, Value>,
         core: &SessionCore,
     ) -> std::io::Result<Self> {
         let mut store = Self::begin(dir, meta)?;
-        // Reference `_persist_scheduled_loops_after_promotion`: what the
-        // session scheduled before it was saved is saved with it.
         core.loops
             .attach(store.dir.join("scheduled-loops.json"))
             .map_err(|error| std::io::Error::other(error.0))?;
@@ -79,12 +56,6 @@ impl SessionStore {
         Ok(store)
     }
 
-    /// Reference `_write_initial_store` of an import: the metadata and first
-    /// generation, with no schedule written until one is made.
-    ///
-    /// # Errors
-    ///
-    /// The directory or a file in it cannot be written.
     pub fn create_imported(
         dir: PathBuf,
         meta: &Map<String, Value>,
@@ -106,12 +77,6 @@ impl SessionStore {
         Ok(store)
     }
 
-    /// The store of a subagent's session: its first generation, without the
-    /// listing metadata a root carries.
-    ///
-    /// # Errors
-    ///
-    /// The directory or a file in it cannot be written.
     pub fn create_child(dir: PathBuf, core: &SessionCore) -> std::io::Result<Self> {
         fs::create_dir_all(&dir)?;
         let mut store = Self {
@@ -123,13 +88,11 @@ impl SessionStore {
         Ok(store)
     }
 
-    /// The directory the store lives in.
     #[must_use]
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
-    /// Opens an existing store.
     #[must_use]
     pub fn open(dir: PathBuf) -> Option<Self> {
         let current: Value = serde_json::from_slice(&fs::read(dir.join("CURRENT")).ok()?).ok()?;
@@ -142,12 +105,6 @@ impl SessionStore {
         })
     }
 
-    /// Rewrites `meta.json` as the reference does, indented by two, its
-    /// fields in the order [`new_meta`] declares them.
-    ///
-    /// # Errors
-    ///
-    /// The file cannot be written.
     pub fn write_meta(&self, meta: &Map<String, Value>) -> std::io::Result<()> {
         let declared = new_meta("", None, "", "", "");
         let mut fields: Vec<(&String, &Value)> = meta.iter().collect();
@@ -172,17 +129,11 @@ impl SessionStore {
         write_atomic(&self.dir.join("meta.json"), text.as_bytes())
     }
 
-    /// Reads `meta.json`.
     #[must_use]
     pub fn read_meta(&self) -> Option<Map<String, Value>> {
         read_meta(&self.dir)
     }
 
-    /// Records one journaled step in the current segment.
-    ///
-    /// # Errors
-    ///
-    /// The segment cannot be appended to.
     pub fn journal(&mut self, kind: &str, payload: Value) -> std::io::Result<()> {
         self.journal += 1;
         let path = self
@@ -222,12 +173,6 @@ impl SessionStore {
         Ok(json!({"chunks": chunks, "path": name, "sha256": sha256_hex(&bytes)}))
     }
 
-    /// Writes a generation over the session as it stands and points
-    /// `CURRENT` at it.
-    ///
-    /// # Errors
-    ///
-    /// A file of the generation cannot be written.
     pub fn commit(&mut self, core: &SessionCore, running: bool) -> std::io::Result<()> {
         let sequence = core.projector.watermark;
         let generation = sequence.max(self.generation + 1);
@@ -323,7 +268,6 @@ impl SessionStore {
         Ok(())
     }
 
-    /// The session as its newest generation recorded it.
     #[must_use]
     pub fn load(&self, scratchpad: PathBuf) -> Option<SessionCore> {
         let manifest = self.manifest()?;
@@ -379,10 +323,7 @@ impl SessionStore {
         {
             core.vibe.todos = todos;
         }
-        // Reference `restore_scheduled_loops`; a schedule that cannot be
-        // read starts empty.
         let _ = core.loops.restore(self.dir.join("scheduled-loops.json"));
-        // A process the store left running belongs to no process now.
         if let Some(processes) = runtime["processes"].as_array() {
             core.processes.restore(processes);
             core.refresh_processes();
@@ -390,10 +331,6 @@ impl SessionStore {
         Some(core)
     }
 
-    /// Applies what the journal recorded since the newest generation: the
-    /// last `state` step names the session's latest title and update time,
-    /// which a step taken after the session settled (a title landing late,
-    /// a rename) carries only there.
     pub fn replay_journal(&self, session: &mut crate::state::HarnessSession) {
         let path = self
             .dir
@@ -433,7 +370,6 @@ impl SessionStore {
         .ok()
     }
 
-    /// The projected snapshot of the newest generation, entries left out.
     #[must_use]
     pub fn snapshot(&self) -> Option<Value> {
         let manifest = self.manifest()?;
@@ -447,16 +383,12 @@ impl SessionStore {
     }
 }
 
-/// A session directory's `meta.json`.
 #[must_use]
 pub fn read_meta(dir: &Path) -> Option<Map<String, Value>> {
     let value: Value = serde_json::from_slice(&fs::read(dir.join("meta.json")).ok()?).ok()?;
     value.as_object().cloned()
 }
 
-/// What `meta.json` holds for a session that has just been promoted, in the
-/// reference's key order: every field it declares, which is also the order
-/// [`SessionStore::write_meta`] writes.
 #[must_use]
 pub fn new_meta(
     session_id: &str,
@@ -492,7 +424,6 @@ pub fn new_meta(
     value.as_object().cloned().unwrap_or_default()
 }
 
-/// Every session directory under the unified root that holds a generation.
 #[must_use]
 pub fn list(session_root: &Path) -> Vec<SessionStore> {
     let Ok(entries) = fs::read_dir(unified_root(session_root)) else {

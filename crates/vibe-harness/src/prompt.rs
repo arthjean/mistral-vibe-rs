@@ -1,17 +1,3 @@
-//! The system prompt a unified session sends.
-//!
-//! The reference composes it in two halves (`harness/core/src/core/prompt/`):
-//! the core's own sections, which depend on what the session can do, then
-//! the host's instructions (`vibe/app_server/_runtime.py`
-//! `_build_unified_system_instructions`: the Vibe Code instructions with the
-//! date, the project context and the `AGENTS.md` documents), then the
-//! searchable groups, the skill catalog and the capability catalogs
-//! (`capabilities.rs`: knowledge folders, agent types, plugins). This module
-//! keeps that order and every data-bearing part; the prose of each section
-//! is this port's own, written to cover the same directives (`NOTICE`), which
-//! the parity ledger records.
-
-/// One skill the catalog lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillEntry {
     pub name: String,
@@ -19,8 +5,6 @@ pub struct SkillEntry {
     pub path: String,
 }
 
-/// One knowledge folder: a plugin's, or the session's own when `plugin` is
-/// `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnowledgeEntry {
     pub name: String,
@@ -30,7 +14,6 @@ pub struct KnowledgeEntry {
     pub plugin: Option<String>,
 }
 
-/// One preconfigured subagent type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentTypeEntry {
     pub name: String,
@@ -38,28 +21,19 @@ pub struct AgentTypeEntry {
     pub path: String,
 }
 
-/// One mounted plugin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginEntry {
     pub name: String,
     pub description: String,
     pub path: String,
-    /// The tool namespaces it exposes to programs.
     pub namespaces: Vec<String>,
 }
 
-/// What the prompt is built from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PromptContext {
-    /// The host's instructions, already composed: the configured prompt
-    /// with its date, then the project context and the `AGENTS.md`
-    /// documents when project context is on.
     pub instructions: String,
-    /// Whether programs can start background processes.
     pub background_processes: bool,
-    /// Whether the session can start subagents: a subagent cannot.
     pub subagents: bool,
-    /// The groups `search_tool_functions` searches.
     pub groups: Vec<String>,
     pub skills: Vec<SkillEntry>,
     pub knowledge: Vec<KnowledgeEntry>,
@@ -138,7 +112,6 @@ const PLUGINS_INTRO: &str = "## Plugins
 
 Plugins are packages of capabilities mounted into this session. Their descriptions only help route a request: load one of a plugin's listed skills for how to act. When the user names a plugin, work through its skills, its knowledge folders or the functions in its tool namespace, and do not assume it can do anything those do not expose.";
 
-/// The prompt for `context`.
 #[must_use]
 pub fn system_prompt(context: &PromptContext) -> String {
     let mut core = vec![INTRO.to_owned(), AUTONOMY.to_owned(), PROGRAMS.to_owned()];
@@ -282,7 +255,6 @@ fn plugins_section(plugins: &[PluginEntry]) -> Option<String> {
     ))
 }
 
-/// XML text escaping, apostrophes included.
 #[must_use]
 pub fn escape(value: &str) -> String {
     value

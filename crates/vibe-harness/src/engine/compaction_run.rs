@@ -1,7 +1,3 @@
-//! A compaction: the conversation replaced by a summary the model writes of
-//! it, between turns when a client asks or inside a turn whose context
-//! outgrew the model.
-
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -15,17 +11,12 @@ use super::turn::{close_callbacks, provider_input};
 use super::{SessionCore, Sink, TurnEnvironment};
 use crate::state::{Observation, PublicError, TokenUsage, TransitionTurn};
 
-/// What a compaction between turns ended with.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CompactionEnd {
-    /// The conversation was replaced; the summary that replaced it.
     Compacted { summary: String },
-    /// The compaction failed and the conversation is unchanged.
     Failed { code: String, message: String },
 }
 
-/// Reference `start_compaction` then `finish_compaction` for a compaction a
-/// client asked for between turns.
 pub async fn compact_session(
     core: &Arc<Mutex<SessionCore>>,
     environment: &TurnEnvironment,
@@ -35,9 +26,6 @@ pub async fn compact_session(
     run_compaction(core, environment, sink, extra_instructions, None).await
 }
 
-/// One compaction: a manual one between turns, or an automatic one inside
-/// `turn_id` once the context outgrew the model's threshold. A refused
-/// summary is asked for again until the attempts run out.
 pub(super) async fn run_compaction(
     core: &Arc<Mutex<SessionCore>>,
     environment: &TurnEnvironment,
@@ -104,8 +92,6 @@ pub(super) async fn run_compaction(
             )
         };
         let (observation, end, error) = match answered {
-            // Reference `complete` (the harness's adapters): an answer with
-            // no text is a failed call, not a summary to refuse.
             Ok(message) if message.text.is_empty() => failed(
                 compaction_error(
                     environment,
@@ -142,16 +128,12 @@ pub(super) async fn run_compaction(
                         )
                     }
                     Err(_) if attempt < crate::compaction::MAX_ATTEMPTS => {
-                        // The retry shows only once the compaction settles:
-                        // until then the checkpoint keeps its first attempt.
                         attempt += 1;
                         let advance = core.projector.touch(now_millis());
                         sink(core.publication(advance, None));
                         retried = true;
                         continue;
                     }
-                    // Reference `_compaction_failure_reason`: the public
-                    // reason a refused summary is recovered as.
                     Err(rejection) => failed(
                         PublicError {
                             code: "invalid_compaction_summary".to_owned(),
@@ -201,7 +183,6 @@ pub(super) async fn run_compaction(
     }
 }
 
-/// A compaction call's failure as the turn it ran in reports it.
 fn compaction_error(environment: &TurnEnvironment, message: &str, exception: &str) -> PublicError {
     let model = environment.model.as_ref();
     PublicError {
@@ -216,8 +197,6 @@ fn compaction_error(environment: &TurnEnvironment, message: &str, exception: &st
     }
 }
 
-/// Reference automatic compaction: whether the context the last call
-/// reported has reached the model's threshold.
 pub(super) fn needs_compaction(core: &SessionCore, environment: &TurnEnvironment) -> bool {
     environment.compact_threshold > 0
         && core

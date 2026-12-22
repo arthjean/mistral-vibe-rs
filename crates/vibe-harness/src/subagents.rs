@@ -1,15 +1,3 @@
-//! The subagents a root session's programs start and direct.
-//!
-//! Reference `mistralai_vibe_local_harness/vibe/_subagents/` (`_controller.py`
-//! for the operations and their failures, `_operations.py` for the shapes a
-//! program reads, `_notifications.py` for what reaches the parent's model)
-//! and `harness/core/src/core/features/subagents/` for the contract. A child
-//! is a session of its own, one level deep: it runs the parent's tools
-//! without the subagent group, under the parent's prompt without the
-//! subagent sections. Every operation answers the program with a value; a
-//! refusal is `{"type": "error", "error": "<code>: <message>"}`, never a
-//! thrown error.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,38 +15,23 @@ mod directory;
 
 pub use directory::ChildDirectory;
 
-/// Reference `_models.py` limits: one level deep, eight live children,
-/// four running turns, 128 names over the parent's lifetime.
 const MAX_CHILDREN: usize = 8;
 const MAX_CONCURRENT_TURNS: usize = 4;
 const MAX_LIFETIME_NAMES: usize = 128;
 
-/// Why the parent interrupts a child's turn.
 const INTERRUPT_REASON: &str = "interrupted by parent";
 
-/// What the reference reports of a turn its parent interrupted: its watcher
-/// reads the child's turn once the interrupt is admitted, before the turn
-/// has settled, and records that read failing (`_host.py`
-/// `_child_turn_outcome`, `_controller.py` `_watch_generation`).
 const WATCH_FAILURE: (&str, &str) = ("subagent_child_watch_failed", "child Turn is still running");
 
-/// The result meta key that links a spawn's effect entry to its child.
 pub const LINK_META: &str = "mistral.vibe.subagent";
 
-/// A preconfigured subagent type, by name, with the instructions that
-/// replace the parent's when it has its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentType {
     pub name: String,
     pub instructions: Option<String>,
-    /// Reference `DeclaredAgentTypeProfile.tool_ceiling`: per builtin tool,
-    /// `allow`, `ask` or `deny`. A declared type's child also runs without
-    /// the parent's tool groups (`_declared_binding`).
     pub ceiling: BTreeMap<String, String>,
 }
 
-/// The tools a declared type's child keeps: the runtime's own, without the
-/// groups Vibe adds.
 const DECLARED_TOOLS: [&str; 6] = [
     "search_tool_functions",
     "run_typescript",
@@ -68,23 +41,18 @@ const DECLARED_TOOLS: [&str; 6] = [
     "bash",
 ];
 
-/// What a root session hands its children: the prompt they run under and
-/// the types they can be started as.
 #[derive(Debug, Clone, Default)]
 pub struct SubagentSetup {
-    /// The parent's prompt context with the subagent sections off.
     pub prompt: crate::prompt::PromptContext,
     pub agent_types: Vec<AgentType>,
 }
 
-/// Where a child's every published state goes: its ID, then the state.
 pub type Listener = Arc<dyn Fn(&str, Publication) + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
     Running,
     Idle,
-    /// The failure, and whether the child takes another turn after it.
     TurnFailed(Failure),
     Stopped,
 }
@@ -102,7 +70,6 @@ impl Failure {
     }
 }
 
-/// How one child turn ended.
 #[derive(Debug, Clone, PartialEq)]
 enum Outcome {
     Completed(String),
@@ -118,15 +85,11 @@ struct Child {
     generation: u64,
     status: Status,
     interrupt: Option<watch::Sender<Option<String>>>,
-    /// Whether the parent interrupted the running turn.
     interrupted: bool,
-    /// Where the child is saved, beside its parent, when the parent is.
     store: Option<crate::store::SessionStore>,
-    /// The last turn that ended, by generation.
     outcomes: watch::Sender<Option<(u64, Outcome)>>,
 }
 
-/// The children of one session.
 #[derive(Default)]
 pub struct SubagentManager {
     children: Mutex<Vec<Child>>,
@@ -158,15 +121,12 @@ fn stopped() -> Value {
     failure("subagent_stopped", "Subagent is permanently closed")
 }
 
-/// `child-` and the first 24 hex digits of the parent and the action that
-/// spawned it. Reference `_operations.py` `child_session_id`.
 #[must_use]
 pub fn child_id(parent_session_id: &str, action_id: &str) -> String {
     let hex = vibe_core::text::sha256_hex(format!("{parent_session_id}\0{action_id}").as_bytes());
     format!("child-{}", &hex[..24])
 }
 
-/// What a program reads back from an operation.
 fn answer(value: Value, meta: Option<Map<String, Value>>) -> ToolResult {
     ToolResult::Success {
         content: Vec::new(),
@@ -181,12 +141,10 @@ impl SubagentManager {
         Arc::new(Self::default())
     }
 
-    /// Sets where children's states go.
     pub fn listen(&self, listener: Listener) {
         *lock(&self.listener) = Some(listener);
     }
 
-    /// The child holding the callback `callback_id`, open or answered.
     #[must_use]
     pub fn child_with_callback(
         &self,
@@ -203,7 +161,6 @@ impl SubagentManager {
         })
     }
 
-    /// The child `child_id`'s session.
     #[must_use]
     pub fn child_core(&self, child_id: &str) -> Option<Arc<Mutex<SessionCore>>> {
         lock(&self.children)
@@ -212,7 +169,6 @@ impl SubagentManager {
             .map(|child| Arc::clone(&child.core))
     }
 
-    /// Interrupts the running turn of the child `child_id`, for `reason`.
     pub fn interrupt_child(&self, child_id: &str, reason: &str) {
         if let Some(child) = lock(&self.children)
             .iter()
@@ -223,7 +179,6 @@ impl SubagentManager {
         }
     }
 
-    /// Hands a state the child `child_id` reached to the listener.
     pub fn announce(&self, child_id: &str, publication: Publication) {
         let listener = lock(&self.listener).clone();
         if let Some(listener) = listener {
@@ -231,13 +186,10 @@ impl SubagentManager {
         }
     }
 
-    /// The runtime notifications the parent's model has not read yet, each
-    /// as the text it reads.
     pub fn take_notifications(&self) -> Vec<String> {
         std::mem::take(&mut *lock(&self.notifications))
     }
 
-    /// Runs one `subagent.*` operation for the session `parent_session_id`.
     #[allow(clippy::too_many_arguments)]
     pub async fn execute(
         self: &Arc<Self>,
@@ -426,7 +378,6 @@ impl SubagentManager {
         Ok(spawn.id)
     }
 
-    /// Starts the next turn of `name` with `message`.
     fn start_turn(self: &Arc<Self>, name: &str, message: &str, environment: TurnEnvironment) {
         let (core, id, generation, interrupted) = {
             let mut children = lock(&self.children);
@@ -483,7 +434,6 @@ impl SubagentManager {
         });
     }
 
-    /// Records how turn `generation` of `name` ended, and tells the parent.
     fn finish(&self, name: &str, generation: u64, outcome: Outcome) {
         let mut children = lock(&self.children);
         let Some(child) = children.iter_mut().find(|child| child.name == name) else {
@@ -645,8 +595,6 @@ impl SubagentManager {
                 return not_found(name);
             };
             match child.status {
-                // Reference `_stop` answers a closed child as it did the
-                // first time.
                 Status::Stopped => return success(),
                 Status::Running => {
                     child.interrupted = true;
@@ -675,7 +623,6 @@ impl SubagentManager {
         success()
     }
 
-    /// Interrupts every running child, as the session closes.
     pub fn shut_down(&self) {
         for child in lock(&self.children).iter() {
             if let Some(interrupt) = &child.interrupt {
@@ -692,12 +639,9 @@ struct Spawn {
     id: String,
     parent: String,
     message_id: Option<String>,
-    /// The parent's scratchpad, which its children share.
     scratchpad: std::path::PathBuf,
 }
 
-/// How turn `generation` of a child, or a later one, ended, once
-/// `outcomes` records it; `None` when the child is dropped first.
 async fn turn_outcome(
     outcomes: &mut watch::Receiver<Option<(u64, Outcome)>>,
     generation: u64,
@@ -714,7 +658,6 @@ async fn turn_outcome(
     }
 }
 
-/// Reference `_stop`: a closed child's store is deleted.
 fn discard(child: &mut Child) {
     if let Some(store) = child.store.take() {
         let _ = std::fs::remove_dir_all(store.dir());
@@ -728,7 +671,6 @@ fn running(children: &[Child]) -> usize {
         .count()
 }
 
-/// Why the child's last turn was interrupted, as its state records it.
 fn interrupt_reason(core: &Arc<Mutex<SessionCore>>) -> String {
     lock(core)
         .projector
@@ -740,7 +682,6 @@ fn interrupt_reason(core: &Arc<Mutex<SessionCore>>) -> String {
         .unwrap_or_else(|| INTERRUPT_REASON.to_owned())
 }
 
-/// The text of the last answer the child's model gave.
 fn final_answer(core: &Arc<Mutex<SessionCore>>) -> String {
     lock(core)
         .conversation
@@ -753,9 +694,6 @@ fn final_answer(core: &Arc<Mutex<SessionCore>>) -> String {
         .unwrap_or_default()
 }
 
-/// What a child's turn runs with: the parent's model, tools and workspace,
-/// without the subagent group, under `prompt`, reporting the parent's
-/// message to the provider.
 fn child_environment(
     parent: &TurnEnvironment,
     setup: &SubagentSetup,
@@ -792,9 +730,6 @@ fn child_environment(
     environment
 }
 
-/// Reference the Runtime's mode narrowing under a declared type: a builtin
-/// its ceiling denies is refused without asking anyone, and every other call
-/// is the parent's gate's to decide.
 struct CeilingGate {
     inner: Arc<dyn crate::gate::ToolGate>,
     ceiling: BTreeMap<String, String>,

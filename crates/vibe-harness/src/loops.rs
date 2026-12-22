@@ -1,12 +1,3 @@
-//! The prompts a unified session schedules for itself.
-//!
-//! Reference `vibe/app_server/_unified_scheduled_loops.py` (the schedule and
-//! its `scheduled-loops.json`), `vibe/app_server/_cron.py` (the `cron` tool)
-//! and `vibe/core/loop.py` (`parse_interval` and the limits). A loop repeats
-//! on an interval or on a five-field cron expression read in the machine's
-//! time zone; it runs only while its session is live and idle, and a run
-//! missed while it was not is not caught up.
-
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -17,15 +8,12 @@ use vibe_core::sync::lock;
 
 use crate::state::ToolResult;
 
-/// Reference `MIN_INTERVAL_SECONDS` and `MAX_LOOPS_PER_SESSION`.
 pub const MIN_INTERVAL_SECONDS: u64 = 30;
 pub const MAX_LOOPS_PER_SESSION: usize = 50;
 
 const FORMAT: &str = "vibe.scheduled-loops/v1";
-/// Reference `croniter(..., max_years_between_matches=50)`.
 const MAX_YEARS_BETWEEN_MATCHES: i64 = 50;
 
-/// One scheduled prompt. Reference `ScheduledPrompt`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScheduledPrompt {
     pub id: String,
@@ -37,8 +25,6 @@ pub struct ScheduledPrompt {
 }
 
 impl ScheduledPrompt {
-    /// The model dump the `cron` tool answers with: `interval_seconds`
-    /// always, `cron` only when set.
     #[must_use]
     pub fn dump(&self) -> Value {
         let mut value = Map::new();
@@ -53,7 +39,6 @@ impl ScheduledPrompt {
         Value::Object(value)
     }
 
-    /// What `scheduled-loops.json` stores: the dump without its nulls.
     fn stored(&self) -> Value {
         let mut value = self.dump();
         if let Some(map) = value.as_object_mut() {
@@ -76,7 +61,6 @@ impl ScheduledPrompt {
         })
     }
 
-    /// The protocol's `ScheduledLoop`: `loops/*` answers with it.
     #[must_use]
     pub fn public(&self) -> Value {
         let mut value = Map::new();
@@ -102,9 +86,6 @@ impl ScheduledPrompt {
     }
 }
 
-/// What a `/loop` prompt carries to the model besides the user's words,
-/// and what the public history never shows. Reference `LOOP_INSTRUCTIONS`
-/// in `vibe/app_server/_loop_prompt.py`, in this port's own words.
 pub const LOOP_INSTRUCTIONS: &str = "<loop_instructions>\n\
 `/loop [schedule] [prompt]` asks for a prompt that repeats. Read the schedule as plain \
 language and call the cron tool with it: interval_seconds for a fixed frequency, or a \
@@ -113,7 +94,6 @@ Schedule the prompt; do not run it now. The same tool lists and cancels schedule
 asked. When the request is unclear, ask the user.\n\
 </loop_instructions>";
 
-/// Reference `is_loop_prompt`: the first word is `/loop`, in any case.
 #[must_use]
 pub fn is_loop_prompt(text: &str) -> bool {
     text.split_whitespace()
@@ -130,14 +110,12 @@ fn text_of(content: &[Value]) -> String {
         .join("\n")
 }
 
-/// Reference `prepare_loop_turn`: a `/loop` prompt gains the instructions.
 pub fn prepare_loop_content(content: &mut Vec<Value>) {
     if is_loop_prompt(&text_of(content)) {
         content.push(json!({"type": "text", "text": LOOP_INSTRUCTIONS}));
     }
 }
 
-/// Reference `_without_instructions`: the content a client sees.
 #[must_use]
 pub fn without_instructions(content: &Value) -> Value {
     let Some(blocks) = content.as_array() else {
@@ -155,8 +133,6 @@ pub fn without_instructions(content: &Value) -> Value {
     )
 }
 
-/// Reference `project_loop_preview`: a `/loop` preview without the
-/// instructions the harness flattened into it, cut or whole.
 #[must_use]
 pub fn project_loop_preview(preview: &str) -> String {
     if !is_loop_prompt(preview) {
@@ -177,11 +153,9 @@ pub fn project_loop_preview(preview: &str) -> String {
     preview.to_owned()
 }
 
-/// A loop failure, worded as the reference words it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoopError(pub String);
 
-/// The schedule of one session.
 #[derive(Debug, Default)]
 pub struct ScheduledLoops {
     state: Mutex<Schedule>,
@@ -190,17 +164,10 @@ pub struct ScheduledLoops {
 #[derive(Debug, Default)]
 struct Schedule {
     loops: Vec<ScheduledPrompt>,
-    /// Where the schedule is saved once its session is.
     path: Option<PathBuf>,
-    /// Whether loops can be scheduled: a headless session cannot.
     disabled: bool,
 }
 
-/// Reference `parse_interval`.
-///
-/// # Errors
-///
-/// An interval that is missing, malformed or shorter than the minimum.
 pub fn parse_interval(text: &str) -> Result<u64, LoopError> {
     if text.is_empty() {
         return Err(LoopError("Missing interval.".to_owned()));
@@ -236,8 +203,6 @@ pub fn parse_interval(text: &str) -> Result<u64, LoopError> {
     Ok(seconds)
 }
 
-/// A pydantic `value_error` raised by `ScheduledPrompt.validate_prompt`,
-/// which reports the field and the string it was given.
 fn prompt_error(message: &str, prompt: &str) -> LoopError {
     LoopError(pydantic::single_error(
         "ScheduledPrompt",
@@ -248,8 +213,6 @@ fn prompt_error(message: &str, prompt: &str) -> LoopError {
     ))
 }
 
-/// A pydantic `value_error` on the whole `ScheduledPrompt` being built, as
-/// the reference raises it: the input is the dict of every field.
 fn model_error(message: &str, candidate: &ScheduledPrompt) -> LoopError {
     let input = json!({
         "id": candidate.id,
@@ -274,17 +237,10 @@ impl ScheduledLoops {
         Self::default()
     }
 
-    /// Turns scheduling off, as a headless session has it.
     pub fn disable(&self) {
         lock(&self.state).disabled = true;
     }
 
-    /// Saves the schedule at `path` from now on, starting with what it
-    /// holds. Reference `_persist_scheduled_loops_after_promotion`.
-    ///
-    /// # Errors
-    ///
-    /// The file cannot be written.
     pub fn attach(&self, path: PathBuf) -> Result<(), LoopError> {
         let mut state = lock(&self.state);
         state.path = Some(path);
@@ -292,12 +248,6 @@ impl ScheduledLoops {
         persist(&state, &loops)
     }
 
-    /// Reads the schedule `path` holds and saves there from now on.
-    /// Reference `restore`.
-    ///
-    /// # Errors
-    ///
-    /// A file that exists but does not parse.
     pub fn restore(&self, path: PathBuf) -> Result<(), LoopError> {
         let mut state = lock(&self.state);
         if path.exists() {
@@ -329,11 +279,6 @@ impl ScheduledLoops {
         Ok(())
     }
 
-    /// Replaces the schedule, as a fork copies its source's.
-    ///
-    /// # Errors
-    ///
-    /// The file cannot be written.
     pub fn replace(&self, loops: Vec<ScheduledPrompt>) -> Result<(), LoopError> {
         let mut state = lock(&self.state);
         persist(&state, &loops)?;
@@ -346,21 +291,11 @@ impl ScheduledLoops {
         lock(&self.state).loops.clone()
     }
 
-    /// Reference `create`: an interval in `<number><unit>` form.
-    ///
-    /// # Errors
-    ///
-    /// A bad interval or prompt, a full schedule, or a failed save.
     pub fn create(&self, interval: &str, prompt: &str) -> Result<ScheduledPrompt, LoopError> {
         let seconds = parse_interval(interval)?;
         self.create_with(Some(seconds), None, prompt)
     }
 
-    /// Reference `_create`.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::create`].
     pub fn create_with(
         &self,
         interval_seconds: Option<u64>,
@@ -403,11 +338,6 @@ impl ScheduledLoops {
         Ok(candidate)
     }
 
-    /// Reference `delete`.
-    ///
-    /// # Errors
-    ///
-    /// No loop has `loop_id`, or the save fails.
     pub fn delete(&self, loop_id: &str) -> Result<ScheduledPrompt, LoopError> {
         let mut state = lock(&self.state);
         let found = state
@@ -427,11 +357,6 @@ impl ScheduledLoops {
         Ok(found)
     }
 
-    /// Reference `clear`: how many loops there were.
-    ///
-    /// # Errors
-    ///
-    /// The save fails.
     pub fn clear(&self) -> Result<usize, LoopError> {
         let mut state = lock(&self.state);
         let count = state.loops.len();
@@ -440,8 +365,6 @@ impl ScheduledLoops {
         Ok(count)
     }
 
-    /// Seconds until the next loop is due, `None` with nothing scheduled.
-    /// Reference `next_due_in`.
     #[must_use]
     pub fn next_due_in(&self, now: f64) -> Option<f64> {
         lock(&self.state)
@@ -452,7 +375,6 @@ impl ScheduledLoops {
             .map(|next| (next - now).max(0.0))
     }
 
-    /// The loop due at `now`, the earliest first. Reference `due`.
     #[must_use]
     pub fn due(&self, now: f64) -> Option<ScheduledPrompt> {
         lock(&self.state)
@@ -463,8 +385,6 @@ impl ScheduledLoops {
             .cloned()
     }
 
-    /// Moves `loop_id` to its next run after `now`, saved when it can be and
-    /// in memory otherwise. Reference `mark_fired` then `defer`.
     pub fn mark_fired(&self, loop_id: &str, now: f64) {
         let mut state = lock(&self.state);
         let loops: Vec<ScheduledPrompt> = state
@@ -484,8 +404,6 @@ impl ScheduledLoops {
         state.loops = loops;
     }
 
-    /// Runs one `cron` call. Reference `run_cron` over the session's
-    /// `cron_scheduler`.
     pub fn run_tool(&self, arguments: &Value) -> ToolResult {
         if lock(&self.state).disabled {
             return ToolResult::failed(
@@ -560,8 +478,6 @@ impl ScheduledLoops {
     }
 }
 
-/// Writes `loops` where the schedule is saved, indented by two with a
-/// final newline, nulls left out. Reference `_persist`.
 fn persist(state: &Schedule, loops: &[ScheduledPrompt]) -> Result<(), LoopError> {
     let Some(path) = &state.path else {
         return Ok(());
@@ -590,15 +506,9 @@ fn write(path: &Path, loops: &[ScheduledPrompt]) -> std::io::Result<()> {
         .map_err(|error| error.source)
 }
 
-// --------------------------------------------------------------------------
-// Cron expressions
-// --------------------------------------------------------------------------
-
-/// The values one field allows.
 #[derive(Debug, Clone)]
 struct Field {
     allowed: Vec<bool>,
-    /// Whether the field is `*`, which matters for the day fields.
     any: bool,
 }
 
@@ -649,7 +559,6 @@ fn parse_field(
         } else {
             let value = parse_value(range, names, name_offset)
                 .ok_or_else(|| format!("bad value `{range}`"))?;
-            // `a/n` runs from `a` to the top of the range.
             (value, if item.contains('/') { high } else { value })
         };
         if start < low || end > high || start > end {
@@ -675,12 +584,6 @@ fn matches(field: &Field, value: i8) -> bool {
         .unwrap_or(false)
 }
 
-/// The first run of `cron` strictly after `now`, in the machine's time
-/// zone. Reference `_next_cron_fire` over croniter.
-///
-/// # Errors
-///
-/// An expression without five fields, or one croniter refuses.
 pub fn next_cron_fire(cron: &str, now: f64) -> Result<f64, String> {
     let fields: Vec<&str> = cron.split_whitespace().collect();
     if fields.len() != 5 {
@@ -692,7 +595,6 @@ pub fn next_cron_fire(cron: &str, now: f64) -> Result<f64, String> {
     let day = parse_field(fields[2], 1, 31, &[], 0).map_err(invalid)?;
     let month = parse_field(fields[3], 1, 12, &MONTHS, 1).map_err(invalid)?;
     let mut weekday = parse_field(fields[4], 0, 7, &WEEKDAYS, 0).map_err(invalid)?;
-    // Sunday is both 0 and 7.
     if weekday.allowed[7] {
         weekday.allowed[0] = true;
     }
@@ -709,7 +611,6 @@ pub fn next_cron_fire(cron: &str, now: f64) -> Result<f64, String> {
         let month_ok = matches(&month, date.month());
         let day_ok = matches(&day, date.day());
         let weekday_ok = matches(&weekday, date.weekday().to_sunday_zero_offset());
-        // croniter's `day_or`: either restricted day field may match.
         let day_match = match (day.any, weekday.any) {
             (true, true) => true,
             (false, true) => day_ok,

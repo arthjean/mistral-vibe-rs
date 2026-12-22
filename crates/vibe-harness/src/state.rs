@@ -1,17 +1,3 @@
-//! The public session state the Unified Harness republishes after every step,
-//! and the projector that derives each one from the step's observations.
-//!
-//! Reference `SessionProjector` and the entry builders beside it
-//! (`harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_projection.py`),
-//! over the `harness.public-session-state/v1` shapes of
-//! `mistralai_vibe_local_harness/session_protocol.py`. History entries stay
-//! JSON objects: the adapter re-projects them into the wire's typed entries
-//! (`crate::wire`), and the store writes them as they are.
-//!
-//! This module holds the snapshot itself; what a step commits is in
-//! `observation`, the projector folding it in is in `projector`, and the
-//! entries it writes are built in `entries`.
-
 use serde_json::{Value, json};
 
 mod entries;
@@ -26,16 +12,12 @@ pub use observation::{
 };
 pub use projector::{Advance, Projector, settle_stalled};
 
-/// The format tag of a harness snapshot.
 pub const HARNESS_STATE_FORMAT: &str = "harness.public-session-state/v1";
 
-/// How many characters a session preview keeps before its ellipsis.
 const PREVIEW_MAX_CHARS: usize = 200;
 
-/// The turn queue's capacity, which every snapshot publishes.
 pub const TURN_QUEUE_MAX_ITEMS: u64 = 32;
 
-/// Token accounting, cumulative on the session and per call on the context.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TokenUsage {
     pub input_tokens: u64,
@@ -55,7 +37,6 @@ impl TokenUsage {
         }
     }
 
-    /// The harness shape, which names the cached tokens.
     #[must_use]
     pub fn to_json(self) -> Value {
         json!({
@@ -78,7 +59,6 @@ impl TokenUsage {
     }
 }
 
-/// What the session is doing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionStatus {
     Idle,
@@ -153,7 +133,6 @@ impl SessionStatus {
     }
 }
 
-/// The session a snapshot describes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessSession {
     pub id: String,
@@ -209,7 +188,6 @@ impl HarnessSession {
     }
 }
 
-/// The state a turn ended in, or that it is still running.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnStatus {
     InProgress,
@@ -240,7 +218,6 @@ impl TurnStatus {
     }
 }
 
-/// An error a failed turn carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicError {
     pub code: String,
@@ -255,7 +232,6 @@ impl PublicError {
     }
 }
 
-/// The session's latest turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessTurn {
     pub id: String,
@@ -266,7 +242,6 @@ pub struct HarnessTurn {
     pub started_at: u64,
     pub completed_at: Option<u64>,
     pub error: Option<PublicError>,
-    /// Why an interrupted turn stopped.
     pub reason: Option<String>,
 }
 
@@ -284,8 +259,6 @@ impl HarnessTurn {
         if self.status != TurnStatus::InProgress {
             turn["completedAt"] = json!(self.completed_at);
         }
-        // Only a completed turn records a stop reason: an interrupted one
-        // carries its reason and a failed one its error.
         if self.status == TurnStatus::Completed {
             turn["stopReason"] = Value::Null;
         }
@@ -329,7 +302,6 @@ impl HarnessTurn {
     }
 }
 
-/// A whole snapshot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HarnessState {
     pub session: HarnessSession,
@@ -343,7 +315,6 @@ pub struct HarnessState {
 }
 
 impl HarnessState {
-    /// A new session's first snapshot.
     #[must_use]
     pub fn new(session_id: &str, parent_session_id: Option<&str>, root: &str, now: u64) -> Self {
         Self {
@@ -370,8 +341,6 @@ impl HarnessState {
         }
     }
 
-    /// The snapshot as the store persists it: the history paged out to the
-    /// store's own chunks, so the snapshot itself carries an empty page.
     #[must_use]
     pub fn persisted_json(&self) -> Value {
         json!({
@@ -393,7 +362,6 @@ impl HarnessState {
         })
     }
 
-    /// Rebuilds a snapshot the store persisted, with the history it paged out.
     #[must_use]
     pub fn from_persisted(snapshot: &Value, entries: Vec<Value>) -> Self {
         let queue = &snapshot["turnQueue"];
@@ -416,7 +384,6 @@ impl HarnessState {
     }
 }
 
-/// Reference `first_user_message_preview`.
 #[must_use]
 pub fn first_user_message_preview(entries: &[Value]) -> String {
     entries
@@ -447,8 +414,6 @@ fn content_preview(content: &[Value]) -> String {
     text_preview(&parts)
 }
 
-/// Reference `_text_preview`: joined, trimmed, on one line and cut at 200
-/// characters with an ellipsis.
 #[must_use]
 pub fn text_preview(parts: &[&str]) -> String {
     let text = parts.join("\n").trim().replace('\n', " ");

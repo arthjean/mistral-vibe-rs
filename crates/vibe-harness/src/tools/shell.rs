@@ -1,12 +1,3 @@
-//! `file_system.bash`: one command through the session's shell, bounded in
-//! time and in output.
-//!
-//! Reference `harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_shell_tools.py`:
-//! the shell is the one the session's command environment resolves (see
-//! [`HostShells::command_shell`]), the environment is told no terminal is
-//! attached, each stream keeps its first 16 000 bytes, and a command past its
-//! timeout loses its whole process group.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -23,20 +14,14 @@ use crate::state::ToolResult;
 const MAX_OUTPUT_BYTES: usize = 16_000;
 const DEFAULT_TIMEOUT_SECONDS: u64 = 300;
 
-/// Where and how a command runs.
 #[derive(Debug, Clone)]
 pub struct ShellContext {
     pub cwd: PathBuf,
-    /// What the host offers, which decides the command environment the shell
-    /// tool and `process.*` share.
     pub host: HostShells,
-    /// The configured shell, which wins over the search.
     pub shell: Option<String>,
-    /// Variables the session adds on top of the process environment.
     pub env: BTreeMap<String, String>,
 }
 
-/// Runs a `file_system.bash` call.
 pub async fn execute(arguments: &Value, context: &ShellContext) -> ToolResult {
     match run(arguments, context).await {
         Ok(structured) => ToolResult::Success {
@@ -131,7 +116,6 @@ async fn run(arguments: &Value, context: &ShellContext) -> Result<Value, String>
     }))
 }
 
-/// `process.returncode or 0`: a signal reads as its negative number.
 fn return_code(status: std::process::ExitStatus) -> i64 {
     if let Some(code) = status.code() {
         return i64::from(code);
@@ -181,7 +165,6 @@ fn kill_group(pid: Option<u32>) {
     }
 }
 
-/// The environment a command sees: no terminal, no pager, no prompt.
 #[must_use]
 pub fn shell_env(extra: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut env: BTreeMap<String, String> = vibe_core::platform::unicode_vars().collect();

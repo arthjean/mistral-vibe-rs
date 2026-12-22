@@ -1,5 +1,3 @@
-//! Searches: `web_search`, `web_fetch` and `grep`.
-
 use serde_json::{Value, json};
 use vibe_core::pycompat;
 

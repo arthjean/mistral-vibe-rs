@@ -1,44 +1,21 @@
-//! The JSON patch a Unified Harness notification carries.
-//!
-//! Every `session/updated` and `history/entryUpdated` the reference's unified
-//! adapter publishes is the difference between two states, computed by the
-//! `jsonpatch` package's `make_patch` and then reshaped for the wire
-//! (`vibe/app_server/_patch.py`): a `move` becomes a `remove` and an `add`,
-//! and a `replace` of a streaming text path whose old value is a prefix of
-//! the new one becomes an `append` of the suffix. This module computes the
-//! same operations. Where the package walks an object's keys in the order of
-//! a Python set, which changes from one process to the next, this walk sorts
-//! them, so an object's operations come out in key order.
-
 use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
-/// One operation of a wire patch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatchOperation {
-    /// `add`, `remove`, `replace` or `append`.
     pub op: &'static str,
     pub path: String,
-    /// The value an `add` or a `replace` writes, the suffix an `append` adds,
-    /// and `null` for a `remove`.
     pub value: Value,
 }
 
 impl PatchOperation {
-    /// The operation as the wire model serializes it, `value` included even
-    /// when it is `null`.
     #[must_use]
     pub fn to_json(&self) -> Value {
         json!({"op": self.op, "path": self.path, "value": self.value})
     }
 }
 
-/// The operations that turn `source` into `target`.
-///
-/// A `replace` of one of `append_paths` whose old and new values are strings,
-/// the new one extending the old, is published as an `append` of what was
-/// added (reference `make_json_patch`).
 #[must_use]
 pub fn make_json_patch(
     source: &Value,
@@ -73,14 +50,11 @@ pub fn make_json_patch(
     operations
 }
 
-/// The operations as a wire array.
 #[must_use]
 pub fn patch_json(operations: &[PatchOperation]) -> Value {
     Value::Array(operations.iter().map(PatchOperation::to_json).collect())
 }
 
-/// Reference `_model_operations`: the wire models no `move`, so one is
-/// published as the `remove` of its source and the `add` of what was there.
 fn model(source: &Value, raw: RawOperation) -> Vec<PatchOperation> {
     match raw.kind {
         Kind::Move => {
@@ -121,7 +95,6 @@ fn escape(part: &str) -> String {
     part.replace('~', "~0").replace('/', "~1")
 }
 
-/// The JSON pointer naming `parts`.
 fn pointer(parts: &[String]) -> String {
     parts
         .iter()
@@ -145,7 +118,6 @@ struct RawOperation {
     value: Option<Value>,
 }
 
-/// The last segment of a pointer, read as an array index when it is one.
 fn index_of(parts: &[String]) -> Option<i64> {
     parts.last().and_then(|part| part.parse::<i64>().ok())
 }
@@ -161,19 +133,12 @@ fn set_index(parts: &mut [String], index: i64) {
 }
 
 impl RawOperation {
-    /// How this operation's own index shifts, and what it does to `index`,
-    /// when the `undone` removal or addition at `index` under `parent` is
-    /// taken back: a removal taken back pushes the indexes after it up by
-    /// one, an addition pulls them down.
     fn undo(&mut self, undone: Pending, parent: &[String], index: i64) -> i64 {
         let mut index = index;
         let shift = match undone {
             Pending::Removed => 1,
             Pending::Added => -1,
         };
-        // `removing`: whether `parts` is where this operation removes from
-        // (a removal's path, a move's source). A removal taken back at that
-        // very index shifts it too; an addition there keeps its place.
         let mut adjust = |parts: &mut Vec<String>, removing: bool| {
             if parent_of(parts) != parent {
                 return;
@@ -209,15 +174,12 @@ impl RawOperation {
     }
 }
 
-/// Which pending operations a value can still be paired with.
 #[derive(Debug, Clone, Copy)]
 enum Pending {
     Removed = 0,
     Added = 1,
 }
 
-/// A value as the package indexes it: scalars by value and type, containers
-/// by equality.
 fn typed_key(value: &Value) -> Option<String> {
     match value {
         Value::Null => Some("n".to_owned()),
@@ -229,8 +191,6 @@ fn typed_key(value: &Value) -> Option<String> {
     }
 }
 
-/// The package's `DiffBuilder`: operations kept in the order they were
-/// recorded, a removal and an addition of equal values folded into a move.
 struct DiffBuilder<'a> {
     target: &'a Value,
     operations: Vec<Option<RawOperation>>,
@@ -274,15 +234,12 @@ impl<'a> DiffBuilder<'a> {
         }
     }
 
-    /// The live operations recorded after `slot`.
     fn later(&self, slot: usize) -> Vec<usize> {
         (slot + 1..self.operations.len())
             .filter(|index| self.operations[*index].is_some())
             .collect()
     }
 
-    /// `index` says whether `key` is an array index, which is when an
-    /// earlier removal paired with this addition has its own index shifted.
     fn item_added(&mut self, parent: &[String], key: &str, index: bool, item: &Value) {
         let mut parts = parent.to_vec();
         parts.push(key.to_owned());
@@ -351,7 +308,6 @@ impl<'a> DiffBuilder<'a> {
             }
             set_index(&mut added.parts, own);
         }
-        // Taking the addition back may have shifted this removal's own index.
         let removed_at = self.operations[slot]
             .as_ref()
             .map_or(parts, |operation| operation.parts.clone());
@@ -463,15 +419,11 @@ impl<'a> DiffBuilder<'a> {
             (Value::Array(source), Value::Array(target)) => {
                 self.compare_arrays(&child, source, target)
             }
-            // The package compares serialized forms, which tells `1` from
-            // `1.0` and `true` from `1`.
             _ if serde_json::to_vec(source).ok() == serde_json::to_vec(target).ok() => {}
             _ => self.item_replaced(path, key, target),
         }
     }
 
-    /// The recorded operations, a removal followed by an addition at the same
-    /// place published as one replacement.
     fn execute(self) -> Vec<RawOperation> {
         let live: Vec<RawOperation> = self.operations.into_iter().flatten().collect();
         let mut result = Vec::with_capacity(live.len());
@@ -498,13 +450,6 @@ impl<'a> DiffBuilder<'a> {
     }
 }
 
-/// Reference `apply_json_patch`: `operations`, as the wire carries them,
-/// applied to `document` in order. An `append` adds its suffix to the string
-/// it names.
-///
-/// # Errors
-///
-/// An operation is malformed or names a location the document lacks.
 pub fn apply_json_patch(document: &mut Value, operations: &[Value]) -> Result<(), String> {
     for operation in operations {
         let op = operation["op"]

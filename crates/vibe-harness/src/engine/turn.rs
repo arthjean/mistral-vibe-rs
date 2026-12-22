@@ -1,6 +1,3 @@
-//! One turn: model calls and the tool calls they ask for, until the model
-//! answers without asking for one, the turn is interrupted, or it fails.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -24,26 +21,17 @@ use super::stream::{Completion, stream_completion};
 use super::{CallbackEvent, SessionCore, Sink, TurnEnd, TurnEnvironment};
 use crate::state::{Advance, Observation, PublicError, ReasoningPart, ToolAction, TransitionTurn};
 
-/// A call the turn runs once the answer asking for it commits.
 enum Started {
-    /// A harness tool, under the running entry it was published with.
     Tool(ToolAction),
-    /// A `run_typescript` program.
     Program(String),
 }
 
-/// What the turn does before its next model call.
 enum NextCall {
-    /// Call the model with this input.
     Call(Box<ProviderInput>),
-    /// Compact the conversation first.
     Compact,
-    /// End the turn on this error without calling the model.
     Refuse(PublicError),
 }
 
-/// Runs the turn `turn_id` to its end. `interrupt` turns to the reason the
-/// turn is interrupted for.
 pub async fn run_turn(
     core: Arc<Mutex<SessionCore>>,
     turn_id: String,
@@ -125,8 +113,6 @@ pub async fn run_turn(
         else {
             return TurnEnd::Completed;
         };
-        // Every call answers the model, in the order it asked; a result is
-        // committed as soon as its call finishes.
         let mut answers: BTreeMap<String, String> = calls
             .iter()
             .filter_map(|call| match &call.plan {
@@ -180,17 +166,11 @@ pub async fn run_turn(
     }
 }
 
-/// What committing an answer leaves the turn to do.
 struct Committed {
-    /// The calls to run, in the order the model asked for them.
     started: Vec<(String, Started)>,
-    /// What each search the engine answered itself found, by call.
     searched: BTreeMap<String, String>,
 }
 
-/// Commits the answer `completion`, which asked for `calls`: its message,
-/// the searches the engine answers itself, and a running entry for each
-/// harness tool it starts. `None` when the answer completes the turn.
 fn commit_answer(
     core: &mut SessionCore,
     environment: &TurnEnvironment,
@@ -201,8 +181,6 @@ fn commit_answer(
     calls: &[PreparedCall],
 ) -> Option<Committed> {
     let input = core.next_input();
-    // Reference `programmatic_tool_calling`: an answer that runs a program
-    // commits nothing of its own until the program ends.
     let runs_program = calls
         .iter()
         .any(|call| matches!(call.plan, CallPlan::Program(_)));
@@ -294,9 +272,6 @@ fn commit_answer(
     Some(Committed { started, searched })
 }
 
-/// Runs the `started` calls together, each answer into `answers` by call
-/// and each harness tool's result committed as soon as its call finishes.
-/// `Err` holds how the turn ended when a call or an interrupt ended it.
 async fn run_calls(
     core: &Arc<Mutex<SessionCore>>,
     environment: &TurnEnvironment,
@@ -375,8 +350,6 @@ async fn interrupted(interrupt: &mut watch::Receiver<Option<String>>) -> String 
     }
 }
 
-/// Reference `_cancel_active_work` then `interrupt`: the open callbacks are
-/// cancelled, then the turn is interrupted for `reason`.
 fn interrupt_turn(
     core: &Arc<Mutex<SessionCore>>,
     turn_id: &str,
@@ -400,7 +373,6 @@ fn interrupt_turn(
     TurnEnd::Interrupted
 }
 
-/// Cancels every open callback, publishing each one settled.
 pub(super) fn close_callbacks(core: &mut SessionCore, sink: &Sink, reason: &str) {
     for entry in core.callbacks.close_all(reason, now_millis()) {
         sink(core.publication(Advance::Provisional, Some(CallbackEvent::Resolved(entry))));
@@ -430,8 +402,6 @@ fn fail_turn(
     TurnEnd::Failed(error)
 }
 
-/// Whether the session's model reads images (reference
-/// `LocalModelRoute.supports_images`).
 fn native_images(environment: &TurnEnvironment) -> bool {
     environment
         .model
@@ -439,8 +409,6 @@ fn native_images(environment: &TurnEnvironment) -> bool {
         .is_none_or(|model| model.supports_images)
 }
 
-/// Reference `_validate_image_support`: the refusal a call to a model that
-/// reads no image makes while the conversation still holds one.
 fn unsupported_image(core: &SessionCore, environment: &TurnEnvironment) -> Option<PublicError> {
     if native_images(environment)
         || !core
@@ -464,7 +432,6 @@ fn unsupported_image(core: &SessionCore, environment: &TurnEnvironment) -> Optio
     })
 }
 
-/// The request one model call makes.
 pub(super) fn provider_input(
     core: &SessionCore,
     environment: &TurnEnvironment,

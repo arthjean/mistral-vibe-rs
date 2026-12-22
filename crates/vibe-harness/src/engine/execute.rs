@@ -1,6 +1,3 @@
-//! Running one call: the gate that decides it, the callbacks it opens, and
-//! the harness tool that answers it.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,14 +16,12 @@ use crate::state::{Advance, ToolAction, ToolResult};
 use crate::tools::files::FileTool;
 use crate::tools::vibe::VibeTool;
 
-/// How one call ended for the turn.
 pub(super) enum CallOutcome {
     Done(ToolResult),
     CancelTurn,
     FailTurn(String),
 }
 
-/// The harness tool a call names, read once from its dotted name.
 #[derive(Debug, Clone, Copy)]
 enum HarnessTool<'a> {
     AskUserQuestion,
@@ -38,7 +33,6 @@ enum HarnessTool<'a> {
     SkillRead,
     Cron,
     Vibe(VibeTool),
-    /// A tool the host provides, or one nothing here runs.
     Other(&'a str),
 }
 
@@ -66,8 +60,6 @@ impl<'a> HarnessTool<'a> {
     }
 }
 
-/// Reference `_gate_tool_call` then the tool: the gate decides, the call
-/// runs or is refused, and its result carries the approval record.
 pub(super) async fn gated_execute(
     core: &Arc<Mutex<SessionCore>>,
     environment: &TurnEnvironment,
@@ -76,8 +68,6 @@ pub(super) async fn gated_execute(
     action: &ToolAction,
     file_lane: &Semaphore,
 ) -> CallOutcome {
-    // Reference `_process_actions`: process arguments are checked before any
-    // approval is asked, and pacing the agent itself asks none.
     let tool = HarnessTool::parse(&action.tool_name);
     if let HarnessTool::Process(operation) = tool
         && let Some(refused) =
@@ -111,8 +101,6 @@ pub(super) async fn gated_execute(
         GateVerdict::FailTurn { message } => return CallOutcome::FailTurn(message),
     };
     let mut approval = approval;
-    // Reference `_with_approval_note`: a note on why the call ran rides the
-    // result's metadata, apart from the approval record.
     let note = approval
         .as_object_mut()
         .and_then(|record| record.remove("note"));
@@ -124,7 +112,6 @@ pub(super) async fn gated_execute(
     CallOutcome::Done(result)
 }
 
-/// Opens the callbacks one call asks.
 struct EngineApprover<'a> {
     core: &'a Arc<Mutex<SessionCore>>,
     sink: &'a Sink,
@@ -158,7 +145,6 @@ impl Approver for EngineApprover<'_> {
     }
 }
 
-/// Opens `entry`, publishes it, and answers where its answer arrives.
 fn open_callback(
     core: &mut SessionCore,
     sink: &Sink,
@@ -169,9 +155,6 @@ fn open_callback(
     receiver
 }
 
-/// Reference `_request_user_input`: the questions go to the person, and
-/// their answers are the result. A callback closed without answers fails the
-/// turn.
 async fn ask_user(
     core: &Arc<Mutex<SessionCore>>,
     sink: &Sink,
@@ -220,11 +203,6 @@ async fn execute(
     Ok(match tool {
         HarnessTool::AskUserQuestion => return ask_user(core, sink, call_id, action).await,
         HarnessTool::File(file_tool) => {
-            // The file calls of one batch run one at a time, in the order they
-            // reach this point. The reference's single event loop hands them
-            // to its thread pool in call order and they commit in it; parallel
-            // blocking threads here would commit them in whichever order the
-            // reads happened to finish.
             let _lane = file_lane.acquire().await.ok();
             let workspace = environment.workspace.clone();
             tokio::task::spawn_blocking(move || {
