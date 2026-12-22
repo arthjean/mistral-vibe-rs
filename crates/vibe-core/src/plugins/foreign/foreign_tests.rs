@@ -1,6 +1,3 @@
-//! The foreign adapters' shared helpers. What the adapters resolve is
-//! measured against the reference in `plugins_parity_tests`.
-
 use std::path::Path;
 
 #[test]

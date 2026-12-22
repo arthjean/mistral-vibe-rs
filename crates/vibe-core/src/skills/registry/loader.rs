@@ -1,15 +1,3 @@
-//! The registry's skills as a session reads them.
-//!
-//! Reference `SkillManager._registry_sources`, `_discover_registry_skills`,
-//! `registry_pins` and `_load_registry_entry` (`vibe/core/skills/manager.py`):
-//! the global manifest is read first and every project manifest after it, each
-//! pin is resolved to a materialized version (a frozen number as written,
-//! `latest` to the newest version on disk, a custom alias to the version its
-//! last refresh recorded, else the newest on disk), and the generated
-//! `SKILL.md` is loaded like any other skill, tagged with its registry
-//! provenance. Nothing here reaches the network: a pin whose body was never
-//! materialized is skipped until a sync writes it.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -18,15 +6,12 @@ use super::{pins, store};
 use crate::extensions::{DiscoveryIssue, SkillDefinition, load_skill};
 use crate::skills::{RegistryRef, RegistrySources, SkillScope, SkillSource};
 
-/// The skills a set of pins loaded, and the issues their files raised.
 #[derive(Debug, Clone, Default)]
 pub struct LoadedRegistry {
     pub skills: BTreeMap<String, SkillDefinition>,
     pub issues: Vec<DiscoveryIssue>,
 }
 
-/// Reference `_registry_sources`: the global manifest, then the project
-/// manifests of the open roots, each with the scope its pins publish.
 #[must_use]
 pub fn manifest_sources(sources: &RegistrySources) -> Vec<(PathBuf, SkillScope)> {
     let mut paths = vec![(
@@ -41,8 +26,6 @@ pub fn manifest_sources(sources: &RegistrySources) -> Vec<(PathBuf, SkillScope)>
     paths
 }
 
-/// Reference `_discover_registry_skills`: the active set a session loads, one
-/// skill per pinned name, a project pin winning over a global one.
 #[must_use]
 pub fn active_skills(sources: &RegistrySources) -> LoadedRegistry {
     let mut loaded = LoadedRegistry::default();
@@ -56,9 +39,6 @@ pub fn active_skills(sources: &RegistrySources) -> LoadedRegistry {
     loaded
 }
 
-/// Reference `registry_pins`: every pin as its own skill, one per name and
-/// scope, so a skill pinned globally and in the project is two rows a browser
-/// manages separately. The order is the first appearance of each pair.
 #[must_use]
 pub fn pinned_skills(sources: &RegistrySources) -> (Vec<SkillDefinition>, Vec<DiscoveryIssue>) {
     let mut issues = Vec::new();
@@ -78,8 +58,6 @@ pub fn pinned_skills(sources: &RegistrySources) -> (Vec<SkillDefinition>, Vec<Di
     (rows.into_iter().map(|(_, skill)| skill).collect(), issues)
 }
 
-/// Reference `_load_registry_entry`: the skill one pin loads, or [`None`]
-/// when its id is not a safe path segment or no version of it is on disk.
 fn load_entry(
     vibe_home: &Path,
     entry: &ManifestEntry,
@@ -106,20 +84,12 @@ fn load_entry(
     Some(skill)
 }
 
-/// Which version a custom alias's last refresh recorded answers for its pin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecordedAlias {
-    /// The recorded version as is: reference `_pinned_version`, which the
-    /// sync reads to keep what a pin claims.
     Claimed,
-    /// The recorded version only while it is on disk: reference
-    /// `_resolved_version`, which loading and installing a skill read.
     Materialized,
 }
 
-/// The concrete version a pin names: a frozen number as written, `latest` the
-/// newest materialized version, and a custom alias the version its last
-/// refresh recorded, as `recorded` admits it, else the newest on disk.
 pub(crate) fn pinned_version(
     vibe_home: &Path,
     root: &Path,

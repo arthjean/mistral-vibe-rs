@@ -1,22 +1,3 @@
-//! The git primitives managed worktrees are built on.
-//!
-//! The reference routes every call through one class, `GitRepo`
-//! (`vibe/core/git/repo.py`), so that GitPython is spoken in one place and its
-//! failures become the `GitError` hierarchy of `vibe/core/git/errors.py`. This
-//! is that class for a port that drives the `git` binary directly: one opened
-//! checkout, the questions the worktree layer asks it, and the refusals mapped
-//! onto [`WorktreeError`]'s git-level variants.
-//!
-//! Two protections are applied to every command rather than to a chosen few.
-//! The executable is resolved from absolute `PATH` entries outside the
-//! checkout, as `resolve_git_executable` does (`vibe/utils/platform.py:89-149`),
-//! so a repository cannot ship the `git` its own worktree operations run. And
-//! every invocation carries `-c core.fsmonitor=` and a `core.hooksPath` that
-//! names no directory, since those two settings are how a repository could
-//! get git to execute a program it picks (`vibe/core/git/repo.py:39-48,122-134`). The
-//! reference applies the pair to the calls that write refs or read a working
-//! tree; applying it to the read-only ones as well changes no answer they give.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -27,44 +8,18 @@ use crate::platform::BackgroundCommand as _;
 #[cfg(test)]
 mod git_tests;
 
-/// What `core.hooksPath` is pointed at so a repository's hooks never run.
-///
-/// An absolute path to nothing, not an empty value: git would read a relative
-/// hooks path from where hooks execute, and that is the very worktree we do
-/// not trust (`vibe/core/git/repo.py:39-48`).
 pub(crate) const NO_HOOKS_PATH: &str = "/nonexistent-vibe-disabled-git-hooks";
 
-/// The status git exits with when it refuses an option it does not know.
-///
-/// `git worktree list` learned `-z` in 2.36, and an older git answers this
-/// instead of a listing (`vibe/core/git/repo.py:25,494-505`).
 pub(crate) const GIT_USAGE_ERROR_STATUS: i32 = 129;
 
-/// The remote whose default branch a new worktree branch starts from.
 pub(crate) const DEFAULT_REMOTE: &str = "origin";
 
-/// The environment variable the reference reads an explicitly trusted git from.
-///
-/// It is GitPython's own name, and the reference treats a process-level value
-/// as a trust decision that may point at a portable installation
-/// (`vibe/utils/platform.py:134-149`).
 const GIT_EXECUTABLE_ENV: &str = "GIT_PYTHON_GIT_EXECUTABLE";
 
-/// The branches a repository that never set `origin/HEAD` most likely treats
-/// as its trunk, in the order the reference tries them
-/// (`vibe/core/git/repo.py:49-51`).
 const CONVENTIONAL_BASE_BRANCHES: [&str; 3] = ["main", "master", "develop"];
 
-/// The sentence both unavailable-git refusals carry, which the launch reports.
 const GIT_UNAVAILABLE: &str = "no trusted git executable was found; put git on PATH or point GIT_PYTHON_GIT_EXECUTABLE at one";
 
-/// A trusted `git` for work that happens around `cwd`.
-///
-/// A process-level `GIT_PYTHON_GIT_EXECUTABLE` is honored when it names an
-/// absolute executable, and ignored otherwise, as the reference ignores a
-/// relative one. Discovery walks the absolute `PATH` entries only, and refuses
-/// a candidate inside `cwd`, so neither a relative entry nor a binary the
-/// checkout carries can stand in for git.
 pub(crate) fn git_executable(cwd: &Path) -> Result<PathBuf, WorktreeError> {
     if let Some(configured) = std::env::var_os(GIT_EXECUTABLE_ENV).filter(|value| !value.is_empty())
     {
@@ -79,13 +34,6 @@ pub(crate) fn git_executable(cwd: &Path) -> Result<PathBuf, WorktreeError> {
         .ok_or_else(|| WorktreeError::GitUnavailable(GIT_UNAVAILABLE.to_owned()))
 }
 
-/// The first executable called `name` on an absolute `PATH` entry that does not
-/// live in the project at `cwd`.
-///
-/// Reference `_search_trusted_path` (`vibe/utils/platform.py:89-101`). A root or
-/// home directory as `cwd` is too broad to disqualify everything below it, so
-/// only a binary directly inside it is refused there, which is the reference's
-/// `_is_untrusted_project_executable`.
 pub(crate) fn search_trusted_path(name: &str, cwd: &Path) -> Option<PathBuf> {
     let project = crate::platform::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     crate::platform::path_candidates(name)
@@ -95,7 +43,6 @@ pub(crate) fn search_trusted_path(name: &str, cwd: &Path) -> Option<PathBuf> {
         .find(|candidate| !is_untrusted_project_executable(candidate, &project))
 }
 
-/// `candidate` resolved, when it is an executable file.
 fn resolved_executable(candidate: &Path) -> Option<PathBuf> {
     crate::platform::canonicalize(candidate)
         .ok()
@@ -103,11 +50,6 @@ fn resolved_executable(candidate: &Path) -> Option<PathBuf> {
 }
 
 fn is_untrusted_project_executable(candidate: &Path, project: &Path) -> bool {
-    // `platform::canonicalize` keeps the verbatim prefix on a path a plain
-    // spelling cannot name (a reserved component, one over the legacy length
-    // limit), so a binary deep inside the checkout can be spelled `\\?\C:\...`
-    // under a project spelled `C:\...`. Containment is decided without the
-    // prefix, so no spelling makes a project binary look trusted.
     let plain = |path: &Path| {
         PathBuf::from(crate::platform::strip_verbatim_prefix(
             &path.to_string_lossy(),
@@ -128,9 +70,6 @@ fn is_untrusted_project_executable(candidate: &Path, project: &Path) -> bool {
     }
 }
 
-/// Runs git in `directory` with the repository's command hooks disabled.
-///
-/// `name` is what a spawn failure other than a missing binary is blamed on.
 pub(crate) fn output<'a>(
     executable: &Path,
     directory: &Path,
@@ -143,7 +82,6 @@ pub(crate) fn output<'a>(
         .map_err(|error| spawn_failure(name, &error))
 }
 
-/// The command every worktree call starts from.
 pub(crate) fn command(executable: &Path, directory: &Path) -> Command {
     let mut command = Command::new(executable);
     command
@@ -153,8 +91,6 @@ pub(crate) fn command(executable: &Path, directory: &Path) -> Command {
         .args(["-c", "core.fsmonitor="])
         .arg("-c")
         .arg(format!("core.hooksPath={NO_HOOKS_PATH}"))
-        // Prompts are switched off so a remote that wants credentials fails
-        // fast instead of launching a helper that hangs (`vibe/core/git/repo.py:30-34`).
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never");
     command
@@ -168,8 +104,6 @@ pub(crate) fn spawn_failure(name: &str, error: &std::io::Error) -> WorktreeError
     }
 }
 
-/// What git said about a refusal: its own stderr, or its exit status when it
-/// said nothing.
 pub(crate) fn message(output: &Output) -> String {
     let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
     if message.is_empty() {
@@ -179,26 +113,18 @@ pub(crate) fn message(output: &Output) -> String {
     }
 }
 
-/// One checkout, opened once, with the layout questions answered lazily.
-///
-/// Reference `GitRepo` (`vibe/core/git/repo.py:137-512`). The working
-/// directory is the checkout the base sits in, which for a base inside a
-/// linked worktree is that worktree rather than the primary checkout.
 #[derive(Debug, Clone)]
 pub(crate) struct GitRepo {
     executable: PathBuf,
     working_dir: PathBuf,
 }
 
-/// Where a repository's shared data and its primary checkout are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RepoPaths {
     pub(crate) repo_root: PathBuf,
     pub(crate) common_git_dir: PathBuf,
 }
 
-/// One entry of a porcelain worktree listing, reduced to what the worktree
-/// layer reads (`vibe/core/git/repo.py:514-548`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WorktreeListing {
     pub(crate) root: PathBuf,
@@ -206,7 +132,6 @@ pub(crate) struct WorktreeListing {
     pub(crate) prunable: bool,
 }
 
-/// Committed lines a branch added and removed against its base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BranchChanges {
     pub additions: u64,
@@ -214,12 +139,6 @@ pub struct BranchChanges {
 }
 
 impl GitRepo {
-    /// Opens the checkout `base` sits in.
-    ///
-    /// A directory in no repository is
-    /// [`WorktreeError::RepositoryRequired`], which is the one refusal every
-    /// caller acts on, and a machine without a trusted git keeps its own
-    /// answer (`vibe/core/git/repo.py:143-152`).
     pub(crate) fn open(base: &Path) -> Result<Self, WorktreeError> {
         let executable = git_executable(base)?;
         if !base.is_dir() {
@@ -231,8 +150,6 @@ impl GitRepo {
         }
         let reported = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         if reported.is_empty() {
-            // A bare repository, or the inside of a git directory: there is no
-            // checkout to work in, which the reference refuses the same way.
             return Err(WorktreeError::RepositoryRequired);
         }
         let working_dir = crate::platform::canonicalize(&reported)
@@ -243,8 +160,6 @@ impl GitRepo {
         })
     }
 
-    /// Opens a worktree directly instead of via its parent repository, so every
-    /// read reflects the worktree's own state.
     pub(crate) fn at(target: &Path) -> Result<Self, WorktreeError> {
         let executable = git_executable(target)?;
         Ok(Self {
@@ -269,8 +184,6 @@ impl GitRepo {
         output(&self.executable, &self.working_dir, arguments, name)
     }
 
-    /// Git's standard output for a command that has to succeed, trimmed, or a
-    /// git-level failure carrying what git said.
     pub(crate) fn stdout<'a>(
         &self,
         arguments: impl IntoIterator<Item = &'a str>,
@@ -292,11 +205,6 @@ impl GitRepo {
         self.stdout(arguments, name).map(|_| ())
     }
 
-    /// The repository's shared git directory and its primary checkout.
-    ///
-    /// Both rev-parse answers are read from the working directory rather than
-    /// from wherever the caller started, because git reports them relative to
-    /// the directory it ran in (`vibe/core/git/repo.py:348-377`).
     pub(crate) fn paths(&self) -> Result<RepoPaths, WorktreeError> {
         let common_git_dir =
             self.resolve_git_dir(&self.stdout(["rev-parse", "--git-common-dir"], "paths")?)?;
@@ -323,8 +231,6 @@ impl GitRepo {
         })
     }
 
-    /// A git directory as git reported it, resolved against the working
-    /// directory when it is relative (`vibe/core/git/repo.py:361-365`).
     pub(crate) fn resolve_git_dir(&self, value: &str) -> Result<PathBuf, WorktreeError> {
         let path = PathBuf::from(value);
         let path = if path.is_absolute() {
@@ -335,12 +241,6 @@ impl GitRepo {
         crate::platform::canonicalize(&path).map_err(|source| WorktreeError::Io { path, source })
     }
 
-    /// Where `base` sits inside this checkout.
-    ///
-    /// The base is resolved before it is measured, so a directory reached
-    /// through a symbolic link is placed by where it actually is. One that
-    /// resolves out of the checkout is a git-level refusal naming both paths
-    /// (`vibe/core/git/repo.py:379-386`).
     pub(crate) fn relative_base(&self, base: &Path) -> Result<PathBuf, WorktreeError> {
         let resolved = crate::platform::resolve_lenient(base);
         resolved
@@ -355,8 +255,6 @@ impl GitRepo {
             })
     }
 
-    /// Refuses a branch git would not accept as a ref name
-    /// (`vibe/core/git/repo.py:388-392`).
     pub(crate) fn validate_branch(&self, branch: &str) -> Result<(), WorktreeError> {
         let output = self.output(["check-ref-format", "--branch", branch], branch)?;
         if output.status.success() {
@@ -368,11 +266,6 @@ impl GitRepo {
         }
     }
 
-    /// Whether `branch` is a local branch.
-    ///
-    /// `show-ref --verify --quiet` answers 1 for a ref that is not there and
-    /// another non-zero status for a repository it could not read, and only the
-    /// first means absent (`vibe/core/git/repo.py:394-404`).
     pub(crate) fn branch_exists(&self, branch: &str) -> Result<bool, WorktreeError> {
         let reference = format!("refs/heads/{branch}");
         let output = self.output(
@@ -389,15 +282,11 @@ impl GitRepo {
         }
     }
 
-    /// Deletes a branch, safely unless `force` (`vibe/core/git/repo.py:406-410`).
     pub(crate) fn delete_branch(&self, branch: &str, force: bool) -> Result<(), WorktreeError> {
         let flag = if force { "-D" } else { "-d" };
         self.checked(["branch", flag, branch], branch)
     }
 
-    /// The remote-tracking ref for `remote`'s default branch, as
-    /// `origin/main`, or [`None`] when the remote is absent or its `HEAD` was
-    /// never recorded locally (`vibe/core/git/repo.py:412-423`).
     pub(crate) fn remote_default_branch_ref(&self, remote: &str) -> Option<String> {
         let symbolic = format!("refs/remotes/{remote}/HEAD");
         let output = self
@@ -412,12 +301,6 @@ impl GitRepo {
             .map(str::to_owned)
     }
 
-    /// Checks a worktree out at `target`, creating `branch` when asked to.
-    ///
-    /// Without a start point none is passed, letting git fall back to `HEAD`
-    /// of the checkout it runs from, which is what a remote-less repository
-    /// needs
-    /// (`vibe/core/git/repo.py:460-486`).
     pub(crate) fn add_worktree(
         &self,
         target: &Path,
@@ -440,8 +323,6 @@ impl GitRepo {
         if output.status.success() {
             Ok(())
         } else {
-            // The reference's message carries git's command line, and so the
-            // path it handed git; this one names that path outright.
             Err(WorktreeError::git(format!(
                 "failed to create worktree `{}` at {target_text} for branch `{branch}`: {}",
                 target
@@ -453,18 +334,11 @@ impl GitRepo {
         }
     }
 
-    /// Removes the worktree at `target`, carrying git's own words on failure
-    /// (`vibe/core/git/repo.py:488-492`).
     pub(crate) fn remove_worktree(&self, target: &Path) -> Result<(), WorktreeError> {
         let target_text = super::path_text(target)?;
         self.checked(["worktree", "remove", "--force", target_text], "remove")
     }
 
-    /// Every checkout git reports for this repository, the primary first.
-    ///
-    /// `-z` is tried first because a NUL-separated listing is the only one that
-    /// survives a path containing a newline, and a git too old for it is asked
-    /// again without (`vibe/core/git/repo.py:494-512`).
     pub(crate) fn records(&self) -> Result<Vec<WorktreeListing>, WorktreeError> {
         let terminated = self.output(["worktree", "list", "--porcelain", "-z"], "list")?;
         if terminated.status.success() {
@@ -490,11 +364,6 @@ impl GitRepo {
         ))
     }
 
-    /// The commit `HEAD` names in this checkout.
-    ///
-    /// A failure is a git-level refusal naming the checkout, whatever git said,
-    /// which is what `GitRepo.head_commit_at` raises
-    /// (`vibe/core/git/repo.py:157-169`).
     pub(crate) fn head_commit(&self) -> Result<String, WorktreeError> {
         let output = self.output(
             ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
@@ -527,8 +396,6 @@ impl GitRepo {
         }
     }
 
-    /// The branch this checkout is on, or [`None`] on a detached `HEAD`
-    /// (`vibe/core/git/repo.py:285-290`).
     pub(crate) fn branch(&self) -> Option<String> {
         let output = self
             .output(["symbolic-ref", "--quiet", "--short", "HEAD"], "HEAD")
@@ -540,10 +407,6 @@ impl GitRepo {
         (!branch.is_empty()).then_some(branch)
     }
 
-    /// The repository this checkout points at, as reference
-    /// `find_remote_url` spells it (`vibe/core/git/remote.py:25-44`): the
-    /// first URL of the first remote that parses as a git URL, normalized to
-    /// https, or [`None`].
     pub(crate) fn remote_url(&self) -> Option<String> {
         let remotes = self.stdout(["remote"], "remote").ok()?;
         remotes
@@ -559,8 +422,6 @@ impl GitRepo {
             })
     }
 
-    /// Guesses, as well as it can, which branch these changes will merge into,
-    /// asking the network (`vibe/core/git/repo.py:292-327`).
     pub(crate) fn base_branch(&self) -> Option<String> {
         self.origin_head_branch()
             .or_else(|| self.configured_default_branch())
@@ -612,13 +473,6 @@ impl GitRepo {
             .is_ok_and(|output| output.status.success())
     }
 
-    /// Committed lines `reference` added and removed since it left its base.
-    ///
-    /// Measured from the merge base, so commits that landed on the base since
-    /// are not counted against the branch, and against the remote-tracking
-    /// base when there is one. [`None`] is "nothing to compare": no base, an
-    /// unborn head, a gone ref or unrelated history
-    /// (`vibe/core/git/repo.py:242-283`).
     pub(crate) fn changes_on(&self, reference: &str) -> Option<BranchChanges> {
         let base = self.base_branch()?;
         let base_ref = [
@@ -641,8 +495,6 @@ impl GitRepo {
     }
 }
 
-/// Totals one `git diff --numstat` block, binary files contributing nothing
-/// (`vibe/core/git/repo.py:551-568`).
 pub(crate) fn sum_numstat(numstat: &str) -> BranchChanges {
     let mut changes = BranchChanges {
         additions: 0,
@@ -663,13 +515,6 @@ pub(crate) fn sum_numstat(numstat: &str) -> BranchChanges {
     changes
 }
 
-/// Splits a porcelain listing into records on `separator`.
-///
-/// An empty token ends the record being built, which is how both spellings
-/// separate their entries, and a `worktree` attribute also ends the previous
-/// one, so a listing whose last entry is not terminated still yields it.
-/// Attributes this does not name are skipped rather than refused, because git
-/// is free to add them (`vibe/core/git/repo.py:521-548`).
 pub(crate) fn parse_worktree_records(output: &str, separator: char) -> Vec<WorktreeListing> {
     let mut records = Vec::new();
     let mut current: Option<WorktreeListing> = None;
@@ -710,10 +555,6 @@ pub(crate) fn parse_worktree_records(output: &str, separator: char) -> Vec<Workt
     records
 }
 
-/// Reference `normalise_remote_url` (`vibe/core/git/remote.py:47-55`): the
-/// canonical form of the repository behind a remote URL, `https://{host}/{path}.git`
-/// with every path segment between the owner and the repository kept, or
-/// [`None`] for a URL naming no host, owner and repository.
 pub(crate) fn normalize_remote_url(url: &str) -> Option<String> {
     let url = url.trim();
     let (host, path) = if let Some((_, rest)) = url.split_once("://") {

@@ -1,15 +1,3 @@
-//! Moving a conversation onto a new identifier without losing it.
-//!
-//! A compaction or a clearing rotates the session, which means a new directory
-//! has to be complete before the pointer names it and the old one is only
-//! detached once it does. A process that dies between those two steps would
-//! otherwise leave the pointer naming a session that does not exist yet, or two
-//! sessions both claiming to be current.
-//!
-//! The journal is what closes that window: the plan is written before anything
-//! moves, and a journal found at startup is rolled forward from wherever it
-//! stopped.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -37,12 +25,9 @@ pub(super) struct HandoffJournal {
     pub(super) destination_directory: String,
 }
 
-/// What a handoff writes onto the session it publishes, beyond the messages.
 pub(super) struct HandoffPlan {
     current_config: BTreeMap<String, Value>,
     config_overlay: BTreeMap<String, Value>,
-    /// The reference's `keep_parent`: whether the session being replaced is
-    /// recorded as the parent of the one being published.
     retain_parent: bool,
 }
 
@@ -124,13 +109,6 @@ impl SessionStore {
         )
     }
 
-    /// Publishes `messages` under `new_id`, continuing `parent`.
-    ///
-    /// `retain_parent` is the reference's `keep_parent`: a compaction records
-    /// the session it came from, so the two read as one conversation, and a
-    /// clearing records nothing, because what it continues was discarded
-    /// (`vibe/core/agent_loop/_loop.py:2665`). Everything else the new session
-    /// inherits is the same either way.
     pub fn handoff_messages(
         &self,
         parent: &SessionMetadata,
@@ -153,14 +131,6 @@ impl SessionStore {
         .map(|hydrated| hydrated.metadata)
     }
 
-    /// The session a rewind forks onto, composed without writing anything.
-    ///
-    /// Reference `RewindManager.rewind_to_message` resets the session to a new
-    /// identifier and leaves it unpersisted until its next save
-    /// (`vibe/core/session/session_logger.py:735-748`), so a fork nobody types
-    /// into never reaches disk. The draft carries everything
-    /// [`SessionStore::publish_draft`] needs to write it later: the kept
-    /// messages, the parent it continues, and what a handoff inherits.
     #[must_use]
     pub fn draft_handoff(
         &self,
@@ -194,21 +164,11 @@ impl SessionStore {
         }
     }
 
-    /// Writes a draft [`SessionStore::draft_handoff`] composed, under its own
-    /// identifier and continuing the parent it names.
-    ///
-    /// # Errors
-    ///
-    /// Fails as a handoff fails: the draft's identifier is invalid, or the
-    /// directory, the messages or the pointer cannot be written.
     pub fn publish_draft(
         &self,
         draft: &HydratedSession,
         now_ms: u64,
     ) -> Result<HydratedSession, StorageError> {
-        // A handoff copies what the new session inherits from the one it
-        // continues; the draft already holds those values, so it stands in for
-        // its parent under the parent's identifier.
         let mut template = draft.metadata.clone();
         template.id = draft.metadata.parent_session_id.clone().unwrap_or_default();
         self.publish_handoff(

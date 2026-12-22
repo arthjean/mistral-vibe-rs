@@ -1,11 +1,3 @@
-//! What the family publishes: the five tool declarations and the control-key
-//! vocabulary two of them share.
-//!
-//! A spec is the tool's whole contract with the model, so these are the
-//! functions a parity measurement reads. They compose no behavior and reach no
-//! state, which is what lets the surface a Windows operator sees be proven from
-//! a POSIX host.
-
 use serde_json::{Value, json};
 
 use crate::schema::{ObjectSchema, Property};
@@ -14,8 +6,6 @@ use crate::tools::{ToolAvailability, ToolPresentationKind, ToolSource, ToolSpec}
 use super::{LEGACY_SELECTION_PRIORITY, MANAGED_SELECTION_PRIORITY, ShellFamily};
 use crate::tools::config::declared_document;
 
-/// Reference `ControlKey`, in declaration order, paired with the bytes each one
-/// writes. The schema publishes the names; the stdin tool writes the bytes.
 pub(super) const CONTROL_KEYS: [(&str, &[u8]); 40] = [
     ("ctrl_@", b"\x00"),
     ("ctrl_a", b"\x01"),
@@ -59,26 +49,6 @@ pub(super) const CONTROL_KEYS: [(&str, &[u8]); 40] = [
     ("end", b"\x1b[F"),
 ];
 
-// --------------------------------------------------------------------------
-// Specifications
-// --------------------------------------------------------------------------
-
-/// Directive coverage for a family's command tool, whose reference description
-/// this port must cover without reproducing (`NOTICE`).
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | The tool runs one shell command in the workspace | "Run one shell command in the working directory" |
-/// | Prefer the file tools over shell equivalents for reading and searching | "reach for read_file and grep instead of cat and grep(1)" |
-/// | Quote paths that carry spaces | "Quote every path that carries a space" |
-/// | A command that needs approval is paused until the operator answers | "A command the policy does not allow outright waits for approval" |
-/// | The timeout is optional and bounded | the `timeout` description |
-/// | The managed variant can return a live session instead of waiting | the `background` description |
-/// | The Windows families name the shell they drive | the family sentence |
-///
-/// The legacy Windows variants publish the four overrides the POSIX one does
-/// not, because reference `GitBashArgs` and `WindowsShellArgs` carry them even
-/// though `BashArgs` does not.
 pub(super) fn command_spec(family: ShellFamily, managed: bool) -> ToolSpec {
     let description = format!(
         "Run one {} command in the working directory. Reach for read_file and grep instead of cat \
@@ -179,14 +149,6 @@ pub(super) fn command_spec(family: ShellFamily, managed: bool) -> ToolSpec {
     }
 }
 
-/// Directive coverage for a family's `_output` tool.
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | Poll a running or finished session for its output | "Read what a session has written" |
-/// | Pass back the cursor to read only what is new | the `cursor` description |
-/// | Waiting is optional and bounded | the `wait_seconds` description |
-/// | A finished session still answers with its last output and status | "A session that has exited still answers" |
 pub(super) fn output_spec(family: ShellFamily) -> ToolSpec {
     ToolSpec {
         name: family.tool_name("output"),
@@ -228,15 +190,6 @@ pub(super) fn output_spec(family: ShellFamily) -> ToolSpec {
     }
 }
 
-/// Directive coverage for a family's `_stdin` tool.
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | Feed a running session's standard input | "Write to a running session" |
-/// | Text is sent verbatim, newline included | the `text` description |
-/// | Control keys are named rather than encoded | the `control` description |
-/// | Raw bytes travel as base64 | the `bytes_base64` description |
-/// | Exactly one of the three inputs is supplied | "Provide a single input" |
 pub(super) fn stdin_spec(family: ShellFamily) -> ToolSpec {
     ToolSpec {
         name: family.tool_name("stdin"),
@@ -280,14 +233,6 @@ pub(super) fn stdin_spec(family: ShellFamily) -> ToolSpec {
     }
 }
 
-/// Directive coverage for a family's `_sessions` tool.
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | `list` reports this family's sessions | the `action` description |
-/// | `inspect` and `kill` need a session id and act on that one session | the `action` and `session_id` descriptions |
-/// | `reset` stops every session in the family | the `action` description |
-/// | `clear_logs` only applies to `reset` | the `clear_logs` description |
 pub(super) fn sessions_spec(family: ShellFamily) -> ToolSpec {
     ToolSpec {
         name: family.tool_name("sessions"),
@@ -336,14 +281,6 @@ pub(super) fn sessions_spec(family: ShellFamily) -> ToolSpec {
     }
 }
 
-/// Directive coverage for a family's `_log_file` tool.
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | Read, write or append a file in the shell-tool directory | "Read, write or append a file the sessions keep" |
-/// | A session id names that session's own log | "session_id names that session's log" |
-/// | A relative path stays inside the shell-tool directory | "a relative path stays inside the session log directory" |
-/// | Reading resumes from an offset and is bounded | the `offset` and `max_bytes` descriptions |
 pub(super) fn log_file_spec(family: ShellFamily) -> ToolSpec {
     ToolSpec {
         name: family.tool_name("log_file"),

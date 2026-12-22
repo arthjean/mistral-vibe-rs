@@ -1,25 +1,11 @@
-//! Server-sent event framing.
-//!
-//! Reference `iter_sse_lines` (`vibe/core/utils/sse.py`) splits a body on CRLF,
-//! LF and CR only: a JSON string may carry U+2028 or U+0085 unescaped, and a
-//! splitter that also breaks there would cut a payload in half. A CR that ends
-//! a network chunk is held back, because the matching LF may arrive next.
-//!
-//! [`data_line`] is the generic backend's reading of one line
-//! (`GenericBackend._send_streaming_request`): blank lines and comments are
-//! skipped, a line without `": "` is refused, a key other than `data` is
-//! ignored, and `[DONE]` ends the stream.
-
 use serde_json::Value;
 
-/// Splits a byte stream into lines as it arrives.
 #[derive(Debug, Default)]
 pub struct LineSplitter {
     pending: Vec<u8>,
 }
 
 impl LineSplitter {
-    /// The complete lines `bytes` finishes, in order.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
         self.pending.extend_from_slice(bytes);
         let held_cr = self.pending.last() == Some(&b'\r');
@@ -40,7 +26,6 @@ impl LineSplitter {
         lines
     }
 
-    /// The unterminated last line, if the body ended without a newline.
     #[must_use]
     pub fn finish(self) -> Option<String> {
         let mut rest = self.pending;
@@ -72,17 +57,13 @@ fn normalize_newlines(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// What one line of an event stream means to the generic backend.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DataLine {
-    /// Nothing to read: a blank line, a comment, or a field other than `data`.
     Skip,
-    /// The `[DONE]` sentinel: the stream is over.
     Done,
     Event(Value),
 }
 
-/// Why a line could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum LineError {
     #[error("an event stream line is not formatted as `key: value`")]
@@ -91,12 +72,6 @@ pub enum LineError {
     Json,
 }
 
-/// Reads one line the generic backend received.
-///
-/// # Errors
-///
-/// A line that is neither blank, a comment, nor `key: value`, and a `data`
-/// value that is not JSON.
 pub fn data_line(line: &str) -> Result<DataLine, LineError> {
     if crate::pycompat::strip(line).is_empty() || line.starts_with(':') {
         return Ok(DataLine::Skip);
@@ -107,8 +82,6 @@ pub fn data_line(line: &str) -> Result<DataLine, LineError> {
     let Some((key, after)) = line.split_once(':') else {
         return Err(LineError::Format);
     };
-    // The value starts two characters after the colon whatever the second
-    // one is, as the reference slices it.
     let mut rest = after.chars();
     rest.next();
     let value = rest.as_str();

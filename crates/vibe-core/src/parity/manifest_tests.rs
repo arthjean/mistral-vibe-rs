@@ -1,12 +1,3 @@
-//! The manifest meta-test: every committed corpus is listed, tied to a driver,
-//! a test, a scorecard row and an accepted commit, and unchanged since the
-//! capture tool wrote it.
-//!
-//! The checks read the manifest and the corpora directly, so they hold on a
-//! machine with no Python and no reference checkout. The negative tests below
-//! feed the same checks a corrupted entry, to pin the message each failure
-//! names: the corpus, and the command that resolves it.
-
 use std::collections::BTreeSet;
 use std::process::Command;
 
@@ -19,8 +10,6 @@ use super::manifest::{
 use super::replay::{repository, scorecard_rows};
 use super::{PREVIOUS_COMMIT, REFERENCE_COMMIT};
 
-/// Every JSON file git tracks under a crate's `tests/` directory, where a
-/// corpus has to be listed.
 fn tracked_json(tracked: &BTreeSet<String>) -> Vec<String> {
     tracked
         .iter()
@@ -29,8 +18,6 @@ fn tracked_json(tracked: &BTreeSet<String>) -> Vec<String> {
         .collect()
 }
 
-/// Every file git tracks under `crates/`: a listed corpus may sit outside
-/// `tests/` when the product embeds it.
 fn tracked_files() -> BTreeSet<String> {
     let listing = Command::new("git")
         .arg("-C")
@@ -51,8 +38,6 @@ fn tracked_files() -> BTreeSet<String> {
         .collect()
 }
 
-/// The tracked corpora `manifest` does not list, with the command that adds
-/// each one.
 fn unlisted(
     manifest: &Manifest,
     tracked: &[String],
@@ -81,8 +66,6 @@ fn unlisted(
         .collect()
 }
 
-/// Whether `source` declares `function` under a `#[test]` attribute (or an
-/// async runtime's `#[...::test]`), any other attributes in between.
 fn resolves_to_test(source: &str, function: &str) -> bool {
     let needle = format!("fn {function}");
     source.match_indices(&needle).any(|(start, _)| {
@@ -130,8 +113,6 @@ fn resolves_to_test(source: &str, function: &str) -> bool {
     })
 }
 
-/// Every rule `entry` breaks besides its content: a test that resolves, a row
-/// the scorecard carries, a driver for a captured corpus.
 fn entry_problems(entry: &ManifestEntry, rows: &BTreeSet<&str>) -> Vec<String> {
     let mut problems = Vec::new();
     let corpus = &entry.corpus;
@@ -295,10 +276,8 @@ fn a_corpus_off_every_accepted_commit_names_both_commits() {
     );
 }
 
-/// A commit a re-pin left behind, for the transition tests.
 const LEFT: &str = "0123456789abcdef0123456789abcdef01234567";
 
-/// A manifest listing one corpus at each commit of `entries`, and `transition`.
 fn manifest_of(entries: &[(&str, &str)], transition: &[&str]) -> Manifest {
     Manifest {
         schema_version: 1,
@@ -542,9 +521,6 @@ fn the_python_verifier_agrees_with_the_meta_test() {
     );
 }
 
-/// A measured debt is part of its corpus's provenance: written by
-/// `repin.py debt` against the committed corpus, recorded in its manifest
-/// entry, and kept only for a heading a replay reads.
 #[test]
 fn every_measured_debt_is_the_one_its_manifest_entry_records() {
     let manifest = load();

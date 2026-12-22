@@ -1,10 +1,3 @@
-//! Staging a resolved plugin set on disk and connecting its tool sources.
-//!
-//! Reference `vibe/core/plugins/_materialize.py`. Knowledge folders and
-//! libraries are copied under each plugin's data root, so nothing at runtime
-//! reads the plugin tree itself; the tool catalog is built from what the
-//! declared sources answer (see [`super::catalog`]).
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
@@ -21,19 +14,13 @@ use super::snapshot::PluginSourceKind;
 use crate::atomic_file::{FileMode, write_atomically};
 use crate::pycompat;
 
-/// The variable the Node loader reads its package roots from.
 pub const PLUGIN_NODE_PATHS_ENV: &str = "UNIFIED_HARNESS_PLUGIN_NODE_PATHS";
 
-/// The Node module that installs the loader hooks beside it. This port's own
-/// text; only the variable name and the file names are shared with the
-/// reference.
 const NODE_LOADER_REGISTER: &str = "// Installs the plugin package resolver for this Node process.\n\
 import { register } from \"node:module\";\n\
 \n\
 register(\"./loader-hooks.mjs\", import.meta.url);\n";
 
-/// Loader hooks that retry a bare specifier Node could not resolve against
-/// each plugin package root in turn. This port's own text.
 const NODE_LOADER_HOOKS: &str = "// Resolves bare specifiers against the plugin package roots.\n\
 import { createRequire } from \"node:module\";\n\
 import { delimiter, join } from \"node:path\";\n\
@@ -69,7 +56,6 @@ export async function resolve(specifier, context, nextResolve) {\n\
   throw failure;\n\
 }\n";
 
-/// One tool a plugin source published. Reference `PluginToolDefinition`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginToolDefinition {
     pub name: String,
@@ -79,7 +65,6 @@ pub struct PluginToolDefinition {
     pub exposure: String,
 }
 
-/// The tools one group publishes. Reference `PluginToolGroup`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginToolGroup {
     pub plugin_name: String,
@@ -88,7 +73,6 @@ pub struct PluginToolGroup {
     pub tools: Vec<PluginToolDefinition>,
 }
 
-/// Where a published tool executes. Reference `PluginToolRoute`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginToolRoute {
     pub plugin_name: String,
@@ -101,18 +85,14 @@ pub struct PluginToolRoute {
     pub schema_fingerprint: String,
 }
 
-/// What the declared sources answered with. Reference `PluginToolCatalog`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PluginToolCatalog {
     pub tool_groups: Vec<PluginToolGroup>,
     pub tool_routes: BTreeMap<(String, String), PluginToolRoute>,
-    /// A source that answered, including with an empty catalog.
     pub connected_mcp_sources: BTreeSet<(String, String)>,
     pub connected_connector_sources: BTreeSet<(String, String)>,
 }
 
-/// A resolved set with its runtime files staged. Reference
-/// `MaterializedPluginSet`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MaterializedPluginSet {
     pub resolution: ResolvedPluginSet,
@@ -126,7 +106,6 @@ pub struct MaterializedPluginSet {
     pub issues: Vec<PluginConfigIssue>,
 }
 
-/// Stages a resolution. Reference `PluginMaterializer`.
 #[derive(Default)]
 pub struct PluginMaterializer<'a> {
     pub mcp_discovery: Option<&'a dyn PluginMcpDiscovery>,
@@ -134,10 +113,6 @@ pub struct PluginMaterializer<'a> {
 }
 
 impl PluginMaterializer<'_> {
-    /// Reference `PluginMaterializer.materialize`. The three stages run in
-    /// sequence here; their issues are appended knowledge first, then
-    /// libraries, then tools, an order no reader depends on since every
-    /// publisher sorts them.
     pub async fn materialize(&self, resolution: ResolvedPluginSet) -> MaterializedPluginSet {
         let mut issues = resolution.issues.clone();
         let knowledge = materialize_knowledge(&resolution, &mut issues);
@@ -212,7 +187,6 @@ fn seed_knowledge(definition: &PluginKnowledgeDefinition, data_root: &Path) -> i
         let outcome = copy_tree(&definition.source_root, &staged).and_then(|()| {
             match fs::rename(&staged, &definition.runtime_root) {
                 Err(error) if definition.runtime_root.exists() => {
-                    // Another staging won the race; its copy is the same tree.
                     let _ = error;
                     Ok(())
                 }
@@ -431,12 +405,10 @@ fn write_runtime_file(path: &Path, content: &str) -> io::Result<()> {
     if fs::read_to_string(path).is_ok_and(|current| current == content) {
         return Ok(());
     }
-    // The reference's `write_text` leaves the process default mode.
     write_atomically(path, "runtime", content.as_bytes(), FileMode::Default)
         .map_err(|error| error.source)
 }
 
-/// Copies a tree of plain files and directories.
 fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {
     fs::create_dir_all(target)?;
     for entry in fs::read_dir(source)? {

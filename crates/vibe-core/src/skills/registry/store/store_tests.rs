@@ -1,8 +1,5 @@
 use super::yaml_scalar;
 
-/// What the pinned reference's `yaml.safe_dump` writes for each string: plain
-/// where PyYAML's resolver reads the plain form back as a string, quoted where
-/// it would read an integer, a float, a timestamp or a merge or value key.
 #[test]
 fn a_string_is_quoted_exactly_where_the_reference_resolver_reads_another_type() {
     for (value, dumped) in [

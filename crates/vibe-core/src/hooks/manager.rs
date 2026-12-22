@@ -1,17 +1,3 @@
-//! Running a chain of hooks and reading what each one decided.
-//!
-//! Reference `vibe/core/hooks/manager.py` runs every hook of the invocation's
-//! type that matches it, in declaration order, and hands each result to the
-//! type's handler (`_pre_tool.py`, `_post_tool.py`, `_post_agent.py`): a
-//! non-zero exit, a timeout or an answer that is not the response object is a
-//! failure, which warns unless the hook is strict; an empty answer passes; and
-//! a response is read by the handler, which may rewrite the invocation the
-//! next hook receives or end the chain.
-//!
-//! The chain is a stream the caller consumes as it goes: a pre-tool caller
-//! validates each rewrite as it arrives and stops consuming at the first
-//! denial, which is why a denied chain reports no run end.
-
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::ops::ControlFlow;
@@ -28,35 +14,24 @@ use crate::matching::NameFilter;
 use crate::pycompat::{self, pydantic};
 use crate::sync::lock;
 
-/// How many times one post-agent hook may send the model back per user turn.
-/// Reference `_MAX_RETRIES`.
 pub const MAX_RETRIES: u32 = 3;
 
-/// The hooks one session runs. Reference `HooksManager`.
 #[derive(Debug)]
 pub struct HooksManager {
     hooks: Vec<HookConfig>,
     cwd: PathBuf,
-    /// Reference `HookRetryState`: the retries each post-agent hook asked for
-    /// this user turn.
     retries: Mutex<HashMap<String, u32>>,
 }
 
-/// What one hook's result makes the chain do. Reference `_HookAction`: the
-/// chain reports the hook completed with `status` and `content`, then yields
-/// `decision`.
 struct HookAction {
     status: HookSeverity,
     content: Option<String>,
     decision: Option<HookYield>,
-    /// The invocation the next hook receives, when this one changed it.
     next: Option<HookInvocation>,
     stop: bool,
 }
 
 impl HookAction {
-    /// A completion that decides nothing: the next hook receives the same
-    /// invocation.
     const fn completed(status: HookSeverity, content: Option<String>) -> Self {
         Self {
             status,
@@ -68,8 +43,6 @@ impl HookAction {
     }
 }
 
-/// The response a hook answers with on stdout. Reference
-/// `HookStructuredResponse`.
 #[derive(Debug, Default)]
 struct StructuredResponse {
     deny: bool,
@@ -89,22 +62,15 @@ impl HooksManager {
         }
     }
 
-    /// Reference `has_hooks`.
     #[must_use]
     pub fn has_hooks(&self, hook_type: HookType) -> bool {
         self.hooks.iter().any(|hook| hook.hook_type == hook_type)
     }
 
-    /// Forgets every retry, which a new user turn does. Reference
-    /// `reset_retry_count`.
     pub fn reset_retry_count(&self) {
         lock(&self.retries).clear();
     }
 
-    /// Runs every hook matching `invocation`, handing each yield to `sink` as
-    /// it happens. The chain ends early when `sink` breaks, as a reference
-    /// consumer that returns out of its `async for` ends it. Reference
-    /// `HooksManager.run`.
     pub async fn run<F>(&self, invocation: HookInvocation, mut sink: F)
     where
         F: FnMut(HookYield) -> ControlFlow<()>,
@@ -174,7 +140,6 @@ impl HooksManager {
         }));
     }
 
-    /// One hook process under its span. Reference `_run_subprocess`.
     async fn execute(
         &self,
         hook: &HookConfig,
@@ -196,7 +161,6 @@ impl HooksManager {
         result
     }
 
-    /// Reference `_process_hook_result`.
     fn process(
         &self,
         hook: &HookConfig,
@@ -229,7 +193,6 @@ impl HooksManager {
         }
     }
 
-    /// Reference `_handle_failure`.
     fn failure(
         &self,
         hook: &HookConfig,
@@ -246,14 +209,12 @@ impl HooksManager {
         HookAction::completed(HookSeverity::Warning, Some(warning.unwrap_or(reason)))
     }
 
-    /// Reference `on_passthrough`: only a post-agent hook remembers it.
     fn on_passthrough(&self, hook: &HookConfig) {
         if hook.hook_type == HookType::PostAgent {
             lock(&self.retries).remove(&hook.name);
         }
     }
 
-    /// Reference `_on_deny` of the three handlers.
     fn on_deny(
         &self,
         hook: &HookConfig,
@@ -314,7 +275,6 @@ impl HooksManager {
         }
     }
 
-    /// Reference `_on_allow` of the three handlers.
     fn on_allow(
         &self,
         hook: &HookConfig,
@@ -328,7 +288,6 @@ impl HooksManager {
                 tool_call_id,
                 ..
             } => {
-                // Reference `_on_allow` only logs a post-tool field a pre-tool hook sent.
                 let Some(rewrite) = response.tool_input else {
                     return HookAction::completed(HookSeverity::Ok, response.system_message);
                 };
@@ -356,7 +315,6 @@ impl HooksManager {
             HookInvocation::PostTool {
                 tool_output_text, ..
             } => {
-                // Reference `_on_allow` only logs a pre-tool field a post-tool hook sent.
                 let Some(additional) = response.additional_context else {
                     return HookAction::completed(HookSeverity::Ok, response.system_message);
                 };
@@ -382,8 +340,6 @@ impl HooksManager {
     }
 }
 
-/// Reference `matches` of the three handlers: a tool hook is limited to the
-/// tool names its `match` pattern reaches, `*` when it names none.
 fn matches(hook: &HookConfig, invocation: &HookInvocation) -> bool {
     match invocation.tool_name() {
         None => true,
@@ -393,8 +349,6 @@ fn matches(hook: &HookConfig, invocation: &HookInvocation) -> bool {
     }
 }
 
-/// Reference `on_strict_failure`: a strict pre-tool hook that fails denies
-/// the call, a strict post-tool hook clears the result.
 fn on_strict_failure(
     hook: &HookConfig,
     invocation: &HookInvocation,
@@ -433,7 +387,6 @@ fn with_output_text(invocation: &HookInvocation, text: String) -> HookInvocation
     next
 }
 
-/// Reference `_append_text`.
 fn append_text(base: &str, addition: &str) -> String {
     if base.is_empty() {
         addition.to_owned()
@@ -442,8 +395,6 @@ fn append_text(base: &str, addition: &str) -> String {
     }
 }
 
-/// Reference `_failure_reason`: stderr, since stdout is reserved for the
-/// response, then stdout, then the exit code.
 fn failure_reason(result: &HookExecutionResult) -> String {
     let Some(code) = result.exit_code.filter(|_| !result.timed_out) else {
         return "timed out".to_owned();
@@ -457,8 +408,6 @@ fn failure_reason(result: &HookExecutionResult) -> String {
     format!("exited with code {code}")
 }
 
-/// Reference `_parse_structured_response`: `None` for an empty stdout, the
-/// response for an object that validates, and an error for anything else.
 fn parse_structured_response(stdout: &str) -> Result<Option<StructuredResponse>, String> {
     if stdout.is_empty() {
         return Ok(None);
@@ -470,7 +419,6 @@ fn parse_structured_response(stdout: &str) -> Result<Option<StructuredResponse>,
     }
     let parsed: Value = match serde_json::from_str(stdout) {
         Ok(parsed) => parsed,
-        // Python reads the three non-finite literals `serde_json` refuses.
         Err(_) if super::json::is_non_finite_literal(stdout) => {
             return Err("stdout was a JSON float, expected an object".to_owned());
         }
@@ -492,8 +440,6 @@ fn parse_structured_response(stdout: &str) -> Result<Option<StructuredResponse>,
     })
 }
 
-/// One Pydantic error of the response model: where, what kind, the message,
-/// and the value it rejected.
 struct ResponseError {
     location: &'static str,
     kind: &'static str,
@@ -501,10 +447,6 @@ struct ResponseError {
     input: Value,
 }
 
-/// Reference `HookStructuredResponse.model_validate`: `decision` is `allow`
-/// or `deny`, the texts are strings, and `hook_specific_output` is an object
-/// whose `tool_input` is an object and whose `additional_context` is a string.
-/// Unknown fields at every level are ignored.
 fn validate_response(
     object: &Map<String, Value>,
 ) -> Result<StructuredResponse, Vec<ResponseError>> {
@@ -579,7 +521,6 @@ fn optional_text(
     }
 }
 
-/// Pydantic's `str(ValidationError)` for the response model.
 fn render_validation_error(errors: &[ResponseError]) -> String {
     let lines = errors
         .iter()

@@ -1,6 +1,3 @@
-//! How an effect settles: the header a client shows once the call answered,
-//! failed, was skipped or was cut off, live or replayed from a transcript.
-
 use std::path::Path;
 
 use serde_json::Value;
@@ -18,17 +15,11 @@ use super::{
 use crate::events::{EffectApproval, PersistedToolResult, PublicEffectState, PublicError};
 use crate::pycompat;
 
-/// The label a settled header carries when nothing named why a call was
-/// skipped.
 const SKIPPED: &str = "Skipped";
 
-/// The label a proxied call settles under when its payload is not a result the
-/// remote model accepts.
 const NO_RESULT: &str = "No result";
 
 impl EffectResultDisplay {
-    /// The header of a call that failed. The subject is unchanged, so a failed
-    /// call still names what it was acting on.
     #[must_use]
     pub fn failed(call: &EffectCallDisplay) -> Self {
         Self {
@@ -41,7 +32,6 @@ impl EffectResultDisplay {
         }
     }
 
-    /// The header of a call that never ran to completion.
     #[must_use]
     pub fn skipped(tool_name: &str) -> Self {
         Self {
@@ -54,13 +44,6 @@ impl EffectResultDisplay {
         }
     }
 
-    /// The header a proxied call settles under.
-    ///
-    /// The reference reads the three branches in this order and stops at the
-    /// first that answers: an errored call reports what went wrong, a skipped
-    /// call reports why it never ran, and only then does the proxy read the
-    /// result its server sent. Ordering them anywhere but here would let a
-    /// remote failure render as a success.
     #[must_use]
     pub fn for_remote(
         remote: &RemoteToolOrigin,
@@ -91,10 +74,6 @@ impl EffectResultDisplay {
                 suffix: String::new(),
             };
         }
-        // A payload the remote result model does not accept settles as a
-        // failure: the reference's proxies check the result's class before
-        // reading it and report having no result rather than presenting a shape
-        // they cannot read.
         let Ok(result) = serde_json::from_value::<RemoteToolResult>(settled.output.clone()) else {
             return Self {
                 success: false,
@@ -105,10 +84,6 @@ impl EffectResultDisplay {
                 suffix: String::new(),
             };
         };
-        // Only the proxy's own result answers for the call. The server's own
-        // structured content says nothing about whether the call succeeded, so
-        // a payload that is not the proxy's settles from what this port knows:
-        // the call answered, under the name the origin carries.
         let (ok, answered) = if result.is_the_proxys_own() {
             let answered = result
                 .tool
@@ -128,11 +103,6 @@ impl EffectResultDisplay {
         }
     }
 
-    /// The header of a cancelled call, or nothing when it produced no result.
-    ///
-    /// A cancellation is the one settled state the reference lets carry a null
-    /// display, because a call cancelled before it produced anything has no
-    /// result to present.
     #[must_use]
     pub fn cancelled(tool_name: &str, output: &Value, emitted: &Value) -> Option<Self> {
         if let Ok(display) = serde_json::from_value::<Self>(emitted.clone()) {
@@ -141,10 +111,6 @@ impl EffectResultDisplay {
         (!output.is_null()).then(|| Self::skipped(tool_name))
     }
 
-    /// The header of a completed call, read from its typed output.
-    ///
-    /// A tool that emitted its own result display keeps it: the reference
-    /// widgets consume `state.display` without re-deriving it.
     #[must_use]
     pub fn completed(
         kind: ToolEffectKind,
@@ -155,8 +121,6 @@ impl EffectResultDisplay {
         Self::completed_at(kind, call, output, emitted, None)
     }
 
-    /// The same, for a session sitting in `working_directory`, which is what a
-    /// file path the result names is displayed against.
     #[must_use]
     pub fn completed_at(
         kind: ToolEffectKind,
@@ -181,8 +145,6 @@ impl EffectResultDisplay {
             message,
             suffix,
         } = completed_header(kind, call, output, working_directory);
-        // Reference `Task.get_result_display`: the header counts the child's
-        // turns, and a child that did not run to its end reads as interrupted.
         if kind == ToolEffectKind::Subagent
             && let Some(completed) = output.get("completed").and_then(Value::as_bool)
         {
@@ -235,14 +197,9 @@ impl EffectResultDisplay {
     }
 }
 
-/// The three strings a settled effect's header is built from, named so a caller
-/// cannot transpose them.
 struct Header {
-    /// What the tool did, in the past tense a client renders.
     verb: String,
-    /// What it did it to.
     message: String,
-    /// The parenthetical a truncated or capped result carries, empty otherwise.
     suffix: String,
 }
 
@@ -256,17 +213,12 @@ impl Header {
     }
 }
 
-/// The header a settled call publishes, per effect kind.
-///
-/// Reference builds each one from the tool's own typed result, so the shape a
-/// client renders is one table rather than a widget per tool.
 fn completed_header(
     kind: ToolEffectKind,
     call: &EffectCallDisplay,
     output: &Value,
     working_directory: Option<&Path>,
 ) -> Header {
-    /// The parenthetical a capped or clipped result carries.
     const TRUNCATED: &str = "(truncated)";
     let truncated = |clipped: bool| if clipped { TRUNCATED } else { "" };
 
@@ -285,8 +237,6 @@ fn completed_header(
             let word = if lines == 1 { "line" } else { "lines" };
             let path = string_argument(output, FILE_PATH_KEYS);
             let shown = display_file_path(&path, working_directory);
-            // Reference `ReadFileTool.get_result_display` joins both marks with
-            // a space, the scratchpad one first.
             let suffix = [
                 scratchpad_suffix(&path),
                 truncated(read_was_truncated(output, lines)),
@@ -385,11 +335,6 @@ fn completed_header(
     }
 }
 
-/// Reference `_persisted_effect_state` (`vibe/app_server/_projection.py`):
-/// how a replayed call settled, read from the answer its transcript holds.
-/// A call with no answer was cut off by the session's end; a tagged answer is
-/// a cancellation or a failure; an answer with a recorded result settles as
-/// that result presented.
 #[must_use]
 pub fn persisted_effect_state(
     detail: &EffectDetail,
@@ -460,8 +405,6 @@ pub fn persisted_effect_state(
         .and_then(|presentation| presentation.get("display"))
         .and_then(|display| serde_json::from_value(display.clone()).ok())
         .unwrap_or_else(|| plain(&display_message, true));
-    // The reference keeps fractional milliseconds; a call that ran is never
-    // reported as taking none.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let duration_ms = persisted
         .duration

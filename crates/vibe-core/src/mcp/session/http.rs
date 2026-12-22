@@ -1,7 +1,3 @@
-//! The streamable HTTP transport: every message a `POST`, every answer a JSON
-//! body or an event stream, and a standing `GET` for what the server sends
-//! outside an answer.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
@@ -15,22 +11,13 @@ use url::Url;
 use super::{Inbound, SessionError, protocol};
 use crate::sync::lock;
 
-/// Reference `create_vibe_mcp_http_client` names the client unless the entry
-/// declares its own user agent. The product token is the reference's; the
-/// version is this build's, as `telemetry_user_agent` reports it.
 const USER_AGENT_PRODUCT: &str = "MistralAI-VibeCLI";
 
-/// SDK `create_mcp_http_client` and reference `_MCP_DEFAULT_TIMEOUT`: the
-/// connect and write budget of every HTTP exchange.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
-/// Reference `_MCP_DEFAULT_SSE_READ_TIMEOUT`: how long one read of an answer
-/// may wait, which bounds the silence of a streamed answer.
 const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// How long the handshake waits for the standing `GET` to be answered.
 const LISTENING_STREAM_WAIT: Duration = Duration::from_secs(1);
 
-/// What every exchange of one HTTP session shares.
 struct HttpShared {
     session_id: StdMutex<Option<HeaderValue>>,
     protocol_version: StdMutex<Option<HeaderValue>>,
@@ -101,9 +88,6 @@ impl HttpChannel {
         }
     }
 
-    /// SDK `StreamableHTTPTransport._prepare_headers`: the base headers, the
-    /// session id once the server assigned one, and the negotiated revision
-    /// once the handshake settled it.
     fn prepared(shared: &HttpShared, base: &HeaderMap) -> HeaderMap {
         let mut headers = base.clone();
         if let Some(session) = lock(&shared.session_id).as_ref() {
@@ -115,9 +99,6 @@ impl HttpChannel {
         headers
     }
 
-    /// Posts a request and pumps whatever answers it into the session's
-    /// queue, from a task of its own so that a request the server makes
-    /// mid-stream is answered while the stream stays open.
     pub(super) fn post_request(&mut self, message: &Value, initialize: bool) {
         let client = self.client.clone();
         let url = self.url.clone();
@@ -154,8 +135,6 @@ impl HttpChannel {
         }));
     }
 
-    /// Posts a notification or an answer, which the server acknowledges
-    /// without a body.
     pub(super) async fn post_notification(&mut self, message: &Value) -> Result<(), SessionError> {
         let initialized =
             message.get("method").and_then(Value::as_str) == Some("notifications/initialized");
@@ -177,16 +156,7 @@ impl HttpChannel {
         Ok(())
     }
 
-    /// SDK `handle_get_stream`: once a session the server named is
-    /// initialized, a standing `GET` carries whatever the server sends outside a request's own answer.
-    ///
-    /// The SDK starts it before the session's next request reaches the
-    /// transport, so the server meets the `GET` first. The wait for its answer
-    /// to begin is what keeps that order here, bounded so a server that holds
-    /// the stream's headers back delays nothing.
     async fn open_listening_stream(&mut self) {
-        // The SDK opens it only on a session the server named: without an
-        // `Mcp-Session-Id` it returns before sending anything.
         let has_session = lock(&self.shared.session_id).is_some();
         if !has_session {
             return;
@@ -236,8 +206,6 @@ impl Drop for HttpChannel {
     }
 }
 
-/// Forwards the JSON-RPC messages of one HTTP answer, a JSON body or an event
-/// stream, into the session's queue.
 async fn pump(mut response: reqwest::Response, sender: &mpsc::UnboundedSender<Inbound>) {
     let event_stream = response
         .headers()
@@ -277,7 +245,6 @@ async fn pump(mut response: reqwest::Response, sender: &mpsc::UnboundedSender<In
     }
 }
 
-/// Splits the next complete event off an event-stream buffer.
 pub(super) fn take_event(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
     let lf = buffer.windows(2).position(|window| window == b"\n\n");
     let crlf = buffer.windows(4).position(|window| window == b"\r\n\r\n");
@@ -292,7 +259,6 @@ pub(super) fn take_event(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
     Some(event)
 }
 
-/// The data of a `message` event, which is the only kind carrying JSON-RPC.
 pub(super) fn event_data(event: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(event).ok()?;
     let mut kind = "message";

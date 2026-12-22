@@ -1,18 +1,3 @@
-//! Differential oracle for the skills a session loads and the registry
-//! lifecycle behind them.
-//!
-//! The corpus `scripts/parity/skills.py` captures carries six families this
-//! module replays: `loading` (one skill's load, its `agents/openai.yaml` policy
-//! and the path it is published under), `installedMarks` (the `enabled` and
-//! `locked` flags of a skills browser row), `lifecycle` (what a session
-//! publishes, pins and lists as installed with the registry experiment on),
-//! `sync` (the session-start sync and the pin ledger), `service` (what the
-//! `skills/*` methods call) and `ledger` (the per-repository records). The
-//! reference drives its registry through a scripted client; this port drives
-//! its own over HTTP against a scripted registry that answers the same
-//! payloads, so the transport is measured too. Every family is compared whole
-//! and none is ledgered.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -80,8 +65,6 @@ pub(super) struct LifecycleCase {
     issues: Vec<Value>,
 }
 
-/// One `sync` or `service` scenario: the state seeded before the operation,
-/// the registry the scripted server answers, and what the reference observed.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct RegistryCase {
@@ -109,7 +92,6 @@ pub(super) struct RegistryCase {
     state: Value,
 }
 
-/// Replays the six families, answering how many scenarios ran.
 pub(super) fn replay(
     loading: &[LoadingCase],
     marks: &[MarksCase],
@@ -213,13 +195,6 @@ fn source_named(source: &str) -> SkillSource {
     }
 }
 
-// --------------------------------------------------------------------------
-// Scenario trees
-// --------------------------------------------------------------------------
-
-/// The four scenario roots under a canonical scratch directory, `home` doubling
-/// as the operator's home and `home/.vibe` as the Vibe home, with the tree
-/// written under them.
 fn scenario_roots(scratch: &Path, tree: &Tree) -> BTreeMap<String, PathBuf> {
     let base = crate::platform::canonicalize(scratch).expect("the scratch directory resolves");
     let mut roots = BTreeMap::new();
@@ -253,8 +228,6 @@ fn symlink(target: &Path, link: &Path) -> bool {
     }
 }
 
-/// The label of a skill file as the reference records it: the directory
-/// resolved and the file name kept.
 fn label_skill_file(path: &Path, roots: &BTreeMap<String, PathBuf>) -> Option<(String, String)> {
     let (root, relative) = label_path(path.parent()?, roots)?;
     let name = path.file_name()?.to_string_lossy();
@@ -287,10 +260,6 @@ fn issue_records(
         .map(|(kind, root, relative)| json!({"kind": kind, "root": root, "relPath": relative}))
         .collect()
 }
-
-// --------------------------------------------------------------------------
-// loading
-// --------------------------------------------------------------------------
 
 fn loading_answer(case: &LoadingCase) -> (Vec<Value>, Vec<Value>) {
     let scratch = tempfile::tempdir().expect("a scratch directory is available");
@@ -349,12 +318,6 @@ fn loading_answer(case: &LoadingCase) -> (Vec<Value>, Vec<Value>) {
     (published, issue_records(&catalog.issues, &roots))
 }
 
-// --------------------------------------------------------------------------
-// lifecycle
-// --------------------------------------------------------------------------
-
-/// Writes the store versions, manifests, alias records, ledger entries and
-/// announced versions a scenario starts from.
 fn seed_registry(
     vibe_home: &Path,
     project: &Path,
@@ -496,12 +459,6 @@ fn lifecycle_answer(case: &LifecycleCase) -> Value {
     })
 }
 
-// --------------------------------------------------------------------------
-// The scripted registry
-// --------------------------------------------------------------------------
-
-/// The payload one version of a scripted skill answers, matching the capture
-/// script's `_registry_payload`.
 fn registry_payload(skill_id: &str, version: i64, entry: &Value) -> Value {
     let text = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or_default();
     let latest = entry
@@ -538,7 +495,6 @@ fn registry_payload(skill_id: &str, version: i64, entry: &Value) -> Value {
     })
 }
 
-/// What the scripted registry answers one request with: a status and a body.
 fn route(
     spec: &Map<String, Value>,
     path: &str,
@@ -637,8 +593,6 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Serves the scripted registry on a loopback port, logging every request
-/// the way the capture's fake client does, and answers its base URL.
 async fn serve_registry(spec: Map<String, Value>, log: Arc<Mutex<Vec<Value>>>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -693,17 +647,11 @@ async fn serve_registry(spec: Map<String, Value>, log: Arc<Mutex<Vec<Value>>>) -
     format!("http://{address}")
 }
 
-/// Requests in one canonical order, so the two sides compare as multisets:
-/// the reference resolves its pins from a set and fetches concurrently.
 fn sorted_requests(requests: &[Value]) -> Vec<Value> {
     let mut requests = requests.to_vec();
     requests.sort_by_key(Value::to_string);
     requests
 }
-
-// --------------------------------------------------------------------------
-// sync and service
-// --------------------------------------------------------------------------
 
 fn registry_state(vibe_home: &Path, project: &Path) -> Value {
     let store_root = store::store_root(vibe_home);
@@ -990,10 +938,6 @@ async fn registry_answer(family: &str, case: &RegistryCase) -> Value {
         "state": registry_state(&vibe_home, &project),
     })
 }
-
-// --------------------------------------------------------------------------
-// ledger
-// --------------------------------------------------------------------------
 
 fn union_records(vibe_home: &Path) -> Value {
     json!(

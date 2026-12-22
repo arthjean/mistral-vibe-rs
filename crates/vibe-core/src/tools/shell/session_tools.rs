@@ -1,12 +1,3 @@
-//! The four tools a managed session is addressed through.
-//!
-//! `<family>_output` polls a session's log, `<family>_stdin` feeds it,
-//! `<family>_sessions` lists, inspects, kills and resets, and
-//! `<family>_log_file` reads or writes a log by path. All four answer for a
-//! session that is still running and for one a previous process left behind,
-//! which is why they read through [`SessionHandle`] rather than through a live
-//! terminal.
-
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -32,10 +23,6 @@ use super::session_info::{
 use super::specs::CONTROL_KEYS;
 use super::{PUMP_INTERVAL, process_error};
 
-// --------------------------------------------------------------------------
-// <family>_output, _stdin, _sessions and _log_file
-// --------------------------------------------------------------------------
-
 pub(super) async fn run_output(
     shell: Arc<SessionShell>,
     arguments: Value,
@@ -47,10 +34,6 @@ pub(super) async fn run_output(
         .to_owned();
     let cursor = arguments["cursor"].as_u64().unwrap_or(0);
     let limit = byte_limit(&arguments, &output, limits.max_inline_bytes);
-    // Reference `read_output` answers an orphan from its manifest and its log,
-    // which is what makes a build a previous process left running readable
-    // rather than lost, and it answers it without waiting: nothing is still
-    // writing to that log.
     let handle = session_handle(&shell, &session_id).await?;
     if let SessionHandle::Live(session) = &handle {
         let wait = arguments["wait_seconds"]
@@ -58,11 +41,6 @@ pub(super) async fn run_output(
             .unwrap_or(0.0)
             .clamp(0.0, limits.max_poll_seconds);
         let deadline = Instant::now() + Duration::from_secs_f64(wait);
-        // Reference `read_output` waits for the session to exit, for a full
-        // window to accumulate, or for the deadline. Returning on the first
-        // byte instead would answer a poll of an interactive session with the
-        // echo of what was just written to it rather than with what the program
-        // then said.
         while Instant::now() < deadline
             && session.is_running()
             && log_size(&session.log_path).saturating_sub(cursor) < limit as u64
@@ -89,12 +67,7 @@ pub(super) async fn run_stdin(
     let session_id = string_argument(&arguments, "session_id")
         .unwrap_or_default()
         .to_owned();
-    // The payload is decoded before the session is even looked up, so a
-    // malformed one never reaches a process.
     let bytes = stdin_bytes(shell.family, &arguments)?;
-    // Reference `write_bytes` refuses an empty payload before it looks the
-    // session up: nothing would reach the process, and a call that writes
-    // nothing is a mistake rather than a no-op.
     if bytes.is_empty() {
         return Err(ToolError::Execution(
             "the stdin payload is empty; send at least one byte".to_owned(),
@@ -118,10 +91,6 @@ pub(super) async fn run_stdin(
         .into_output(json!({"kind": "shell", "command": session.command})))
 }
 
-/// The bytes one stdin call writes.
-///
-/// The reference model accepts exactly one of the three inputs and rejects
-/// anything else, so there is no precedence to apply.
 pub(super) fn stdin_bytes(family: ShellFamily, arguments: &Value) -> Result<Vec<u8>, ToolError> {
     let text = string_argument(arguments, "text");
     let control = arguments
@@ -139,8 +108,6 @@ pub(super) fn stdin_bytes(family: ShellFamily, arguments: &Value) -> Result<Vec<
         });
     }
     if let Some(text) = text {
-        // Reference `WindowsShellStdin._build_payload`: a console reads a line
-        // as ended by a carriage return, so every line ending becomes one.
         if family == ShellFamily::PowerShell {
             return Ok(text.replace("\r\n", "\n").replace('\n', "\r").into_bytes());
         }
@@ -169,9 +136,6 @@ pub(super) fn stdin_bytes(family: ShellFamily, arguments: &Value) -> Result<Vec<
         })
 }
 
-/// Reference `BashSessionsResult`, whose seven fields every action answers:
-/// the ones an action has nothing to say about are published as null rather
-/// than left out, so the four actions publish one shape.
 #[derive(Default)]
 struct SessionsResult {
     sessions: Vec<Value>,
@@ -210,16 +174,11 @@ pub(super) async fn run_sessions(
                 .values()
                 .map(|session| session.info())
                 .collect::<Vec<_>>();
-            // Reference `list_sessions` appends the orphans a live session does
-            // not shadow, so a client that restarted still sees what it left.
             for (id, manifest) in shell.orphans() {
                 if !sessions.contains_key(&id) {
                     infos.push(SessionInfo::from_manifest(&id, &manifest)?);
                 }
             }
-            // Reference `list_sessions` sorts on `SessionInfo.created_at`, the
-            // ISO-8601 string itself, and a fixed-width UTC instant orders
-            // lexically the way it orders chronologically.
             infos.sort_by(|left, right| {
                 left.created_at
                     .cmp(&right.created_at)
@@ -236,9 +195,6 @@ pub(super) async fn run_sessions(
             })))
         }
         "inspect" => {
-            // Reference `inspect_session` positions the window at the end of
-            // the log rather than at its start: an inspection reports what a
-            // session is doing now, not how it began.
             let handle = required_handle(&shell, &arguments, "inspect").await?;
             let info = handle.info();
             let log_path = handle.log_path();
@@ -259,13 +215,7 @@ pub(super) async fn run_sessions(
             .into_output(json!({"kind": "shell", "command": info.command})))
         }
         "kill" => {
-            // A session is owned by the Vibe session, not by the turn that
-            // started it, which is what the reference does: any turn may
-            // stop any session of the family.
             let session = required_session(&shell, &arguments, "kill").await?;
-            // Reference `kill` keeps the session in its table: a killed
-            // session is still listed, inspected and read, and killing it
-            // again answers its record rather than refusing.
             kill_managed_session(&shell, &session, SessionStatus::Killed).await?;
             let display = json!({"kind": "shell", "command": session.command});
             Ok(SessionsResult {
@@ -284,9 +234,6 @@ pub(super) async fn run_sessions(
                 .values()
                 .cloned()
                 .collect::<Vec<_>>();
-            // Reference `reset` answers the sessions it stopped, which are the
-            // ones still running: a session that already settled is neither
-            // killed again nor reported.
             let mut killed = Vec::new();
             for session in &sessions {
                 if session.is_running() {
@@ -295,10 +242,6 @@ pub(super) async fn run_sessions(
                 }
             }
             if arguments["clear_logs"].as_bool().unwrap_or(false) {
-                // Only a reset that clears the logs forgets the sessions: the
-                // records it would answer from are what it deletes. Every file
-                // of this family in the sessions directory goes, whichever
-                // session wrote it and whether or not one did.
                 shell.managed.lock().await.clear();
                 sync::lock(&shell.orphaned).clear();
                 let prefix = format!("{}_", shell.family.name());
@@ -327,9 +270,6 @@ pub(super) async fn run_sessions(
                 "command": shell.family.tool_name("sessions reset"),
             })))
         }
-        // The reference declares the four actions as a literal on the argument
-        // model, so a fifth is refused where an argument is refused rather than
-        // answered with a result naming an action that does not exist.
         other => Err(ToolError::SchemaViolation {
             path: "/action".to_owned(),
             message: format!(
@@ -375,8 +315,6 @@ pub(super) async fn run_log_file(
         "read" => {
             let offset = arguments["offset"].as_u64().unwrap_or(0);
             let limit = byte_limit(&arguments, &output, limits.max_inline_bytes);
-            // Reference `read_log_file` trims a cut character only while the
-            // session behind the path is still writing to it.
             let running = is_running_log(&shell, &path).await;
             let (content, next_cursor, truncated) =
                 read_file_window(&path, offset, limit, running)?;
@@ -396,8 +334,6 @@ pub(super) async fn run_log_file(
             })))
         }
         "write" | "append" => {
-            // Reference `BashLogFile.run` refuses a write that names no
-            // content before it touches the file.
             let Some(content) = string_argument(&arguments, "content") else {
                 return Err(ToolError::Execution(format!(
                     "`content` is required to {action} a log"
@@ -437,8 +373,6 @@ pub(super) async fn run_log_file(
                 "command": shell.family.tool_name(&format!("log_file {action}")),
             })))
         }
-        // As with the sessions tool, the reference declares the actions as a
-        // literal on the argument model.
         other => Err(ToolError::SchemaViolation {
             path: "/action".to_owned(),
             message: format!(
@@ -449,8 +383,6 @@ pub(super) async fn run_log_file(
     }
 }
 
-/// Reference `BashLogFileResult`: a read fills the window fields and a write
-/// fills the byte count, and each publishes the other as null.
 #[derive(Default)]
 struct LogFileResult {
     content: Option<String>,
@@ -469,25 +401,10 @@ fn log_file_document(action: &str, path: &Path, result: LogFileResult) -> Docume
         .field("bytes_written", json!(result.bytes_written))
 }
 
-/// The log this call touches.
-///
-/// Reference `_resolve_log_path` reads the session's own `output_path` through
-/// `info`, so a `session_id` naming no live session and no orphan is refused
-/// there rather than turned into a path that merely happens not to exist. The
-/// distinction is what keeps an unknown session an error while a session whose
-/// log was removed still answers.
-///
-/// What the session answers with is still held to the sessions directory. An
-/// orphan's `output_path` is read out of a manifest another process wrote into
-/// a directory this port shares with the reference implementation, so it is
-/// input rather than a fact, and a manifest is not allowed to aim a read or a
-/// write anywhere [`resolve_log_path`] would have refused.
 async fn log_path_of(shell: &SessionShell, arguments: &Value) -> Result<PathBuf, ToolError> {
     let Some(session_id) = string_argument(arguments, "session_id") else {
         return resolve_log_path(shell, arguments);
     };
-    // A session id names a file inside the session directory, so it is held to
-    // the same rule as a relative path: one component, this family's.
     if !is_family_session_id(shell.family, session_id) {
         return Err(ToolError::Execution(format!(
             "the log path must name a {} session file",
@@ -510,13 +427,6 @@ async fn log_path_of(shell: &SessionShell, arguments: &Value) -> Result<PathBuf,
     Ok(path)
 }
 
-/// The file a `<family>_log_file` call addresses by `relative_path`.
-///
-/// Reference `resolve_log_path`: the path is joined to the shell-tool
-/// directory and resolved, symlinks included, and must stay under it, so a
-/// `..` that lands back inside is accepted while a link aiming out is not.
-/// Anything under the sessions directory must carry this family's prefix,
-/// which keeps another family's session files out of reach.
 fn resolve_log_path(shell: &SessionShell, arguments: &Value) -> Result<PathBuf, ToolError> {
     let Some(relative) =
         string_argument(arguments, "relative_path").filter(|path| !path.is_empty())
@@ -537,8 +447,6 @@ fn resolve_log_path(shell: &SessionShell, arguments: &Value) -> Result<PathBuf, 
     Ok(candidate)
 }
 
-/// Reference `_reject_other_family_session_log`: a path under the sessions
-/// directory must be named after this family's sessions.
 fn refuse_other_family_session_log(shell: &SessionShell, path: &Path) -> Result<(), ToolError> {
     if !path.starts_with(resolve_lenient(&shell.sessions_directory())) {
         return Ok(());
@@ -557,7 +465,6 @@ fn refuse_other_family_session_log(shell: &SessionShell, path: &Path) -> Result<
     )))
 }
 
-/// Whether `candidate` is one plain name belonging to `family`.
 pub(super) fn is_family_session_id(family: ShellFamily, candidate: &str) -> bool {
     let mut components = Path::new(candidate).components();
     matches!(components.next(), Some(Component::Normal(_)))
@@ -565,7 +472,6 @@ pub(super) fn is_family_session_id(family: ShellFamily, candidate: &str) -> bool
         && candidate.starts_with(&format!("{}_", family.name()))
 }
 
-/// Whether `path` is the log of a session still writing to it.
 async fn is_running_log(shell: &SessionShell, path: &Path) -> bool {
     shell
         .managed

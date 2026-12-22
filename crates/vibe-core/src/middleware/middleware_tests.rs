@@ -4,9 +4,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::*;
 use crate::provider::Usage;
 
-/// A policy that answers whatever it was built with, and records every reset it
-/// was told about, so a test can prove both what the pipeline resolved and what
-/// it never polled.
 struct Scripted {
     answer: MiddlewareResult,
     polls: AtomicUsize,
@@ -77,8 +74,6 @@ fn context<'a>(
 
 #[test]
 fn the_vocabulary_declares_exactly_the_reference_variants() {
-    // The action set and the reset-reason set are the contract every later
-    // policy is written against, so their shape is pinned rather than implied.
     let actions = [
         MiddlewareAction::Continue,
         MiddlewareAction::Stop,
@@ -249,8 +244,6 @@ fn every_registered_policy_receives_the_reset_reason() {
 fn each_limit_policy_names_its_public_stop_reason() {
     let compaction = CompactionSettings::default();
 
-    // Reference `steps - 1 >= max_turns`: the operator's message is a step,
-    // so three model turns are spent at four steps.
     let at_the_step_limit = stats(4, 0, 0, 0);
     let turns =
         TurnLimitMiddleware::new(3).before_turn(&context(&at_the_step_limit, 0, &compaction));
@@ -291,8 +284,6 @@ fn each_limit_policy_names_its_public_stop_reason() {
 
 #[test]
 fn the_turn_limit_precedes_compaction_in_registration_order() {
-    // The reference registers the limits before automatic compaction, so a
-    // conversation that reaches both in the same cycle stops.
     let mut pipeline = MiddlewarePipeline::from_limits(&EngineLimits {
         max_steps: 1,
         ..EngineLimits::default()
@@ -336,8 +327,6 @@ fn an_absent_price_limit_registers_no_policy() {
     );
 }
 
-/// US-149: `AutoCompactMiddleware` compares the threshold the configuration
-/// declared against the context size the last completion wrote.
 #[test]
 fn auto_compaction_fires_at_or_above_a_positive_threshold() {
     let settings = |auto_compact_threshold| CompactionSettings {
@@ -369,8 +358,6 @@ fn auto_compaction_fires_at_or_above_a_positive_threshold() {
         "a context below the threshold proceeds"
     );
 
-    // `auto_compact_threshold = 0` is how the reference disables automatic
-    // compaction, whatever the context size.
     let disabled = settings(0);
     assert_eq!(
         policy
@@ -381,8 +368,6 @@ fn auto_compaction_fires_at_or_above_a_positive_threshold() {
     );
 }
 
-/// US-149: the limits are registered first, so a cycle that reaches a limit and
-/// the threshold at once stops rather than compacting.
 #[test]
 fn a_limit_and_the_threshold_in_one_cycle_resolve_to_stop() {
     let mut pipeline = MiddlewarePipeline::from_limits(&EngineLimits {
@@ -399,14 +384,10 @@ fn a_limit_and_the_threshold_in_one_cycle_resolve_to_stop() {
     assert_eq!(both.action, MiddlewareAction::Stop);
     assert_eq!(both.stop_reason, Some(TurnStopReason::MaxSteps));
 
-    // Under the limit, the same cycle compacts, which is what proves the stop
-    // above came from precedence rather than from the policy never firing.
     let only_threshold = pipeline.before_turn(&context(&stats(0, 0, 0, 500_000), 0, &compaction));
     assert_eq!(only_threshold.action, MiddlewareAction::Compact);
 }
 
-/// US-157: the warning fires once, at half the window, and names the three
-/// quantities the reference's message names.
 #[test]
 fn the_context_warning_fires_once_at_half_the_window() {
     let window = CompactionSettings {
@@ -445,8 +426,6 @@ fn the_context_warning_fires_once_at_half_the_window() {
     );
 }
 
-/// US-157: a window of zero silences the policy, and only the compaction reset
-/// clears its latch, because this port also resets at the top of every turn.
 #[test]
 fn the_context_warning_is_silent_without_a_window_and_relatches_on_a_compaction() {
     let policy = ContextWarningMiddleware::default();
@@ -494,8 +473,6 @@ fn the_context_warning_is_silent_without_a_window_and_relatches_on_a_compaction(
     );
 }
 
-/// US-157: an injecting policy that fires alongside another leaves one
-/// injection joined by two newlines, in registration order.
 #[test]
 fn the_context_warning_aggregates_with_another_injection() {
     let mut pipeline = MiddlewarePipeline::new();

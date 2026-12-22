@@ -1,6 +1,3 @@
-//! The detail a callback entry carries, and the answer it settles with: an
-//! approval of a call, or the operator's answers to a question.
-
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -59,13 +56,10 @@ pub struct UserQuestionResult {
 pub struct ApprovalDecision {
     #[serde(rename = "type")]
     pub decision: ApprovalDecisionType,
-    /// Reference `ApprovalDecision.path_scope`: how far the operator chose to
-    /// grant the outside paths an approval names, null when they chose none.
     #[serde(default)]
     pub path_scope: Option<PathGrantScope>,
 }
 
-/// What a callback is asking the client for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -75,23 +69,14 @@ pub struct ApprovalDecision {
 pub enum CallbackDetail {
     Approval {
         effect: Box<EffectDetail>,
-        /// Reference `ApprovalCallbackDetail.required_permissions`: the
-        /// requirement models themselves, because a client renders what an
-        /// "allow always" would grant from the scope and the two patterns.
         #[serde(default)]
         required_permissions: Vec<PermissionRequirement>,
         #[serde(default)]
         choices: Vec<ApprovalDecisionType>,
-        /// Reference `ApprovalCallbackDetail.path_scope_choices`: the scopes
-        /// an approval of outside paths may be granted under, empty when it
-        /// names none.
         #[serde(default)]
         path_scope_choices: Vec<PathGrantScope>,
         #[serde(default)]
         related_entry_id: Option<String>,
-        /// Reference `ApprovalCallbackDetail.reason`: why an approval is asked
-        /// beyond the tool's own permission, which the static per-tool gate
-        /// never states.
         #[serde(default)]
         reason: Option<String>,
     },
@@ -103,11 +88,6 @@ pub enum CallbackDetail {
 }
 
 impl CallbackDetail {
-    /// The detail an engine-raised callback publishes.
-    ///
-    /// The engine names a kind and a prompt; the wire union wants a typed body,
-    /// so an approval borrows the generic effect shape and a question becomes a
-    /// single-question request.
     pub(crate) fn for_engine(kind: CallbackKind, prompt: &str) -> Self {
         match kind {
             CallbackKind::UserInput => Self::UserInput {
@@ -123,9 +103,6 @@ impl CallbackDetail {
                 },
                 related_entry_id: None,
             },
-            // A connector-authorization callback has no reference variant, and
-            // the app-server refuses to raise one. It is projected as the
-            // approval it behaves like rather than as an invented kind.
             CallbackKind::Approval | CallbackKind::ConnectorAuth => Self::Approval {
                 effect: Box::new(EffectDetail::for_call("callback", &json!({}))),
                 required_permissions: Vec::new(),
@@ -137,7 +114,6 @@ impl CallbackDetail {
         }
     }
 
-    /// The entry this callback relates to, when the caller named one.
     #[must_use]
     pub fn related_entry_id(&self) -> Option<&str> {
         match self {
@@ -151,7 +127,6 @@ impl CallbackDetail {
     }
 }
 
-/// What a client answered a callback with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -170,9 +145,6 @@ pub enum CallbackOutput {
 }
 
 impl CallbackOutput {
-    /// The answer an engine-resolved callback records, in the form `detail`
-    /// declares. A mismatched pair never reaches here: the app-server rejects
-    /// an output whose type is not the open callback's.
     pub(crate) fn accepted(detail: &CallbackDetail, value: Option<&str>) -> Self {
         match detail {
             CallbackDetail::Approval { .. } => Self::Approval {
@@ -199,7 +171,6 @@ impl CallbackOutput {
         }
     }
 
-    /// Whether the operator asked for the whole turn to stop.
     #[must_use]
     pub fn requests_turn_cancel(&self) -> bool {
         matches!(

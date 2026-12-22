@@ -1,15 +1,3 @@
-//! The line a message is written to `messages.jsonl` as.
-//!
-//! Reference `SessionLogger` writes `LLMMessage.model_dump(exclude_none=True,
-//! mode="json")` (`vibe/core/session/session_logger.py`), so a field the
-//! message does not carry is left out, and the keys follow the order
-//! `LLMMessage` declares them in (`vibe/core/types.py`). Writing that record
-//! here is what lets this port and the reference read each other's sessions.
-//!
-//! Reading accepts the record this port wrote before it adopted the
-//! reference's: tool answers keyed `call_id` with an `is_error` flag, flat tool
-//! calls and `reasoning` for the reasoning text.
-
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -17,7 +5,6 @@ use crate::events::{
     ManualShellRecord, ModelMessage, ModelToolCall, PersistedToolResult, PublicContentBlock,
 };
 
-/// Reference `TOOL_ERROR_TAG`, which marks the answer of a call that failed.
 const TOOL_ERROR_OPEN: &str = "<tool_error>";
 const TOOL_ERROR_CLOSE: &str = "</tool_error>";
 
@@ -27,8 +14,6 @@ struct FunctionRecord<'a> {
     arguments: &'a str,
 }
 
-/// Reference `ToolCall`, declared `id`, `index`, `function`, `type`,
-/// `presentation`.
 #[derive(Serialize)]
 struct ToolCallRecord<'a> {
     id: &'a str,
@@ -40,8 +25,6 @@ struct ToolCallRecord<'a> {
     presentation: Option<&'a Value>,
 }
 
-/// Reference `LLMMessage`, in its declaration order. `None` is a field the
-/// message does not carry; `model_dump(exclude_none=True)` leaves it out.
 #[derive(Serialize, Default)]
 struct MessageRecord<'a> {
     role: &'static str,
@@ -105,7 +88,6 @@ fn record(message: &ModelMessage) -> MessageRecord<'_> {
             let resources = attachments
                 .iter()
                 .filter_map(|block| match block {
-                    // `exclude_none` reaches into the resource too.
                     PublicContentBlock::Resource { resource } => Some(without_nulls(resource)),
                     _ => None,
                 })
@@ -175,7 +157,6 @@ fn record(message: &ModelMessage) -> MessageRecord<'_> {
     }
 }
 
-/// `value` without the object members that are `null`, at every depth.
 fn without_nulls(value: &Value) -> Value {
     match value {
         Value::Object(object) => Value::Object(
@@ -190,18 +171,14 @@ fn without_nulls(value: &Value) -> Value {
     }
 }
 
-/// The record `message` is written as, as a JSON value.
 pub(super) fn to_value(message: &ModelMessage) -> Result<Value, serde_json::Error> {
     serde_json::to_value(record(message))
 }
 
-/// The line `message` is written as, keys in the reference's order.
 pub(super) fn to_line(message: &ModelMessage) -> Result<Vec<u8>, serde_json::Error> {
     serde_json::to_vec(&record(message))
 }
 
-/// Reference `meta.json` `system_prompt`: the system message dumped whole,
-/// every field it does not carry written as its default.
 pub(super) fn system_prompt(message: &ModelMessage) -> Value {
     serde_json::json!({
         "role": "system",
@@ -224,8 +201,6 @@ pub(super) fn system_prompt(message: &ModelMessage) -> Value {
     })
 }
 
-/// Reference `_content_before`: a list of parts reads as its texts joined by
-/// newlines, and `None` as empty.
 fn content(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(text)) => text.clone(),
@@ -249,7 +224,6 @@ fn string(object: &Map<String, Value>, key: &str) -> Option<String> {
 fn tool_call(value: &Value) -> Option<ModelToolCall> {
     let object = value.as_object()?;
     let function = object.get("function").and_then(Value::as_object);
-    // This port's earlier record kept the name and arguments flat.
     let field = |key: &str| {
         function
             .and_then(|function| function.get(key))
@@ -268,15 +242,11 @@ fn tool_call(value: &Value) -> Option<ModelToolCall> {
     })
 }
 
-/// Whether a tool answer is a failure, read as reference `TaggedText` reads
-/// it: the whole answer wrapped in the tool error tag.
 fn is_tool_error(content: &str) -> bool {
     let trimmed = content.trim();
     trimmed.starts_with(TOOL_ERROR_OPEN) && trimmed.ends_with(TOOL_ERROR_CLOSE)
 }
 
-/// Reads one line of `messages.jsonl`, in the reference's record or this
-/// port's earlier one.
 pub(super) fn from_line(line: &str) -> Result<ModelMessage, String> {
     let value: Value = serde_json::from_str(line).map_err(|error| error.to_string())?;
     let object = value
@@ -312,7 +282,6 @@ pub(super) fn from_line(line: &str) -> Result<ModelMessage, String> {
                     resource: crate::events::canonical_user_resource(resource),
                 });
             }
-            // This port's earlier record kept both kinds as content blocks.
             if let Some(blocks) = object.get("attachments") {
                 attachments.extend(
                     serde_json::from_value::<Vec<PublicContentBlock>>(blocks.clone())

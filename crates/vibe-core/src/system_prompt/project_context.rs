@@ -1,18 +1,3 @@
-//! The repository snapshot the system prompt carries.
-//!
-//! Reference `ProjectContextProvider` (`vibe/core/system_prompt.py:37-154`)
-//! asks git three metadata questions in parallel (the current branch, the
-//! remote branches, the recent commits) and never runs `git status`: status
-//! can push working-tree contents through clean and process filters the
-//! repository configures, and this runs before any trust prompt, outside the
-//! shell permission boundary. Every call carries `-c core.fsmonitor=` and
-//! `--no-optional-locks` for the same reason, and the executable is the
-//! trusted one worktree operations resolve, never one the project ships.
-//!
-//! The answer is cached per resolved root for the life of the process, as the
-//! reference's module-level cache is: a session reads the repository as it was
-//! when the first prompt of that root was built, errors included.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -23,14 +8,10 @@ use crate::child::output_with_deadline;
 use crate::platform::BackgroundCommand as _;
 use crate::sync;
 
-/// The ceiling reference `_fetch_git_status` puts on every call, whatever
-/// `project_context.timeout_seconds` says.
 const MAX_TIMEOUT_SECONDS: f64 = 10.0;
 
-/// How often a running git call is polled for completion.
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 
-/// The two `project_context` keys. Reference `ProjectContextConfig`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProjectContextSettings {
     pub default_commit_count: i64,
@@ -47,8 +28,6 @@ impl Default for ProjectContextSettings {
 }
 
 impl ProjectContextSettings {
-    /// Reads the `project_context` table of a merged document, keeping the
-    /// default for a key that is absent or of the wrong type.
     #[must_use]
     pub fn from_table(table: Option<&toml::Table>) -> Self {
         let defaults = Self::default();
@@ -72,31 +51,19 @@ impl ProjectContextSettings {
     }
 }
 
-/// What git answered about a repository, or why it answered nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitContext {
-    /// The three questions were answered.
     Repository {
-        /// `git branch --show-current`, empty on a detached head.
         current_branch: String,
-        /// `master` when a remote-tracking `origin/master` exists, `main`
-        /// otherwise.
         main_branch: String,
-        /// `git log --oneline --decorate`, one line per commit, with a
-        /// trailing parenthetical dropped from each subject.
         recent_commits: Vec<String>,
     },
-    /// A call ran past its timeout.
     TimedOut,
-    /// Git refused: not a repository, no commit yet, or a git that failed.
     Unavailable,
-    /// Git could not be run at all, typically because no trusted executable
-    /// exists. The message is this port's own.
     Failed(String),
 }
 
 impl GitContext {
-    /// The text the project context template receives as `$git_status`.
     #[must_use]
     pub fn render(&self) -> String {
         match self {
@@ -122,7 +89,6 @@ impl GitContext {
     }
 }
 
-/// The repository snapshot for `root`, computed once per resolved root.
 #[must_use]
 pub fn git_context(root: &Path, settings: ProjectContextSettings) -> GitContext {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, GitContext>>> = OnceLock::new();
@@ -135,22 +101,13 @@ pub fn git_context(root: &Path, settings: ProjectContextSettings) -> GitContext 
     sync::lock(cache).entry(root).or_insert(answer).clone()
 }
 
-/// How one git call ended.
 enum CallOutcome {
     Success(String),
-    /// Git exited with a failure status.
     Refused,
     TimedOut,
-    /// Git could not be started or read.
     Broken(String),
 }
 
-/// Reference `_fetch_git_status`, uncached.
-///
-/// The calls run side by side and are all awaited before any is read, so a
-/// slow remote listing costs no more than the slowest call. Their outcomes are
-/// then read in the reference's order: the branch decides first, the remote
-/// listing is optional, and the log decides last.
 fn fetch_git_context(root: &Path, settings: ProjectContextSettings) -> GitContext {
     let Ok(git) = crate::worktree::git::git_executable(root) else {
         return GitContext::Failed("no trusted Git executable was found".to_owned());
@@ -210,13 +167,6 @@ fn failure(outcome: CallOutcome) -> GitContext {
     }
 }
 
-/// Reference `_parse_git_log`: every non-blank line, stripped, with the
-/// subject cut before its last `(` when the subject also holds a `)` and the
-/// `(` is not its first character.
-///
-/// `--decorate` prints the ref names before the subject, so they sit at index
-/// zero and survive; what the rule removes is a trailing parenthetical such as
-/// a pull request number.
 #[must_use]
 pub fn parse_git_log(output: &str) -> Vec<String> {
     let mut commits = Vec::new();
@@ -241,8 +191,6 @@ pub fn parse_git_log(output: &str) -> Vec<String> {
     commits
 }
 
-/// Runs one metadata call with the two options that keep a repository from
-/// running a command of its choosing, and waits for it up to `timeout`.
 fn run_git(git: &Path, root: &Path, arguments: &[&str], timeout: Duration) -> CallOutcome {
     let mut command = Command::new(git);
     command
@@ -259,8 +207,6 @@ fn run_git(git: &Path, root: &Path, arguments: &[&str], timeout: Duration) -> Ca
         Err(error) => return CallOutcome::Broken(error.to_string()),
     };
     if output.status.success() {
-        // Text mode in the reference: undecodable bytes are replaced and every
-        // line ending is read as `\n`.
         let text = String::from_utf8_lossy(&output.stdout)
             .replace("\r\n", "\n")
             .replace('\r', "\n");

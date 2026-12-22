@@ -1,14 +1,3 @@
-//! The guards that keep a capture from writing a corpus it should not.
-//!
-//! A driver pointed at this port's binary records the port, so it may never
-//! write a path the manifest lists: without `--output` it would fall back to
-//! the committed corpus, and the replay would then compare the port with
-//! itself. A reference capture pointed off the pin records a commit no replay
-//! accepts, so only `repin.py capture --commit` may start one. Both guards run
-//! before a driver captures anything, so these tests need no reference
-//! checkout: they run every driver that has a port flag, as the scan below
-//! finds them, and read what it refused.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -16,8 +5,6 @@ use super::REFERENCE_COMMIT;
 use super::manifest::load;
 use super::replay::repository;
 
-/// The flags through which a driver drives this port, as
-/// `provenance.PORT_FLAGS` lists them.
 const PORT_FLAGS: [&str; 6] = [
     "--server",
     "--agent",
@@ -27,7 +14,6 @@ const PORT_FLAGS: [&str; 6] = [
     "--vibe-acp",
 ];
 
-/// Every capture script, and the first port flag it declares.
 fn port_drivers() -> Vec<(PathBuf, &'static str)> {
     let root = repository();
     let mut scripts: Vec<PathBuf> = std::fs::read_dir(root.join("scripts/parity"))
@@ -70,8 +56,6 @@ fn run(script: &Path, arguments: &[&str], environment: &[(&str, &str)]) -> Outpu
     command.output().expect("python3 runs the driver")
 }
 
-/// Runs `arguments` against every port driver side by side, and returns
-/// each driver with what it answered.
 fn every_port_driver(
     arguments: impl Fn(&str) -> Vec<String> + Sync,
 ) -> Vec<(PathBuf, &'static str, Output)> {
@@ -181,9 +165,6 @@ fn an_off_pin_reference_capture_runs_only_through_repin() {
         );
     }
 
-    // Through `repin.py capture --commit` the guard lets the capture through
-    // to the environment check, and no environment is materialized for that
-    // commit here: the refusal is about the environment, not the commit.
     let sanctioned = "0123456789abcdef0123456789abcdef01234567";
     let output = run(
         &root.join("scripts/parity/tool_config.py"),
@@ -199,8 +180,6 @@ fn an_off_pin_reference_capture_runs_only_through_repin() {
     );
 }
 
-/// The drivers of the server session oracles, each mapping its scenarios
-/// through `reference.naming_scenarios`.
 const SESSION_DRIVERS: [&str; 7] = [
     "sessions",
     "review",
@@ -211,9 +190,6 @@ const SESSION_DRIVERS: [&str; 7] = [
     "app_server_protocol",
 ];
 
-/// A driver that a new reference breaks fails on the scenario it was
-/// capturing, by name, so the capture stops there and `repin.py capture`
-/// replaces nothing (US-014 of `tasks/prd-trustworthy-parity-v3.md`).
 #[test]
 fn a_session_driver_that_raises_names_the_scenario_it_was_capturing() {
     let root = repository();
@@ -254,12 +230,6 @@ else:
     );
 }
 
-/// From v3.0.0 the reference ships one backend and neither flag that chose
-/// between backends, so no driver passes `--legacy-harness` or
-/// `--experimental-harness` to either side, nor offers a `--harness` option.
-/// The one exception is a `REMOVED_BACKEND_FLAGS = (...)` declaration on a
-/// single line, which an argv oracle uses to record how a binary refuses the
-/// removed flags (`scripts/parity/acp.py`); it selects no backend.
 #[test]
 fn no_driver_passes_a_harness_flag() {
     let root = repository();
@@ -321,9 +291,6 @@ fn a_retired_commit_flag_exits_naming_the_one_that_remains() {
 
 #[test]
 fn every_driver_names_its_commit_through_the_shared_flag() {
-    // One spelling of the commit a capture measures: a driver declares it
-    // through `reference.add_commit_argument`, which also refuses the
-    // retired spellings, never by hand.
     let root = repository();
     let mut offending = Vec::new();
     let mut missing = Vec::new();
@@ -345,10 +312,6 @@ fn every_driver_names_its_commit_through_the_shared_flag() {
         if source.contains("\"--expected-commit\"") || source.contains("\"--allow-unpinned\"") {
             offending.push(path.display().to_string());
         }
-        // A driver that re-executes under the pinned reference and parses a
-        // command line takes the shared flag, so a retired spelling passed to
-        // it exits naming `--expected-commit` instead of argparse's generic
-        // refusal.
         if source.contains("reexecute_pinned(")
             && source.contains("parse_args(")
             && !source.contains("add_commit_argument(parser)")

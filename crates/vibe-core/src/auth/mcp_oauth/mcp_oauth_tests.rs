@@ -1,7 +1,3 @@
-//! The credential store's own contract: which entries a removal deletes, and
-//! how a snapshot puts them back. The login and refresh flows are measured
-//! against the reference by `crates/vibe-app-server/tests/mcp_oauth_parity_tests.rs`.
-
 use std::sync::Arc;
 
 use super::{McpOAuthError, McpOAuthStore, mcp_oauth_username};
@@ -30,7 +26,6 @@ fn held(backend: &MemoryKeyringBackend, alias: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// A store that refuses every call as the named failure.
 struct Refusing(KeyringFailure);
 
 impl KeyringBackend for Refusing {
@@ -91,8 +86,6 @@ fn a_snapshot_puts_back_what_a_removal_deleted() {
     );
 }
 
-/// Reference `restore_oauth_credentials`: an entry that was absent when the
-/// snapshot was taken is absent again afterward.
 #[test]
 fn a_restore_deletes_an_entry_the_snapshot_did_not_hold() {
     let backend = Arc::new(MemoryKeyringBackend::new());
@@ -109,8 +102,6 @@ fn a_restore_deletes_an_entry_the_snapshot_did_not_hold() {
     assert!(held(&backend, "docs").is_empty());
 }
 
-/// Reference `delete_oauth_credentials` on a host with no credential store:
-/// there is nothing to delete, and nothing to put back.
 #[test]
 fn a_host_without_a_store_neither_deletes_nor_restores() {
     let store = McpOAuthStore::new(Arc::new(Refusing(KeyringFailure::NoBackend)), false);
@@ -133,8 +124,6 @@ fn a_store_that_refuses_the_deletion_reports_the_cleanup_failure() {
     ));
 }
 
-/// Reference `VIBE_TEST_DISABLE_KEYRING`: every read is empty and a deletion
-/// reaches no store.
 #[test]
 fn a_disabled_store_reads_nothing() {
     let (backend, _) = seeded("docs");

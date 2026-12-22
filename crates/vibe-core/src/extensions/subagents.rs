@@ -1,14 +1,3 @@
-//! Delegation: a turn that runs another turn.
-//!
-//! A subagent is a child session with its own identifier and its own
-//! transcript, saved beneath its parent's (reference `create_child` roots the
-//! child's logger at `<parent session>/agents`) and linked into the parent's
-//! record. A depth ceiling keeps delegation from recursing, and the finalizer
-//! is what makes a dropped parent still settle its child, so a cancelled turn
-//! never leaves a delegation recorded as running. The reference bounds neither
-//! how long a child runs nor how long its answer is, so neither is bounded
-//! here.
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -24,12 +13,6 @@ use super::{ExtensionError, MAX_DELEGATION_DEPTH};
 use crate::engine::CancellationToken;
 use crate::storage::{CHILD_SESSIONS_DIRECTORY, SessionStore, StorageError};
 
-/// What a delegated run produced.
-///
-/// Reference `TaskResult` (`vibe/core/subagents.py:26`) declares `response`,
-/// `turns_used` and `completed`, and the runner is the only place that can
-/// count a turn or tell a natural end from a stopped one, so the outcome
-/// carries all three rather than the response alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubagentRun {
     pub response: String,
@@ -38,8 +21,6 @@ pub struct SubagentRun {
 }
 
 impl SubagentRun {
-    /// A run that ended without producing any of the counters, which is what a
-    /// cancellation, a timeout and a runner failure all report.
     #[must_use]
     pub fn unfinished(response: String) -> Self {
         Self {
@@ -69,24 +50,17 @@ pub enum ChildLoggingPolicy {
     Disabled,
 }
 
-/// What a running delegation reports to the call that started it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DelegationUpdate {
-    /// The child session exists and its parent's record links it.
     Linked(String),
-    /// One line of progress: a tool the child ran, and what it answered.
-    /// Reference `SubagentRunAccumulator.observe`.
     Progress(String),
 }
 
-/// Where a delegation's updates go.
 pub type DelegationSignal = Arc<dyn Fn(DelegationUpdate) + Send + Sync>;
 
 #[derive(Clone)]
 pub struct DelegationRequest {
     pub parent_session_id: String,
-    /// The call that asked for the delegation, which the parent's record
-    /// links the child under.
     pub tool_call_id: String,
     pub agent: AgentProfile,
     pub prompt: String,
@@ -110,7 +84,6 @@ impl std::fmt::Debug for DelegationRequest {
 pub struct ChildContext {
     pub parent_session_id: String,
     pub child_session_id: String,
-    /// The store the child's session is saved in, beneath its parent's.
     pub store: SessionStore,
     pub depth: u8,
     pub agent: AgentProfile,
@@ -122,7 +95,6 @@ pub struct ChildContext {
 }
 
 impl ChildContext {
-    /// Reports `update` to the call that started the delegation.
     pub fn report(&self, update: DelegationUpdate) {
         if let Some(signal) = &self.signal {
             signal(update);
@@ -131,15 +103,6 @@ impl ChildContext {
 }
 
 impl ChildContext {
-    /// Why this child may not delegate any further, or [`None`] when it still
-    /// may.
-    ///
-    /// Reference `TaskTool.run` refuses outright when the agent asking is
-    /// itself a subagent, so a child never forks a grandchild. Here the ceiling
-    /// [`SubagentManager::delegate`] applies reads the depth of the session the
-    /// call names, and a child calls the `task` its parent published, which
-    /// names the parent. So the child's own surface is where the same ceiling
-    /// has to be read, and this is what it reads.
     #[must_use]
     pub fn delegation_refusal(&self) -> Option<String> {
         (self.depth >= MAX_DELEGATION_DEPTH).then(|| {
@@ -167,8 +130,6 @@ pub struct DelegationEffect {
     pub public_session_id: String,
     pub status: DelegationStatus,
     pub result: String,
-    /// How many turns the child spent, carried through from the runner so the
-    /// `task` tool can publish the reference's own result fields.
     pub turns_used: u32,
     pub completed: bool,
 }
@@ -239,8 +200,6 @@ impl SubagentManager {
             "depth": depth,
             "logging": request.logging,
         }));
-        // Reference `run`: the child's session is written empty, then linked
-        // into its parent's record, before its turn starts.
         child_store.persist_empty(&mut metadata, now_ms)?;
         if let Err(error) = self.store.record_child_session(
             &request.parent_session_id,
@@ -251,8 +210,6 @@ impl SubagentManager {
                 "relative_path": format!("{CHILD_SESSIONS_DIRECTORY}/{}", metadata.directory),
             }),
         ) {
-            // Reference `run`: a child its parent could not link is deleted
-            // rather than left behind unreachable.
             let _ = child_store.delete(&child_session_id);
             return Err(error.into());
         }
@@ -297,8 +254,6 @@ impl SubagentManager {
                 }
             }
         };
-        // Closing the child session is cleanup: its failure is reported with the
-        // outcome rather than discarding work the subagent already completed.
         let result = match finalizer.finish().await {
             Ok(()) => run.response,
             Err(error) => format!(

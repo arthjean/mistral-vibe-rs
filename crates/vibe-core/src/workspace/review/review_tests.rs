@@ -3,10 +3,6 @@ use tempfile::tempdir;
 use super::*;
 use crate::checkpoints::{HunkSide, RETAINED_BYTES_LIMIT, ReviewFileStatus};
 
-/// A log is never shortened behind the caller it answers. The port used to
-/// drop the oldest checkpoint once 64 had accumulated, which silently
-/// retired identities a client was still holding; the ceiling replaced it,
-/// and the ceiling refuses rather than trims.
 #[test]
 fn the_log_is_never_shortened_behind_the_caller() {
     let root = tempdir().expect("workspace");
@@ -48,9 +44,6 @@ fn the_log_is_never_shortened_behind_the_caller() {
     );
 }
 
-/// Reaching the ceiling refuses the capture and says so once. The write
-/// itself still lands: the file changes, only its history stops being
-/// tracked, and the operator is told rather than left to discover it.
 #[test]
 fn a_full_log_refuses_the_capture_and_publishes_it() {
     let root = tempdir().expect("workspace");
@@ -99,11 +92,6 @@ fn a_full_log_refuses_the_capture_and_publishes_it() {
     );
 }
 
-/// A clear or a compaction replaces the message list every turn identifier
-/// is a position in, so the log is emptied rather than left pointing at
-/// positions that moved. A turn that was running is reopened at the new
-/// length, because the tool loop keeps writing after a mid-turn compaction
-/// and would otherwise have nothing to record against.
 #[test]
 fn a_message_list_reset_clears_the_log_and_reopens_a_running_turn() {
     let root = tempdir().expect("workspace");
@@ -143,9 +131,6 @@ fn a_message_list_reset_clears_the_log_and_reopens_a_running_turn() {
     );
 }
 
-/// A restore that cannot write every path reports the ones it could not and
-/// keeps the ones it could: a plan stopped halfway would leave the
-/// workspace in a state no version of it ever had.
 #[cfg(unix)]
 #[test]
 fn a_partial_restore_reports_its_failures_and_keeps_the_rest() {
@@ -171,8 +156,6 @@ fn a_partial_restore_reports_its_failures_and_keeps_the_rest() {
     }
     review.seal_turn().expect("seal turn");
 
-    // A restore writes in place, as the reference's does, so it is the
-    // file that has to refuse the write, not its directory.
     let locked = root.path().join("locked/held.txt");
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o444))
         .expect("seal the file");
@@ -198,12 +181,6 @@ fn a_partial_restore_reports_its_failures_and_keeps_the_rest() {
     );
 }
 
-/// The one distinction the port carries, on the implementation the server
-/// actually runs: nothing there is absence, and something there that will
-/// not open is a failure. Collapsing the second into the first would have
-/// the engine record a deletion nobody performed and offer to revert it.
-/// A write creates the directories it needs, as the reference's does, so a
-/// revert can restore a file whose directory was removed after it.
 #[test]
 fn the_disk_port_tells_an_absent_path_apart_from_an_unreadable_one() {
     let root = tempdir().expect("workspace");
@@ -238,9 +215,6 @@ fn the_disk_port_tells_an_absent_path_apart_from_an_unreadable_one() {
     assert!(!files.exists(&key("removed/again/restored.txt")));
 }
 
-/// The engine is fed by the turn boundaries the server already drives, so a
-/// session that ran two turns and saw one hand edit carries three owners
-/// and can answer what each of them changed.
 #[test]
 fn the_checkpoint_engine_records_the_turns_the_manager_runs() {
     let root = tempdir().expect("workspace");
@@ -260,7 +234,6 @@ fn the_checkpoint_engine_records_the_turns_the_manager_runs() {
         .expect("edit");
     review.seal_turn().expect("seal turn");
 
-    // The user edits the file between the turns, and nothing announces it.
     std::fs::write(root.path().join("wired.txt"), "one\ntwo\nby hand\n").expect("hand edit");
 
     review.begin_turn_at(2).expect("begin turn");
@@ -302,8 +275,6 @@ fn the_checkpoint_engine_records_the_turns_the_manager_runs() {
     assert_eq!(restorable, vec![key(root.path(), "wired.txt")]);
 }
 
-/// A rewind drops the turns at and after its point from the log and keeps
-/// the ones before, so a later rewind can still reach them.
 #[test]
 fn a_rewind_truncates_the_engine_log_at_its_point() {
     let root = tempdir().expect("workspace");
@@ -335,9 +306,6 @@ fn a_rewind_truncates_the_engine_log_at_its_point() {
     assert_eq!(turns, vec![1]);
 }
 
-// -- The review surface ---------------------------------------------------
-
-/// The key the log files `name` under: its resolved absolute path.
 fn key(root: &std::path::Path, name: &str) -> String {
     crate::platform::canonicalize(root)
         .expect("canonical root")
@@ -346,13 +314,11 @@ fn key(root: &std::path::Path, name: &str) -> String {
         .into_owned()
 }
 
-/// A manager over a fresh workspace holding `seed` at `main.txt`.
 fn seeded(root: &std::path::Path, seed: &str) -> ReviewManager {
     std::fs::write(root.join("main.txt"), seed).expect("seed file");
     ReviewManager::new(Arc::new(Workspace::open(root).expect("open")))
 }
 
-/// One turn replacing `from` with `to` in `main.txt`.
 fn edited_turn(review: &ReviewManager, message_index: usize, from: &str, to: &str) {
     review.begin_turn_at(message_index).expect("begin turn");
     review
@@ -395,9 +361,6 @@ fn the_review_surface_lists_the_file_a_turn_changed_with_its_regions() {
     assert_eq!(state.scopes[0].files[0].region_count, 1);
 }
 
-/// Rendering is an acting boundary. A hand edit made between two turns is
-/// captured when the panel is projected, in its own slot, rather than being
-/// absorbed into whichever turn touches the file next.
 #[test]
 fn rendering_reconciles_a_hand_edit_into_its_own_slot() {
     let root = tempdir().expect("workspace");
@@ -460,15 +423,11 @@ fn approving_leaves_disk_alone_and_reverting_writes_the_file_back() {
     );
 }
 
-/// Deciding is an acting boundary too. A hand edit made since the last look
-/// is sealed into its own slot before the decision lands, so reverting the
-/// turn the operator was reviewing does not take their work with it.
 #[test]
 fn deciding_reconciles_a_hand_edit_before_the_decision_lands() {
     let root = tempdir().expect("workspace");
     let review = seeded(root.path(), "one\ntail\n");
     edited_turn(&review, 1, "one\n", "one\ntwo\n");
-    // A hand edit nowhere near the turn's line, so nothing drags it.
     std::fs::write(root.path().join("main.txt"), "one\ntwo\ntail\nby hand\n").expect("hand edit");
 
     review
@@ -494,9 +453,6 @@ fn deciding_reconciles_a_hand_edit_before_the_decision_lands() {
     );
 }
 
-/// Anchoring is an acting boundary for the same reason: the whole-file
-/// anchors have to line up with the content the panel renders, which is
-/// disk, so a drift is folded in before the diff is taken.
 #[test]
 fn anchoring_reconciles_before_it_locates_the_pending_hunks() {
     let root = tempdir().expect("workspace");
@@ -524,9 +480,6 @@ fn anchoring_reconciles_before_it_locates_the_pending_hunks() {
     );
 }
 
-/// A decision is durable only once what it implies on disk has landed. When
-/// the write fails the log goes back to what it was, so the surface never
-/// reports a region decided against a file that did not change.
 #[cfg(unix)]
 #[test]
 fn a_write_that_does_not_land_rolls_the_decision_back() {
@@ -621,10 +574,6 @@ fn the_baseline_the_scope_diff_and_the_hunks_answer_from_the_log() {
     );
 }
 
-/// The rewind budget admits a capture of exactly its size and nothing past
-/// it: a file one byte over is refused whole, and once a turn has spent the
-/// budget even a one-byte file is. The large files are sparse, so the
-/// fixture costs no disk.
 #[test]
 fn the_rewind_budget_admits_its_exact_size_and_nothing_more() {
     let root = tempdir().expect("workspace");

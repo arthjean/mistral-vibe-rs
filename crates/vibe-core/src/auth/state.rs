@@ -1,14 +1,3 @@
-//! The six-state credential provenance assessment.
-//!
-//! Reference `vibe/setup/auth/auth_state.py`: for a provider's key variable,
-//! the assessment consults the process environment, the OS keyring and the
-//! global dotenv, and answers where the active credential comes from. The
-//! precedence mirrors how the reference loads credentials at startup: the
-//! dotenv is injected into the process environment before the keyring is read,
-//! so a dotenv entry wins over a keyring entry for the same key, and a value
-//! the environment carried before the dotenv load belongs
-//! to the process however many other sources hold copies.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -18,11 +7,8 @@ use crate::config::DotenvValues;
 
 use super::keyring::KeyringStore;
 
-/// The key variable of the shipped Mistral provider, the only provider whose
-/// credential this product owns and may therefore sign out.
 pub const DEFAULT_MISTRAL_API_ENV_KEY: &str = "MISTRAL_API_KEY";
 
-/// Where the active credential comes from. Reference `AuthStateKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthStateKind {
     SignedOut,
@@ -34,7 +20,6 @@ pub enum AuthStateKind {
 }
 
 impl AuthStateKind {
-    /// The reference's serialization of each state.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -48,8 +33,6 @@ impl AuthStateKind {
     }
 }
 
-/// The assessment: the provenance, whether the active provider is usable, and
-/// whether this product owns the credential enough to revoke it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthState {
     pub kind: AuthStateKind,
@@ -72,12 +55,6 @@ fn state(
     }
 }
 
-/// Whether the dotenv at `env_path` declares a non-empty value for `env_key`.
-///
-/// Reference `_dotenv_has_value`: a path that is neither a regular file nor a
-/// FIFO reads as absent, while a file that exists and cannot be read
-/// propagates its error, which is what the corpus records as the raised
-/// `PermissionError`.
 fn dotenv_has_value(env_path: &Path, env_key: &str) -> io::Result<bool> {
     let Ok(metadata) = fs::metadata(env_path) else {
         return Ok(false);
@@ -102,11 +79,6 @@ fn is_fifo(_metadata: &fs::Metadata) -> bool {
     false
 }
 
-/// The credential `env_key` resolves to: the caller's environment first, then
-/// the keyring under the shared service names.
-///
-/// Reference `resolve_api_key` in `vibe/utils/api_keys.py`, where an empty
-/// environment value falls through to the keyring rather than answering.
 #[must_use]
 pub fn resolve_api_key(
     env_key: &str,
@@ -123,18 +95,6 @@ pub fn resolve_api_key(
         .or_else(|| store.get_api_key(env_key))
 }
 
-/// Classifies where the credential for `env_key` comes from.
-///
-/// Reference `assess_auth_state`. `environ` is the caller's view of the
-/// process environment after the dotenv load, and
-/// `process_env_had_value_before_dotenv_load` records what the variable held
-/// before that load, which is the one fact the environment can no longer
-/// answer afterward.
-///
-/// # Errors
-///
-/// Propagates the dotenv read failure when the file exists and cannot be
-/// read; every other source failure reads as an absent value.
 pub fn assess_auth_state(
     env_key: &str,
     env_path: &Path,

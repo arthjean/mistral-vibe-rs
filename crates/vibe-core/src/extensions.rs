@@ -23,14 +23,6 @@ pub use subagents::{
 };
 
 const MAX_EXTENSION_FILE_BYTES: u64 = 2 * 1024 * 1024;
-/// One level of delegation.
-///
-/// Reference `TaskTool.run` (`vibe/core/tools/builtins/task.py`) refuses the
-/// call outright when the agent asking is itself a subagent, so a child never
-/// forks a grandchild. This port states the same rule as a ceiling on the depth
-/// a child session records, which [`SubagentManager::delegate`] reads before it
-/// creates anything: a top-level turn delegates, and a subagent asking again is
-/// refused with no child started.
 const MAX_DELEGATION_DEPTH: u8 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -52,39 +44,21 @@ pub struct SkillDefinition {
     pub metadata: BTreeMap<String, String>,
     pub allowed_tools: Vec<String>,
     pub user_invocable: bool,
-    /// Whether the model may see and load the skill. Reference
-    /// `SkillInfo.model_invocable`: false when the frontmatter sets
-    /// `disable-model-invocation` or `agents/openai.yaml` disallows implicit
-    /// invocation. A user can still invoke it by name.
     #[serde(skip)]
     pub model_invocable: bool,
     pub body: String,
     pub source: SkillSource,
     pub scope: SkillScope,
-    /// The resolved absolute path of the `SKILL.md` on disk, absent for a
-    /// skill that ships without one; serialization omits it rather than
-    /// spelling an empty path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
-    /// The registry version a skill materialized from the registry was
-    /// loaded from; absent for every other source.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registry: Option<RegistryRef>,
 }
 
-/// The mechanism a skill load failure is reported under. Reference
-/// `SkillManager._try_load_skill` records it as `Failed to load: <reason>`.
 pub const SKILL_LOAD_MECHANISM: &str = "skills";
-/// The mechanism a skill whose `agents/openai.yaml` disabled model invocation
-/// is reported under. The skill still loads; reference
-/// `_openai_allows_implicit_invocation` records the issue on the metadata
-/// file as `Model invocation disabled: <reason>`.
 pub const SKILL_POLICY_MECHANISM: &str = "skill-policy";
 
 impl DiscoveryIssue {
-    /// The message a configuration issue carries for a skill issue, prefixed
-    /// the way the reference records each mechanism; `None` for any other
-    /// mechanism.
     #[must_use]
     pub fn skill_issue_message(&self) -> Option<String> {
         match self.mechanism.as_str() {
@@ -128,18 +102,7 @@ pub struct DiscoveryRoots {
     pub project: Vec<PathBuf>,
     pub user: Vec<PathBuf>,
     pub project_trusted: bool,
-    /// The directories agent profiles are read from, in search order.
-    ///
-    /// Reference `AgentRegistry._compute_search_paths`: the configured
-    /// `agent_paths` that are directories, each open project's
-    /// `.vibe/agents`, then the user's `~/.vibe/agents`, deduplicated. They
-    /// are directories of profile files rather than extension roots, so they
-    /// are listed as they are searched instead of derived from the roots above.
     pub agents: Vec<(ExtensionSource, PathBuf)>,
-    /// Where skills come from, which is not `{root}/skills` for any of the
-    /// roots above: the reference reads five directories that do not share a
-    /// parent, so [`crate::skills::search_paths`] resolves them and the trust
-    /// gate is applied there rather than by [`DiscoveryRoots::ordered`].
     pub skills: SkillDiscovery,
 }
 
@@ -170,13 +133,6 @@ impl DiscoveryRoots {
     }
 }
 
-/// Where agent profiles are read from, in search order.
-///
-/// Reference `AgentRegistry._compute_search_paths`: each configured
-/// `agent_paths` entry that is a directory, every open project's
-/// `.vibe/agents`, then the user's `{vibe_home}/agents`, with a directory
-/// reached twice searched once. `{vibe_home}/extensions/agents` ranks last:
-/// it is this port's own, where `agents/install` copies a profile file.
 #[must_use]
 pub fn agent_search_paths(
     configured: &[String],
@@ -237,14 +193,9 @@ pub fn discover_extensions(
     };
     let builtin_skill_names = catalog.skills.keys().cloned().collect::<BTreeSet<_>>();
 
-    // The skill roots are their own ordered list rather than a subdirectory of
-    // each extension root, and they are walked before the rest so precedence
-    // reads in one place.
     for (directory, scope) in &roots.skills.roots {
         discover_skills(&mut catalog, directory, *scope, &builtin_skill_names);
     }
-    // Reference `_discover_skills`: the registry's active set is read after
-    // every root, and a builtin or disk skill of the same name wins.
     if let Some(sources) = &roots.skills.registry {
         let loaded = crate::skills::registry::loader::active_skills(sources);
         catalog.issues.extend(loaded.issues);
@@ -285,13 +236,6 @@ pub fn discover_extensions(
     catalog
 }
 
-/// Reads every profile file of `directory` into the catalog.
-///
-/// Reference `AgentRegistry._discover` and `_try_load`: a legacy file is
-/// migrated on disk first, a file that does not load as a profile is skipped
-/// (the reference only logs it), a builtin name is taken over by every file
-/// that declares it, so the last directory searched wins, and any other name
-/// keeps the first file that declared it.
 fn discover_agents(
     catalog: &mut ExtensionCatalog,
     builtins: &BTreeSet<String>,
@@ -313,10 +257,6 @@ fn discover_agents(
     }
 }
 
-/// Rewrites a profile that still carries `base_disabled` in the shape the
-/// reference migrates it to. Reference `_migrate_agent_profile_file`: a file
-/// that is unreadable, not TOML or already current is left alone, and a write
-/// that fails leaves the original in place.
 fn migrate_agent_file(path: &Path) {
     let Ok(contents) = read_bounded_text(path) else {
         return;
@@ -328,8 +268,6 @@ fn migrate_agent_file(path: &Path) {
         return;
     }
     let encoded = crate::config::encode_document(&table);
-    // The migration is best effort, as the reference's is: a profile that
-    // cannot be rewritten is still read through the same migration.
     let _ = write_atomically(path, "agent", encoded.as_bytes(), FileMode::Private);
 }
 
@@ -346,10 +284,6 @@ fn discover_skills(
     }
 }
 
-/// Every skill one root publishes, first directory wins within the root, and
-/// the issues its files raised. Reference `_discover_skills_in_dir`: a
-/// directory without a `SKILL.md` is ignored, a file that does not load is an
-/// issue, and a reserved builtin name is skipped.
 pub(crate) fn skills_in_directory(
     directory: &Path,
     scope: SkillScope,
@@ -387,8 +321,6 @@ pub(crate) fn skills_in_directory(
     (skills, issues)
 }
 
-/// Reference `SkillManager._try_load_skill`: the skill at `path`, or
-/// [`None`] with the reason recorded as an issue.
 pub(crate) fn load_skill(
     path: &Path,
     source: SkillSource,
@@ -464,8 +396,6 @@ pub(super) fn parse_agent(
         .and_then(|name| name.to_str())
         .ok_or_else(|| ExtensionError::InvalidName(path.to_path_buf()))?
         .to_owned();
-    // Reference `AgentProfile.from_toml` pops the profile's own fields and
-    // keeps the rest as the configuration overrides the profile applies.
     let display_name =
         take_string(&mut table, "display_name").unwrap_or_else(|| title_from_name(&name));
     let description = take_string(&mut table, "description").unwrap_or_default();
@@ -482,9 +412,6 @@ pub(super) fn parse_agent(
         value => return Err(ExtensionError::InvalidAgentKind(value.to_owned())),
     };
     table.remove("instructions");
-    // Reference `_try_load` folds the overrides onto a copy of the
-    // configuration, so a profile whose overrides the configuration refuses
-    // is dropped at discovery rather than at selection.
     crate::config::registry::validate_field_types(&table)
         .map_err(ExtensionError::InvalidAgentOverrides)?;
     Ok(AgentProfile {
@@ -499,16 +426,10 @@ pub(super) fn parse_agent(
     })
 }
 
-/// The safeties a profile may declare. Reference `AgentSafety`.
 const AGENT_SAFETIES: [&str; 5] = ["safe", "neutral", "destructive", "smart", "yolo"];
 
-/// The key a legacy profile listed the tools it disabled under.
 const LEGACY_BASE_DISABLED_KEY: &str = "base_disabled";
 
-/// Folds a legacy `base_disabled` list into `disabled_tools`, keeping the
-/// order the two lists give and dropping repeats, and answers whether the
-/// table changed. Reference `migrate_agent_profile_config`: a key that is not
-/// a list is left in place.
 fn migrate_agent_table(table: &mut Table) -> bool {
     let Some(toml::Value::Array(legacy)) = table.get(LEGACY_BASE_DISABLED_KEY).cloned() else {
         return false;
@@ -541,9 +462,6 @@ fn parse_skill(
         .map_err(|error| ExtensionError::InvalidSkill(error.to_string()))?;
     let metadata = SkillMetadata::validate(&frontmatter)
         .map_err(|error| ExtensionError::InvalidSkill(error.to_string()))?;
-    // A frontmatter name that differs from the directory name is a log-only
-    // warning upstream, never a rejection or a diagnostic: the frontmatter
-    // name wins and nothing else is observable.
     let policy_allows = match crate::skills::openai_invocation_policy(path) {
         Ok(allowed) => allowed,
         Err(reason) => {
@@ -566,10 +484,6 @@ fn parse_skill(
 }
 
 impl SkillDefinition {
-    /// The skill the `SKILL.md` at `path` declares: its validated
-    /// frontmatter and its trimmed body, model invocable unless the
-    /// frontmatter or `policy_allows`, what `agents/openai.yaml` decided,
-    /// rules it out. Reference `SkillInfo.from_metadata`.
     pub(crate) fn from_metadata(
         metadata: SkillMetadata,
         body: &str,
@@ -596,9 +510,6 @@ impl SkillDefinition {
     }
 }
 
-/// The path of a skill read from disk, with its directory resolved and its
-/// file name kept, so a `SKILL.md` that is itself a link still names the
-/// directory it was found in. Reference `SkillInfo.from_metadata`.
 pub(crate) fn skill_file_path(path: &Path) -> PathBuf {
     match (path.parent(), path.file_name()) {
         (Some(parent), Some(name)) => crate::platform::resolve_lenient(parent).join(name),
@@ -661,8 +572,6 @@ fn take_string(table: &mut Table, key: &str) -> Option<String> {
         .and_then(|value| value.as_str().map(ToOwned::to_owned))
 }
 
-/// The display name a profile that declares none is published under:
-/// reference `path.stem.replace("-", " ").title()`.
 fn title_from_name(name: &str) -> String {
     pycompat::title(&name.replace('-', " "))
 }

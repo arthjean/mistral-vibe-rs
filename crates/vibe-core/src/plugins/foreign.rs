@@ -1,12 +1,3 @@
-//! The helpers the foreign adapters share.
-//!
-//! Reference `vibe/core/plugins/_foreign.py`, which also holds the OpenCode
-//! adapter (`opencode` here). Skills, static commands, MCP server
-//! declarations and command hooks read the same way whichever format declares
-//! them, so the Claude Code, Kimi Code and OpenCode adapters build on the
-//! functions here, and the Codex adapter on the few its own module does not
-//! redefine.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -29,7 +20,6 @@ use crate::skills::parser::parse_skill_markdown;
 use crate::skills::schema::SkillMetadata;
 
 const DISABLE_MODEL_INVOCATION_FIELD: &str = "disable-model-invocation";
-/// The three spellings Kimi accepts for the explicit-only invocation policy.
 const KIMI_MODEL_INVOCATION_FIELDS: [&str; 3] = [
     "disableModelInvocation",
     DISABLE_MODEL_INVOCATION_FIELD,
@@ -46,9 +36,6 @@ static ARGUMENT_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\$(?:ARGUMENTS(?:\[\d+\])?|\d+)\b").expect("argument pattern compiles")
 });
 
-/// A diagnostic coded `plugin.compatibility.<format>.<suffix>` that keeps the
-/// plugin; [`PluginAdapterDiagnostic::fatal`] marks one that drops it.
-/// Reference `_diagnostic`.
 pub(super) fn diagnostic(
     source_format: DetectedPluginFormat,
     suffix: &str,
@@ -67,7 +54,6 @@ pub(super) fn diagnostic(
     }
 }
 
-/// An unsupported component record.
 pub(super) fn unsupported_component(
     kind: UnsupportedKind,
     path: impl Into<PathBuf>,
@@ -80,8 +66,6 @@ pub(super) fn unsupported_component(
     }
 }
 
-/// A key of a model declared with an alias and `populate_by_name`: the alias
-/// wins, and the field name is read only when the alias is absent.
 pub(super) fn aliased<'a>(
     map: &'a Map<String, Value>,
     alias: &str,
@@ -90,9 +74,6 @@ pub(super) fn aliased<'a>(
     map.get(alias).or_else(|| map.get(name))
 }
 
-/// An optional string field read under its alias or its name: `Some(None)`
-/// for an absent or `null` value, `None` with an error for anything but a
-/// string.
 pub(super) fn optional_aliased_string(
     map: &Map<String, Value>,
     alias: &str,
@@ -109,13 +90,8 @@ pub(super) fn optional_aliased_string(
     }
 }
 
-/// A manifest as a model that declares aliased fields under
-/// `populate_by_name` and keeps undeclared keys reads it. Reference
-/// `_ClaudeManifest` and `_KimiManifest`.
 pub(super) struct AliasedObject {
     pub(super) raw: Map<String, Value>,
-    /// Each declared field: the key a document spells, and the field name
-    /// `populate_by_name` also accepts when it differs.
     fields: &'static [(&'static str, Option<&'static str>)],
 }
 
@@ -127,7 +103,6 @@ impl AliasedObject {
         Self { raw, fields }
     }
 
-    /// A declared field, `None` for an absent or `null` value.
     pub(super) fn field(&self, alias: &str) -> Option<&Value> {
         let name = self
             .fields
@@ -138,9 +113,6 @@ impl AliasedObject {
         aliased(&self.raw, alias, name).filter(|value| !value.is_null())
     }
 
-    /// Keys that populate no declared field, sorted. Reference `model_extra`
-    /// minus the declared spellings: a field name whose alias is also present
-    /// stays extra, as pydantic leaves it.
     pub(super) fn extras(&self) -> Vec<String> {
         let mut extras: Vec<String> = self
             .raw
@@ -158,11 +130,6 @@ impl AliasedObject {
     }
 }
 
-/// Whether Python's `re` would compile `pattern`, checked with the `regex`
-/// crate after rewriting the constructs `re` has and it lacks: look-around
-/// and atomic groups become plain groups, backreferences a literal, and `\Z`
-/// an end anchor. Only whether the pattern compiles is decided here; the
-/// hook layer matches it.
 pub(super) fn pattern_compiles(pattern: &str) -> bool {
     let characters: Vec<char> = pattern.chars().collect();
     let mut rewritten = String::with_capacity(pattern.len());
@@ -205,8 +172,6 @@ pub(super) fn pattern_compiles(pattern: &str) -> bool {
     Regex::new(&rewritten).is_ok()
 }
 
-/// The runtime lifecycle a Claude Code or Kimi Code hook event maps onto.
-/// Reference `_claude_hook_type` and `_kimi_hook_type`.
 pub(super) fn hook_type(event: &str) -> Option<HookType> {
     match event {
         "PreToolUse" => Some(HookType::PreTool),
@@ -216,9 +181,6 @@ pub(super) fn hook_type(event: &str) -> Option<HookType> {
     }
 }
 
-/// The tool name pattern a vendor hook matcher becomes: `*` for none, empty
-/// or `*`, the matcher itself when it compiles, and `None` otherwise.
-/// Reference `_claude_matcher` and `_kimi_matcher`.
 pub(super) fn hook_matcher(value: Option<&Value>) -> Option<String> {
     match value {
         None | Some(Value::Null) => Some("*".to_owned()),
@@ -228,8 +190,6 @@ pub(super) fn hook_matcher(value: Option<&Value>) -> Option<String> {
     }
 }
 
-/// Reports a vendor hook that has no runtime equivalent. Reference
-/// `_unsupported_claude_hook` and `_unsupported_kimi_hook`.
 pub(super) fn unsupported_hook(
     source_format: DetectedPluginFormat,
     path: &Path,
@@ -249,9 +209,6 @@ pub(super) fn unsupported_hook(
     unsupported.push(unsupported_component(UnsupportedKind::Hooks, path, reason));
 }
 
-/// The paths a declaration names: none for an absent value, one for a string,
-/// every entry of a list of strings, and `None` for anything else. Reference
-/// `declared_paths`.
 pub(super) fn declared_paths(value: Option<&Value>) -> Option<Vec<String>> {
     match value {
         None | Some(Value::Null) => Some(Vec::new()),
@@ -264,8 +221,6 @@ pub(super) fn declared_paths(value: Option<&Value>) -> Option<Vec<String>> {
     }
 }
 
-/// The Markdown files a declared path names: the file itself, or every `.md`
-/// file below the directory. Reference `markdown_files_for_declared_path`.
 pub(super) fn markdown_files_for_declared_path(
     root: &Path,
     value: &str,
@@ -298,9 +253,6 @@ pub(super) fn markdown_files_for_declared_path(
     Ok(files)
 }
 
-/// The `SKILL.md` files a declared path names: the file, the directory's own
-/// `SKILL.md`, or each child directory's. Reference
-/// `skill_files_for_declared_path`.
 pub(super) fn skill_files_for_declared_path(
     root: &Path,
     value: &str,
@@ -326,7 +278,6 @@ pub(super) fn skill_files_for_declared_path(
     Ok(files)
 }
 
-/// `directory.glob("*/SKILL.md")` filtered to files.
 pub(super) fn child_skill_files(directory: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(directory)
         .into_iter()
@@ -339,7 +290,6 @@ pub(super) fn child_skill_files(directory: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Reads one portable Agent Skill. Reference `adapt_skill_file`.
 pub(super) fn adapt_skill_file(
     path: &Path,
     root: &Path,
@@ -402,8 +352,6 @@ pub(super) fn adapt_skill_file(
     })
 }
 
-/// Turns a static Markdown command into a synthesized skill, or reports why
-/// it cannot be one. Reference `adapt_static_command`.
 pub(super) fn adapt_static_command(
     path: &Path,
     source_name: &str,
@@ -462,8 +410,6 @@ pub(super) fn adapt_static_command(
             .then(|| frontmatter.get("tools"))
             .flatten()
     });
-    // The reference lets a malformed tool list escape the adapter; the port
-    // reports it against the command instead.
     let allowed_tools = match string_list(declared_tools) {
         Ok(tools) => tools,
         Err(error) => {
@@ -525,10 +471,6 @@ pub(super) fn adapt_static_command(
     Some(skill)
 }
 
-/// The static commands one declared path names, each turned into a
-/// synthesized skill: the Markdown file itself, or every `.md` file below the
-/// directory, named by its path relative to that directory. Reference the
-/// `_commands` of `ClaudePluginAdapter` and `KimiPluginAdapter`.
 fn adapt_command_path(
     root: &Path,
     value: &str,
@@ -551,21 +493,15 @@ fn adapt_command_path(
         .collect())
 }
 
-/// What tells one vendor's declared commands apart from another's: where an
-/// invalid declaration is reported, how its problems are worded and graded,
-/// and the directory it reads without a declaration.
 pub(super) struct CommandRules {
     pub(super) format: DetectedPluginFormat,
     pub(super) manifest: PathBuf,
-    /// Read after the declared paths when it exists.
     pub(super) conventional_directory: Option<&'static str>,
     pub(super) vendor: &'static str,
     pub(super) import_failed: &'static str,
     pub(super) severity: Severity,
 }
 
-/// The static commands a manifest's `commands` declaration names. Reference
-/// the `_commands` of `ClaudePluginAdapter` and `KimiPluginAdapter`.
 pub(super) fn adapt_declared_commands(
     root: &Path,
     declared: Option<&Value>,
@@ -632,15 +568,12 @@ fn command_invalid(
     )
 }
 
-/// `$ARGUMENTS`, `$ARGUMENTS[n]` or `$n` not escaped by a backslash.
 fn has_argument_reference(body: &str) -> bool {
     ARGUMENT_REFERENCE
         .find_iter(body)
         .any(|found| !body[..found.start()].ends_with('\\'))
 }
 
-/// Translates a mapping of MCP server declarations. Reference
-/// `adapt_mcp_servers`.
 pub(super) fn adapt_mcp_servers(
     root: &Path,
     data_root: &Path,
@@ -675,10 +608,6 @@ pub(super) fn adapt_mcp_servers(
     servers
 }
 
-/// The environment a translated stdio server runs with: the declared one,
-/// which cannot name the two reserved variables, plus `PLUGIN_ROOT` and
-/// `PLUGIN_DATA`. Reference `_adapt_mcp_server` and the Codex adapter's
-/// `_codex_mcp_server`.
 pub(super) fn plugin_stdio_env(
     mut env: BTreeMap<String, String>,
     root: &Path,
@@ -699,8 +628,6 @@ pub(super) fn plugin_stdio_env(
     Ok(env)
 }
 
-/// The server mapping a value carries, unwrapping an `mcpServers` object.
-/// Reference `mcp_mapping`.
 pub(super) fn mcp_mapping(value: Option<&Value>) -> Option<Map<String, Value>> {
     let Some(Value::Object(map)) = value else {
         return None;
@@ -811,7 +738,6 @@ fn normalize_vendor_skill_frontmatter(
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     if !invocation.is_empty() {
-        // Several spellings combine restrictively: one opt-out wins.
         normalized.insert(
             DISABLE_MODEL_INVOCATION_FIELD.to_owned(),
             Value::Bool(invocation.iter().any(|value| value.as_bool() == Some(true))),
@@ -847,8 +773,6 @@ fn normalize_vendor_skill_frontmatter(
     Ok(normalized)
 }
 
-/// Prefixes the tools a source declared as guidance. Reference
-/// `_with_tool_guidance`; the wording is this port's own.
 fn with_tool_guidance(body: &str, allowed_tools: &[String]) -> String {
     if allowed_tools.is_empty() {
         return body.to_owned();
@@ -859,8 +783,6 @@ fn with_tool_guidance(body: &str, allowed_tools: &[String]) -> String {
     )
 }
 
-/// The first non-blank line of a body, or a fixed fallback. Reference
-/// `_description_from_body`.
 fn description_from_body(body: &str) -> String {
     let first = body
         .lines()
@@ -875,8 +797,6 @@ fn description_from_body(body: &str) -> String {
     description.chars().take(MAX_DESCRIPTION_CHARS).collect()
 }
 
-/// A string split on whitespace and commas, or a list of strings. Reference
-/// `_string_list`.
 pub(super) fn string_list(value: Option<&Value>) -> Result<Vec<String>, String> {
     match value {
         None | Some(Value::Null) => Ok(Vec::new()),
@@ -897,7 +817,6 @@ pub(super) fn string_list(value: Option<&Value>) -> Result<Vec<String>, String> 
     }
 }
 
-/// An object of strings. Reference `_string_mapping`.
 pub(super) fn string_mapping(value: Option<&Value>) -> Result<Vec<(String, String)>, String> {
     match value {
         None | Some(Value::Null) => Ok(Vec::new()),
@@ -964,8 +883,6 @@ fn resolve_cwd(root: &Path, value: Option<&str>) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
-/// `path.relative_to(base).with_suffix("").as_posix()`: the name a command is
-/// known by under the directory it was found in.
 pub(super) fn command_source_name(path: &Path, base: &Path) -> String {
     let relative = path.strip_prefix(base).unwrap_or(path);
     let mut text = super::content::posix_relative(relative);

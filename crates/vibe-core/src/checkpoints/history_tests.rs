@@ -1,10 +1,3 @@
-//! What the read model answers, scenario by scenario.
-//!
-//! Every expectation here was taken from the pinned reference engine driven
-//! over the same scenario, not from reading the Rust back to itself. The
-//! scenarios are built through the log's own lifecycle rather than by planting
-//! events, so a test that passes proves the path a turn actually takes.
-
 use super::checkpointer::Checkpointer;
 use super::lines::FileState;
 use super::models::{Change, Decision, HunkAnchor, HunkSide, OpaqueReason, Owner, RegionId};
@@ -15,7 +8,6 @@ fn text(value: &str) -> FileState {
     FileState::from_text(value)
 }
 
-/// One turn rewriting [`PATH`] from `before` to `after`.
 fn turn_from(log: &mut Checkpointer, turn_id: u64, before: FileState, after: FileState) {
     log.begin_turn(turn_id).unwrap();
     log.record_pre_edit(PATH, before).unwrap();
@@ -23,7 +15,6 @@ fn turn_from(log: &mut Checkpointer, turn_id: u64, before: FileState, after: Fil
     log.seal_turn();
 }
 
-/// One turn rewriting [`PATH`] to `after`, starting from what the log projects.
 fn turn(log: &mut Checkpointer, turn_id: u64, after: FileState) {
     let before = log.history().content(PATH);
     turn_from(log, turn_id, before, after);
@@ -41,14 +32,10 @@ fn ids(log: &Checkpointer) -> Vec<RegionId> {
         .collect()
 }
 
-/// One region's identity, what it was built on and the decision in force,
-/// flattened so an expectation reads as the reference printed it.
 type RegionSummary = ((u64, usize), Vec<(u64, usize)>, Decision);
 
-/// One anchor, flattened the same way.
 type AnchorSummary = (HunkSide, usize, Vec<(u64, usize)>);
 
-/// Every region's identity, dependencies and decision, in log order.
 fn summary(log: &Checkpointer) -> Vec<RegionSummary> {
     log.history()
         .regions(PATH)
@@ -84,8 +71,6 @@ fn anchors(log: &Checkpointer, owner: Option<Owner>) -> Vec<AnchorSummary> {
         })
         .collect()
 }
-
-// -- US-124: regions and opacity ---------------------------------------------
 
 #[test]
 fn a_text_edit_resolves_to_its_non_equal_opcodes_in_order() {
@@ -164,9 +149,6 @@ fn an_existence_toggle_with_no_textual_difference_is_one_whole_file_unit() {
 
 #[test]
 fn a_creation_reports_missing_when_it_has_no_lines_to_diff() {
-    // The reference calls a creation opaque only when it has no line structure
-    // of its own; a creation with text is an ordinary insert hunk. Both are
-    // asserted here, because only the pair says where the boundary is.
     let mut opaque = Checkpointer::new();
     turn_from(
         &mut opaque,
@@ -219,8 +201,6 @@ fn a_file_with_no_edits_has_no_regions() {
     assert!(history.regions("never-touched").is_empty());
     assert!(!history.has_edits("never-touched"));
 }
-
-// -- US-125: dependencies ----------------------------------------------------
 
 #[test]
 fn a_replacement_depends_on_the_producers_of_the_lines_it_replaces() {
@@ -333,8 +313,6 @@ fn dependencies_are_fixed_when_the_edit_is_appended() {
     assert_eq!(&after[..2], &before_more_edits[..]);
 }
 
-// -- US-126: effective decisions ---------------------------------------------
-
 #[test]
 fn a_revert_drags_everything_built_on_it() {
     let mut log = Checkpointer::new();
@@ -392,8 +370,6 @@ fn a_reverted_region_stays_reverted_when_a_keep_arrives_after_it() {
 
     assert_eq!(summary(&log), vec![((2, 0), vec![], Decision::Revert)]);
 }
-
-// -- US-127: reconstruction --------------------------------------------------
 
 #[test]
 fn a_projection_with_nothing_reverted_is_the_last_after_state() {
@@ -494,8 +470,6 @@ fn a_region_whose_dependency_is_not_applied_is_left_out_of_every_projection() {
 
 #[test]
 fn a_partial_revert_re_encodes_the_way_the_file_was_found() {
-    // Latin-1 bytes with CRLF endings: the codec cannot be UTF-8 and the line
-    // ending cannot be LF, so a reconstruction that rewrote either would show.
     let original =
         FileState::from_bytes(b"caf\xe9\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\n".to_vec());
     let rewritten =
@@ -517,11 +491,6 @@ fn a_partial_revert_re_encodes_the_way_the_file_was_found() {
 
 #[test]
 fn a_span_that_rebases_backwards_lands_where_the_reference_lands_it() {
-    // Keeping a region whose lines the projection carries from the original file
-    // selects a baseline that holds that region alone. Its span then rebases
-    // through a diff that moved both of its ends into different blocks and comes
-    // back inverted, which the reference resolves as an insertion at the start.
-    // The expectations are what the pinned reference answered for this log.
     let mut log = Checkpointer::new();
     turn_from(
         &mut log,
@@ -554,11 +523,6 @@ fn a_span_that_rebases_backwards_lands_where_the_reference_lands_it() {
 
 #[test]
 fn a_span_that_rebases_past_the_end_lands_where_the_reference_lands_it() {
-    // The other half of the same resolution: once a revert has dropped part of
-    // what a later hunk was written against, that hunk's rebased span can reach
-    // past what is left of the projection. Anchoring is what reconstructs the
-    // provenance, so this used to be reached only through `pending_hunks`. The
-    // expectations are what the pinned reference answered for this log.
     let mut log = Checkpointer::new();
     turn_from(&mut log, 1, text("a\n"), text("b\na\ndup"));
     turn(&mut log, 2, text("y\nb\nb\n"));
@@ -600,8 +564,6 @@ fn every_region_reverted_projects_the_original_byte_for_byte() {
 
     assert_eq!(log.history().content(PATH), original);
 }
-
-// -- US-128: hunk anchors ----------------------------------------------------
 
 #[test]
 fn an_addition_anchors_on_the_current_side_at_the_blocks_last_line() {
@@ -698,8 +660,6 @@ fn a_scope_with_nothing_pending_anchors_nothing() {
 
 #[test]
 fn a_diff_block_attributing_to_no_pending_region_anchors_nothing() {
-    // A deletion of the whole file is a whole-file unit, so the delete block it
-    // renders belongs to no line hunk and carries no control.
     let mut log = Checkpointer::new();
     turn_from(&mut log, 1, text("a\nb\n"), FileState::absent());
 
@@ -746,10 +706,6 @@ fn a_decided_region_leaves_only_the_pending_one_anchored() {
     assert_eq!(reverted.history().content(PATH), text("a\nb\nC\n"));
 }
 
-// -- US-130: what a truncation would restore ---------------------------------
-
-/// A restore plan flattened to paths and their target text, so an expectation
-/// reads in the order the plan names them.
 fn plan_summary(plan: &[(String, FileState)]) -> Vec<(String, Option<String>)> {
     plan.iter()
         .map(|(path, state)| {
@@ -763,7 +719,6 @@ fn plan_summary(plan: &[(String, FileState)]) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-/// One turn writing `after` to `path`, starting from what the log projects.
 fn turn_on(log: &mut Checkpointer, turn_id: u64, path: &str, after: FileState) {
     let before = log.history().content(path);
     log.begin_turn(turn_id).unwrap();
@@ -777,8 +732,6 @@ fn the_log_names_every_path_it_touched_in_the_order_it_first_touched_it() {
     let mut log = Checkpointer::new();
     turn_on(&mut log, 1, "b", text("b\n"));
     turn_on(&mut log, 2, "a", text("a\n"));
-    // A path a turn recorded but never changed is still tracked: the recording
-    // is what a later drift is measured against.
     log.begin_turn(3).unwrap();
     log.record_pre_edit("c", text("c\n")).unwrap();
     log.seal_turn();
@@ -810,7 +763,6 @@ fn a_turn_resolves_to_its_own_mark_and_an_absent_one_to_the_next() {
 fn a_reused_turn_identifier_resolves_to_the_newest_mark_carrying_it() {
     let mut log = Checkpointer::new();
     turn_from(&mut log, 1, text("a\n"), text("b\n"));
-    // A transcript reset can hand the same identifier back out.
     turn_from(&mut log, 1, text("b\n"), text("c\n"));
 
     let index = log
@@ -853,7 +805,6 @@ fn a_file_only_a_dropped_hand_edit_touched_restores_to_the_kept_projection() {
     log.reconcile(PATH, text("agent\nby hand\n"))
         .expect("room for the drift");
 
-    // Cutting at turn 2 drops the turn's own path and the later hand edit.
     let plan = log.history().restore_plan_to_turn(2);
 
     assert_eq!(

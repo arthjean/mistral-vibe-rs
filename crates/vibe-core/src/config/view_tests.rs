@@ -1,9 +1,3 @@
-//! US-090 and US-091: the configuration as `ConfigView` publishes it.
-//!
-//! The view publishes 19 fields, so the assertions
-//! here are about which keys exist and what they carry, not about how a client
-//! renders them.
-
 use std::fs;
 
 use toml::Value;
@@ -11,8 +5,6 @@ use toml::Value;
 use super::registry::default_document;
 use super::*;
 
-/// A configuration whose defaults are the shipped document, with `user` written
-/// to the selected file.
 fn loaded(user: &str) -> (tempfile::TempDir, ConfigSnapshot) {
     let temporary = tempfile::tempdir().expect("temporary root");
     let home = temporary.path().join("home/.vibe");
@@ -20,8 +12,6 @@ fn loaded(user: &str) -> (tempfile::TempDir, ConfigSnapshot) {
     if !user.is_empty() {
         fs::write(home.join(CONFIG_FILE), user).expect("user fixture");
     }
-    // A user prompt a fixture may select: an identifier naming no prompt
-    // refuses the configuration.
     fs::create_dir_all(home.join("prompts")).expect("prompt directory");
     fs::write(home.join("prompts/terse.md"), "Summarize tersely.\n").expect("prompt fixture");
     let snapshot = LayeredConfig::new(
@@ -101,8 +91,6 @@ fn the_active_model_is_the_entry_its_alias_names() {
     assert_eq!(view["activeModel"]["displayName"], "Devstral (local)");
     assert_eq!(view["activeModel"]["thinking"], "off");
     assert_eq!(view["activeModel"]["supportsImages"], false);
-    // Every configured model is published, so a picker renders from the view
-    // rather than from a second call.
     let aliases = view["models"]
         .as_array()
         .expect("models is a list")
@@ -138,8 +126,6 @@ fn every_model_states_its_window_its_levels_and_how_images_reach_it() {
         medium["thinkingLevels"],
         serde_json::json!(["off", "low", "medium", "high", "max"])
     );
-    // The legacy harness advertises no fallback for a model that cannot read
-    // images, so only a vision model states a delivery.
     assert_eq!(medium["imageDelivery"], "native");
     assert_eq!(model("local")["imageDelivery"], serde_json::Value::Null);
 }
@@ -172,9 +158,6 @@ fn an_emptied_level_set_offers_off_alone() {
     assert_eq!(active["thinking"], "off");
 }
 
-/// An `active_model` naming nothing configured already falls back during the
-/// load; a view built from a table that still names nothing publishes an empty
-/// model rather than failing the response.
 #[test]
 fn an_unresolvable_active_model_publishes_an_empty_model() {
     let (_temporary, mut snapshot) = loaded("");
@@ -235,9 +218,6 @@ fn the_audio_surfaces_publish_their_active_model_and_its_provider() {
     );
 }
 
-/// Reference `TranscribeModelConfig`, `TTSModelConfig` and the two provider
-/// models: an entry declaring only what identifies it is published with the
-/// per-entry defaults, which is what a session then addresses.
 #[test]
 fn an_audio_entry_declaring_no_optional_field_is_published_with_the_defaults() {
     let (_temporary, snapshot) = loaded(
@@ -269,9 +249,6 @@ fn an_audio_entry_declaring_no_optional_field_is_published_with_the_defaults() {
     );
 }
 
-/// An `active_transcribe_model` naming nothing declared falls back to the first
-/// declared entry rather than publishing an empty surface, which is what keeps a
-/// session addressable on a mistyped alias.
 #[test]
 fn a_mistyped_active_audio_alias_falls_back_to_the_first_declared_entry() {
     let (_temporary, snapshot) =
@@ -284,11 +261,6 @@ fn a_mistyped_active_audio_alias_falls_back_to_the_first_declared_entry() {
     assert_eq!(view["speech"]["model"]["name"], "voxtral-mini-tts-latest");
 }
 
-/// The two verdicts the reference gives an audio list, measured through
-/// `crates/vibe-voice/tests/voice/corpus.json`: an entry that declares no alias
-/// has no merge key and takes the document down with it, and two entries
-/// declaring the same alias are one entry, the later winning whole and no
-/// warning being recorded.
 #[test]
 fn an_audio_entry_without_an_alias_is_refused_and_a_repeated_alias_is_one_entry() {
     let temporary = tempfile::tempdir().expect("temporary root");
@@ -332,8 +304,6 @@ fn an_audio_entry_without_an_alias_is_refused_and_a_repeated_alias_is_one_entry(
     );
     assert_eq!(view["transcription"]["model"]["name"], "second");
     assert_eq!(view["transcription"]["model"]["language"], "es");
-    // The later entry wins whole rather than field by field, so the sample rate
-    // the earlier one declared is gone rather than merged.
     assert_eq!(view["transcription"]["model"]["sampleRate"], 16_000);
     assert!(snapshot.validation_warnings.is_empty());
 }
@@ -346,8 +316,6 @@ fn the_toggles_come_from_the_effective_table() {
     assert_eq!(view["theme"], "nord");
     assert_eq!(view["voiceModeEnabled"], true);
     assert_eq!(view["askConfirmationOnExit"], false);
-    // Unset in the fixture, so the view publishes the shipped default rather
-    // than omitting the field.
     assert_eq!(view["showThinkingNodes"], false);
 }
 
@@ -370,7 +338,6 @@ fn the_active_provider_is_the_one_the_active_model_names() {
     );
 }
 
-/// US-148: the five compaction keys, read as one policy.
 #[test]
 fn the_compaction_settings_carry_the_five_declared_keys() {
     let (_temporary, shipped) = loaded("");
@@ -422,8 +389,6 @@ fn the_compaction_settings_carry_the_five_declared_keys() {
     );
 }
 
-/// US-148: `compaction_model` names the model a summarization is sent to, and
-/// an unset one resolves to the active model, as `get_compaction_model` does.
 #[test]
 fn the_compaction_model_falls_back_to_the_active_model() {
     let (_temporary, shipped) = loaded("");
@@ -446,8 +411,6 @@ fn the_compaction_model_falls_back_to_the_active_model() {
     );
 }
 
-/// US-148: a model that declares no threshold of its own inherits the global
-/// one, which is what the load's propagation already writes.
 #[test]
 fn an_undeclared_model_threshold_falls_back_to_the_global_one() {
     let (_temporary, snapshot) = loaded(concat!(

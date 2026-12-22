@@ -1,6 +1,3 @@
-//! What the corpus cannot reach: the sink, its rotation, and the reader over a
-//! file this process wrote rather than one the capture authored.
-
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -179,8 +176,6 @@ fn a_page_walks_backward_over_more_than_one_chunk() {
             max_bytes: 0,
         },
     );
-    // Past the 8 KiB read window, so the chunked walk and its carried remainder
-    // are what answer rather than one read.
     for index in 0..400 {
         log.write(LogLevel::Info, &format!("record {index}"), None)
             .expect("the record is written");
@@ -218,9 +213,6 @@ fn a_page_walks_backward_over_more_than_one_chunk() {
         vec!["record 1", "record 0"],
         "the last page reaches the first line written"
     );
-    // A page that filled its limit reports more even when the file holds
-    // nothing older, which is what the reference answers: the emptiness is
-    // discovered by the read that follows.
     assert!(oldest.has_more);
     assert_eq!(oldest.cursor, Some(400));
     let past_the_end = log.reader().get_logs(2, 400);
@@ -237,9 +229,6 @@ fn a_file_that_shrank_since_the_last_read_is_read_from_its_new_end() {
     let before = log.reader().get_logs(LOG_DEFAULT_PAGE_LIMIT, 0);
     assert_eq!(before.entries.len(), 3);
 
-    // Reference resets a held position when the file shrank. This reader holds
-    // none: every page seeks the end again, so a truncated file answers its own
-    // content rather than a window past its end.
     fs::write(
         log.path(),
         "2026-02-21T10:28:51.529718+00:00 12 34 WARNING first\n",

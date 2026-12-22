@@ -49,8 +49,6 @@ fn a_digest_is_a_string_to_the_operators() {
     assert_eq!(changed["text"]["prose"], 12);
     assert_ne!(changed["text"]["sha256"], "ab12");
     assert!(is_digest(&changed["text"]));
-    // A pair that names the length any other way is no digest: the one shape
-    // a capture records is `{prose, sha256}`.
     assert!(!is_digest(&json!({"length": 4, "sha256": "ff"})));
     assert!(!is_digest(&json!({"prose": 4, "digest": "ff"})));
     assert_eq!(
@@ -91,7 +89,6 @@ fn each_operator_does_what_it_names() {
 
 #[test]
 fn the_ranking_is_stable_across_runs_and_hosts() {
-    // A change to the hash moves every sampled site, so it is pinned.
     assert_eq!(rank(0, &[]), rank(0, &[]));
     assert_ne!(rank(0, &["a", "b"]), rank(0, &["ab"]));
     assert_ne!(rank(1, &["a"]), rank(2, &["a"]));
@@ -196,7 +193,6 @@ fn a_mutation_an_entry_already_admits_is_undetected_and_the_rest_are_detected() 
     assert_eq!(outcome(Operator::ChangeValue, "/name"), Some(false));
     assert_eq!(outcome(Operator::ChangeLength, "/name"), Some(false));
     assert_eq!(outcome(Operator::ChangeType, "/name"), Some(false));
-    // Deleting the ledgered key still leaves one difference at its pointer.
     assert_eq!(outcome(Operator::DeleteKey, "/name"), Some(false));
     assert_eq!(outcome(Operator::DeleteKey, "/size"), Some(true));
     assert_eq!(outcome(Operator::ChangeValue, "/size"), Some(true));
@@ -244,7 +240,6 @@ fn a_mutation_inside_a_debt_group_moves_its_count_and_is_detected() {
             .find(|mutation| mutation.pointer == pointer)
             .map(|mutation| mutation.detected)
     };
-    // The group still holds one difference: the debt cannot tell.
     assert_eq!(detected(Operator::ChangeValue, "/rows/2"), Some(false));
     assert_eq!(
         matrix.operators[&Operator::ChangeValue]
@@ -254,7 +249,6 @@ fn a_mutation_inside_a_debt_group_moves_its_count_and_is_detected() {
             .as_deref(),
         Some("debt s /rows/*")
     );
-    // A second difference in the group moves its count.
     assert_eq!(detected(Operator::ChangeValue, "/rows/0"), Some(true));
     assert_eq!(detected(Operator::DeleteKey, "/rows"), Some(true));
 }
@@ -290,8 +284,6 @@ fn a_mutation_inside_a_pinned_debt_group_changes_its_fingerprint_and_is_detected
             outcome(Operator::ChangeType),
         )
     };
-    // A value pin sees another wrong value where the count saw nothing; a
-    // shape pin sees the type change and not a same-typed value.
     assert_eq!(
         detected(Level::Values),
         (Some(CHECKS_PINS), Some(CHECKS_PINS))

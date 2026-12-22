@@ -1,6 +1,3 @@
-//! The names this build knows, their defaults, and the URL a host and a key
-//! resolve to.
-
 use std::collections::BTreeSet;
 
 use super::{EVAL_PATH_TEMPLATE, ExperimentName, build_eval_url};
@@ -8,9 +5,6 @@ use crate::pycompat::{Dumps, dumps};
 
 #[test]
 fn every_name_carries_a_key_and_a_typed_default() {
-    // The reference pairs its names with its defaults in a dictionary and holds
-    // the two together with a module-level assertion. Here the pairing is an
-    // exhaustive match, so this test states the values rather than the tie.
     assert_eq!(
         ExperimentName::ALL.map(ExperimentName::key),
         [
@@ -71,8 +65,6 @@ fn an_exposure_is_eligible_only_on_a_surface_with_a_consumer() {
     ] {
         assert!(both.is_exposure_eligible(Legacy) && both.is_exposure_eligible(Unified));
     }
-    // The reference's startup no longer reads the harness rollout, so no
-    // surface reports an exposure to it.
     assert!(ExperimentName::UnifiedHarnessRollout.surfaces().is_empty());
     assert_eq!(Legacy.as_str(), "legacy");
     assert_eq!(Unified.as_str(), "unified");

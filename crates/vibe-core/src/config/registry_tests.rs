@@ -1,6 +1,3 @@
-//! The registry's own invariants, and the proof that generating the published
-//! schema from it changed no key surface.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
@@ -11,11 +8,6 @@ use super::registry::{
 };
 use super::*;
 
-/// The fields that publish no default. `compaction_model` and
-/// `routed_model_config` have none upstream either, both being optional model
-/// definitions TOML cannot carry as null, `tools` is filled by tool discovery
-/// rather than by a declaration, and the three legacy proxy keys are unset
-/// until an operator writes one.
 const WITHOUT_DEFAULT: [&str; 8] = [
     "compaction_model",
     "vision_model",
@@ -41,8 +33,6 @@ fn every_entry_declares_one_name_and_a_usable_strategy() {
             "a registry entry declares an empty name"
         );
         match spec.strategy {
-            // A union entry without its merge key cannot be merged at all, so
-            // the declaration is rejected here rather than at load time.
             MergeStrategy::Union => {
                 let merge_key = spec.merge_key.unwrap_or_default();
                 assert!(
@@ -141,8 +131,6 @@ fn every_reference_field_reaches_the_default_document() {
             }
         );
     }
-    // A locally declared key never reaches the document: it would make the
-    // shipped defaults incomparable to the reference ones.
     for name in ["thinking", "proxy"] {
         assert!(
             !document.contains_key(name),
@@ -162,10 +150,6 @@ fn lookup_falls_back_to_replace_for_an_unregistered_key() {
     );
 }
 
-/// The defaults US-063 moved onto the reference values, and the two fields that
-/// gained one. Each is a behavior change recorded in `CHANGELOG.md`, not a
-/// regression, and listing them here is what keeps a fourth one from slipping
-/// through unnoticed.
 fn realigned_defaults() -> BTreeMap<&'static str, (Option<JsonValue>, JsonValue)> {
     BTreeMap::from([
         ("theme", (Some(json!("system")), json!("auto"))),
@@ -183,9 +167,6 @@ fn every_field_published_before_the_registry_keeps_its_shape() {
     let properties = previous["properties"]
         .as_object()
         .expect("the previous schema declares properties");
-    // `notifications` was a tri-state only this port declared; the terminal
-    // now reads the reference's `enable_notifications` and
-    // `experimental_enable_tab_status` instead.
     let retired = ["notifications"];
     for (name, before) in properties {
         if retired.contains(&name.as_str()) {
@@ -287,9 +268,6 @@ fn the_schema_is_emitted_identically_on_every_call() {
     assert_eq!(digest.len(), 64, "{digest}");
 }
 
-/// The schema literal this port published before the registry generated
-/// it, kept whole as the fixture these tests diff against so the generated
-/// surface is proved unchanged rather than assumed.
 fn schema_before_the_registry() -> JsonValue {
     json!({
         "type": "object",

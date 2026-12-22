@@ -1,10 +1,3 @@
-//! What the conversation engine asks of a model and gets back.
-//!
-//! The engine speaks to a model through [`crate::engine::CompletionProvider`]
-//! with a [`ProviderInput`] and reads back [`ProviderChunk`]s, which fold into
-//! an [`AssistantMessage`]. The backends that reach a real provider live in
-//! [`crate::llm`]; [`crate::llm::completion`] adapts them to this contract.
-
 use std::collections::BTreeMap;
 use std::pin::Pin;
 
@@ -23,16 +16,10 @@ pub mod config;
 pub struct ProviderInput {
     #[serde(skip)]
     pub turn_id: Option<String>,
-    /// The session the request belongs to, which the provider pins its
-    /// affinity to. Reference `x-affinity`.
     #[serde(skip)]
     pub session_id: Option<String>,
     #[serde(skip)]
     pub model_override: Option<String>,
-    /// The model the session's configuration resolved for this request, which
-    /// a provider runs as given instead of looking `model_override` up in the
-    /// list it was built with: an agent profile can declare models that list
-    /// never held.
     #[serde(skip)]
     pub model: Option<config::ModelConfig>,
     pub messages: Vec<ModelMessage>,
@@ -54,15 +41,10 @@ pub struct ProviderInput {
     pub limits: RequestLimits,
     #[serde(default)]
     pub metadata: BTreeMap<String, String>,
-    /// The request shape the call takes on the wire.
     #[serde(skip)]
     pub dialect: RequestDialect,
 }
 
-/// Which client shapes a request: the legacy backend's, or the Unified
-/// Harness runtime's (`harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/adapters/`),
-/// which leaves unset fields out, sends `parallel_tool_calls` beside tools and
-/// carries an assistant's tool calls only when it made some.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum RequestDialect {
     #[default]
@@ -97,12 +79,8 @@ pub enum ToolChoice {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestLimits {
-    /// The completion budget of one request; unset leaves it to the provider,
-    /// as the reference's `max_tokens=None` does.
     #[serde(default)]
     pub max_tokens: Option<u32>,
-    /// The temperature in thousandths, when the caller sets one rather than
-    /// taking the model's.
     #[serde(default)]
     pub temperature_millis: Option<u16>,
 }
@@ -128,7 +106,6 @@ pub enum ProviderChunk {
     Reasoning {
         text: String,
     },
-    /// A provider-native reasoning item the next request replays verbatim.
     ReasoningPayload {
         payload: Map<String, Value>,
     },
@@ -140,7 +117,6 @@ pub enum ProviderChunk {
     Usage {
         input_tokens: u64,
         output_tokens: u64,
-        /// How many of `input_tokens` were cache hits on the provider side.
         #[serde(default, skip_serializing_if = "is_zero")]
         cached_tokens: u64,
     },
@@ -157,9 +133,6 @@ pub enum ProviderChunk {
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// How many of `input_tokens` were cache hits on the provider side, which
-    /// reference `LLMUsage.cached_tokens` reads from
-    /// `prompt_tokens_details.cached_tokens`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cached_tokens: u64,
 }
@@ -169,10 +142,6 @@ const fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
-/// What a backend reports about the request it makes, which is what a model
-/// call span carries beyond what the turn itself knows. Reference
-/// `GenericBackend._model_call_span`, whose provider name, API style and URL
-/// come from the provider entry rather than from the turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelCallDescriptor {
     pub provider_name: String,
@@ -198,19 +167,14 @@ pub struct AssistantMessage {
     pub correlation_id: Option<String>,
 }
 
-/// A model call the loop classified, with what it leaves in the history.
-/// Reference `_chat_streaming` and `_complete`, which record an interrupted
-/// answer's text or a refused answer before they raise.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CallError {
     pub failure: CallFailure,
-    /// The message the history still receives.
     pub appended: Option<AssistantMessage>,
 }
 
 #[derive(Debug, Error, PartialEq)]
 pub enum ProviderError {
-    /// A failed model call, classified the way the reference loop raises it.
     #[error("{}", .0.failure)]
     Call(Box<CallError>),
     #[error("invalid provider request: {0}")]
@@ -228,8 +192,6 @@ pub enum ProviderError {
 }
 
 impl ProviderError {
-    /// Whether the conversation outgrew the model's window, which a turn
-    /// answers by compacting once.
     #[must_use]
     pub fn is_context_overflow(&self) -> bool {
         match self {
@@ -239,7 +201,6 @@ impl ProviderError {
         }
     }
 
-    /// Whether the model declined to answer.
     #[must_use]
     pub fn is_refusal(&self) -> bool {
         match self {
@@ -249,13 +210,11 @@ impl ProviderError {
         }
     }
 
-    /// Whether the answer ran past its output budget.
     #[must_use]
     pub fn is_response_too_long(&self) -> bool {
         matches!(self, Self::Call(call) if matches!(call.failure, CallFailure::ResponseTooLong { .. }))
     }
 
-    /// The classified failure, when a backend produced one.
     #[must_use]
     pub fn call_failure(&self) -> Option<&CallFailure> {
         match self {
@@ -270,9 +229,6 @@ impl crate::tracing::TracedError for ProviderError {
         "ProviderError"
     }
 
-    /// Reference `_backend_error_from`: the backend error a failure carries,
-    /// through whatever wraps it. The provider is left for the span to fill in
-    /// when the failure names none.
     fn backend_failure(&self) -> Option<crate::tracing::BackendFailure> {
         match self {
             Self::Call(call) => {
@@ -296,8 +252,6 @@ impl crate::tracing::TracedError for ProviderError {
     }
 }
 
-/// Folds a stream's chunks into the answer: text and reasoning concatenate,
-/// tool call pieces merge by identifier, the last usage and stop win.
 pub(crate) fn aggregate_provider_chunks(
     chunks: Vec<ProviderChunk>,
     correlation_id: Option<String>,

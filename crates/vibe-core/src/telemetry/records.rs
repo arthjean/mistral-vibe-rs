@@ -1,23 +1,3 @@
-//! Every event this port raises, with the property keys the reference's own
-//! senders put on the wire.
-//!
-//! Reference `vibe/core/telemetry/send.py:243-473` publishes fifteen named
-//! senders, and five satellite modules raise the rest from their own state:
-//! `vibe/cli/textual_ui/app.py` the startup and interaction events,
-//! `vibe/cli/voice_manager/` the four transcription events,
-//! `vibe/cli/narrator_manager/` the three read-aloud ones, and
-//! `vibe/core/teleport/telemetry.py` with
-//! `vibe/core/vibe_code_project/telemetry.py` the teleport and project-picker
-//! payloads. A sender decides its payload where it is called, so every record
-//! here carries what its call site resolved rather than resolving anything
-//! itself.
-//!
-//! The payloads live one layer below every adapter because the differential
-//! replay measures them: `telemetry_parity_tests` drives each record with the
-//! inputs the capture drove the reference with and compares the key set and the
-//! value types against `crates/vibe-core/tests/telemetry/corpus.json`. A payload
-//! built in `vibe-cli` would be unmeasurable.
-
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -39,11 +19,6 @@ pub use teleport::{
     TeleportProgress, TeleportTracker, teleport_early_failure,
 };
 
-// --------------------------------------------------------------------------
-// The closed vocabularies a payload draws its values from
-// --------------------------------------------------------------------------
-
-/// Reference `ToolExecutionResponse`, the verdict half of a `ToolDecision`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TelemetryToolVerdict {
     Skip,
@@ -60,7 +35,6 @@ impl TelemetryToolVerdict {
     }
 }
 
-/// Reference `ToolPermission`, the approval half of a `ToolDecision`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TelemetryApprovalType {
     Always,
@@ -79,7 +53,6 @@ impl TelemetryApprovalType {
     }
 }
 
-/// Reference `ApprovalSource`: what settled the permission gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TelemetryApprovalSource {
     Config,
@@ -102,8 +75,6 @@ impl TelemetryApprovalSource {
     }
 }
 
-/// What one tool call ended as. Reference `_handle_tool_response`'s three
-/// statuses: a call the operator declined is `skipped`, never `cancelled`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TelemetryToolStatus {
     Success,
@@ -122,7 +93,6 @@ impl TelemetryToolStatus {
     }
 }
 
-/// Reference `send_slash_command_used`'s second argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TelemetryCommandKind {
     Builtin,
@@ -139,8 +109,6 @@ impl TelemetryCommandKind {
     }
 }
 
-/// Why the narrator was asked to speak. The reference passes one literal at its
-/// only call site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadAloudTrigger {
     AutoplayNextMessage,
@@ -155,8 +123,6 @@ impl ReadAloudTrigger {
     }
 }
 
-/// How one read-aloud session ended. Reference `_on_read_aloud_ended`'s three
-/// call sites, whose cancelled spelling is the American one it writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadAloudStatus {
     Completed,
@@ -175,13 +141,6 @@ impl ReadAloudStatus {
     }
 }
 
-// --------------------------------------------------------------------------
-// The payloads that take more than a field or two
-// --------------------------------------------------------------------------
-
-/// Reference `send_new_session`: the session census plus the launch context's
-/// own fields, with `unknown` standing in for an absent entrypoint and the
-/// client fields carried as null rather than dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSession {
     pub has_agents_md: bool,
@@ -190,11 +149,8 @@ pub struct NewSession {
     pub nb_models: u64,
 }
 
-/// Reference `AgentEntrypoint`'s fallback where no launch context exists.
 const UNKNOWN_ENTRYPOINT: &str = "unknown";
 
-/// Reference `_send_startup_telemetry_once`: three durations, each null when
-/// its measurement never happened, and how the launch was asked to start.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Startup {
     pub first_frame_duration_ms: Option<u64>,
@@ -205,17 +161,10 @@ pub struct Startup {
     pub show_resume_picker: bool,
     pub is_resuming_session: bool,
     pub prompt_for_workspace_trust: bool,
-    /// Whether the bytecode cache was rebuilt by this launch. A compiled
-    /// binary has none, which is the reference's own null for a frozen build.
     pub is_cold_start: Option<bool>,
-    /// The `config/read` answer's `harness_selection_source`.
     pub harness_selection_source: Option<String>,
 }
 
-/// The session a compaction ran in, which both compaction events name
-/// explicitly. Reference `send_auto_compact_triggered` and
-/// `send_compaction_failed` write the parent beside the session whenever a
-/// session is passed, as null for a session that has none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompactedSession {
     pub parent_session_id: Option<String>,
@@ -236,7 +185,6 @@ impl CompactedSession {
     }
 }
 
-/// Reference `AdminConfigOutcome`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdminConfigOutcome {
     Applied,
@@ -261,7 +209,6 @@ impl AdminConfigOutcome {
     }
 }
 
-/// Reference `send_request_sent`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestSent {
     pub model: String,
@@ -270,14 +217,9 @@ pub struct RequestSent {
     pub nb_prompt_chars: u64,
     pub call_type: TelemetryCallType,
     pub message_id: Option<String>,
-    /// Already gated on the provider's image support, as
-    /// [`super::attachment_counts`] gates it. An empty map travels as an empty
-    /// object, which is what the reference's comprehension leaves behind.
     pub attachment_counts: BTreeMap<String, u64>,
 }
 
-/// Reference `send_tool_call_finished`: eleven fields, three of them derived
-/// from the call's own arguments and its result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCallFinished {
     pub tool_name: String,
@@ -289,27 +231,19 @@ pub struct ToolCallFinished {
     pub nb_files_modified: u64,
     pub file_extension: Option<String>,
     pub message_id: Option<String>,
-    /// Omitted entirely when neither the result nor the request named a mode,
-    /// which is the reference's `if bash_background is not None`.
     pub bash_background: Option<bool>,
 }
 
-/// Reference `ToolDecision`, without the operator feedback no event carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolDecision {
     pub verdict: TelemetryToolVerdict,
     pub approval_type: TelemetryApprovalType,
-    /// Null on the wire when a gate settled the call without naming a source.
     pub approval_source: Option<TelemetryApprovalSource>,
 }
 
-/// One answered tool call, as the event stream reports it. Reference
-/// `_handle_tool_response`'s arguments.
 pub struct ToolCallReport<'a> {
     pub tool_name: &'a str,
     pub status: TelemetryToolStatus,
-    /// The object the model called with, and the typed result the tool
-    /// answered, both as they reach the event stream.
     pub arguments: &'a Value,
     pub result: Option<&'a Value>,
     pub decision: Option<ToolDecision>,
@@ -319,12 +253,6 @@ pub struct ToolCallReport<'a> {
 }
 
 impl ToolCallFinished {
-    /// Reference `_calculate_file_metrics` and `_extract_bash_background`,
-    /// applied to the call this port observed.
-    ///
-    /// Only a successful call that produced a result reports file metrics, and
-    /// the result's own mode wins over the requested one because a synchronous
-    /// command that soft-timed out becomes a background one.
     #[must_use]
     pub fn new(report: ToolCallReport<'_>) -> Self {
         let (nb_files_created, nb_files_modified, file_extension) = file_metrics(
@@ -348,8 +276,6 @@ impl ToolCallFinished {
     }
 }
 
-/// Reference `_calculate_file_metrics`: only `write_file`, `edit` and
-/// `read_file` report anything, and only on a success that carries a result.
 fn file_metrics(
     tool_name: &str,
     status: TelemetryToolStatus,
@@ -368,8 +294,6 @@ fn file_metrics(
     }
 }
 
-/// Reference `_extract_file_extension`: the lowercased suffix of the path,
-/// absent when the path names none.
 fn file_extension(path: Option<&str>) -> Option<String> {
     let path = path?;
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -380,8 +304,6 @@ fn file_extension(path: Option<&str>) -> Option<String> {
     Some(format!(".{}", extension.to_ascii_lowercase()))
 }
 
-/// Reference `_extract_bash_background`: the result reports the actual mode and
-/// the request the intended one, and neither being a boolean omits the key.
 fn bash_background(arguments: &Value, result: Option<&Value>) -> Option<bool> {
     result
         .and_then(|result| result.get("background"))
@@ -389,28 +311,14 @@ fn bash_background(arguments: &Value, result: Option<&Value>) -> Option<bool> {
         .or_else(|| arguments.get("background").and_then(Value::as_bool))
 }
 
-/// Reference `send_at_mention_inserted`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AtMentionInserted {
     pub nb_mentions: u64,
     pub context_types: BTreeMap<String, u64>,
-    /// Null rather than an empty object when no mention named a file, which is
-    /// the reference's `dict | None`.
     pub file_extensions: Option<BTreeMap<String, u64>>,
     pub message_id: Option<String>,
 }
 
-// --------------------------------------------------------------------------
-// One record
-// --------------------------------------------------------------------------
-
-/// One event this port raises, as its call site decided it.
-///
-/// A record is data: it names the event and carries the values its payload
-/// reports, and [`TelemetryRecord::attributes`] is the only place a wire key is
-/// spelled. Every event name [`TelemetryEvent`] publishes is reachable through
-/// exactly one variant here, which is what keeps a declared name from shipping
-/// without a producer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TelemetryRecord {
     NewSession(NewSession),
@@ -419,8 +327,6 @@ pub enum TelemetryRecord {
         init_duration_ms: u64,
     },
     Startup(Startup),
-    /// Reference `send_admin_config_applied`: the count travels only with the
-    /// keys an applied layer enforced, and the error flag only with an error.
     AdminConfigApplied {
         outcome: AdminConfigOutcome,
         nb_enforced_fields: Option<u64>,
@@ -446,16 +352,12 @@ pub enum TelemetryRecord {
     UserCopiedText {
         text_length: u64,
     },
-    /// Reference `_branch_session`: the conversation was forked into a new
-    /// session the client did not attach to.
     SessionBranched {
         source_session_id: String,
         new_session_id: String,
     },
     UserCancelledAction {
         action: String,
-        /// `slow` for an interrupt still settling after the hint delay, which
-        /// the reference reports beside the immediate one.
         outcome: Option<&'static str>,
     },
     VoiceModeToggled {
@@ -489,13 +391,8 @@ pub enum TelemetryRecord {
     },
     TranscriptionFailed {
         recording_id: String,
-        /// The transcription endpoint's own message, carried as free text: it
-        /// is the whole content of the event, and the reference sends it
-        /// verbatim.
         message: String,
         transcription_duration: Duration,
-        /// Null when the recording never stopped cleanly, rather than filled in
-        /// from the transcription's own elapsed time.
         recording_duration: Option<Duration>,
     },
     ReadAloudRequested {
@@ -548,29 +445,16 @@ impl TelemetryRecord {
         }
     }
 
-    /// Reference `send_user_rating_feedback`, the only sender that passes a
-    /// correlation identifier: the rating is read against the request it rates.
     #[must_use]
     pub const fn correlates_last_request(&self) -> bool {
         matches!(self, Self::FeedbackSubmitted { .. })
     }
 
-    /// Whether this record reports the request census rather than the base one.
-    ///
-    /// No sender does: the reference's request-scoped fields travel in
-    /// `send_request_sent`'s own payload, and `build_request_metadata` serves
-    /// the surfaces that carry a census without an event.
     #[must_use]
     pub const fn call_type(&self) -> Option<TelemetryCallType> {
         None
     }
 
-    /// The payload the reference's sender builds, as the properties the
-    /// envelope merges over the census.
-    ///
-    /// The launch context is read for the one payload that repeats it,
-    /// `vibe.new_session`, which the reference builds from the client's own
-    /// context rather than from the census it merges beside.
     pub fn attributes(
         &self,
         launch: Option<&LaunchContext>,
@@ -730,7 +614,6 @@ impl TelemetryRecord {
             }
             Self::SlashCommandUsed { command, kind } => {
                 attributes
-                    // Reference `command.lstrip("/")`.
                     .label(TelemetryField::Command, command.trim_start_matches('/'))?
                     .label(TelemetryField::CommandType, kind.label())?;
             }
@@ -815,9 +698,6 @@ impl TelemetryRecord {
                 attributes.label(TelemetryField::Outcome, outcome.label())?;
                 picker.write(&mut attributes)?;
             }
-            // The recording identifier is the endpoint's request identifier,
-            // opaque and empty for a session that failed before it opened, and
-            // the reference sends it as it is.
             Self::TranscriptionStarted { recording_id } => {
                 attributes.text(TelemetryField::RecordingId, recording_id);
             }
@@ -874,8 +754,6 @@ impl TelemetryRecord {
                 attributes
                     .label(TelemetryField::ReadAloudSessionId, read_aloud_session_id)?
                     .seconds(TelemetryField::TimeToFirstReadS, *time_to_first_read)
-                    // The reference carries the key and has no speed selection
-                    // to put in it at this pin.
                     .null(TelemetryField::SpeedSelection);
             }
             Self::ReadAloudEnded {

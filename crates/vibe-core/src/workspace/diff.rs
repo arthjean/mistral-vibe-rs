@@ -1,12 +1,5 @@
-//! The unified diff a file mutation reports.
-
 const DIFF_CONTEXT_LINES: usize = 3;
 
-/// Renders a single unified-diff hunk covering the changed span.
-///
-/// Only the lines that actually differ, plus [`DIFF_CONTEXT_LINES`] of context,
-/// reach the model. Emitting whole files would make an one-line edit cost as
-/// much as the file itself.
 pub(crate) fn unified_diff(before: &str, after: &str) -> String {
     if before == after {
         return String::new();

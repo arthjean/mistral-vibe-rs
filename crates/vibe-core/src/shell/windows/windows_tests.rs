@@ -67,15 +67,12 @@ fn a_denylisted_program_is_refused_under_every_name_it_runs_by() {
             "`{command}` is refused"
         );
     }
-    // An interpreter carrying a command is not the standalone one.
     assert_eq!(
         analyze("powershell -Command Get-Date").mode,
         PermissionMode::Ask
     );
 }
 
-/// A discarded redirection raises no redirection requirement, but its `$null`
-/// is still an argument the path walk cannot expand, as upstream.
 #[test]
 fn a_discarded_redirection_leaves_only_its_variable() {
     let analysis = analyze("type a.txt > $null");
@@ -135,9 +132,6 @@ fn a_path_outside_the_workspace_is_named_by_itself() {
     );
 }
 
-/// Reference `test_windows_shell_honors_an_exact_persisted_outside_path_grant`:
-/// the encoded grant a permanent approval wrote clears its own path and no
-/// sibling.
 #[test]
 fn an_exact_persisted_grant_clears_its_path_and_no_sibling() {
     let mut lists = lists();
@@ -219,9 +213,6 @@ fn a_pager_session_is_recognized_through_its_invocation() {
     assert!(!runs_pager("Get-Content a", &["git", "less", "more"]));
 }
 
-/// Kept on purpose: a colon inside a name the Windows path parser rejects
-/// cannot be positioned here, so it is asked about as an outside directory
-/// where the reference joins it to the cwd and grants it.
 #[test]
 fn an_operand_the_path_parser_rejects_is_asked_about() {
     let analysis = analyze(r"type Env:\SECRET");

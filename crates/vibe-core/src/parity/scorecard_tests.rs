@@ -1,28 +1,9 @@
-//! Guards the one number in `docs/parity.md` that is arithmetic rather than
-//! judgement.
-//!
-//! Every row of the parity table carries a score, and the header states a
-//! weighted Parity and Conformance together with their raw sums, the weight,
-//! the axis lists the weighting comes from, the commit measured and the newest
-//! upstream tag the census recorded. That total is hand-written, so a pass that restates a
-//! row and forgets the header leaves the document contradicting itself: the
-//! table says one thing and the cell summarizing it says another. This module
-//! recomputes the total from the table, using the weights the same cell
-//! declares, and fails when the two disagree.
-//!
-//! The Method section also states how many capture scripts, runtime oracles
-//! and replay modules the tree holds, each beside the definition it counts
-//! by; a test here counts them the same way and fails when the document and
-//! the tree disagree.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 const SCORECARD: &str = "docs/parity.md";
-/// The header cell holding the stated total, its raw sum and its weight.
 const TOTAL_CELL: &str = "| Weighted score against the pin |";
-/// The section whose rows carry the scores the total sums.
 const TABLE_SECTION: &str = "## Parity by part";
 
 fn repo_root() -> PathBuf {
@@ -33,13 +14,10 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Reads `5 700` and `65` the way the cell writes them, with the thousands
-/// separator this document uses.
 fn number(text: &str) -> Option<u32> {
     text.replace(' ', "").parse().ok()
 }
 
-/// Every `(axis, score)` the parity table publishes.
 fn scores(document: &str) -> BTreeMap<u32, u32> {
     let mut rows = BTreeMap::new();
     let mut inside = false;
@@ -63,8 +41,6 @@ fn scores(document: &str) -> BTreeMap<u32, u32> {
     rows
 }
 
-/// The axes one `weight N for ...` clause of the total cell names, read up to
-/// the semicolon that ends the clause.
 fn axes(cell: &str, clause: &str) -> Vec<u32> {
     let Some(rest) = cell.split_once(clause).map(|(_, rest)| rest) else {
         return Vec::new();
@@ -159,7 +135,6 @@ fn the_weighted_total_is_the_sum_the_parity_table_produces() {
             2
         };
         raw += score * factor;
-        // A structural row measured nothing, so it conforms to nothing.
         let measured = conformance
             .get(axis)
             .and_then(|(_, cell)| cell.parse::<u32>().ok())
@@ -204,12 +179,9 @@ fn the_weighted_total_is_the_sum_the_parity_table_produces() {
     );
 }
 
-/// The header row that states how far the pin is behind upstream.
 const UPSTREAM_CELL: &str = "| Weighted score against upstream `HEAD` |";
-/// What `scripts/parity/repin.py census` last recorded.
 const CENSUS: &str = "scripts/parity/upstream-census.json";
 
-/// `v3.1.0` as the numbers a release compares by.
 fn release(tag: &str) -> Option<(u32, u32, u32)> {
     let mut parts = tag.strip_prefix('v')?.split('.').map(str::parse::<u32>);
     let release = (
@@ -258,8 +230,6 @@ fn the_upstream_row_names_the_newest_tag_the_census_recorded() {
     );
 }
 
-/// Every row's `(Parity, Conformance)` cells, as the parity table writes
-/// them: Parity a whole number, Conformance a whole number or `structural`.
 fn stated_scores(document: &str) -> BTreeMap<u32, (u32, String)> {
     let mut rows = BTreeMap::new();
     let mut inside = false;
@@ -284,8 +254,6 @@ fn stated_scores(document: &str) -> BTreeMap<u32, (u32, String)> {
     rows
 }
 
-/// The ceiling a row that no replay measures may claim (US-011 of
-/// `tasks/prd-trustworthy-parity-v3.md`).
 const STRUCTURAL_CEILING: u32 = 50;
 
 #[test]
@@ -374,12 +342,8 @@ fn every_row_states_the_parity_and_conformance_its_figures_derive() {
     );
 }
 
-/// The subsection of `## Parity by part` that lists the reference modules no
-/// row measures, one path and its reason per line.
 const OUT_OF_SCOPE: &str = "### Reference modules out of scope";
 
-/// Claims so wide they name a tree rather than a module, so they claim
-/// nothing: a row has to say which part of the tree it measures.
 const TOO_BROAD: [&str; 4] = [
     "vibe/",
     "vibe/core/",
@@ -387,12 +351,8 @@ const TOO_BROAD: [&str; 4] = [
     "vibe/cli-rust/src/",
 ];
 
-/// Where the reference's terminal client keeps its top-level modules.
 const CLIENT_SOURCES: &str = "vibe/cli-rust/src/";
 
-/// What the scorecard says about the reference tree: every path a row's
-/// Reference cell cites, by row, and every path the out-of-scope list names,
-/// with its reason.
 struct Claims {
     rows: BTreeMap<u32, Vec<String>>,
     out_of_scope: Vec<(String, String)>,
@@ -437,7 +397,6 @@ fn claims(document: &str) -> Claims {
             .split('`')
             .skip(1)
             .step_by(2)
-            // `file.py:120-140` cites lines of the file the claim is on.
             .map(|path| path.split(':').next().unwrap_or(path).to_owned())
             .collect();
         rows.insert(axis, cited);
@@ -445,14 +404,11 @@ fn claims(document: &str) -> Claims {
     Claims { rows, out_of_scope }
 }
 
-/// Whether `claim` names `path` or a directory `path` sits in.
 fn covers(claim: &str, path: &str) -> bool {
     !TOO_BROAD.contains(&claim)
         && (claim == path || (claim.ends_with('/') && path.starts_with(claim)))
 }
 
-/// The top-level module of the terminal client a reference path belongs to,
-/// as `ui` for both `vibe/cli-rust/src/ui.rs` and `vibe/cli-rust/src/ui/x.rs`.
 fn client_module(path: &str) -> Option<&str> {
     let rest = path.strip_prefix(CLIENT_SOURCES)?;
     let head = rest.split('/').next()?;
@@ -460,9 +416,6 @@ fn client_module(path: &str) -> Option<&str> {
     (!module.is_empty()).then_some(module)
 }
 
-/// The modules of `python` (paths of `.py` files under `vibe/`) and `client`
-/// (top-level module names of the terminal client) that no row and no
-/// out-of-scope line claims.
 fn unclaimed(claims: &Claims, python: &[String], client: &[String]) -> Vec<String> {
     let named: Vec<&str> = claims
         .rows
@@ -489,8 +442,6 @@ fn unclaimed(claims: &Claims, python: &[String], client: &[String]) -> Vec<Strin
     missing
 }
 
-/// Every `.py` file under `vibe/` outside the terminal client, and every
-/// top-level module of the terminal client, in the tree at `source`.
 fn reference_modules(source: &Path) -> (Vec<String>, Vec<String>) {
     fn walk(source: &Path, directory: &Path, found: &mut Vec<String>) {
         let Ok(entries) = fs::read_dir(directory) else {
@@ -626,20 +577,12 @@ fn every_reference_module_is_claimed_and_every_cited_path_exists_at_the_pin() {
     );
 }
 
-/// The section whose count table this module checks.
 const METHOD_SECTION: &str = "## Method";
-/// Where the capture scripts live.
 const CAPTURE_SCRIPTS: &str = "scripts/parity/";
-/// Where the runtime oracles live.
 const RUNTIME_ORACLES: &str = "crates/vibe-cli/tests/runtime-parity/";
-/// The replay library and its own tests, which conclude no replay.
 const REPLAY_LIBRARY: &str = "crates/vibe-core/src/parity/";
-/// What a replay module's source names: the call that asserts a line of
-/// "Measured figures", or the two builders that end by asserting one.
 const REPLAY_MARKERS: [&str; 3] = ["assert_figures(", "Tally::new(", "Replay {"];
 
-/// The number a row of the Method section's count table states, the row
-/// keyed by its first cell.
 fn stated_count(document: &str, label: &str) -> Option<usize> {
     let mut inside = false;
     for line in document.lines() {
@@ -658,8 +601,6 @@ fn stated_count(document: &str, label: &str) -> Option<usize> {
     None
 }
 
-/// The programs of the manifest's driver commands that sit under `prefix`,
-/// deduplicated.
 fn driver_programs(
     manifest: &serde_json::Value,
     prefix: &str,
@@ -674,13 +615,10 @@ fn driver_programs(
         .collect()
 }
 
-/// Whether `source` names one of [`REPLAY_MARKERS`].
 fn concludes_a_replay(source: &str) -> bool {
     REPLAY_MARKERS.iter().any(|marker| source.contains(marker))
 }
 
-/// Every `.rs` file under `crates/` outside [`REPLAY_LIBRARY`] whose source
-/// concludes a replay, as a path relative to `root`.
 fn replay_modules(root: &Path) -> Vec<String> {
     let mut found = Vec::new();
     let mut pending = vec![root.join("crates")];

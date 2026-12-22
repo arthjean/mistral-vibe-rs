@@ -1,5 +1,3 @@
-//! The universal builtins end to end: specs, handlers, and what each answers.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -32,8 +30,6 @@ impl ApprovalAgent for RejectApproval {
     }
 }
 
-/// Stands in for the operator granting a network reach, which the policy
-/// asks for on every `web_fetch` and `web_search` call.
 struct AllowApproval;
 
 impl ApprovalAgent for AllowApproval {
@@ -42,8 +38,6 @@ impl ApprovalAgent for AllowApproval {
     }
 }
 
-/// A trusted root with the universal tools registered and every approval
-/// refused, so anything reaching the approval path fails loudly.
 async fn registered(root: &Path, access: Option<WebSearchAccess>) -> ToolRegistry {
     registered_with(root, access, Arc::new(RejectApproval)).await
 }
@@ -70,8 +64,6 @@ async fn registered_with(
     registry
 }
 
-/// The skill discovery a trusted session opened at `root` resolves, which
-/// is the wiring `AppServer::register_session_tools` hands `register`.
 fn trusted_skills(root: &Path) -> SkillDiscovery {
     let projects = vec![root.to_path_buf()];
     let vibe_home = root.join(".vibe");
@@ -87,8 +79,6 @@ fn trusted_skills(root: &Path) -> SkillDiscovery {
     }
 }
 
-/// The declared `todo` configuration, which is what the handler resolves
-/// when nothing overrides it.
 fn todo_settings() -> TodoConfig {
     ToolConfigResolver::new().view("todo")
 }
@@ -104,7 +94,6 @@ fn probe_access(endpoint: String) -> WebSearchAccess {
     }
 }
 
-/// Serves one canned HTTP response per accepted connection and stops.
 fn serve_once(responses: Vec<String>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("fixture listener");
     let address = listener.local_addr().expect("listener address").to_string();
@@ -122,14 +111,10 @@ fn serve_once(responses: Vec<String>) -> String {
     format!("http://{address}")
 }
 
-/// The same fixture, handing back what the client sent so a test can assert
-/// on the request rather than only on the answer.
 fn serve_once_recording(response: String) -> (String, std::sync::mpsc::Receiver<String>) {
     serve_recording(vec![response])
 }
 
-/// One canned response per accepted connection, every request recorded in
-/// the order it arrived, so a test can read a retry as well as a first try.
 fn serve_recording(responses: Vec<String>) -> (String, std::sync::mpsc::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("fixture listener");
     let address = listener.local_addr().expect("listener address").to_string();
@@ -149,13 +134,8 @@ fn serve_recording(responses: Vec<String>) -> (String, std::sync::mpsc::Receiver
     (format!("http://{address}"), receiver)
 }
 
-/// How long a test waits before concluding that no further request is
-/// coming. The fixture thread stays parked on `accept` when a canned
-/// response goes unused, so a plain `recv` would never return.
 const SETTLE: Duration = Duration::from_millis(250);
 
-/// A 403 that carries the challenge marker, which the reference answers by
-/// retrying once under an agent that names itself.
 fn challenge_response() -> String {
     "HTTP/1.1 403 Forbidden\r\ncf-mitigated: challenge\r\nContent-Length: 0\r\nConnection: \
      close\r\n\r\n"
@@ -177,9 +157,6 @@ fn redirect_response(location: &str) -> String {
     )
 }
 
-/// The reference withholds `web_search` when no Mistral key resolves and
-/// publishes the other three unconditionally, in the order this session
-/// registered them rather than by name.
 #[tokio::test]
 async fn web_search_is_published_only_when_a_credential_resolves() {
     let directory = tempdir().expect("tempdir");
@@ -194,9 +171,6 @@ async fn web_search_is_published_only_when_a_credential_resolves() {
     assert_eq!(names(&with), ["todo", "skill", "web_fetch", "web_search"]);
 }
 
-/// A key kept in `{vibe_home}/.env` resolves like an exported one, which is
-/// what the reference sees after its startup folds the file into the
-/// process environment.
 #[tokio::test]
 async fn a_dotenv_key_grants_web_search_access() {
     let directory = tempdir().expect("tempdir");
@@ -221,8 +195,6 @@ async fn a_dotenv_key_grants_web_search_access() {
     assert!(names(&registry).contains(&"web_search".to_owned()));
 }
 
-/// The status and priority members and their order, which the model reads
-/// straight out of the published schema.
 #[tokio::test]
 async fn the_todo_enums_carry_the_reference_members_in_order() {
     let directory = tempdir().expect("tempdir");
@@ -243,8 +215,6 @@ async fn the_todo_enums_carry_the_reference_members_in_order() {
     );
 }
 
-/// The todo round trip through the registry, which is where schema
-/// defaults are applied before the handler sees the arguments.
 #[tokio::test]
 async fn the_registered_todo_tool_round_trips_a_written_list() {
     let directory = tempdir().expect("tempdir");
@@ -272,13 +242,10 @@ async fn the_registered_todo_tool_round_trips_a_written_list() {
         )
         .await
         .expect("read");
-    // The transcript renders the todo widget from the typed result.
     assert_eq!(
         read.typed_result["todos"],
         json!([{"id": "a", "content": "ship", "status": "in_progress", "priority": "medium"}])
     );
-    // The model reads the result the way the reference renders one: a
-    // `field: value` line per declared field, the list included.
     assert_eq!(read.typed_result["message"], "Retrieved 1 todos");
     assert_eq!(
         read.model_text,
@@ -287,8 +254,6 @@ async fn the_registered_todo_tool_round_trips_a_written_list() {
     );
 }
 
-/// An unknown skill answers with the names that do exist, so a model that
-/// guessed can correct itself without another round trip.
 #[tokio::test]
 async fn an_unknown_skill_reports_the_names_that_exist() {
     let directory = tempdir().expect("tempdir");
@@ -332,9 +297,6 @@ async fn an_unknown_skill_reports_the_names_that_exist() {
     assert!(missing.to_string().contains("probe"), "{missing}");
 }
 
-/// US-167: the filter runs inside the same catalog build the tool reads, so
-/// a skill `disabled_skills` withholds is not found by the model either.
-/// Filtering and lookup cannot disagree.
 #[tokio::test]
 async fn a_filtered_skill_is_invisible_to_the_skill_tool() {
     let directory = tempdir().expect("tempdir");
@@ -392,9 +354,6 @@ async fn a_filtered_skill_is_invisible_to_the_skill_tool() {
     assert!(refused.to_string().contains("probe"), "{refused}");
 }
 
-/// US-168: the catalog's issue list reaches the model rather than being
-/// discarded, so a skill missing because its own file will not parse is
-/// distinguishable from one that was never written.
 #[tokio::test]
 async fn an_unloadable_skill_is_named_when_a_lookup_misses() {
     let directory = tempdir().expect("tempdir");
@@ -420,9 +379,6 @@ async fn an_unloadable_skill_is_named_when_a_lookup_misses() {
     assert!(message.contains(&file.display().to_string()), "{message}");
 }
 
-/// US-115: the second request for a skill already in the conversation is
-/// acknowledged rather than rendered again, and it still names the
-/// directory so a relative path in the instructions still resolves.
 #[tokio::test]
 async fn a_skill_loaded_twice_is_acknowledged_rather_than_rendered_again() {
     let directory = tempdir().expect("tempdir");
@@ -447,7 +403,6 @@ async fn a_skill_loaded_twice_is_acknowledged_rather_than_rendered_again() {
         .await
         .expect("the first load renders the body");
     assert!(first.model_text.contains("Do the probing."), "{first:?}");
-    // The walk is recursive and the names are relative to the base.
     assert!(
         first.model_text.contains("<file>references/api.md</file>"),
         "{first:?}"
@@ -480,9 +435,6 @@ async fn a_skill_loaded_twice_is_acknowledged_rather_than_rendered_again() {
     );
 }
 
-/// US-169: the seeded builtins are loadable by name with nothing on disk,
-/// and a builtin has no directory, so the base-directory lines and the
-/// `skill_dir` field are omitted rather than naming an empty path.
 #[tokio::test]
 async fn a_builtin_skill_loads_with_no_base_directory() {
     let directory = tempdir().expect("tempdir");
@@ -506,8 +458,6 @@ async fn a_builtin_skill_loads_with_no_base_directory() {
     assert_eq!(loaded.typed_result["skill_dir"], serde_json::Value::Null);
 }
 
-/// US-169: a disk skill carrying a builtin name is skipped, so the body the
-/// tool renders is the seeded one rather than the impostor's.
 #[tokio::test]
 async fn a_builtin_name_cannot_be_taken_by_a_disk_skill() {
     let directory = tempdir().expect("tempdir");
@@ -537,11 +487,6 @@ async fn a_builtin_name_cannot_be_taken_by_a_disk_skill() {
     );
 }
 
-/// US-172: the invoked-skill resolver installed with the `skill` tool
-/// answers the reference's `parse_skill_command` vocabulary: the first
-/// word past the `/` names the skill case-insensitively, trailing text
-/// stays the operator's message, and a name that is unknown or not user
-/// invocable resolves to nothing.
 #[tokio::test]
 async fn a_slash_invocation_resolves_against_the_published_catalog() {
     let directory = tempdir().expect("tempdir");
@@ -595,9 +540,6 @@ async fn a_slash_invocation_resolves_against_the_published_catalog() {
     );
 }
 
-/// US-172: a slash invocation records the load in the same ledger the
-/// `skill` tool reads, so the model calling `skill` afterward is
-/// acknowledged instead of paying for the body twice.
 #[tokio::test]
 async fn a_slash_invocation_marks_the_skill_loaded_for_the_tool() {
     let directory = tempdir().expect("tempdir");
@@ -631,8 +573,6 @@ async fn a_slash_invocation_marks_the_skill_loaded_for_the_tool() {
     );
 }
 
-/// US-115: the file list stops at ten entries, so a skill shipping a
-/// hundred files cannot flood the conversation with their names.
 #[test]
 fn a_skill_file_list_stops_at_the_published_cap() {
     let directory = tempdir().expect("tempdir");
@@ -648,9 +588,6 @@ fn a_skill_file_list_stops_at_the_published_cap() {
     assert!(!files.iter().any(|file| file == "SKILL.md"));
 }
 
-/// Reference `sample_skill_files`: tooling directories are pruned at every
-/// depth, a link to a directory is never followed, and a directory with no
-/// `SKILL.md` of its own samples nothing.
 #[test]
 fn a_skill_file_sample_prunes_tooling_and_follows_no_directory_link() {
     let directory = tempdir().expect("tempdir");
@@ -680,9 +617,6 @@ fn a_skill_file_sample_prunes_tooling_and_follows_no_directory_link() {
     assert!(skill_files(base).is_empty());
 }
 
-/// Reference v2.25.5 `get_model_invocable_skill`: a skill that disables
-/// model invocation, in its frontmatter or through `agents/openai.yaml`,
-/// is unknown to the tool and absent from the names it offers instead.
 #[tokio::test]
 async fn a_skill_the_model_may_not_invoke_is_unknown_to_the_tool() {
     let directory = tempdir().expect("tempdir");
@@ -728,9 +662,6 @@ async fn a_skill_the_model_may_not_invoke_is_unknown_to_the_tool() {
     }
 }
 
-/// Reference `load_openai_skill_metadata`: no file and no policy allow
-/// implicit invocation, the policy decides when it is set, and a policy
-/// that does not validate disables it.
 #[test]
 fn the_openai_metadata_policy_decides_implicit_invocation() {
     let directory = tempdir().expect("tempdir");
@@ -761,8 +692,6 @@ fn the_openai_metadata_policy_decides_implicit_invocation() {
     }
 }
 
-/// US-115: a skill with no directory on disk renders without the two lines
-/// that would otherwise name an empty path.
 #[test]
 fn a_skill_with_no_directory_omits_the_base_directory_lines() {
     let skill = SkillDefinition {
@@ -791,8 +720,6 @@ fn a_skill_with_no_directory_omits_the_base_directory_lines() {
     );
 }
 
-/// US-103: `todo` reads its maximum from the configuration, and the failure
-/// names the configured limit rather than a compiled-in one.
 #[tokio::test]
 async fn a_configured_todo_maximum_replaces_the_declared_one() {
     let directory = tempdir().expect("tempdir");
@@ -857,8 +784,6 @@ async fn a_configured_todo_maximum_replaces_the_declared_one() {
     assert!(refused.to_string().contains("2-item limit"), "{refused}");
 }
 
-/// US-103: `web_search` sends the configured model, and waits the configured
-/// timeout for the answer.
 #[tokio::test]
 async fn web_search_sends_the_configured_model() {
     let directory = tempdir().expect("tempdir");
@@ -914,8 +839,6 @@ async fn web_search_sends_the_configured_model() {
     );
     let settings: WebSearchConfig = config.view("web_search");
     assert_eq!(settings.timeout, 9);
-    // US-115: the request metadata and the user agent the reference sends,
-    // and no credential in either.
     assert!(request.contains("secondary_call"), "{request}");
     assert!(request.contains("mistral-client-python/"), "{request}");
     let body = request.split("\r\n\r\n").nth(1).unwrap_or_default();
@@ -925,8 +848,6 @@ async fn web_search_sends_the_configured_model() {
     );
 }
 
-/// US-115: a response carrying no text is a failure, not an empty answer,
-/// and the failure names nothing the operator holds in confidence.
 #[tokio::test]
 async fn a_web_search_answer_with_no_text_fails_rather_than_returning_nothing() {
     let directory = tempdir().expect("tempdir");
@@ -961,9 +882,6 @@ async fn a_web_search_answer_with_no_text_fails_rather_than_returning_nothing() 
     assert!(!error.to_string().contains("super-secret-key"), "{error}");
 }
 
-/// US-250: a page past the limit is cut at `max_content_bytes` itself, not
-/// at a bound that also depends on what the turn's output budget has left,
-/// and the marker that says so is this port's own wording.
 #[tokio::test]
 async fn a_long_page_is_cut_at_the_declared_bound() {
     let directory = tempdir().expect("tempdir");
@@ -1002,8 +920,6 @@ async fn a_long_page_is_cut_at_the_declared_bound() {
     );
 }
 
-/// US-250: the bound is a ceiling, not a trigger. A body that lands exactly
-/// on it is whole, so nothing is appended and nothing is flagged.
 #[tokio::test]
 async fn a_page_exactly_at_the_bound_is_not_truncated() {
     let directory = tempdir().expect("tempdir");
@@ -1026,9 +942,6 @@ async fn a_page_exactly_at_the_bound_is_not_truncated() {
     assert_eq!(fetched.typed_result["content"], json!(body));
 }
 
-/// US-251: the request carries the two headers the reference sets beside
-/// its user agent, so a host that varies its answer on them answers this
-/// port the way it answers the reference.
 #[tokio::test]
 async fn the_request_carries_the_reference_headers() {
     let directory = tempdir().expect("tempdir");
@@ -1060,8 +973,6 @@ async fn the_request_carries_the_reference_headers() {
         request.contains(&format!("User-Agent: {}\r\n", settings.user_agent)),
         "{request}"
     );
-    // The head httpx writes: title-case names, `Host` first, then its two
-    // client defaults, then the call's three headers.
     let names = request
         .split("\r\n")
         .skip(1)
@@ -1087,8 +998,6 @@ async fn the_request_carries_the_reference_headers() {
     assert!(request.contains("Connection: keep-alive\r\n"), "{request}");
 }
 
-/// httpx undoes each `Content-Encoding` it offered, last applied first,
-/// and skips one it does not know.
 #[test]
 fn a_compressed_body_is_decoded_the_way_httpx_decodes_it() {
     use std::io::Write as _;
@@ -1119,8 +1028,6 @@ fn a_compressed_body_is_decoded_the_way_httpx_decodes_it() {
     assert!(web_fetch::decode_content(b"not gzip", &["gzip".to_owned()]).is_err());
 }
 
-/// US-251: a bot challenge is answered by one retry under an agent that
-/// names itself, and the retry's page is what the model reads.
 #[tokio::test]
 async fn a_challenge_is_retried_once_under_an_agent_that_names_itself() {
     let directory = tempdir().expect("tempdir");
@@ -1156,8 +1063,6 @@ async fn a_challenge_is_retried_once_under_an_agent_that_names_itself() {
     );
 }
 
-/// US-251: the retry is bounded. A host that challenges every agent is
-/// reported rather than asked a third time.
 #[tokio::test]
 async fn a_challenge_that_persists_is_reported_after_one_retry() {
     let directory = tempdir().expect("tempdir");
@@ -1183,8 +1088,6 @@ async fn a_challenge_that_persists_is_reported_after_one_retry() {
     );
 }
 
-/// US-251: only the challenge marker earns a retry. An ordinary refusal is
-/// reported on the first answer.
 #[tokio::test]
 async fn a_forbidden_without_the_marker_is_not_retried() {
     let directory = tempdir().expect("tempdir");
@@ -1208,9 +1111,6 @@ async fn a_forbidden_without_the_marker_is_not_retried() {
     assert!(requests.recv_timeout(SETTLE).is_err(), "nothing is retried");
 }
 
-/// US-251: the HTML reader is reached by the test the reference applies. A
-/// charset parameter still names HTML, and a type that merely contains the
-/// word does not.
 #[tokio::test]
 async fn html_is_recognized_by_its_media_type_and_not_by_a_substring() {
     let directory = tempdir().expect("tempdir");
@@ -1251,8 +1151,6 @@ async fn html_is_recognized_by_its_media_type_and_not_by_a_substring() {
     assert_eq!(raw.typed_result["content"], json!(page));
 }
 
-/// A redirect loop stops at the hop budget, and the failure names the host
-/// rather than the URL, which can carry a query string.
 #[tokio::test]
 async fn a_redirect_chain_is_bounded_and_the_failure_names_only_the_host() {
     let directory = tempdir().expect("tempdir");
@@ -1287,8 +1185,6 @@ async fn a_redirect_chain_is_bounded_and_the_failure_names_only_the_host() {
     assert!(!refused.to_string().contains("token=secret"), "{refused}");
 }
 
-/// Reference v2.25.5 `_fetch_url`: a followed redirect reports the URL the
-/// last hop answered from, not the one the call asked for.
 #[tokio::test]
 async fn a_redirect_reports_the_url_the_last_hop_answered_from() {
     let directory = tempdir().expect("tempdir");
@@ -1319,9 +1215,6 @@ async fn a_redirect_reports_the_url_the_last_hop_answered_from() {
     );
 }
 
-/// Reference `_do_fetch`: a hop that leaves the approved origin is refused
-/// rather than followed, because the approval named one origin, and the
-/// other origin is never contacted.
 #[tokio::test]
 async fn a_redirect_to_another_origin_is_refused() {
     let directory = tempdir().expect("tempdir");
@@ -1349,8 +1242,6 @@ async fn a_redirect_to_another_origin_is_refused() {
     );
 }
 
-/// Reference `_url_origin`: the scope an approval names is the scheme, the
-/// host and a port other than the scheme's default.
 #[test]
 fn a_fetch_is_scoped_to_its_origin() {
     let origin = |text: &str| web_fetch::url_origin(&Url::parse(text).expect("url"));
@@ -1366,7 +1257,6 @@ fn a_fetch_is_scoped_to_its_origin() {
     assert_eq!(origin("ftp://example.com/"), None);
 }
 
-/// `str(httpx.URL)` keeps an empty path empty, which `url` does not.
 #[test]
 fn a_reported_url_is_rendered_the_way_httpx_renders_it() {
     let rendered = |text: &str| web_fetch::httpx_rendering(&Url::parse(text).expect("url"), text);
@@ -1390,16 +1280,12 @@ fn a_reported_url_is_rendered_the_way_httpx_renders_it() {
     assert_eq!(web_fetch::httpx_rendering(&joined, "/x"), "http://a.test/x");
 }
 
-/// A host that accepts and never answers fails at the requested timeout,
-/// and the failure names the host rather than the URL.
 #[tokio::test]
 async fn a_silent_host_times_out_without_echoing_the_url() {
     let directory = tempdir().expect("tempdir");
     let registry = registered_with(directory.path(), None, Arc::new(AllowApproval)).await;
     let listener = TcpListener::bind("127.0.0.1:0").expect("fixture listener");
     let address = listener.local_addr().expect("listener address").to_string();
-    // The listener is held open and never answers, so the request can only
-    // end at the timeout.
     std::thread::spawn(move || {
         let accepted = listener.accept();
         std::thread::sleep(Duration::from_secs(5));
@@ -1427,8 +1313,6 @@ async fn a_silent_host_times_out_without_echoing_the_url() {
     );
 }
 
-/// The search answer and its citations come back from the conversations
-/// endpoint through the registered tool.
 #[tokio::test]
 async fn the_registered_web_search_tool_reports_its_answer_and_sources() {
     let directory = tempdir().expect("tempdir");
@@ -1461,9 +1345,6 @@ async fn the_registered_web_search_tool_reports_its_answer_and_sources() {
         )
         .await
         .expect("search");
-    // `WebSearchResult` declares `query`, `answer` and `sources`, and the
-    // agent loop renders one field per line from it, with the source list
-    // as Python's repr of a list of dictionaries.
     assert_eq!(
         answered.model_text,
         "query: the answer\nanswer: 42\nsources: [{'title': 'A', 'url': 'https://a.example'}]"
@@ -1586,9 +1467,6 @@ fn a_bare_host_is_normalized_to_https_like_the_reference() {
     assert_eq!(relative.as_str(), "https://example.com/page");
 }
 
-/// A timeout outside the range is refused rather than reduced, so a call
-/// that cannot run as asked is reported instead of quietly running as
-/// something else, and the refusal names the ceiling it broke.
 #[test]
 fn a_timeout_out_of_range_is_refused_and_the_refusal_names_the_cap() {
     let settings: WebFetchConfig = ToolConfigResolver::new().view("web_fetch");
@@ -1608,7 +1486,6 @@ fn a_timeout_out_of_range_is_refused_and_the_refusal_names_the_cap() {
     assert!(fetch_timeout(&json!({"timeout": 0}), &settings).is_err());
     assert!(fetch_timeout(&json!({"timeout": -1}), &settings).is_err());
 
-    // The ceiling and the default are the operator's to move.
     let resolver = ToolConfigResolver::new();
     resolver.update(
         "[web_fetch]\ndefault_timeout = 5\nmax_timeout = 7\n"
@@ -1628,10 +1505,6 @@ fn a_timeout_out_of_range_is_refused_and_the_refusal_names_the_cap() {
     );
 }
 
-/// A page whose text folds to a different byte length than it occupies,
-/// `İ` being the everyday case, must not slide the offsets used to drop the
-/// script span. A Turkish title ahead of the head scripts is an ordinary
-/// page, not a crafted one.
 #[tokio::test]
 async fn a_page_whose_case_fold_changes_its_length_is_stripped_without_slicing_it_apart() {
     let directory = tempdir().expect("tempdir");

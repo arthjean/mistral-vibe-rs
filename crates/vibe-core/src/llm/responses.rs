@@ -1,17 +1,3 @@
-//! The OpenAI Responses dialect.
-//!
-//! Reference `OpenAIResponsesAdapter` and `_OpenAIResponsesStreamParser`
-//! (`vibe/core/llm/backend/openai_responses.py`). Requests ask for the
-//! encrypted reasoning back and store nothing server side, so an assistant's
-//! reasoning items are replayed verbatim before its text and calls. Streams
-//! are event-typed: text, reasoning summaries and function-call arguments
-//! arrive as deltas keyed by output index, a `commentary` message counts as
-//! reasoning, a call is released once its name and arguments are known, and
-//! the terminal event carries the usage and the reasoning items.
-//!
-//! Chunks are held back until the stream shows output, so a failure the
-//! provider reports before any output is still retried.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
@@ -58,8 +44,6 @@ fn input_items(messages: &[Message]) -> Vec<Value> {
                         })
                         .map(|item| Value::Object(item.clone())),
                 );
-                // An empty assistant message, which the model did not produce,
-                // would wedge itself between a reasoning item and its call.
                 if !message.text().is_empty() {
                     items.push(json!({
                         "role": "assistant",
@@ -95,7 +79,6 @@ pub fn prepare(parts: &RequestParts<'_>) -> PreparedRequest {
     );
     payload.insert("store".to_owned(), Value::Bool(false));
     payload.insert("include".to_owned(), json!(["reasoning.encrypted_content"]));
-    // Only the older chat models take a temperature on this API.
     if parts.model_name.starts_with("gpt-4") || parts.model_name.starts_with("gpt-3.5") {
         payload.insert("temperature".to_owned(), json!(parts.temperature));
     }
@@ -144,8 +127,6 @@ pub fn prepare(parts: &RequestParts<'_>) -> PreparedRequest {
     }
 }
 
-/// An error a Responses stream reported in an event, with the HTTP status its
-/// code stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamError {
     pub error_type: String,
@@ -217,7 +198,6 @@ fn refused(what: &str) -> LocalFailure {
     LocalFailure::new(LocalKind::Validation, what.to_owned())
 }
 
-/// An optional string field an event handler reads.
 fn text(object: &Map<String, Value>, name: &str) -> Result<Option<String>, LocalFailure> {
     match object.get(name) {
         None => Ok(None),
@@ -227,7 +207,6 @@ fn text(object: &Map<String, Value>, name: &str) -> Result<Option<String>, Local
     }
 }
 
-/// An optional output index.
 fn output_index(object: &Map<String, Value>) -> Result<Option<u64>, LocalFailure> {
     match object.get("output_index") {
         None => Ok(None),
@@ -267,8 +246,6 @@ fn usage_of(response: &Map<String, Value>) -> Result<Usage, LocalFailure> {
     })
 }
 
-/// The reasoning items that carry encrypted content, which are the ones a
-/// later request can replay.
 fn reasoning_payloads(output: &[Value]) -> Result<Option<Vec<Map<String, Value>>>, LocalFailure> {
     let mut payloads = Vec::new();
     for item in output {
@@ -310,7 +287,6 @@ struct CallState {
     arguments_emitted: bool,
 }
 
-/// Reads one Responses answer, whole or streamed.
 #[derive(Debug, Default)]
 pub struct ResponsesReader {
     commentary: BTreeSet<u64>,
@@ -325,11 +301,6 @@ impl ResponsesReader {
         self.calls.clear();
     }
 
-    /// The chunk one event or one whole body carries.
-    ///
-    /// # Errors
-    ///
-    /// An event that reports a failure, and fields of the wrong type.
     pub fn parse(&mut self, data: &Map<String, Value>) -> Result<Chunk, BackendFailure> {
         let kind = match data.get("type") {
             None => None,
@@ -510,12 +481,6 @@ impl ResponsesReader {
         )
     }
 
-    /// The chunks one streamed event releases: none while the stream has
-    /// shown no output yet, then everything held back at once.
-    ///
-    /// # Errors
-    ///
-    /// As [`ResponsesReader::parse`].
     pub fn stream_event(
         &mut self,
         data: &Map<String, Value>,
@@ -534,7 +499,6 @@ impl ResponsesReader {
         Ok(released)
     }
 
-    /// What was still held back when the stream ended.
     pub fn finish(&mut self) -> Vec<Chunk> {
         std::mem::take(&mut self.pending)
     }

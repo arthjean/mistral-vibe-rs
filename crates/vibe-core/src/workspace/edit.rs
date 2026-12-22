@@ -1,6 +1,3 @@
-//! An edit: the operations a tool asks for, applied to the text they were
-//! written against, and the replacements they performed.
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -16,26 +13,14 @@ pub struct EditOperation {
     pub replace_all: bool,
 }
 
-/// One replacement an edit performed, expanded to the whole lines it sat on.
-///
-/// Reference `EditResult._ui_occurrences`: a client renders the replaced text
-/// in its own line context rather than the bare anchor, which is what makes a
-/// one-word change readable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditOccurrence {
-    /// The one-based line the replacement starts on, counted in the file as it
-    /// stood before the edit.
     pub start_line: usize,
     pub old_text: String,
     pub new_text: String,
 }
 
-/// Applies one edit's operations to the text it was written against.
-///
-/// The rules are the file's, not the storage's, which is what lets an edit whose
-/// content came from a client-owned buffer refuse a stale or ambiguous needle on
-/// the same terms as one read from disk.
 pub(crate) fn apply_edit_operations(
     path: &Path,
     original: &str,
@@ -57,9 +42,6 @@ pub(crate) fn apply_edit_operations(
                 matches,
             });
         }
-        // The contexts are read off the text as it stands before this
-        // operation, so a start line names the file the operator was looking
-        // at rather than the one the replacement produced.
         let contexts = line_contexts(&updated, &operation.old_text);
         let kept = if operation.replace_all {
             contexts.as_slice()
@@ -86,18 +68,11 @@ pub(crate) fn apply_edit_operations(
     })
 }
 
-/// The text one edit produced and the replacements it performed.
 pub(crate) struct Edited {
     pub(crate) text: String,
     pub(crate) occurrences: Vec<EditOccurrence>,
 }
 
-/// Every occurrence of `snippet` in `content`, as the whole lines it sits on.
-///
-/// Reference `line_contexts`: each hit is reported as its one-based start line
-/// and the two halves of the lines around it, so a caller can widen the anchor
-/// to whole lines without searching the file again. A snippet made of newlines
-/// alone anchors nothing and reports nothing.
 fn line_contexts(content: &str, snippet: &str) -> Vec<(usize, String, String)> {
     if snippet.trim_matches('\n').is_empty() {
         return Vec::new();

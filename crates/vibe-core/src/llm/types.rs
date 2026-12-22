@@ -1,15 +1,5 @@
-//! The provider-neutral shapes a model call is made of.
-//!
-//! Reference `LLMMessage`, `LLMChunk`, `LLMUsage`, `StopInfo`, `ToolCall` and
-//! `AvailableTool` (`vibe/core/types.py`). A message is what a backend sends
-//! and what it reads back; a chunk is one piece of an answer, and chunks fold
-//! into the answer with [`Chunk::merge`], which is the reference's `__add__`:
-//! text and reasoning concatenate, reasoning payloads append, tool calls merge
-//! by their index, usage sums, and the last stop and correlation identifier win.
-
 use serde_json::{Map, Value, json};
 
-/// Who a message speaks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     System,
@@ -29,7 +19,6 @@ impl Role {
         }
     }
 
-    /// The role a wire string names.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value {
@@ -42,18 +31,14 @@ impl Role {
     }
 }
 
-/// One call the model asked for, or one piece of it while it streams.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolCall {
     pub id: Option<String>,
-    /// The position that merges the pieces of one call; a piece without one
-    /// cannot be merged.
     pub index: Option<u64>,
     pub name: Option<String>,
     pub arguments: Option<String>,
 }
 
-/// An image a user message carries, already read into base64.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
     pub mime_type: String,
@@ -61,43 +46,33 @@ pub struct Image {
 }
 
 impl Image {
-    /// The image as a `data:` URI, the form the chat dialects embed.
     #[must_use]
     pub fn data_uri(&self) -> String {
         format!("data:{};base64,{}", self.mime_type, self.data)
     }
 }
 
-/// One block of a message that carries images, in the order it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContentPart {
     Text(String),
     Image(Image),
 }
 
-/// One message of a conversation as a backend sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Message {
     pub role: Role,
     pub content: Option<String>,
     pub images: Vec<Image>,
-    /// The blocks of a Unified Harness message that carries images, each
-    /// sent as its own chunk in order. Empty otherwise.
     pub parts: Vec<ContentPart>,
-    /// A message the harness added rather than the operator typed.
     pub injected: bool,
     pub reasoning_content: Option<String>,
-    /// Provider-native reasoning items, replayed verbatim to the dialect that
-    /// produced them.
     pub reasoning_payloads: Option<Vec<Map<String, Value>>>,
     pub tool_calls: Option<Vec<ToolCall>>,
-    /// The tool a tool message answers for.
     pub name: Option<String>,
     pub tool_call_id: Option<String>,
 }
 
 impl Message {
-    /// An empty message in `role`.
     #[must_use]
     pub const fn new(role: Role) -> Self {
         Self {
@@ -135,19 +110,11 @@ impl Message {
         self
     }
 
-    /// The text of the message, empty when it has none.
     #[must_use]
     pub fn text(&self) -> &str {
         self.content.as_deref().unwrap_or_default()
     }
 
-    /// Folds `other` into this message. Not commutative: identity comes from
-    /// `self`, and the first piece of a tool call keeps its identifier.
-    ///
-    /// # Errors
-    ///
-    /// Pieces that disagree on the role, the tool name or the call they answer,
-    /// and a tool call piece without an index.
     pub fn merge(self, other: Self) -> Result<Self, MergeError> {
         if self.role != other.role {
             return Err(MergeError::Role);
@@ -219,8 +186,6 @@ fn concatenated(left: Option<String>, right: Option<String>) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Why two pieces of an answer could not be folded together. Reference raises
-/// `ValueError` from `LLMMessage.__add__`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum MergeError {
     #[error("answer pieces disagree on their role")]
@@ -235,8 +200,6 @@ pub enum MergeError {
     ToolName,
 }
 
-/// Token counts of one call. `cached_tokens` is the part of `prompt_tokens`
-/// the provider served from its cache.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
     pub prompt_tokens: u64,
@@ -258,7 +221,6 @@ impl std::ops::Add for Usage {
     }
 }
 
-/// Why an answer ended, with the provider's reasons for a refusal.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StopInfo {
     pub reason: Option<String>,
@@ -281,7 +243,6 @@ impl StopInfo {
     }
 }
 
-/// One piece of an answer, or a whole one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chunk {
     pub message: Message,
@@ -291,7 +252,6 @@ pub struct Chunk {
 }
 
 impl Chunk {
-    /// A piece carrying only `message`.
     #[must_use]
     pub const fn of(message: Message) -> Self {
         Self {
@@ -302,11 +262,6 @@ impl Chunk {
         }
     }
 
-    /// Folds `other` into this chunk.
-    ///
-    /// # Errors
-    ///
-    /// The messages cannot be merged; see [`Message::merge`].
     pub fn merge(self, other: Self) -> Result<Self, MergeError> {
         let usage = match (self.usage, other.usage) {
             (None, None) => None,
@@ -321,7 +276,6 @@ impl Chunk {
     }
 }
 
-/// A tool the model may call. Reference `AvailableTool`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tool {
     pub name: String,
@@ -330,7 +284,6 @@ pub struct Tool {
 }
 
 impl Tool {
-    /// The chat-completions declaration, `{"type": "function", "function": ...}`.
     #[must_use]
     pub fn chat_declaration(&self) -> Value {
         json!({
@@ -344,19 +297,16 @@ impl Tool {
     }
 }
 
-/// How the model is told to pick a tool. Reference `StrToolChoice | AvailableTool`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ToolChoice {
     Auto,
     None,
     Any,
     Required,
-    /// This one tool, declared in full.
     Tool(Tool),
 }
 
 impl ToolChoice {
-    /// The word a string choice is written as, `None` for a named tool.
     #[must_use]
     pub const fn keyword(&self) -> Option<&'static str> {
         match self {

@@ -1,5 +1,3 @@
-//! What Python's line splitting does that a naive split does not.
-
 use super::lines::{FileState, decode_lines};
 use crate::pycompat::splitlines;
 
@@ -92,8 +90,6 @@ fn an_empty_file_exists_and_holds_no_line() {
 
 #[test]
 fn line_endings_are_normalized_before_the_split() {
-    // `decode` collapses CRLF to LF, so the lines a region addresses are the
-    // same whichever ending the file was written with.
     let crlf = FileState::from_bytes(b"one\r\ntwo\r\n".to_vec());
     assert_eq!(
         decode_lines(&crlf),

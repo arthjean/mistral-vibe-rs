@@ -1,6 +1,3 @@
-//! The per-program guardrails and the two denylists, run over every command a
-//! wrapper exposes in the directory each one runs in.
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -13,22 +10,12 @@ use super::{ShellCommandLists, ShellPolicyContext};
 use crate::platform::PolicyPath;
 use crate::policy::PermissionRequirement;
 
-/// The requirements the per-program guardrails raise, or the refusal a
-/// denylist answers with.
-///
-/// Reference `_resolve_guardrail_permission`: every command a wrapper exposes
-/// is checked, the directory each one runs in is tracked through `cd`,
-/// `pushd` and `popd`, and a git reader is keyed to every repository it may
-/// inspect. Requirements are keyed by the command text, the first occurrence
-/// deciding the position and the last the value.
 pub(super) fn guardrail_requirements(
     parts: &[String],
     context: &ShellPolicyContext,
     lists: &ShellCommandLists,
     dialect: GuardrailDialect,
 ) -> Result<Vec<PermissionRequirement>, String> {
-    // PowerShell only runs on a Windows host, where the reference keeps a
-    // backslash literal.
     let mode = match dialect {
         GuardrailDialect::Windows => WordSplit::LiteralBackslash,
         GuardrailDialect::Legacy | GuardrailDialect::Managed => host_word_split(),
@@ -85,19 +72,13 @@ pub(super) fn guardrail_requirements(
         .collect())
 }
 
-/// Which resolver's denylist matching the guardrails apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GuardrailDialect {
-    /// The command as written.
     Legacy,
-    /// The command as written, or with its program reduced to its basename.
     Managed,
-    /// Every PowerShell form of the command: basename, suffix and alias.
     Windows,
 }
 
-/// How the guardrails split a command into tokens on this host: the reference
-/// keeps a backslash literal on Windows.
 pub(super) fn host_word_split() -> WordSplit {
     if cfg!(windows) {
         WordSplit::LiteralBackslash
@@ -106,20 +87,15 @@ pub(super) fn host_word_split() -> WordSplit {
     }
 }
 
-/// The last component of `program` under the host's separators, Python's
-/// `os.path.basename`.
 pub(super) fn host_basename(program: &str) -> &str {
     let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
     program.rsplit(separators).next().unwrap_or(program)
 }
 
-/// The host directory a policy path names, rendered when it is not one.
 fn host_directory(path: &PolicyPath) -> PathBuf {
     policy_path_to_host(path).unwrap_or_else(|| PathBuf::from(render_policy_path(path)))
 }
 
-/// Reference `_wrapped_guardrail_commands`: the command an `eval` or an `exec`
-/// runs, as far as its text shows it.
 fn wrapped_commands(part: &str, mode: WordSplit) -> Vec<String> {
     let tokens = split_tokens(part, mode);
     let Some(first) = tokens.first() else {
@@ -157,9 +133,6 @@ fn wrapped_commands(part: &str, mode: WordSplit) -> Vec<String> {
     vec![tokens[index..].join(" ")]
 }
 
-/// Reference `_expand_guardrail_commands`: every part followed, breadth first,
-/// by what it wraps, keeping repeated text because each occurrence may run in
-/// another directory. The ancestry only stops a wrapper that wraps itself.
 pub(super) fn expand_guardrail_commands(parts: &[String], mode: WordSplit) -> Vec<String> {
     let mut expanded = Vec::new();
     let mut pending = parts
@@ -180,9 +153,6 @@ pub(super) fn expand_guardrail_commands(parts: &[String], mode: WordSplit) -> Ve
     expanded
 }
 
-/// Reference `_update_guardrail_cwds`: widens `cwds` to every directory a
-/// `cd`, `pushd` or `Set-Location` can reach, and answers whether the
-/// directory stopped being statically known.
 fn update_guardrail_cwds(tokens: &[String], cwds: &mut BTreeSet<PathBuf>) -> bool {
     let Some(first) = tokens.first() else {
         return false;
@@ -194,7 +164,6 @@ fn update_guardrail_cwds(tokens: &[String], cwds: &mut BTreeSet<PathBuf>) -> boo
         .unwrap_or_default()
         .to_lowercase();
     if matches!(program.as_str(), "popd" | "pop-location") {
-        // A plain pop only returns to a directory an earlier push recorded.
         return tokens.len() != 1;
     }
     if !matches!(
@@ -218,15 +187,11 @@ fn update_guardrail_cwds(tokens: &[String], cwds: &mut BTreeSet<PathBuf>) -> boo
     false
 }
 
-/// Reference `resolve_tool_path`: `raw` made absolute against `cwd`, a
-/// leading `~` expanded, and the result resolved.
 fn resolve_tool_path(raw: &str, cwd: &Path) -> PathBuf {
     let raw = raw.trim();
     if raw.is_empty() {
         return cwd.to_path_buf();
     }
-    // `_make_absolute` folds a Git Bash drive path (`/c/work`) first on
-    // Windows, where the host would otherwise root it on the current drive.
     let raw = if cfg!(windows) {
         crate::workspace::tool_path::fold_msys_drive(raw)
     } else {
@@ -245,9 +210,6 @@ fn resolve_tool_path(raw: &str, cwd: &Path) -> PathBuf {
     }
 }
 
-/// Reference `_git_repository_permission_pattern`: the command keyed to every
-/// repository it may read, so approving it in one repository never approves
-/// it in another whose configuration runs a helper.
 fn git_repository_pattern(command: &str, cwds: &BTreeSet<PathBuf>, cwd_is_unknown: bool) -> String {
     let mut identities = cwds
         .iter()

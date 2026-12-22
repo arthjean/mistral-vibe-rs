@@ -1,27 +1,9 @@
-//! The registry's wire vocabulary.
-//!
-//! Reference `vibe/core/skills/registry/models.py`: every payload model
-//! ignores unknown fields and accepts both the camel-case wire spelling and
-//! the snake-case attribute spelling, which `populate_by_name` grants upstream
-//! and `#[serde(alias)]` grants here. The name sanitizer mirrors
-//! `SkillMetadata.name`'s charset and length so a sanitized name always
-//! validates.
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
 
-/// The length cap `sanitize_skill_name` truncates to, mirroring the skill
-/// schema's `name` constraint so a sanitized name always validates.
 const MAX_NAME_LEN: usize = 64;
 
-/// Collapses a raw registry string into a valid skill name, or [`None`] when
-/// nothing survives.
-///
-/// Reference `sanitize_skill_name`: trim, lowercase, collapse every run of
-/// characters outside `[a-z0-9]` into one hyphen, strip hyphens at both ends,
-/// cap at 64 characters and strip again, and answer `None` for an empty
-/// result.
 #[must_use]
 pub fn sanitize_skill_name(raw: &str) -> Option<String> {
     let mut collapsed = String::new();
@@ -46,8 +28,6 @@ pub fn sanitize_skill_name(raw: &str) -> Option<String> {
     }
 }
 
-/// One asset of a registry skill payload, carrying its content as UTF-8 text
-/// or base64 bytes.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryAssetContent {
@@ -60,9 +40,6 @@ pub struct RegistryAssetContent {
 }
 
 impl RegistryAssetContent {
-    /// The asset's bytes: the UTF-8 text when present, the strictly decoded
-    /// base64 otherwise, and [`None`] when the base64 is invalid or neither
-    /// field is set, which the store answers by skipping the asset.
     #[must_use]
     pub fn to_bytes(&self) -> Option<Vec<u8>> {
         if let Some(text) = &self.text_content {
@@ -75,8 +52,6 @@ impl RegistryAssetContent {
     }
 }
 
-/// The skill document a registry item carries: name, description, body and
-/// assets keyed by their relative path.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistrySkillPayload {
@@ -90,7 +65,6 @@ pub struct RegistrySkillPayload {
     pub skill_assets: std::collections::BTreeMap<String, RegistryAssetContent>,
 }
 
-/// The item-level display attributes.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryAttributes {
@@ -100,7 +74,6 @@ pub struct RegistryAttributes {
     pub description: Option<String>,
 }
 
-/// The item-level registry metadata.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryMetadata {
@@ -118,7 +91,6 @@ pub struct RegistryMetadata {
     pub created_by: String,
 }
 
-/// The version-level registry metadata.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryVersionMetadata {
@@ -126,7 +98,6 @@ pub struct RegistryVersionMetadata {
     pub created_at: String,
 }
 
-/// The version-level display attributes, carrying the author aliases.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryVersionAttributes {
@@ -136,8 +107,6 @@ pub struct RegistryVersionAttributes {
     pub aliases: Vec<String>,
 }
 
-/// One skill at one version, as the catalog and the single-skill endpoint
-/// answer it.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistrySkillItem {
@@ -158,12 +127,6 @@ pub struct RegistrySkillItem {
 }
 
 impl RegistrySkillItem {
-    /// The name the item publishes under: the metadata name, the payload name
-    /// and the attribute title in that order, each through the sanitizer, then
-    /// a `skill-<id>` fallback built from the full id with its hyphens
-    /// removed, and [`None`] when the item carries no identifier at all, which
-    /// callers answer by skipping the item rather than publishing a
-    /// placeholder.
     #[must_use]
     pub fn resolved_name(&self) -> Option<String> {
         for candidate in [
@@ -178,16 +141,9 @@ impl RegistrySkillItem {
         if self.skill_id.is_empty() {
             return None;
         }
-        // The fallback built from the id is sanitized the same way, which
-        // holds it to the schema's rules on characters, length and hyphens, and
-        // the full id rather than a prefix keeps unnamed skills
-        // collision-free.
         sanitize_skill_name(&format!("skill-{}", self.skill_id.replace('-', "")))
     }
 
-    /// The description the item publishes: the payload's when it carries
-    /// non-whitespace text, the attribute description next, and empty
-    /// otherwise, trimmed either way.
     #[must_use]
     pub fn resolved_description(&self) -> String {
         let payload = self.skill.skill_description.trim();
@@ -203,11 +159,6 @@ impl RegistrySkillItem {
         String::new()
     }
 
-    /// The version the item calls latest, its own when it names none.
-    ///
-    /// Reference `metadata.latest_version or item.version`, as the catalog
-    /// rows and the version details read it: any nonzero number counts as
-    /// named, a negative one included.
     #[must_use]
     pub fn latest_version(&self) -> i64 {
         if self.metadata.latest_version != 0 {
@@ -217,12 +168,6 @@ impl RegistrySkillItem {
         }
     }
 
-    /// The newest version a pin can move to, its own when the item names no
-    /// positive one.
-    ///
-    /// Reference `_resolve_latest_versions`, which unlike
-    /// [`Self::latest_version`] compares with `> 0`, so a negative number
-    /// falls back to the item's version.
     #[must_use]
     pub fn newest_version(&self) -> i64 {
         if self.metadata.latest_version > 0 {
@@ -233,7 +178,6 @@ impl RegistrySkillItem {
     }
 }
 
-/// One catalog page.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListSkillsResponse {
@@ -243,16 +187,12 @@ pub struct ListSkillsResponse {
     pub next_page_token: String,
 }
 
-/// One row of the versions endpoint, projected: a concrete version and its
-/// author aliases. The reserved `latest` alias is dynamic and never part of
-/// this list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillVersionInfo {
     pub version: i64,
     pub aliases: Vec<String>,
 }
 
-/// One raw row of the versions endpoint.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryVersionRow {
@@ -271,7 +211,6 @@ impl RegistryVersionRow {
     }
 }
 
-/// The versions endpoint response.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListVersionsResponse {

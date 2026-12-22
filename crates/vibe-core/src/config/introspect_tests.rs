@@ -1,5 +1,3 @@
-//! US-068: describing the configuration surface for a settings screen.
-
 use std::fs;
 
 use toml::Value;
@@ -7,8 +5,6 @@ use toml::Value;
 use super::registry::default_document;
 use super::*;
 
-/// A configuration whose defaults are the shipped document, with `user` written
-/// to the selected file and one runtime override on top.
 fn described(user: &str, runtime: Table) -> (tempfile::TempDir, ConfigFields) {
     let temporary = tempfile::tempdir().expect("temporary root");
     let home = temporary.path().join("home/.vibe");
@@ -55,8 +51,6 @@ fn each_field_carries_what_a_settings_screen_renders_it_with() {
     assert!(!theme.description.is_empty());
     assert_eq!(theme.enum_choices, THEME_VALUES.to_vec());
     assert_eq!(theme.value, JsonValue::from("dracula"));
-    // Highest priority first: the runtime override, then the file, then the
-    // shipped default.
     assert_eq!(
         theme
             .layer_values
@@ -70,8 +64,6 @@ fn each_field_carries_what_a_settings_screen_renders_it_with() {
         ]
     );
 
-    // A field no layer sets still ends on the defaults layer, so a client always
-    // has the value to fall back to.
     let compaction = field(&described, "compaction_model");
     assert_eq!(compaction.kind, "complex");
     assert_eq!(compaction.value, JsonValue::Null);
@@ -99,8 +91,6 @@ fn the_described_surface_is_the_published_registry_without_the_tool_table() {
     let (_temporary, described) = described("", Table::new());
 
     let described_names: Vec<&str> = described.fields.iter().map(|field| field.name).collect();
-    // The list ends with the active model's context window, which exists only
-    // as a per-model setting and therefore has no standalone field.
     let expected: Vec<&str> = registry::FIELDS
         .iter()
         .filter(|spec| spec.published && !introspect::HIDDEN_FIELDS.contains(&spec.name))
@@ -115,8 +105,6 @@ fn the_described_surface_is_the_published_registry_without_the_tool_table() {
         );
     }
 
-    // The popular set is the reference one, which `surface_parity_tests` holds
-    // against the captured corpus.
     let popular: Vec<&str> = described
         .fields
         .iter()
@@ -144,8 +132,6 @@ fn the_described_surface_is_the_published_registry_without_the_tool_table() {
 
 #[test]
 fn a_sensitive_field_is_redacted_in_its_value_and_in_every_layer() {
-    // A credential-bearing proxy URL is refused at load, so the secret here is
-    // in the path rather than in the userinfo.
     let (_temporary, described) = described(
         "proxy = \"https://proxy.example/s3cr3t\"\n",
         Table::from_iter([(

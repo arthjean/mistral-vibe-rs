@@ -1,15 +1,3 @@
-//! The HTML5 named character references and the numeric-reference fixups the
-//! two HTML readers `web_fetch` reproduces apply.
-//!
-//! Generated from CPython 3.12 `html.entities.html5`, `html._invalid_charrefs`
-//! and `html._invalid_codepoints`, and from Beautiful Soup 4.14
-//! `UnicodeDammit.WINDOWS_1252_TO_UTF8`: the WHATWG entity list and the
-//! Windows-1252 fallback its numeric-reference state defines. Regenerate from
-//! the reference environment rather than editing by hand.
-
-/// Every named reference, keyed as `html.entities.html5` keys it: with its
-/// semicolon, and also without one for the legacy names HTML allows bare.
-/// Sorted by key, so a lookup is a binary search.
 pub(super) const NAMED: &[(&str, &str)] = &[
     ("AElig", "\u{c6}"),
     ("AElig;", "\u{c6}"),
@@ -2244,7 +2232,6 @@ pub(super) const NAMED: &[(&str, &str)] = &[
     ("zwnj;", "\u{200c}"),
 ];
 
-/// `html._invalid_charrefs`: numeric references `html.unescape` remaps.
 pub(super) const INVALID_CHARREFS: &[(u32, &str)] = &[
     (0x0, "\u{fffd}"),
     (0xd, "\u{d}"),
@@ -2282,7 +2269,6 @@ pub(super) const INVALID_CHARREFS: &[(u32, &str)] = &[
     (0x9f, "\u{178}"),
 ];
 
-/// `html._invalid_codepoints`: numeric references `html.unescape` drops.
 pub(super) const INVALID_CODEPOINTS: &[u32] = &[
     0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0xb, 0xe, 0xf, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15,
     0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84,
@@ -2296,8 +2282,6 @@ pub(super) const INVALID_CODEPOINTS: &[u32] = &[
     0xdfffe, 0xdffff, 0xefffe, 0xeffff, 0xffffe, 0xfffff, 0x10fffe, 0x10ffff,
 ];
 
-/// `UnicodeDammit.WINDOWS_1252_TO_UTF8` over the C1 range, which Beautiful
-/// Soup substitutes for a numeric reference in 0x80 to 0x9F.
 pub(super) const WINDOWS_1252: &[(u32, &str)] = &[
     (0x80, "\u{20ac}"),
     (0x82, "\u{201a}"),

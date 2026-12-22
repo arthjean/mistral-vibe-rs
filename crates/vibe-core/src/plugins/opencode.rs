@@ -1,10 +1,3 @@
-//! Reading an OpenCode package, declaratively only.
-//!
-//! Reference `OpenCodePluginAdapter` in `vibe/core/plugins/_foreign.py`. Its
-//! JavaScript and TypeScript modules are recorded as unsupported and never
-//! evaluated, and the package survives on its portable skills and the MCP
-//! servers its `opencode.json` declares alone.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -28,9 +21,6 @@ use crate::pycompat;
 use crate::skills::SkillScope;
 
 const FORMAT: DetectedPluginFormat = DetectedPluginFormat::OpenCode;
-/// The suffixes of the modules OpenCode runs. Reference
-/// `_OPENCODE_CODE_SUFFIXES`, which `_compatibility.py` and `_foreign.py`
-/// each spell.
 const CODE_SUFFIXES: [&str; 8] = ["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"];
 
 #[expect(clippy::expect_used, reason = "compile-time constant patterns")]
@@ -38,15 +28,12 @@ static ENV_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\{env:[A-Za-z_][A-Za-z0-9_]*\}").expect("env reference pattern compiles")
 });
 
-/// Whether `path` names a JavaScript or TypeScript module: its last suffix,
-/// lowercased, is one OpenCode runs.
 pub(super) fn has_code_suffix(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| CODE_SUFFIXES.contains(&extension.to_lowercase().as_str()))
 }
 
-/// Reads an OpenCode package. Reference `OpenCodePluginAdapter.adapt`.
 #[must_use]
 pub fn adapt(root: &Path, data_root_base: &Path, scope: SkillScope) -> PluginAdapterResult {
     let mut diagnostics = Vec::new();
@@ -68,8 +55,6 @@ pub fn adapt(root: &Path, data_root_base: &Path, scope: SkillScope) -> PluginAda
     ) {
         Ok(name) => name,
         Err(error) => {
-            // The reference lets this escape the adapter; the port drops the
-            // package with a fatal report instead.
             diagnostics.push(
                 diagnostic(
                     FORMAT,
@@ -533,8 +518,6 @@ fn opencode_load_jsonc(path: &Path) -> Result<Map<String, Value>, String> {
     }
 }
 
-/// Removes `//` and `/* */` comments outside strings, keeping the line breaks
-/// a block comment spanned. Reference `_opencode_remove_json_comments`.
 fn remove_json_comments(value: &str) -> Result<String, String> {
     let characters: Vec<char> = value.chars().collect();
     let mut output = String::with_capacity(value.len());
@@ -592,8 +575,6 @@ fn remove_json_comments(value: &str) -> Result<String, String> {
     Ok(output)
 }
 
-/// Drops a comma that only whitespace separates from a closing bracket.
-/// Reference `_opencode_remove_trailing_commas`.
 fn remove_trailing_commas(value: &str) -> String {
     let characters: Vec<char> = value.chars().collect();
     let mut output = String::with_capacity(value.len());
@@ -657,8 +638,6 @@ fn report_opencode_config_extensions(
             "opencode_provider_extension_unsupported",
         ),
     ] {
-        // `raw in (None, False, (), [], {})`: `0 == False` in Python, so a
-        // zero is skipped too.
         let skipped = match value.get(field) {
             None | Some(Value::Null | Value::Bool(false)) => true,
             Some(Value::Number(number)) => number.as_f64() == Some(0.0),

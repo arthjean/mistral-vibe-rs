@@ -1,6 +1,3 @@
-//! The bucketing key, the known-key filter, the two variant readers and the
-//! split between what configuration may read and what telemetry may report.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
@@ -18,7 +15,6 @@ fn hydrated(document: &str) -> ExperimentManager {
     manager
 }
 
-/// One JSON document as the typed value a variant is answered as.
 fn json(text: &str) -> Value {
     serde_json::from_str(text).expect("the value parses")
 }
@@ -27,7 +23,6 @@ fn text(value: &str) -> Value {
     Value::String(value.to_owned())
 }
 
-/// The label one experiment's exposure is reported under, if it is reported.
 fn label(manager: &ExperimentManager, key: &str) -> Option<String> {
     manager
         .assignments()
@@ -196,8 +191,6 @@ fn a_force_reaches_configuration_and_only_a_confirmed_track_reaches_telemetry() 
 
 #[test]
 fn a_feature_default_reaches_configuration_unless_it_is_this_builds_default() {
-    // A feature carrying no force resolves to its own default, which reaches
-    // configuration like a force does.
     let defaulted = hydrated(
         r#"{"features": {"vibe_cli_system_prompt": {"defaultValue": "lean", "rules": []}}}"#,
     );
@@ -206,8 +199,6 @@ fn a_feature_default_reaches_configuration_unless_it_is_this_builds_default() {
         Some(&text("lean"))
     );
 
-    // A value equal to this build's typed default is dropped, compared as
-    // Python compares it: a forced zero equals a false flag.
     let baseline = hydrated(
         r#"{"features": {
             "vibe_cli_system_prompt": {"defaultValue": "cli", "rules": []},
@@ -235,7 +226,6 @@ fn the_label_falls_back_four_levels_and_an_exhausted_one_is_not_reported() {
     };
     let with_default = |document: String, default: &str| document.replace("{DEFAULT}", default);
 
-    // The value the track carried wins.
     let from_track = hydrated(&with_default(
         track(r#"{"inExperiment": true, "key": "1", "value": "from-track", "variationId": 1}"#),
         r#""cli""#,
@@ -245,7 +235,6 @@ fn the_label_falls_back_four_levels_and_an_exhausted_one_is_not_reported() {
         Some("from-track")
     );
 
-    // An object value is serialized rather than dropped.
     let object = hydrated(&with_default(
         track(r#"{"inExperiment": true, "value": {"variant": "managed"}}"#),
         "null",
@@ -255,7 +244,6 @@ fn the_label_falls_back_four_levels_and_an_exhausted_one_is_not_reported() {
         Some(r#"{"variant": "managed"}"#)
     );
 
-    // Then the value the feature resolves to.
     let resolved = hydrated(&with_default(
         track(r#"{"inExperiment": true, "key": "1", "variationId": 1}"#),
         r#""cli""#,
@@ -265,7 +253,6 @@ fn the_label_falls_back_four_levels_and_an_exhausted_one_is_not_reported() {
         Some("cli")
     );
 
-    // Then the key of the result.
     let key = hydrated(&with_default(
         track(r#"{"inExperiment": true, "key": "control"}"#),
         "null",
@@ -275,7 +262,6 @@ fn the_label_falls_back_four_levels_and_an_exhausted_one_is_not_reported() {
         Some("control")
     );
 
-    // Then the variation number, zero included.
     for (result, expected) in [
         (r#"{"inExperiment": true, "variationId": 3}"#, "3"),
         (r#"{"inExperiment": true, "variationId": 0}"#, "0"),
@@ -287,7 +273,6 @@ fn the_label_falls_back_four_levels_and_an_exhausted_one_is_not_reported() {
         );
     }
 
-    // And an exhausted fallback is reported as nothing at all.
     let exhausted = hydrated(&with_default(track(r#"{"inExperiment": true}"#), "null"));
     assert!(exhausted.assignments().is_empty());
 }
@@ -335,7 +320,6 @@ fn a_second_initialization_replaces_the_previous_state() {
     runtime.block_on(manager.initialize(&attributes()));
     assert_eq!(manager.variant(ExperimentName::SystemPrompt), text("tests"));
 
-    // A second response replaces rather than merges: the first feature is gone.
     manager.hydrate(
         serde_json::from_str(
             r#"{"features": {"vibe_cli_managed_shell_tools": {"defaultValue": "legacy", "rules": [{"force": "managed"}]}}}"#,

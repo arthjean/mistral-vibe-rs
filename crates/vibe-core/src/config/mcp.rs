@@ -1,11 +1,3 @@
-//! How an MCP entry is named, addressed, decoded and deduplicated.
-//!
-//! The reference owns these rules in `vibe/core/config/mcp_servers.py` and the
-//! transport and auth unions of `vibe/core/config/models.py`. They decide which
-//! spellings of a URL mean one server, which alias an operator gets when they
-//! supply none, and which entries load at all, so they live beside the store
-//! rather than at the call sites that add or read a server.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -24,35 +16,19 @@ use crate::mcp::{
     McpTransportConfig,
 };
 
-/// The greatest length a normalized alias keeps.
 const MAX_NAME_CHARS: usize = 256;
-/// Host labels dropped from a suggestion when the host has enough of them left.
 const HOST_PREFIXES_TO_DROP: [&str; 2] = ["mcp", "www"];
-/// Labels and path segments too generic to name a server by.
 const GENERIC_ALIAS_SEGMENTS: [&str; 3] = ["api", "mcp", "server"];
-/// How many labels a host needs before its leading prefix is dropped.
 const LEADING_HOST_PREFIX_LABEL_MIN_COUNT: usize = 3;
-/// The alias used when nothing in the URL yields one.
 const FALLBACK_ALIAS: &str = "mcp";
-/// Top-level keys promoted into a static auth block, as the reference promotes
-/// them before validating an entry.
 const LEGACY_STATIC_AUTH_KEYS: [&str; 4] =
     ["headers", "api_key_env", "api_key_header", "api_key_format"];
-/// The non-privileged range an OAuth callback may bind.
 const REDIRECT_PORT_RANGE: std::ops::RangeInclusive<u16> = 1024..=65535;
 
 fn invalid(message: impl Into<String>) -> ConfigError {
     ConfigError::InvalidMcp(message.into())
 }
 
-// --------------------------------------------------------------------------
-// Names
-// --------------------------------------------------------------------------
-
-/// The alias form an entry is stored and matched under.
-///
-/// Anything outside letters, digits, underscore and hyphen becomes an
-/// underscore, the ends are trimmed of both, and the result is bounded.
 #[must_use]
 pub fn normalize_mcp_server_name(value: &str) -> String {
     let substituted = value
@@ -72,7 +48,6 @@ pub fn normalize_mcp_server_name(value: &str) -> String {
         .collect()
 }
 
-/// The alias suggested for a server the operator named nothing for.
 #[must_use]
 pub fn suggest_mcp_server_name(url: &str) -> String {
     let host = Url::parse(url)
@@ -115,7 +90,6 @@ fn path_alias_candidate(path: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A free alias derived from `base`, numbered from two when it is taken.
 #[must_use]
 pub fn dedupe_mcp_server_name(base: &str, existing: &BTreeSet<String>) -> String {
     if !existing.contains(base) {
@@ -131,10 +105,6 @@ pub fn dedupe_mcp_server_name(base: &str, existing: &BTreeSet<String>) -> String
     }
 }
 
-/// The alias a new server is added under.
-///
-/// A suggestion is deduplicated; a name the operator asked for is not, because
-/// renaming it would silently add a server under an alias they never chose.
 pub fn resolve_new_mcp_server_name(
     requested: Option<&str>,
     normalized_url: &str,
@@ -160,22 +130,10 @@ pub fn resolve_new_mcp_server_name(
     Ok(requested)
 }
 
-// --------------------------------------------------------------------------
-// URLs
-// --------------------------------------------------------------------------
-
-/// The stored form of an MCP server URL, rejecting what cannot be one.
-///
-/// The scheme and host are lowercased, a default port for the scheme is
-/// dropped, an IPv6 host stays bracketed and the fragment is removed. No
-/// message echoes the URL, so a credential carried in one never reaches a log.
 pub fn normalize_mcp_server_url(value: &str) -> Result<String, ConfigError> {
     normalize_mcp_server_url_with(value, false)
 }
 
-/// [`normalize_mcp_server_url`], where `allow_insecure_http` accepts a plaintext
-/// `http://` URL on a host that is not the loopback, such as a server on the
-/// LAN. Reference `normalize_mcp_server_url(..., allow_insecure_http=...)`.
 pub fn normalize_mcp_server_url_with(
     value: &str,
     allow_insecure_http: bool,
@@ -213,11 +171,6 @@ pub fn normalize_mcp_server_url_with(
     Ok(render_url(&parsed, raw_has_path(raw), false))
 }
 
-/// The key two spellings of one endpoint share.
-///
-/// A trailing slash and a default port are the two differences the reference
-/// collapses, so `https://example.com/mcp/` and `https://example.com:443/mcp`
-/// are the same server.
 #[must_use]
 pub fn mcp_server_url_key(value: &str) -> String {
     let raw = value.trim();
@@ -227,8 +180,6 @@ pub fn mcp_server_url_key(value: &str) -> String {
     )
 }
 
-/// The authority of `raw`, which is everything between the scheme separator and
-/// the path, query or fragment that follows it.
 fn authority_of(raw: &str) -> &str {
     let after_scheme = raw.split_once("://").map_or(raw, |(_, rest)| rest);
     after_scheme
@@ -236,8 +187,6 @@ fn authority_of(raw: &str) -> &str {
         .map_or(after_scheme, |index| &after_scheme[..index])
 }
 
-/// Whether `raw` spelled a path at all, which `Url` cannot report because it
-/// gives every special-scheme URL a `/` path.
 fn raw_has_path(raw: &str) -> bool {
     let after_scheme = raw.split_once("://").map_or(raw, |(_, rest)| rest);
     after_scheme
@@ -267,14 +216,6 @@ fn render_url(parsed: &Url, has_path: bool, trim_trailing_slash: bool) -> String
     rendered
 }
 
-// --------------------------------------------------------------------------
-// Decoding
-// --------------------------------------------------------------------------
-
-/// One persisted `[[mcp_servers]]` entry, decoded.
-///
-/// `working_directory` is where a relative stdio `cwd` resolves, and the
-/// directory a stdio server runs in when it declares none.
 pub(super) fn decode_mcp_server(
     table: &Table,
     working_directory: &Path,
@@ -328,8 +269,6 @@ pub(super) fn decode_mcp_server(
     Ok(McpServerConfig {
         alias,
         transport,
-        // The enablement pair is the shape MCP servers and connectors share, so
-        // it is read through the collection that owns it.
         enabled: preference.enabled,
         disabled_tools: preference.disabled_tools,
         startup_timeout_ms: optional_mcp_timeout(
@@ -388,8 +327,6 @@ fn decode_stdio(
     })
 }
 
-/// The explicit headers an HTTP entry declares, from `[auth]` or from the
-/// legacy top-level key the reference promotes into it.
 fn decode_headers(table: &Table) -> Result<BTreeMap<String, String>, ConfigError> {
     let headers = match auth_table(table)? {
         Some(auth) => optional_mcp_environment_at(auth, "headers")?,
@@ -407,8 +344,6 @@ fn decode_headers(table: &Table) -> Result<BTreeMap<String, String>, ConfigError
     Ok(headers)
 }
 
-/// The `[auth]` block an entry declares, after the legacy top-level keys are
-/// promoted into one.
 fn auth_table(table: &Table) -> Result<Option<&Table>, ConfigError> {
     let legacy = LEGACY_STATIC_AUTH_KEYS
         .iter()
@@ -461,8 +396,6 @@ fn decode_auth(table: &Table) -> Result<McpAuthConfig, ConfigError> {
     }
 }
 
-/// Rejects a key the block does not declare, as the reference forbids extras
-/// rather than ignoring a misspelled one.
 fn reject_unknown_auth_keys(table: &Table, known: &[&str]) -> Result<(), ConfigError> {
     match table.keys().find(|key| !known.contains(&key.as_str())) {
         Some(key) => Err(invalid(format!("unknown MCP auth field `{key}`"))),
@@ -538,7 +471,6 @@ fn decode_oauth(table: &Table) -> Result<McpOAuthConfig, ConfigError> {
     })
 }
 
-/// Whether `name` is an HTTP field name, which RFC 9110 defines as a token.
 fn is_http_header_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().all(|character| {
@@ -554,10 +486,6 @@ fn is_environment_variable_name(name: &str) -> bool {
         && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
-/// Whether `value` is a format string whose only replacement field is the
-/// token, matching what the reference enumerates rather than substring-matching:
-/// `{{token}}` carries the substring but yields no field, and `{token:>8}` is a
-/// field the substring test would miss.
 fn validate_token_format(value: &str) -> Result<(), ConfigError> {
     let mut fields = 0_usize;
     let mut characters = value.chars().peekable();
@@ -612,12 +540,6 @@ fn validate_token_format(value: &str) -> Result<(), ConfigError> {
     Ok(())
 }
 
-// --------------------------------------------------------------------------
-// Persistence
-// --------------------------------------------------------------------------
-
-/// The persisted form of `config`, carrying only what differs from the shipped
-/// default so a written entry stays as small as the reference writes it.
 pub(super) fn mcp_server_table(config: &McpServerConfig) -> Table {
     let mut table = Table::new();
     table.insert("name".to_owned(), Value::String(config.alias.clone()));
@@ -684,8 +606,6 @@ pub(super) fn mcp_server_table(config: &McpServerConfig) -> Table {
     table
 }
 
-/// The `[auth]` block for a persisted entry, absent when nothing but defaults
-/// would be written.
 fn auth_value(auth: &McpAuthConfig, headers: &BTreeMap<String, String>) -> Option<Value> {
     let mut block = Table::new();
     match auth {
@@ -764,10 +684,6 @@ fn seconds(milliseconds: u64) -> Value {
     Value::Float(milliseconds as f64 / 1_000.0)
 }
 
-/// Whether `config` can join the servers `table` already declares.
-///
-/// Both rejections name the entry that stands in the way, which is what tells
-/// an operator whether they added the same server twice under two spellings.
 pub(super) fn preflight_mcp_add(
     table: &Table,
     config: &McpServerConfig,
@@ -804,45 +720,22 @@ pub(super) fn preflight_mcp_add(
     Ok(())
 }
 
-/// What adding a server to the configuration did.
-///
-/// Reference `PersistedMCPServerResult`: an entry equivalent to the requested
-/// one is not written a second time, and the caller still learns which server
-/// the configuration now carries under that name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpAddition {
-    /// The entry the configuration carries under the requested name.
     pub server: McpServerConfig,
-    /// False when an equivalent entry was already there, which is not a
-    /// failure: re-running the same add says so and writes nothing.
     pub created: bool,
 }
 
-/// What [`decide_mcp_add`] concluded about a requested entry.
 pub(super) enum McpAddDecision {
-    /// Nothing stands in the way, and this is the entry to write.
     Append(McpServerConfig),
-    /// An equivalent entry is already configured, so nothing is written.
     AlreadyConfigured(McpServerConfig),
 }
 
-/// Which of the reference's outcomes adding `config` to `entries` has.
-///
-/// Reference `persist_remote_mcp_server` and `persist_stdio_mcp_server`: a name
-/// match carrying the same options is a no-op, a name match carrying the same
-/// URL under different options names the options, any other name match is a
-/// name collision, and a URL another entry already addresses is refused. This
-/// is the `vibe mcp add` path; [`preflight_mcp_add`] is the session one, which
-/// has no equivalence outcome because it never re-adds a server it holds.
 pub(super) fn decide_mcp_add(
     entries: &[Value],
     config: &McpServerConfig,
     working_directory: &Path,
 ) -> Result<McpAddDecision, ConfigError> {
-    // The requested entry is compared in the shape it would be read back in,
-    // because the reference compares validated models rather than raw argv:
-    // a field left at its default there is the same entry as one that spells
-    // the default out.
     let requested = decode_mcp_server(&mcp_server_table(config), working_directory)?;
     let requested_key =
         crate::mcp::transport_url(&requested.transport).map(|url| mcp_server_url_key(url.as_str()));
@@ -866,8 +759,6 @@ pub(super) fn decide_mcp_add(
                 if mcp_server_url_key(existing_url.as_str())
                     == mcp_server_url_key(requested_url.as_str()) =>
             {
-                // Two spellings of one endpoint are one server, so the URL is
-                // aligned before everything else is compared.
                 let mut aligned = existing.clone();
                 point_at(&mut aligned.transport, requested_url.clone());
                 if aligned == requested {
@@ -911,8 +802,6 @@ pub(super) fn decide_mcp_add(
     Ok(McpAddDecision::Append(requested))
 }
 
-/// Points a remote transport at `replacement`, which is what lets two spellings
-/// of one endpoint be compared on everything but the URL.
 fn point_at(transport: &mut McpTransportConfig, replacement: Url) {
     match transport {
         McpTransportConfig::Http { url, .. } | McpTransportConfig::StreamableHttp { url, .. } => {
@@ -922,32 +811,24 @@ fn point_at(transport: &mut McpTransportConfig, replacement: Url) {
     }
 }
 
-/// A remote OAuth server to add, reference `persist_oauth_mcp_server`'s
-/// arguments.
 #[derive(Debug, Clone, Copy)]
 pub struct McpOAuthAddition<'a> {
     pub url: &'a str,
     pub name: Option<&'a str>,
     pub scopes: &'a [String],
-    /// The legacy `http` transport rather than `streamable-http`.
     pub legacy_http: bool,
     pub allow_insecure_http: bool,
 }
 
-/// Reference `PersistedMCPServerResult` as the catalog answers it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpOAuthAdded {
     pub name: String,
-    /// The URL as the configuration carries it.
     pub url: String,
     pub created: bool,
 }
 
-/// What removing a server by name did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpRemoval {
-    /// The normalized name the removal was addressed to.
     pub name: String,
-    /// False when no entry carried that name, which is not a failure.
     pub removed: bool,
 }

@@ -1,15 +1,3 @@
-//! The skill metadata schema, validating a parsed frontmatter mapping the way
-//! the reference's model does (`vibe/core/skills/models.py:37-93` at the
-//! pinned commit).
-//!
-//! The semantics reproduced here are the reference validator's lax mode, not a
-//! stricter Rust reading: both hyphenated aliases are accepted and win over
-//! the underscore spellings when both appear, `allowed-tools` coerces from a
-//! space-delimited string, `metadata` values normalize to their Python string
-//! forms, and `user-invocable` accepts the validator's whole boolean word list
-//! from a string, which is wider than the YAML vocabulary and includes the
-//! single letters.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
@@ -17,7 +5,6 @@ use thiserror::Error;
 
 use crate::pycompat::pydantic::lax_bool_value;
 
-/// A frontmatter mapping the schema rejected, with the field and the reason.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("{0}")]
 pub struct SkillValidationError(String);
@@ -28,8 +15,6 @@ impl SkillValidationError {
     }
 }
 
-/// The validated frontmatter, carrying all eight fields the reference schema
-/// declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillMetadata {
     pub name: String,
@@ -39,14 +24,10 @@ pub struct SkillMetadata {
     pub metadata: BTreeMap<String, String>,
     pub allowed_tools: Vec<String>,
     pub user_invocable: bool,
-    /// Reference v2.25.5 `disable-model-invocation`: the skill stays in the
-    /// slash menu but the model can neither see nor load it.
     pub disable_model_invocation: bool,
 }
 
 impl SkillMetadata {
-    /// Validates one parsed frontmatter mapping. Unknown keys are ignored, as
-    /// the reference model ignores them.
     pub fn validate(frontmatter: &Map<String, Value>) -> Result<Self, SkillValidationError> {
         let name = required_text(frontmatter, "name", 64)?;
         if !valid_skill_name(&name) {
@@ -89,14 +70,10 @@ impl SkillMetadata {
     }
 }
 
-/// The hyphenated validation alias wins over the underscore field name when
-/// both spellings are present, matching the reference validator's priority.
 fn aliased<'a>(frontmatter: &'a Map<String, Value>, alias: &str, name: &str) -> Option<&'a Value> {
     frontmatter.get(alias).or_else(|| frontmatter.get(name))
 }
 
-/// A mandatory string of one to `maximum` characters. A non-string value is
-/// rejected rather than coerced, as the reference's string fields reject it.
 fn required_text(
     frontmatter: &Map<String, Value>,
     field: &str,
@@ -115,8 +92,6 @@ fn required_text(
     Ok(text.clone())
 }
 
-/// An optional string of at most `maximum` characters; an explicit null reads
-/// as absent.
 fn optional_text(
     frontmatter: &Map<String, Value>,
     field: &str,
@@ -143,8 +118,6 @@ fn valid_skill_name(name: &str) -> bool {
     })
 }
 
-/// The `metadata` mapping with every value normalized to its Python string
-/// form, which is what the reference's before-validator produces.
 fn normalized_metadata(
     value: Option<&Value>,
 ) -> Result<BTreeMap<String, String>, SkillValidationError> {
@@ -158,9 +131,6 @@ fn normalized_metadata(
     }
 }
 
-/// `allowed-tools` as the reference's before-validator reads it: null is an
-/// empty list, a string splits on whitespace, and a list is taken as given
-/// with every element required to be a string.
 fn parsed_allowed_tools(value: Option<&Value>) -> Result<Vec<String>, SkillValidationError> {
     match value {
         None | Some(Value::Null) => Ok(Vec::new()),

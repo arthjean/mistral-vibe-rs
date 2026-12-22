@@ -1,19 +1,3 @@
-//! The command-prefix arity table and the session pattern it derives.
-//!
-//! Reference `vibe/core/tools/arity.py`. An approval is stored under a pattern
-//! rather than under the exact command, and this table is what decides how much
-//! of a command that pattern keeps: `git` carries arity 2, so approving
-//! `git status` stores `git status *` and a later `git status --short` is
-//! covered while `git log` is not.
-//!
-//! The entries are the ones `crates/vibe-core/tests/permission-surface/vocabulary.json`
-//! recorded from the pinned reference, and `permission_parity_tests` fails when
-//! either side moves.
-
-/// The command prefixes the reference gives an arity, sorted by prefix.
-///
-/// The value is a token count, not a depth: `npm run` maps to 3, so a session
-/// pattern built from `npm run build` keeps all three tokens.
 pub const ARITY: [(&str, usize); 138] = [
     ("aws", 3),
     ("az", 3),
@@ -155,32 +139,17 @@ pub const ARITY: [(&str, usize); 138] = [
     ("yarn run", 3),
 ];
 
-/// The session pattern an approval for `tokens` is stored under.
-///
-/// Reference `build_session_pattern`: the longest prefix of `tokens` present in
-/// [`ARITY`] selects an arity, and the pattern is that many leading tokens
-/// followed by ` *`. A first token the table does not know falls back to that
-/// token alone, and an empty command has no pattern rather than a panic.
 #[must_use]
 pub fn build_session_pattern(tokens: &[&str]) -> String {
     if tokens.is_empty() {
         return String::new();
     }
-    // The reference slices with `tokens[:arity]`, which stops at the end of a
-    // command shorter than its own arity rather than padding.
     let kept = known_session_pattern_arity(tokens)
         .unwrap_or(1)
         .min(tokens.len());
     format!("{} *", tokens[..kept].join(" "))
 }
 
-/// How many leading tokens name the command, or [`None`] when the table does
-/// not model it.
-///
-/// Reference `known_session_pattern_arity`. [`None`] is kept apart from `1`
-/// because the shell analysis asks whether an unreadable token sits past the
-/// command's real boundary: the fallback boundary of an unmodeled wrapper such
-/// as `sudo` would put the program it runs past the guess.
 #[must_use]
 pub fn known_session_pattern_arity<S: AsRef<str>>(tokens: &[S]) -> Option<usize> {
     (1..=tokens.len()).rev().find_map(|length| {
@@ -193,7 +162,6 @@ pub fn known_session_pattern_arity<S: AsRef<str>>(tokens: &[S]) -> Option<usize>
     })
 }
 
-/// The arity the table gives `prefix`, or [`None`] when it declares none.
 #[must_use]
 pub fn arity_of(prefix: &str) -> Option<usize> {
     ARITY

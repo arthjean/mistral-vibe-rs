@@ -1,16 +1,3 @@
-//! Differential oracle for the layers around the merge: the file stack, the
-//! writes routed into it and the text they leave, the environment, the agent
-//! profile, the global dotenv file, and the sign-in origin rewrite a provider
-//! can opt into.
-//!
-//! `scripts/parity/config_surface.py` builds each stack through the reference's
-//! own `build_default_orchestrator` over a temporary home and checkout, reads
-//! the environment and agent profile through their own layers, the dotenv file
-//! through `load_dotenv_values`, and the sign-in URLs through the gateway's
-//! validator. This module replays every case against the port and fails on any
-//! difference the stack ledger below does not name, and on an entry whose
-//! difference stopped reproducing.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
@@ -27,12 +14,8 @@ use crate::parity::replay::valued_differences;
 use super::surface_parity_tests::{LISTED, Observed, reconcile};
 
 const CORPUS_RELATIVE: &str = "tests/config-surface/corpus.json";
-/// What the capture writes for the per-scenario temporary root.
 const ROOT_PLACEHOLDER: &str = "{root}";
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[Note {
     scenarios: &["write-keeps-the-file-order-and-appends-new-keys"],
     pointers: &["/afterWrites/active_model"],
@@ -53,7 +36,6 @@ struct Corpus {
     encoding: Vec<EncodingCase>,
 }
 
-/// A document authored for the corpus and the text `tomli_w` writes it as.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EncodingCase {
@@ -73,9 +55,6 @@ struct StackCorpus {
     writes: Vec<StackCase>,
 }
 
-/// One home and checkout: the user file, the project files by directory, the
-/// directories the trust store trusts, the working directory, and the writes
-/// made once the stack loaded.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StackCase {
@@ -150,12 +129,8 @@ fn toml_table(map: &Map<String, JsonValue>) -> Table {
     Table::try_from(JsonValue::Object(map.clone())).expect("the document converts to TOML")
 }
 
-/// Substitutes the temporary root the capture wrote a placeholder for.
 fn resolve_root(value: &JsonValue, root: &Path) -> JsonValue {
     match value {
-        // A path under the root was joined with the capture host's `/`; the
-        // reference joins it with the replay host's separator, so the tail is
-        // read in that spelling.
         JsonValue::String(text) => JsonValue::String(match text.strip_prefix(ROOT_PLACEHOLDER) {
             Some(tail) => format!(
                 "{}{}",
@@ -180,8 +155,6 @@ fn resolve_root(value: &JsonValue, root: &Path) -> JsonValue {
     }
 }
 
-/// Drops every table left empty, which pydantic keeps for a nested model whose
-/// only key it ignored and which merges as nothing either way.
 fn pruned(value: &JsonValue) -> Option<JsonValue> {
     match value {
         JsonValue::Object(entries) => {
@@ -195,7 +168,6 @@ fn pruned(value: &JsonValue) -> Option<JsonValue> {
     }
 }
 
-/// The name the reference gives the layer a write without a target lands in.
 fn layer_name(target: ConfigTarget) -> &'static str {
     match target {
         ConfigTarget::User => "user-toml",
@@ -204,7 +176,6 @@ fn layer_name(target: ConfigTarget) -> &'static str {
     }
 }
 
-/// Every `config.toml` under `root`, by its path relative to it.
 fn config_files(root: &Path) -> BTreeMap<String, String> {
     let mut files = BTreeMap::new();
     let mut pending = vec![root.to_path_buf()];
@@ -353,7 +324,6 @@ fn every_layer_stack_composes_and_writes_as_the_reference_does() {
         cases.len(),
         corpus.stack.writes.len()
     );
-    // Every divergence left after the checks above is a recorded one.
     assert_figures(
         "config layers parity (stacks):",
         "crates/vibe-core/tests/config-surface/corpus.json",
@@ -416,8 +386,6 @@ fn every_dotenv_file_resolves_as_the_reference_loads_it() {
     let names = regex::Regex::new(r"[A-Z][A-Z0-9_]+").expect("the pattern compiles");
     for case in &corpus.dotenv {
         let values = DotenvValues::parse(&case.file);
-        // Every name the file or the seeded environment mentions, so a
-        // variable only the port declares is caught as well as one it misses.
         let candidates = names
             .find_iter(&case.file)
             .map(|found| found.as_str().to_owned())

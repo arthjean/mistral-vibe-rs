@@ -1,6 +1,3 @@
-//! The Claude Code adapter against the vector the reference app server
-//! published for the `claudey` probe plugin.
-
 use std::fs;
 
 use serde_json::json;

@@ -1,5 +1,3 @@
-//! The resolver against digests the reference produced for the same trees.
-
 use std::fs;
 
 use super::mcp::private_server_alias;

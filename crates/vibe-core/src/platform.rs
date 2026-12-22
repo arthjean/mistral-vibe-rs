@@ -109,15 +109,6 @@ fn parse_windows(raw: &str) -> Result<PolicyPath, PathPolicyError> {
     })
 }
 
-/// A Git Bash path, read the same way on every host.
-///
-/// Git Bash accepts both separators and both spellings of a drive: a path
-/// opening with a drive letter or a pair of separators is read as Windows
-/// reads it (`C:\work`, `C:/work`, `\\server\share`), so a drive without a
-/// root (`C:`, `C:work`) is refused rather than positioned. Anything else is
-/// split on either separator, an absolute path whose first component is one
-/// letter naming that drive (`/c/work` is `C:\work`), and a relative path
-/// staying relative.
 fn parse_git_bash(raw: &str) -> Result<PolicyPath, PathPolicyError> {
     let bytes = raw.as_bytes();
     let separator = |byte: Option<&u8>| matches!(byte, Some(b'/' | b'\\'));
@@ -183,9 +174,6 @@ mod tests {
         );
     }
 
-    /// Git Bash reads both drive spellings and both separators the same way on
-    /// every host, keeps a relative path relative, and refuses a drive
-    /// without a root.
     #[test]
     fn a_git_bash_path_reads_every_windows_spelling() {
         let parsed = |raw: &str| parse_policy_path(Platform::GitBash, raw);

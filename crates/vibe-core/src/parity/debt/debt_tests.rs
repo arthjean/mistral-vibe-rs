@@ -1,5 +1,3 @@
-//! The ratchet of a measured debt, and the shape its file has to keep.
-
 use std::collections::BTreeMap;
 
 use serde_json::json;
@@ -173,7 +171,6 @@ fn pinned(level: Level, answers: &[(&str, serde_json::Value)]) -> Debt {
 #[test]
 fn a_pinned_group_sees_a_change_inside_its_gap_at_its_level() {
     let measured = [("/1/result", json!("wrong")), ("/2/result", json!(7))];
-    // The same answers, found in another order, keep every pin.
     for level in Level::ALL {
         let mut debt = pinned(level, &measured);
         assert!(debt.absorb_value("flows/a", "/2/result", Some(&json!(7))));
@@ -184,8 +181,6 @@ fn a_pinned_group_sees_a_change_inside_its_gap_at_its_level() {
             debt.problems()
         );
     }
-    // One more wrong answer of the same type and length holds the count and
-    // the shape, and moves the values.
     let changed = |level| {
         let mut debt = pinned(level, &measured);
         debt.absorb_value("flows/a", "/1/result", Some(&json!("wronk")));
@@ -207,13 +202,10 @@ fn a_pinned_group_sees_a_change_inside_its_gap_at_its_level() {
             );
         }
     }
-    // An answer that moves to another index keeps the values and moves the
-    // exact pin.
     let mut moved = pinned(Level::Exact, &measured);
     moved.absorb_value("flows/a", "/3/result", Some(&json!("wrong")));
     moved.absorb_value("flows/a", "/2/result", Some(&json!(7)));
     assert_eq!(moved.problems().len(), usize::from(CHECKS_PINS));
-    // A replay that absorbs without the answers cannot satisfy a pin.
     let mut blind = pinned(Level::Shape, &measured);
     blind.absorb("flows/a", "/1/result");
     blind.absorb("flows/a", "/2/result");

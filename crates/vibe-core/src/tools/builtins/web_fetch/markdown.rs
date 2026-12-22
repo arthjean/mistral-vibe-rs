@@ -1,44 +1,16 @@
-//! An HTML page as the Markdown the reference hands its model.
-//!
-//! Reference `_html_to_markdown` (`vibe/core/tools/builtins/web_fetch.py`)
-//! runs `markdownify` 1.2 with ATX headings and `-` bullets, through a
-//! converter that also empties `script`, `style`, `noscript`, `iframe`,
-//! `object` and `embed`. This module reproduces that library's behavior over
-//! the tree [`super::html`] builds: whitespace is normalized per text node and
-//! dropped at block boundaries, each element converts the text its children
-//! produced, and runs of newlines between siblings collapse to at most one
-//! blank line. Every other option stays at its default: no wrapping,
-//! asterisks and underscores escaped, `**` and `*` for strong and emphasis,
-//! and two trailing spaces for a line break.
-//!
-//! The library also fails on some pages, and the reference reports those
-//! failures as the tool's error, so [`ConversionError`] carries the message
-//! the reference interpreter raises in each case.
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::html::{self, Document, NodeKind};
 use crate::pycompat::{decimal, isdigit, isnumeric, isspace, strip};
 
-/// How deep an element may nest before the conversion gives up.
-///
-/// The reference converts recursively, two interpreter frames per level,
-/// under Python's default limit of 1000 frames: called directly, 494 nested
-/// elements convert and 495 raise. A caller that is itself deeper lowers that
-/// bound in the reference, so it is a measurement rather than a contract.
 const MAX_DEPTH: usize = 494;
 
-/// Python's default `sys.get_int_max_str_digits()`.
 const MAX_INT_DIGITS: usize = 4300;
 
-/// The conversion failed where the reference's does, with the message the
-/// reference interpreter raises.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ConversionError(pub(super) String);
 
-/// The Markdown `markdownify` produces for `markup` under the reference's
-/// options.
 pub(super) fn html_to_markdown(markup: &str) -> Result<String, ConversionError> {
     let document = html::parse(markup);
     Converter {
@@ -52,13 +24,9 @@ type Tags = BTreeSet<String>;
 
 struct Converter<'a> {
     document: &'a Document,
-    /// `convert_fn_cache`: every tag name whose conversion was looked up, and
-    /// whether that lookup resolved to the cache itself, which only a tag
-    /// whose method name reads `fn_cache` can do.
     looked_up: RefCell<BTreeMap<String, bool>>,
 }
 
-/// The converter method a tag name resolves to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Method {
     Named,
@@ -66,8 +34,6 @@ enum Method {
     None,
 }
 
-/// `h` followed by digits at the start of a tag name, as `re_html_heading`
-/// matches it, with the level those digits name held to 1 through 6.
 fn heading_level(name: &str) -> Option<usize> {
     let digits = name.strip_prefix('h')?;
     let values = digits.chars().map_while(decimal).collect::<Vec<_>>();
@@ -83,8 +49,6 @@ fn heading_level(name: &str) -> Option<usize> {
     Some(level.clamp(1, 6))
 }
 
-/// Python `int(text)` for a string `str.isdigit` or `str.isnumeric` accepted,
-/// as a canonical ASCII decimal.
 fn python_int(text: &str) -> Result<String, ConversionError> {
     let digits = text
         .chars()
@@ -112,8 +76,6 @@ fn python_int(text: &str) -> Result<String, ConversionError> {
     })
 }
 
-/// A canonical ASCII decimal plus `addend`, formatted as `'%s' % int` formats
-/// it.
 fn add_decimal(decimal: &str, addend: usize) -> Result<String, ConversionError> {
     let mut digits = decimal.bytes().rev().map(|byte| usize::from(byte - b'0'));
     let mut carry = addend;
@@ -140,8 +102,6 @@ fn add_decimal(decimal: &str, addend: usize) -> Result<String, ConversionError> 
     Ok(String::from_utf8_lossy(&sum).into_owned())
 }
 
-/// A `colspan` held to 1 through 1000 when `str.isdigit` holds for it, and 1
-/// otherwise.
 fn colspan_of(value: Option<&str>) -> Result<usize, ConversionError> {
     let Some(value) = value.filter(|value| !value.is_empty() && value.chars().all(isdigit)) else {
         return Ok(1);
@@ -154,13 +114,10 @@ fn colspan_of(value: Option<&str>) -> Result<usize, ConversionError> {
     })
 }
 
-/// Python `str.strip(' \t\r\n')`.
 fn strip_blank(text: &str) -> &str {
     text.trim_matches([' ', '\t', '\r', '\n'])
 }
 
-/// `re_all_whitespace.sub(' ', text)`: every run of `[\t \r\n]` becomes one
-/// space.
 fn collapse_all_whitespace(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut in_run = false;
@@ -178,8 +135,6 @@ fn collapse_all_whitespace(text: &str) -> String {
     output
 }
 
-/// `re_newline_whitespace` then `re_whitespace`: a run of `[\t \r\n]` holding
-/// a line break becomes one newline, and any other run one space.
 fn normalize_whitespace(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut run = String::new();
@@ -205,21 +160,16 @@ fn normalize_whitespace(text: &str) -> String {
     output
 }
 
-/// `chomp`: the text stripped, and a space kept on either side where the text
-/// began or ended with one.
 fn chomp(text: &str) -> (&'static str, &'static str, &str) {
     let prefix = if text.starts_with(' ') { " " } else { "" };
     let suffix = if text.ends_with(' ') { " " } else { "" };
     (prefix, suffix, strip(text))
 }
 
-/// `re_line_with_content.sub`: every line, the empty ones included, through
-/// `indent`.
 fn map_lines(text: &str, indent: impl Fn(&str) -> String) -> String {
     text.split('\n').map(indent).collect::<Vec<_>>().join("\n")
 }
 
-/// Every non-empty line of `text` behind `indent`.
 fn indent_lines(text: &str, indent: &str) -> String {
     map_lines(text, |line| {
         if line.is_empty() {
@@ -230,8 +180,6 @@ fn indent_lines(text: &str, indent: &str) -> String {
     })
 }
 
-/// `re_extract_newlines`: the leading newlines, the content, and the trailing
-/// newlines of one converted child.
 fn split_newlines(text: &str) -> (&str, &str, &str) {
     let leading = text.len() - text.trim_start_matches('\n').len();
     let rest = &text[leading..];
@@ -239,7 +187,6 @@ fn split_newlines(text: &str) -> (&str, &str, &str) {
     (&text[..leading], content, &rest[content.len()..])
 }
 
-/// `abstract_inline_conversion`: the chomped text inside `markup`.
 fn wrap_inline(text: &str, markup: &str, noformat: bool) -> String {
     if noformat {
         return text.to_owned();
@@ -251,8 +198,6 @@ fn wrap_inline(text: &str, markup: &str, noformat: bool) -> String {
     format!("{prefix}{markup}{text}{markup}{suffix}")
 }
 
-/// `convert_code`: a span delimited by one more backtick than the longest run
-/// inside it.
 fn convert_code(text: &str, noformat: bool) -> String {
     if noformat {
         return text.to_owned();
@@ -275,15 +220,12 @@ fn convert_code(text: &str, noformat: bool) -> String {
     format!("{prefix}{delimiter}{text}{delimiter}{suffix}")
 }
 
-/// `strip_pre`: the leading run of spaces and newlines up to its last
-/// newline, and every trailing space and newline.
 fn strip_pre(text: &str) -> &str {
     let leading = text.len() - text.trim_start_matches([' ', '\n']).len();
     let start = text[..leading].rfind('\n').map_or(0, |index| index + 1);
     text[start..].trim_end_matches([' ', '\n'])
 }
 
-/// The method name the library derives from a tag name.
 fn method_name(tag: &str) -> String {
     tag.to_lowercase().replace(['[', ']', ':', '-'], "_")
 }
@@ -342,8 +284,6 @@ impl Converter<'_> {
         node.and_then(|node| self.document.name(node))
     }
 
-    /// Whether a sibling slot holds something Python finds truthy: an
-    /// element, or a string that is not empty.
     fn present(&self, node: Option<usize>) -> bool {
         node.and_then(|node| self.document.nodes.get(node))
             .is_some_and(|node| match &node.kind {
@@ -352,7 +292,6 @@ impl Converter<'_> {
             })
     }
 
-    /// `should_remove_whitespace_inside`.
     fn remove_inside(&self, node: Option<usize>) -> bool {
         let Some(name) = self.name(node) else {
             return false;
@@ -380,7 +319,6 @@ impl Converter<'_> {
             )
     }
 
-    /// `should_remove_whitespace_outside`.
     fn remove_outside(&self, node: Option<usize>) -> bool {
         self.remove_inside(node) || self.name(node) == Some("pre")
     }
@@ -392,7 +330,6 @@ impl Converter<'_> {
         }
     }
 
-    /// `_is_block_content_element`.
     fn is_block_content(&self, node: usize) -> bool {
         match &self.document.nodes[node].kind {
             NodeKind::Element { .. } | NodeKind::Document => true,
@@ -412,8 +349,6 @@ impl Converter<'_> {
         None
     }
 
-    /// `find_previous_sibling()`: the nearest earlier sibling that is an
-    /// element.
     fn previous_element_sibling(&self, node: usize) -> Option<usize> {
         let mut current = self.document.previous_sibling(node);
         while let Some(sibling) = current {
@@ -437,7 +372,6 @@ impl Converter<'_> {
             .collect()
     }
 
-    /// `_can_ignore` inside `process_tag`.
     fn can_ignore(&self, node: usize, remove_inside: bool) -> bool {
         match &self.document.nodes[node].kind {
             NodeKind::Element { .. } | NodeKind::Document => false,
@@ -455,16 +389,12 @@ impl Converter<'_> {
         }
     }
 
-    /// `get_conv_fn_cached`: the method a tag name resolves to, the first
-    /// lookup of each name deciding it for the rest of the page.
     fn method(&self, tag: &str) -> Result<Method, ConversionError> {
         let method = method_name(tag);
         let mut looked_up = self.looked_up.borrow_mut();
         let resolves_to_cache = match looked_up.get(tag) {
             Some(resolved) => *resolved,
             None => {
-                // `getattr(self, "convert_fn_cache")` is the cache itself,
-                // truthy once any earlier name was looked up.
                 let resolved = method == "fn_cache" && !looked_up.is_empty();
                 looked_up.insert(tag.to_owned(), resolved);
                 resolved
@@ -682,8 +612,6 @@ impl Converter<'_> {
                 " |".repeat(colspan_of(self.document.attribute(node, "colspan"))?)
             ),
             "tr" => self.convert_tr(node, &text)?,
-            // `script` and `style`, and the elements the reference's converter
-            // subclass empties.
             _ => String::new(),
         })
     }

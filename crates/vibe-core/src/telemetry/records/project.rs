@@ -1,13 +1,5 @@
-//! The project picker's payload, which the teleport and remote-project events
-//! both carry.
-//!
-//! Reference `ProjectPickerTelemetryPayload` (`vibe/core/telemetry/types.py`),
-//! and `build_project_picker_telemetry` with `count_multi_repo_matches`
-//! (`vibe/core/vibe_code_project/telemetry.py`).
-
 use crate::telemetry::{TelemetryAttributes, TelemetryError, TelemetryField};
 
-/// Reference `ProjectSelectionSource`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectSelectionSource {
     SavedLink,
@@ -38,7 +30,6 @@ impl ProjectSelectionSource {
     }
 }
 
-/// Reference `RemoteProjectOutcome`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteProjectOutcome {
     Configured,
@@ -66,9 +57,6 @@ impl RemoteProjectOutcome {
     }
 }
 
-/// Reference `ProjectPickerTelemetryPayload`: six optional keys merged into the
-/// teleport and remote-project payloads, each absent when the picker never
-/// answered it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ProjectPicker {
     pub shown: bool,
@@ -80,8 +68,6 @@ pub struct ProjectPicker {
 }
 
 impl ProjectPicker {
-    /// Reference `build_project_picker_telemetry`: a picker that was never
-    /// shown reports only that.
     #[must_use]
     pub const fn hidden() -> Self {
         Self {
@@ -115,10 +101,6 @@ impl ProjectPicker {
     }
 }
 
-/// Reference `count_multi_repo_matches`: a project counts when it carries more
-/// than one repository *and* one of them is the remote the workspace is on. A
-/// workspace on no remote counts nothing, as the reference's empty-url guard
-/// answers zero.
 #[must_use]
 pub fn multi_repo_match_count<'a>(
     projects: impl IntoIterator<Item = &'a [String]>,

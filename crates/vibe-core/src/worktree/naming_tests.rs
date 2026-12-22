@@ -1,6 +1,3 @@
-//! The naming rules the corpus cannot pin: a random slug differs on every
-//! call, so the replay only records that one was drawn. Its shape is held here.
-
 use super::{is_portable_worktree_name, random_slug, worktree_name_from_text};
 
 #[test]

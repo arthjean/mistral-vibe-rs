@@ -1,12 +1,3 @@
-//! Owned child processes and their process groups.
-//!
-//! Tracking the group a child leads and shutting that group down is identical
-//! whether the child is piped, as an MCP stdio server or a shell command is, or
-//! runs under a terminal [`crate::pty`] opened. Every one needs the same
-//! escalation ladder (wait, SIGTERM, SIGKILL) applied to the leader and then to
-//! any surviving descendants, so the ladder lives here once over a [`Leader`],
-//! and each caller maps [`TerminationError`] into its own error type.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::process::{ExitStatus, Stdio};
@@ -27,16 +18,10 @@ type PlatformChild = Child;
 
 pub(crate) const GROUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-/// How a child ended, normalized across the two backends that can own one.
-///
-/// A PTY child is reaped by `portable-pty`, which reports its own status type
-/// rather than a [`std::process::ExitStatus`], so the ladder speaks this instead
-/// of a type only one backend can produce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ChildExit {
     pub(crate) code: Option<i32>,
     pub(crate) success: bool,
-    /// The signal that ended the child, when one did.
     pub(crate) signal: Option<i32>,
 }
 
@@ -54,31 +39,21 @@ impl From<ExitStatus> for ChildExit {
     }
 }
 
-/// The pipes of a freshly spawned child.
 pub(crate) struct ChildPipes {
     pub(crate) stdin: Option<ChildStdin>,
     pub(crate) stdout: Option<ChildStdout>,
     pub(crate) stderr: Option<ChildStderr>,
 }
 
-/// What a [`Leader`] hands back from an operation that waits.
 pub(crate) type LeaderFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// The process a [`ChildGroup`] leads, whichever backend started it: a piped
-/// child here, or a terminal's child in [`crate::pty`].
 pub(crate) trait Leader: Send {
-    /// Reports the leader's exit status without blocking.
     fn try_wait(&mut self) -> std::io::Result<Option<ChildExit>>;
 
-    /// Waits for the leader to exit.
     fn wait(&mut self) -> LeaderFuture<'_, std::io::Result<ChildExit>>;
 
-    /// Ends the leader itself: the signal a group without an owned process
-    /// group gets, and on Windows the only one.
     fn kill(&mut self) -> Result<(), TerminationError>;
 
-    /// Closes what keeps the leader's output open once it exits, which only a
-    /// pseudoconsole does.
     fn close_console(
         &mut self,
         _grace: Duration,
@@ -115,18 +90,12 @@ impl Leader for AsyncGroupChild {
         Box::pin(async move { self.inner().wait().await.map(ChildExit::from) })
     }
 
-    /// Ends the job object, and with it every descendant.
     fn kill(&mut self) -> Result<(), TerminationError> {
         self.start_kill()
             .map_err(|error| TerminationError::Signal(error.to_string()))
     }
 }
 
-/// A child process together with the process group it leads.
-///
-/// The leader is the last field so that a group of any backend coerces to
-/// `ChildGroup<dyn Leader>`, which is how a caller holding either keeps one
-/// type.
 pub(crate) struct ChildGroup<L: ?Sized = PlatformChild> {
     #[cfg_attr(
         not(unix),
@@ -136,11 +105,6 @@ pub(crate) struct ChildGroup<L: ?Sized = PlatformChild> {
     child: L,
 }
 
-/// Where to enter the shutdown ladder.
-///
-/// A caller that already closed the child's input starts at [`Rung::Wait`] so a
-/// well-behaved process exits on its own; a caller interrupting live work
-/// starts at [`Rung::Terminate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Rung {
     Wait,
@@ -149,7 +113,6 @@ pub(crate) enum Rung {
 }
 
 impl ChildGroup {
-    /// Spawns `command` in its own process group with all three pipes captured.
     pub(crate) fn spawn(command: &mut Command) -> std::io::Result<(Self, ChildPipes)> {
         command
             .stdin(Stdio::piped())
@@ -164,7 +127,6 @@ impl ChildGroup {
         #[cfg(windows)]
         let mut child = {
             let mut group = command.group();
-            // The group sets the creation flags itself, over any the command holds.
             group
                 .kill_on_drop(true)
                 .creation_flags(crate::platform::background_creation_flags());
@@ -191,37 +153,29 @@ impl ChildGroup {
 }
 
 impl<L: Leader> ChildGroup<L> {
-    /// The group `child` leads, `group` being its id when it owns one.
     pub(crate) const fn led_by(child: L, group: Option<i32>) -> Self {
         Self { group, child }
     }
 }
 
 impl<L: Leader + ?Sized> ChildGroup<L> {
-    /// Waits for the group leader to exit.
     pub(crate) async fn wait(&mut self) -> std::io::Result<ChildExit> {
         self.child.wait().await
     }
 
-    /// Reports the leader's exit status without blocking.
     pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<ChildExit>> {
         self.child.try_wait()
     }
 
-    /// Closes the leader's pseudoconsole, when it has one.
     pub(crate) async fn close_console(&mut self, grace: Duration) -> Result<(), TerminationError> {
         self.child.close_console(grace).await
     }
 
-    /// The leader, for a test that has to reach into its backend.
     #[cfg(all(test, windows))]
     pub(crate) fn leader(&mut self) -> &mut L {
         &mut self.child
     }
 
-    /// Shuts the leader down, escalating from `from` until it exits.
-    ///
-    /// Each rung waits up to `grace` before the next one fires.
     pub(crate) async fn shut_down(
         &mut self,
         grace: Duration,
@@ -245,12 +199,6 @@ impl<L: Leader + ?Sized> ChildGroup<L> {
         Err(TerminationError::Deadline)
     }
 
-    /// Reaps descendants that outlived the group leader.
-    ///
-    /// The leader leads its own process group, so a grandchild that ignored
-    /// the leader's exit is still addressable here rather than left running.
-    /// `already_signaled` skips the first SIGTERM when the caller has already
-    /// sent one while shutting the leader down.
     pub(crate) async fn reap_group(
         &mut self,
         grace: Duration,
@@ -278,12 +226,6 @@ impl<L: Leader + ?Sized> ChildGroup<L> {
         }
         #[cfg(windows)]
         {
-            // A piped child's job object terminates its descendants with the
-            // leader. A terminal's child has none: the tree kill reaches the
-            // descendants still parented under a live leader, and closing the
-            // pseudoconsole ends the ones attached to it that the leader left
-            // behind. The console is closed even when the leader would not
-            // die, so that failure is reported only after the close.
             if !already_signaled {
                 self.signal(true)?;
             }
@@ -293,14 +235,11 @@ impl<L: Leader + ?Sized> ChildGroup<L> {
         }
     }
 
-    /// The process group the child leads, when one was created.
     #[cfg(unix)]
     pub(crate) fn group(&self) -> Option<i32> {
         self.group
     }
 
-    /// Signals the whole group, falling back to the leader when no group is
-    /// owned. On Windows both rungs end the leader the way its backend does.
     pub(crate) fn signal(&mut self, force: bool) -> Result<(), TerminationError> {
         #[cfg(unix)]
         if let Some(group) = self.group {
@@ -311,10 +250,6 @@ impl<L: Leader + ?Sized> ChildGroup<L> {
     }
 }
 
-/// Signals every member of `group`.
-///
-/// A group nobody is left in is a group already shut down, so `ESRCH` is a
-/// success rather than a failure to report.
 #[cfg(unix)]
 pub(crate) fn signal_group(group: i32, force: bool) -> Result<(), TerminationError> {
     use nix::errno::Errno;
@@ -332,7 +267,6 @@ pub(crate) fn signal_group(group: i32, force: bool) -> Result<(), TerminationErr
     }
 }
 
-/// Reports whether any member of `group` is still alive.
 #[cfg(unix)]
 pub(crate) fn group_alive(group: i32) -> Result<bool, TerminationError> {
     use nix::errno::Errno;
@@ -346,7 +280,6 @@ pub(crate) fn group_alive(group: i32) -> Result<bool, TerminationError> {
     }
 }
 
-/// Waits up to `grace` for every member of `group` to leave it.
 #[cfg(unix)]
 pub(crate) async fn wait_for_group_exit(
     group: i32,
@@ -364,7 +297,6 @@ pub(crate) async fn wait_for_group_exit(
     }
 }
 
-/// A failure while shutting a child process group down.
 #[derive(Debug, Error)]
 pub(crate) enum TerminationError {
     #[error("cannot signal the process group: {0}")]
@@ -381,15 +313,6 @@ pub(crate) enum TerminationError {
     Console(String),
 }
 
-/// Waits for a synchronous `child` up to `limit`, polling every `poll`, and
-/// kills and reaps it once the deadline passes, answering [`None`] then.
-///
-/// A blocking wait cannot be bounded, so the wait polls; reaping right after
-/// the kill is what keeps a timed-out child from lingering as a zombie.
-///
-/// # Errors
-///
-/// Fails when the child's status cannot be read, leaving it as it is.
 pub(crate) fn wait_with_deadline(
     child: &mut std::process::Child,
     limit: Duration,
@@ -409,18 +332,6 @@ pub(crate) fn wait_with_deadline(
     }
 }
 
-/// Runs a synchronous `command` to completion like [`std::process::Command::output`],
-/// bounded by `limit` through [`wait_with_deadline`], and answers [`None`]
-/// when the deadline killed it.
-///
-/// Each piped stream is drained on a thread of its own, so a chatty child
-/// cannot block on a full pipe while this one waits for it to exit. A stream
-/// the command does not pipe reads as empty.
-///
-/// # Errors
-///
-/// Fails when the child cannot start or its status cannot be read; the child
-/// is killed in the second case.
 pub(crate) fn output_with_deadline(
     command: &mut std::process::Command,
     limit: Duration,
@@ -447,8 +358,6 @@ pub(crate) fn output_with_deadline(
     let stderr = drain(child.stderr.take());
     let status = match wait_with_deadline(&mut child, limit, poll) {
         Ok(Some(status)) => status,
-        // The readers are left to finish on their own: a grandchild that
-        // inherited a pipe can hold it open past the kill.
         Ok(None) => return Ok(None),
         Err(error) => {
             let _ = child.kill();

@@ -1,12 +1,3 @@
-//! Plugins: bundles that can carry skills, hooks, agents, knowledge, libraries,
-//! connectors and MCP servers, installed for a project or a user, or built into
-//! the binary.
-//!
-//! Reference `vibe/core/plugins/`. Plugins resolve only under the unified
-//! harness backend (`vibe/app_server/_plugins.py`); this module owns the
-//! provider-neutral part: discovery, validation, digests, the resolved
-//! snapshot, and its materialization on disk.
-
 pub mod adapters;
 pub mod builtin;
 pub mod canonical;

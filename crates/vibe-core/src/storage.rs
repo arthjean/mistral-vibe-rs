@@ -1,22 +1,3 @@
-//! Saved sessions: one directory per session under the configured save
-//! directory, holding its metadata and an append-only message log.
-//!
-//! The layout is the reference's (`vibe/core/session/`), so a session either
-//! implementation wrote is one the other lists, resumes and appends to:
-//!
-//! - a session lives in `<save_dir>/<prefix>_<YYYYmmdd_HHMMSS>_<short id>`,
-//!   the short identifier being the first eight characters of the session's,
-//!   which is also how a lookup by identifier finds it
-//!   (`session_logger.py` `save_folder`, `session_loader.py`
-//!   `_find_session_dirs_by_short_id`);
-//! - `meta.json` carries the reference's `SessionMetadata` keys in its order,
-//!   and every key this port does not model is kept on rewrite;
-//! - nothing is written until the session holds a message, so a session that
-//!   was opened and never used leaves nothing behind (`save_interaction`);
-//! - `.session_index.json` caches the listing, `.last_session/<tty>` names the
-//!   session a terminal last used, and `active/<id>.lock` is held by the
-//!   process that has the session open ([`lease`]).
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,7 +33,6 @@ use time::format_compact_timestamp;
 pub(super) const METADATA_FILE: &str = "meta.json";
 pub(super) const MESSAGES_FILE: &str = "messages.jsonl";
 pub(super) const LAST_SESSION_DIRECTORY: &str = ".last_session";
-/// The directory under a session's own that its subagents' sessions live in.
 pub const CHILD_SESSIONS_DIRECTORY: &str = "agents";
 pub(super) const HANDOFF_JOURNAL_PREFIX: &str = ".handoff-transaction-";
 pub(super) const HANDOFF_LOCK_PREFIX: &str = ".handoff-lock-";
@@ -61,13 +41,9 @@ pub(super) const MIGRATION_SUFFIX: &str = ".legacy.bak";
 pub(super) const MAX_MESSAGE_RECORD_BYTES: usize = 8 * 1024 * 1024;
 pub(super) static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
-/// Reference `SessionLoggingConfig.session_prefix`'s default.
 pub const DEFAULT_SESSION_PREFIX: &str = "session";
-/// Reference `vibe/utils/session_id.py` `_SHORT_LEN`: how much of an
-/// identifier names its directory, and what a short selector spells.
 pub const SHORT_SESSION_ID_LENGTH: usize = 8;
 
-/// Reference `SessionLoggingConfig`, read from an effective configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionLogging {
     pub enabled: bool,
@@ -77,10 +53,6 @@ pub struct SessionLogging {
 }
 
 impl SessionLogging {
-    /// The `session_logging` table of `effective`, with the reference's
-    /// defaults for what it leaves out. An unset directory is the vibe home's
-    /// session log directory, which is where the configuration loader resolves
-    /// it too.
     #[must_use]
     pub fn from_effective(effective: &toml::Table, vibe_home: &Path) -> Self {
         let table = effective
@@ -108,14 +80,11 @@ impl SessionLogging {
         }
     }
 
-    /// The defaults, under `vibe_home`.
     #[must_use]
     pub fn defaults(vibe_home: &Path) -> Self {
         Self::from_effective(&toml::Table::new(), vibe_home)
     }
 
-    /// A store over the save directory, named with the configured prefix,
-    /// which it also registers for every other store opened over it.
     #[must_use]
     pub fn store(&self) -> SessionStore {
         register_session_prefix(&self.save_dir, &self.session_prefix);
@@ -123,13 +92,11 @@ impl SessionLogging {
     }
 }
 
-/// Reference `SESSION_LOG_DIR`.
 #[must_use]
 pub fn default_save_dir(vibe_home: &Path) -> PathBuf {
     vibe_home.join("logs").join("session")
 }
 
-/// Reference `shorten_session_id`.
 #[must_use]
 pub fn short_session_id(session_id: &str) -> &str {
     session_id
@@ -164,10 +131,6 @@ pub struct MigrationReport {
 pub struct SessionStore {
     root: PathBuf,
     pointer_key: Option<String>,
-    /// The prefix this store was given, or [`None`] to follow the one
-    /// registered for its directory whenever it names or lists a session, so
-    /// a store opened before the configuration was resolved agrees with every
-    /// store opened after.
     prefix: Option<String>,
 }
 
@@ -193,13 +156,11 @@ impl SessionStore {
         self
     }
 
-    /// The save directory.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// The prefix a session directory is named with.
     #[must_use]
     pub fn prefix(&self) -> String {
         self.prefix
@@ -207,10 +168,6 @@ impl SessionStore {
             .unwrap_or_else(|| registry::prefix(&self.root))
     }
 
-    /// Names a new session without writing anything.
-    ///
-    /// The session reaches disk with its first message ([`Self::append_messages`]),
-    /// which is when the reference's `save_interaction` first writes one.
     pub fn create(
         &self,
         id: &str,
@@ -224,14 +181,10 @@ impl SessionStore {
         Ok(metadata)
     }
 
-    /// Forgets a session that was named and never written.
     pub fn discard_pending(&self, session_id: &str) {
         registry::discard_pending(&self.root, session_id);
     }
 
-    /// The session recorded under exactly `session_id`, written or not: what a
-    /// process holding the session open reads, where [`Self::load`] reads only
-    /// what a later process could reopen.
     pub fn open(&self, session_id: &str) -> Result<HydratedSession, StorageError> {
         match self.load(session_id) {
             Ok(hydrated) if hydrated.metadata.id == session_id => return Ok(hydrated),
@@ -265,10 +218,6 @@ impl SessionStore {
         Ok(self.compose_session(id, working_directory, Some(parent_session_id), now_ms))
     }
 
-    /// The store a subagent of `parent` saves its session in: the parent's own
-    /// `agents` directory, each child named after the agent it runs.
-    /// Reference `create_child`, which roots the child's logger at
-    /// `<parent session>/agents` under the agent's name as its prefix.
     #[must_use]
     pub fn child_store(&self, parent: &SessionMetadata, agent: &str) -> Self {
         Self {
@@ -278,11 +227,6 @@ impl SessionStore {
         }
     }
 
-    /// The directory a session created at `now_ms` is written to.
-    ///
-    /// Two sessions sharing a short identifier and a second would share a
-    /// name, so the stamp moves forward a second until the name is free: the
-    /// name keeps the layout a lookup by short identifier reads.
     fn free_directory_name(&self, now_ms: u64, id: &str) -> String {
         let prefix = self.prefix();
         let mut stamp = now_ms;
@@ -326,24 +270,15 @@ impl SessionStore {
         Ok(hydrated)
     }
 
-    /// Every listed session, most recently updated first, filtered to those
-    /// begun in or moved to `cwd` when one is given.
-    ///
-    /// Reference `SessionLoader.list_sessions` over the listing index.
     pub fn sessions(&self, cwd: Option<&str>) -> Result<Vec<SessionInfo>, StorageError> {
         index::list(self, cwd)
     }
 
-    /// Reference `SessionLoader.get_first_user_message`: the label an untitled
-    /// session is shown by.
     #[must_use]
     pub fn first_user_message(&self, session_id: &str) -> String {
         index::first_user_message(self, session_id)
     }
 
-    /// Reference `delete_saved_session`: removes the session this store holds
-    /// under exactly `session_id`, and forgets it in every terminal's pointer.
-    /// Answers whether one was there.
     pub fn delete(&self, session_id: &str) -> Result<bool, StorageError> {
         let metadata = match self.resolve_exact(session_id) {
             Ok(metadata) => metadata,
@@ -408,23 +343,17 @@ impl SessionStore {
         Ok(recovered)
     }
 
-    /// The directory `metadata` is, or will be, written under.
     #[must_use]
     pub fn session_path(&self, metadata: &SessionMetadata) -> PathBuf {
         self.root.join(&metadata.directory)
     }
 }
 
-/// The advisory lock this store serializes its durable writes behind, with the
-/// store's own error vocabulary in front of [`atomic_file::FileLock`].
 pub(super) struct FileLock(
-    /// Held for its `Drop`, which is what releases the lock.
-    #[expect(dead_code, reason = "the guard's whole job is its drop")]
-    atomic_file::FileLock,
+    #[expect(dead_code, reason = "the guard's whole job is its drop")] atomic_file::FileLock,
 );
 
 impl FileLock {
-    /// Blocks until the lock is available.
     fn acquire(path: &Path) -> Result<Self, StorageError> {
         atomic_file::FileLock::acquire(path)
             .map(Self)
@@ -434,7 +363,6 @@ impl FileLock {
             })
     }
 
-    /// Answers `busy` rather than waiting when another holder owns the lock.
     fn try_acquire(path: &Path, busy: StorageError) -> Result<Self, StorageError> {
         atomic_file::FileLock::try_acquire(path)
             .map(Self)
@@ -497,7 +425,6 @@ pub(super) fn is_safe_handoff_component(component: &str, prefix: &str) -> bool {
         && component != ".."
 }
 
-/// Reference `SessionLogger.save_folder`.
 pub(super) fn session_directory_name(prefix: &str, now_ms: u64, id: &str) -> String {
     format!(
         "{prefix}_{}_{}",

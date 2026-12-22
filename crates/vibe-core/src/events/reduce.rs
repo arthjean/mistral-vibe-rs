@@ -1,17 +1,3 @@
-//! Folding one engine event into the public projection.
-//!
-//! The engine publishes what happened; a client renders a transcript. The two
-//! are not the same shape: streamed text arrives as many events and is one
-//! entry, a tool call and its result are one effect, and a compaction is a
-//! checkpoint that is created and then patched. This is where that translation
-//! lives, one arm per event.
-//!
-//! Every arm answers its refusals before it touches the state. That is not a
-//! style choice: [`ProjectionReducer::apply`] reduces in place rather than into
-//! a copy, so an arm that mutated and then failed would leave a rejected event's
-//! debris behind. `a_rejected_event_leaves_the_projection_untouched` holds the
-//! invariant.
-
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -22,21 +8,10 @@ use super::detail::{
 };
 use super::*;
 
-/// The checkpoint kind a compaction is published under, and the two labels its
-/// entry carries: the reference creates the entry with the first and patches it
-/// to the second. They are values a client renders, so they are reproduced
-/// rather than reworded.
 const COMPACTION_ENTRY_KIND: &str = "compaction";
 const COMPACTION_STARTED_MESSAGE: &str = "Compacting context";
 const COMPACTION_COMPLETED_MESSAGE: &str = "Context compacted";
 
-/// What a running compaction publishes: how large the context was and the
-/// threshold it crossed, which is what a client renders progress against.
-///
-/// The field names are the aliases the `CompactionDetails` model declares, and
-/// only the fields the reference sends at this point are present: every field of
-/// that model is optional, so a client reads the pair it was given rather than
-/// five keys of which three are null. Reference `_project_compaction_started`.
 fn compaction_progress_details(current_context_tokens: u64, threshold: u64) -> Value {
     json!({
         "currentContextTokens": current_context_tokens,
@@ -44,9 +19,6 @@ fn compaction_progress_details(current_context_tokens: u64, threshold: u64) -> V
     })
 }
 
-/// What a finished compaction publishes: how long the summary is and the two
-/// identifiers the session moved between. Reference
-/// `_project_compaction_completed`.
 fn compaction_handoff_details(
     summary_length: u64,
     old_session_id: &str,
@@ -59,15 +31,8 @@ fn compaction_handoff_details(
     })
 }
 
-/// The tool whose settlement ends a plan review.
 const EXIT_PLAN_MODE: &str = "exit_plan_mode";
 
-/// Folds one event into the projection.
-///
-/// Every arm answers its refusals first: no arm may mutate `state` and then
-/// fail. [`ProjectionReducer::apply`] reduces in place and relies on that, so
-/// an arm that grows a check after a mutation silently makes a rejected event
-/// leave debris behind.
 pub(super) fn reduce_event(
     state: &mut ProjectionSnapshot,
     event_id: u64,
@@ -113,8 +78,6 @@ pub(super) fn reduce_event(
             state
                 .lifecycle
                 .require_one_of(&[LifecycleState::Running], "user_steer")?;
-            // Reference `_project_user_message` leaves a reply still streaming
-            // open: its text keeps landing on its own entry.
             let mut entry = user_message(
                 state,
                 event_id,
@@ -156,8 +119,6 @@ pub(super) fn reduce_event(
         }
         EngineEvent::ModelText { text, message_id } => {
             state.lifecycle.require_active("model_text")?;
-            // Reference `_project_assistant` keys the reply on its identity, so
-            // a steer published while it streams does not split it.
             let streaming = match message_id {
                 Some(id) => state.history.iter_mut().rev().find(|entry| {
                     let metadata = entry.metadata();
@@ -276,8 +237,6 @@ pub(super) fn reduce_event(
                 Some(remote) => EffectDetail::for_proxied_call(name, arguments, remote),
                 None => EffectDetail::for_encoded_call_at(name, arguments, working_directory),
             };
-            // Reference `start_effect`: an announced call keeps its entry and
-            // only its detail is replaced.
             if let Ok(PublicHistoryEntry::Effect {
                 metadata, detail, ..
             }) = effect_entry(state, call_id, "tool_call")
@@ -337,10 +296,6 @@ pub(super) fn reduce_event(
             approval,
         } => {
             state.lifecycle.require_active("tool_result")?;
-            // Reference `_execute_tool_call` yields an interrupted call's
-            // result from a generator its consumer has already left, so no
-            // client reads it: the effect stays open until the turn's
-            // finalization closes it. The transcript still records the answer.
             if *cancelled && *is_error && !*skipped {
                 return Ok(());
             }
@@ -353,19 +308,11 @@ pub(super) fn reduce_event(
                 ..
             } = entry
             {
-                // Two documents, two readers. The header a client renders is
-                // derived from what the tool answered, and the payload it
-                // renders under that header is the projection the tool
-                // published for the UI, which is the typed result again
-                // whenever no projection was published.
                 let answered = if typed_result.is_null() {
                     json!(content)
                 } else {
                     typed_result.clone()
                 };
-                // Reference `project_effect_output`: the projection the tool
-                // published for the UI, else its typed result, read through
-                // the output model of the effect's kind.
                 let output = if has_output_model(detail.kind) && detail.remote.is_none() {
                     let result = if projected_result.is_null() {
                         typed_result
@@ -378,17 +325,11 @@ pub(super) fn reduce_event(
                 } else {
                     projected_result.clone()
                 };
-                // Reference `_effect_output_text`: only what the call streamed
-                // while it ran is carried over; a shell that streamed nothing
-                // publishes its transcript instead.
                 let streamed = match &*current_state {
                     PublicEffectState::Running { output_text }
                     | PublicEffectState::Blocked { output_text, .. } => output_text.clone(),
                     _ => String::new(),
                 };
-                // Reference `project_effect_state`: a declined call settles as
-                // cancelled when the decline ended the turn and as skipped
-                // otherwise, its header the reason with its tags removed.
                 let declined = || EffectResultDisplay {
                     success: false,
                     message: tagged_text(content).1,
@@ -421,8 +362,6 @@ pub(super) fn reduce_event(
                         approval,
                     }
                 } else if *is_error {
-                    // Reference `project_effect_state`: the error is the
-                    // result's message with its tags removed, and nothing else.
                     PublicEffectState::Failed {
                         error: PublicError {
                             message: tagged_text(content).1,
@@ -432,9 +371,6 @@ pub(super) fn reduce_event(
                         output: Value::Null,
                         output_text: streamed,
                         duration_ms: *duration_ms,
-                        // Reference `_result_display` settles an errored
-                        // call ahead of any tool's own branch, a proxied one
-                        // included: the error alone, with no verb.
                         display: failure_display(content),
                         approval,
                     }
@@ -466,15 +402,11 @@ pub(super) fn reduce_event(
                         approval,
                     }
                 };
-                // A delegation that never announced its child still names it
-                // in the answer it settles with.
                 if detail.kind == ToolEffectKind::Subagent && detail.child_session_id.is_none() {
                     detail.child_session_id = subagent_child_session(display);
                 }
                 metadata.updated_at = emitted_at;
                 metadata.generation_status = PublicEntryGenerationStatus::Completed;
-                // Reference `_handle_session_plan_events`: whatever the verdict,
-                // a settled `exit_plan_mode` closes the plan review it opened.
                 if detail.tool_name == EXIT_PLAN_MODE {
                     state.history.push(PublicHistoryEntry::Notice {
                         metadata: entry_metadata(
@@ -558,9 +490,6 @@ pub(super) fn reduce_event(
             {
                 *callback_state = if *accepted {
                     PublicCallbackState::Answered {
-                        // The answer's type must match the callback that is
-                        // open, which is what a reference client validates the
-                        // answered state against.
                         output: CallbackOutput::accepted(detail, value.as_deref()),
                     }
                 } else {
@@ -635,9 +564,6 @@ pub(super) fn reduce_event(
             ..
         } => {
             state.lifecycle.require_active("compaction_completed")?;
-            // The entry the start created is the one that is patched. A late
-            // subscriber that never saw the start still gets a coherent entry,
-            // which is why a missing one is created here rather than refused.
             let open = state.history.iter_mut().rev().find(|entry| {
                 matches!(
                     entry,
@@ -647,9 +573,6 @@ pub(super) fn reduce_event(
                                 == PublicEntryGenerationStatus::InProgress
                 )
             });
-            // The end replaces the details rather than merging them, which is
-            // what the reference's patch does: the two progress numbers describe
-            // a compaction that is still running and are stale once it is not.
             let handoff =
                 compaction_handoff_details(*summary_length, old_session_id, new_session_id);
             match open {
@@ -697,9 +620,6 @@ pub(super) fn reduce_event(
         EngineEvent::SessionHandoff {
             from_session_id,
             to_session_id,
-            // The cause names the notification the app-server publishes, and a
-            // clearing also earns a transcript entry; the rebind below is the
-            // same either way.
             cause,
         } => {
             state.lifecycle.require_active("session_handoff")?;
@@ -714,9 +634,6 @@ pub(super) fn reduce_event(
             for entry in &mut state.history {
                 entry.metadata_mut().session_id.clone_from(to_session_id);
             }
-            // A compaction is published as its own checkpoint; a clearing is
-            // the handoff that leaves a notice behind, naming the plan whose
-            // acceptance cleared the context when one did.
             if let SessionHandoffCause::ContextCleared { plan_file_path } = cause {
                 state.history.push(PublicHistoryEntry::Notice {
                     metadata: entry_metadata(
@@ -741,9 +658,6 @@ pub(super) fn reduce_event(
         | EngineEvent::RequestSent { .. }
         | EngineEvent::TurnOpened { .. }
         | EngineEvent::CompactionOutcome { .. } => {}
-        // A failure's message reaches a client through `turn/completed` and
-        // the session status, so the transcript carries no notice of it: the
-        // reference declares no notice kind for one.
         EngineEvent::Lifecycle {
             state: next,
             message: _,
@@ -762,11 +676,6 @@ pub(super) fn reduce_event(
     Ok(())
 }
 
-/// A completed user turn, however it reached the transcript.
-///
-/// The operator's own message, a steer landing mid-turn and a harness injection
-/// published as a message are the same entry under three sources, so the shape
-/// a client renders is declared once.
 fn user_message(
     state: &ProjectionSnapshot,
     event_id: u64,
@@ -790,7 +699,6 @@ fn user_message(
     }
 }
 
-/// Reference `_result_display` for a call that errored.
 fn failure_display(error: &str) -> EffectResultDisplay {
     EffectResultDisplay {
         success: false,
@@ -799,8 +707,6 @@ fn failure_display(error: &str) -> EffectResultDisplay {
     }
 }
 
-/// Reference `EventProjector.finalize`: an effect the turn ended under fails,
-/// or is cancelled when the turn was, with the reference's status label.
 fn settle_unfinished_effects(state: &mut ProjectionSnapshot, cancelled: bool, emitted_at: u64) {
     let reason = super::unfinished_effect_reason(cancelled);
     for entry in &mut state.history {
@@ -852,11 +758,6 @@ fn settle_unfinished_effects(state: &mut ProjectionSnapshot, cancelled: bool, em
     }
 }
 
-/// The effect entry answering `call_id`, or the refusal a stream or a result
-/// arriving without its call raises.
-///
-/// The most recent match wins: a call id the model reused names the effect it
-/// most recently opened, which is the one still running.
 fn effect_entry<'a>(
     state: &'a mut ProjectionSnapshot,
     call_id: &str,
@@ -877,12 +778,6 @@ fn effect_entry<'a>(
         })
 }
 
-/// The child session a delegation opened, read off the display payload.
-///
-/// The typed result the `task` tool publishes carries the reference's three
-/// `TaskResult` fields and nothing else, so the delegation effect and the two
-/// session identifiers on it travel in the display payload instead. That is
-/// the only place this projection can learn the child's name from.
 fn subagent_child_session(display: &Value) -> Option<String> {
     let effect = display.get("effect")?;
     ["publicSessionId", "childSessionId"]
@@ -914,9 +809,6 @@ fn entry_metadata(
     }
 }
 
-/// Gives `entry` the identity its message carries, unless an entry already
-/// holds it: a model call whose text is interrupted by reasoning opens a
-/// second entry, which keeps the positional identity instead.
 fn claim_identity(state: &ProjectionSnapshot, entry: &mut PublicHistoryEntry, id: Option<&str>) {
     let Some(id) = id.filter(|id| !id.is_empty()) else {
         return;
@@ -931,8 +823,6 @@ fn claim_identity(state: &ProjectionSnapshot, entry: &mut PublicHistoryEntry, id
     entry.metadata_mut().id = id.to_owned();
 }
 
-/// The metadata of an effect, which the reference keys on its tool call
-/// (`EventProjector.start_effect`) rather than on the event that raised it.
 fn effect_metadata(
     state: &ProjectionSnapshot,
     call_id: &str,
@@ -951,12 +841,6 @@ fn effect_metadata(
     metadata
 }
 
-/// Seals every entry still streaming.
-///
-/// Entries complete in order, so the scan stops at the first completed entry
-/// walking backward instead of sweeping the whole history each time. A call
-/// still running is not streamed text: reference `_complete_streamed_text`
-/// leaves it open until its own result settles it, so the scan steps over it.
 fn complete_streaming_entries(state: &mut ProjectionSnapshot, emitted_at: u64) {
     for entry in state.history.iter_mut().rev() {
         if matches!(entry, PublicHistoryEntry::Effect { .. }) {

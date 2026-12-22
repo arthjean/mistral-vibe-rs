@@ -1,27 +1,11 @@
-//! Name pattern matching for the configuration-driven tool filters.
-//!
-//! The reference matches `enabled_tools` and `disabled_tools` entries with
-//! `name_matches` (`vibe/core/utils/matching.py`): an entry is a shell glob
-//! unless it carries the `re:` prefix, in which case the remainder is a regular
-//! expression that has to match the whole name. Both forms ignore case, blank
-//! entries are skipped, and an expression that does not compile matches nothing
-//! instead of failing the publication.
-//!
-//! A [`NameFilter`] compiles a list once so a publication over hundreds of tools
-//! does not recompile the same expressions per name, and keeps the entries it
-//! could not compile so the caller can report them.
-
 use regex::Regex;
 
-/// One compiled entry of a filter list.
 #[derive(Debug, Clone)]
 enum NamePattern {
-    /// A glob, lowercased at compile time because matching ignores case.
     Glob(Vec<char>),
     Regex(Regex),
 }
 
-/// A compiled `enabled_tools` or `disabled_tools` list.
 #[derive(Debug, Clone, Default)]
 pub struct NameFilter {
     patterns: Vec<NamePattern>,
@@ -29,8 +13,6 @@ pub struct NameFilter {
 }
 
 impl NameFilter {
-    /// Compiles `entries`, dropping blank ones and collecting the `re:` entries
-    /// that do not compile into [`NameFilter::invalid`].
     #[must_use]
     pub fn new<S: AsRef<str>>(entries: &[S]) -> Self {
         let mut patterns = Vec::new();
@@ -41,9 +23,6 @@ impl NameFilter {
                 continue;
             }
             if let Some(expression) = entry.strip_prefix("re:") {
-                // The reference compiles with `re.IGNORECASE` and calls
-                // `fullmatch`, so the expression is anchored here rather than
-                // relying on the caller to write `^...$`.
                 match Regex::new(&format!("(?i)^(?:{expression})$")) {
                     Ok(compiled) => patterns.push(NamePattern::Regex(compiled)),
                     Err(_) => invalid.push(entry.to_owned()),
@@ -55,13 +34,11 @@ impl NameFilter {
         Self { patterns, invalid }
     }
 
-    /// The entries that could not compile, in the order they were given.
     #[must_use]
     pub fn invalid(&self) -> &[String] {
         &self.invalid
     }
 
-    /// Whether any entry matches `name`.
     #[must_use]
     pub fn matches(&self, name: &str) -> bool {
         let lowered = name.to_lowercase().chars().collect::<Vec<_>>();
@@ -72,12 +49,6 @@ impl NameFilter {
     }
 }
 
-/// Whether `pattern` matches `value` with the case both sides were written in.
-///
-/// Reference `fnmatch.fnmatch` normalizes case per platform, which is a no-op
-/// on POSIX, so a filesystem path and a command are matched as written. `*`
-/// crosses separators, as it does upstream: `**/.env` matches
-/// `/home/user/.env`.
 #[must_use]
 pub fn pattern_matches(pattern: &str, value: &str) -> bool {
     matches_glob(
@@ -86,9 +57,6 @@ pub fn pattern_matches(pattern: &str, value: &str) -> bool {
     )
 }
 
-/// Python `fnmatch.fnmatch` on this host: `os.path.normcase` applied to both
-/// sides, which on Windows folds case and turns `/` into `\`, and is a no-op
-/// on POSIX, where this is [`pattern_matches`].
 #[must_use]
 pub fn fnmatch(pattern: &str, value: &str) -> bool {
     if cfg!(windows) {
@@ -98,12 +66,8 @@ pub fn fnmatch(pattern: &str, value: &str) -> bool {
     pattern_matches(pattern, value)
 }
 
-/// `fnmatch` semantics over already-lowercased characters: `*` stands for any
-/// run, `?` for exactly one, `[abc]` and `[a-z]` for a set, `[!abc]` for its
-/// complement, and an unterminated `[` is a literal bracket.
 fn matches_glob(pattern: &[char], value: &[char]) -> bool {
     let (mut pattern_index, mut value_index) = (0_usize, 0_usize);
-    // Where to resume when a `*` has to swallow one more character.
     let mut star: Option<(usize, usize)> = None;
     loop {
         let candidate = value.get(value_index).copied();
@@ -140,7 +104,6 @@ fn matches_glob(pattern: &[char], value: &[char]) -> bool {
             value_index = value_index.saturating_add(1);
             continue;
         }
-        // Backtrack: the last `*` takes one more character, if there is one.
         let Some((star_index, consumed)) = star else {
             return false;
         };
@@ -153,14 +116,11 @@ fn matches_glob(pattern: &[char], value: &[char]) -> bool {
     }
 }
 
-/// The index of the `]` closing the class opened at `start`, or `None` when the
-/// pattern never closes it and the `[` is therefore a literal.
 fn class_end(pattern: &[char], start: usize) -> Option<usize> {
     let mut index = start.saturating_add(1);
     if pattern.get(index) == Some(&'!') {
         index = index.saturating_add(1);
     }
-    // A `]` in first position is a member of the class, not its terminator.
     if pattern.get(index) == Some(&']') {
         index = index.saturating_add(1);
     }
@@ -173,8 +133,6 @@ fn class_end(pattern: &[char], start: usize) -> Option<usize> {
     None
 }
 
-/// Whether `candidate` belongs to the class `body`, which excludes the brackets
-/// and may open with `!` to negate the set.
 fn class_matches(body: &[char], candidate: char) -> bool {
     let (negated, body) = match body.split_first() {
         Some(('!', rest)) => (true, rest),
@@ -203,10 +161,6 @@ fn class_matches(body: &[char], candidate: char) -> bool {
     found != negated
 }
 
-/// Every verdict asserted here was measured against the reference
-/// `name_matches` at `vibe/core/utils/matching.py:16` on the pinned checkout,
-/// including the cases where `fnmatch` is subtle: a dash in last position is a
-/// class member rather than a range, and an unterminated `[` is a literal.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,12 +185,9 @@ mod tests {
         assert!(filter(&["[rw]ead*"]).matches("read_file"));
         assert!(!filter(&["[!rw]ead*"]).matches("read_file"));
         assert!(filter(&["read_file[0-9]"]).matches("read_file7"));
-        // A dash in last position is a member, so `[a-]` never spans a range.
         assert!(!filter(&["[a-]b"]).matches("a-b"));
-        // A `]` in first position is a member too, not the terminator.
         assert!(filter(&["[]]"]).matches("]"));
         assert!(!filter(&["[]]"]).matches("x"));
-        // An unterminated class is a literal bracket, as it is in `fnmatch`.
         assert!(filter(&["read[file"]).matches("read[file"));
     }
 
@@ -245,7 +196,6 @@ mod tests {
         let expression = filter(&["re:serena.*"]);
         assert!(expression.matches("serena_find"));
         assert!(!expression.matches("mcp_serena_find"));
-        // `fullmatch` is what anchors the tail: a prefix is not enough.
         assert!(!filter(&["re:read"]).matches("read_file"));
         assert!(filter(&["re:read_(file|many)"]).matches("read_many"));
     }
@@ -262,7 +212,6 @@ mod tests {
         let blank = filter(&["", "   "]);
         assert!(!blank.matches("read_file"));
         assert!(blank.invalid().is_empty());
-        // Surrounding whitespace is stripped rather than making the entry miss.
         assert!(filter(&["  serena_*  "]).matches("serena_find"));
     }
 

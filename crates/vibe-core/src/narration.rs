@@ -1,12 +1,3 @@
-//! The spoken summary of a finished turn.
-//!
-//! Reference `NarrationService` (`vibe/app_server/_narration.py`): the fast
-//! model, on the provider named `mistral` whatever the session runs on,
-//! summarizes what was asked, what was answered and what failed. No such
-//! provider, a key it names that does not resolve, or a call that fails
-//! answers `None`, which leaves the turn silent; a call that answers with no
-//! content answers an empty summary.
-
 use serde_json::{Map, Value};
 
 use crate::llm::retry::NoRetryObserver;
@@ -16,12 +7,9 @@ use crate::observability::{self, LogLevel};
 use crate::prompt::library::UtilityPrompt;
 use crate::provider::config::{BackendKind, ProviderConfig};
 
-/// The provider the summary runs on, by name.
 pub const NARRATION_PROVIDER: &str = "mistral";
-/// Reference `max_tokens=512`.
 pub const MAX_TOKENS: u64 = 512;
 
-/// What one summary is asked about.
 #[derive(Debug, Clone, Copy)]
 pub struct TurnSummaryInput<'a> {
     pub user_message: &'a str,
@@ -29,8 +17,6 @@ pub struct TurnSummaryInput<'a> {
     pub error: Option<&'a str>,
 }
 
-/// The user message the model reads: one titled section per part the turn
-/// produced, the request always.
 #[must_use]
 pub fn user_content(input: &TurnSummaryInput<'_>) -> String {
     let mut sections = vec![format!("## User Request\n{}", input.user_message)];
@@ -43,9 +29,6 @@ pub fn user_content(input: &TurnSummaryInput<'_>) -> String {
     sections.join("\n\n")
 }
 
-/// Reference `NarrationService.summarize`. `providers` are the configured
-/// ones, `context` carries the configured API settings and the credentials,
-/// and `metadata` the `secondary_call` request metadata.
 pub async fn summarize(
     providers: &[ProviderConfig],
     context: &BackendContext,
@@ -78,8 +61,6 @@ pub async fn summarize(
         Message::system(UtilityPrompt::TurnSummary.text()),
         Message::user(user_content(input)),
     ];
-    // Reference `get_user_agent(Backend.MISTRAL)`, whatever backend the
-    // provider entry names.
     let headers = [(
         "user-agent".to_owned(),
         call::user_agent(BackendKind::Mistral),

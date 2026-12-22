@@ -1,5 +1,3 @@
-//! What the reducer projects from each event, and what it refuses.
-
 use serde_json::json;
 
 use super::*;
@@ -15,18 +13,9 @@ fn event(id: u64, event: EngineEvent) -> EventEnvelope {
     }
 }
 
-/// A projection that refuses an event is byte-identical to the one before
-/// it, for every refusal [`reduce_event`] can raise.
-///
-/// [`ProjectionReducer::apply`] reduces in place, so this is the invariant
-/// that keeps a rejected event from leaving a half-applied entry behind. An
-/// arm that grows a check after a mutation fails here.
 #[test]
 fn a_rejected_event_leaves_the_projection_untouched() {
     let mut reducer = ProjectionReducer::new("session-1");
-    // A refused event never advances the watermark, so the next one reuses
-    // its identifier: the sequence has no gap for the reducer to reject
-    // before it reaches the arm under test.
     let mut next_id = 1_u64;
     let mut apply = |reducer: &mut ProjectionReducer, projected: EngineEvent| {
         let outcome = reducer.apply(&event(next_id, projected));
@@ -36,8 +25,6 @@ fn a_rejected_event_leaves_the_projection_untouched() {
         outcome
     };
 
-    // Every refusal an idle projection can raise, before anything is
-    // projected at all: the empty state must survive them.
     let idle = reducer.state().clone();
     for refused in [
         EngineEvent::UserSteer {
@@ -82,8 +69,6 @@ fn a_rejected_event_leaves_the_projection_untouched() {
     .expect("the tool call projects");
     let running = reducer.state().clone();
 
-    // A stream and a result naming a call the projection never saw, and a
-    // handoff leaving a session this projection is not on.
     let stream = apply(
         &mut reducer,
         EngineEvent::ToolStream {
@@ -139,7 +124,6 @@ fn a_rejected_event_leaves_the_projection_untouched() {
         "a refused handoff rebound the session"
     );
 
-    // A callback answered under an identifier no open callback carries.
     apply(
         &mut reducer,
         EngineEvent::CallbackRequested {
@@ -165,8 +149,6 @@ fn a_rejected_event_leaves_the_projection_untouched() {
     );
     assert_eq!(reducer.state(), &waiting);
 
-    // The turn still runs to completion afterward, so no refusal left the
-    // projection in a state the next event cannot build on.
     apply(
         &mut reducer,
         EngineEvent::CallbackResolved {
@@ -346,8 +328,6 @@ fn callback_and_handoff_preserve_public_contract() {
     ));
 }
 
-/// US-151: the boundary pair is one entry, created in progress and patched
-/// where the reference patches it.
 #[test]
 fn the_compaction_pair_projects_as_one_entry_that_is_patched() {
     let mut reducer = ProjectionReducer::new("session-1");
@@ -404,7 +384,6 @@ fn the_compaction_pair_projects_as_one_entry_that_is_patched() {
                 && message.as_deref() == Some("Context compacted")
     ));
 
-    // The outcome event carries no history, like the stats event.
     reducer
         .apply(&event(
             4,
@@ -420,8 +399,6 @@ fn the_compaction_pair_projects_as_one_entry_that_is_patched() {
     assert_eq!(reducer.state().history.len(), entries);
 }
 
-/// US-151: an end event whose start was never seen still leaves a coherent
-/// entry, which is what a late subscriber reads.
 #[test]
 fn an_end_event_without_its_start_still_projects_an_entry() {
     let mut reducer = ProjectionReducer::new("session-1");
@@ -456,8 +433,6 @@ fn an_end_event_without_its_start_still_projects_an_entry() {
     ));
 }
 
-/// US-151: the variant this port emitted before the pair still projects the
-/// entry a stored transcript was written with.
 #[test]
 fn a_stored_compaction_event_projects_as_it_did() {
     let stored: EventEnvelope = serde_json::from_value(
@@ -486,9 +461,6 @@ fn a_stored_compaction_event_projects_as_it_did() {
     ));
 }
 
-/// The reference publishes a clearing as a notice entry as well as a
-/// notification, and it names the plan whose acceptance cleared the
-/// context. A compaction publishes its checkpoint instead.
 #[test]
 fn a_cleared_context_leaves_a_notice_a_compaction_does_not() {
     let handoff = |id: u64, from: &str, to: &str, cause: SessionHandoffCause| EventEnvelope {
@@ -549,8 +521,6 @@ fn a_cleared_context_leaves_a_notice_a_compaction_does_not() {
     );
 }
 
-/// The subagent detail names the session a client may open, which the
-/// delegation result is the first thing to report.
 #[test]
 fn a_subagent_effect_publishes_the_child_session_it_ran() {
     let mut reducer = ProjectionReducer::new("session-1");
@@ -660,9 +630,6 @@ fn streaming_entries_seal_as_a_contiguous_tail() {
         reducer.apply(&event(id, emitted)).expect("valid event");
     }
 
-    // Sealing walks back from the tail and seals the streamed text, but a
-    // call still running stays open until its own result settles it
-    // (reference `_complete_streamed_text`).
     let statuses = reducer
         .state()
         .history
@@ -715,12 +682,7 @@ fn public_projection_omits_private_reasoning_signature() {
     let public = serde_json::to_string(reducer.state()).expect("public state serializes");
     assert!(!public.contains("provider-signature"));
 }
-/// Drives one proxied call through the reducer and hands back what the
-/// projection published for it.
-///
-/// The reducer is the only path a client's display ever comes from, so a
-/// presentation claim measured anywhere else proves nothing about what a
-/// terminal or an editor bridge renders.
+
 fn proxied_effect(
     remote: RemoteToolOrigin,
     name: &str,
@@ -764,7 +726,6 @@ fn proxied_effect(
         .expect("the projection holds the effect entry")
 }
 
-/// The event a server answers a proxied call with.
 fn remote_answer(typed_result: Value, is_error: bool) -> EngineEvent {
     EngineEvent::ToolResult {
         call_id: "call-1".to_owned(),
@@ -810,15 +771,12 @@ fn a_proxied_call_projects_the_presentation_its_source_names() {
         "",
         remote_answer(json!({"ok": true, "tool": "issue"}), false),
     );
-    // No arguments arrived, and the proxy renders none either way, so the
-    // summary is the published name with no empty parentheses behind it.
     assert_eq!(connector.display.summary, "connector_github_issue");
     assert_eq!(
         connector.display.status_text,
         "Calling connector tool issue"
     );
 
-    // A builtin keeps the status text its kind publishes.
     let mut reducer = ProjectionReducer::new("session-1");
     reducer
         .apply(&event(
@@ -863,7 +821,6 @@ fn a_proxied_call_projects_the_presentation_its_source_names() {
 
 #[test]
 fn a_proxied_call_settles_from_what_its_server_answered() {
-    // A result the server answered names the remote tool.
     let (_, answered) = proxied_effect(
         RemoteToolOrigin::mcp("search"),
         "mcp_docs_search",
@@ -875,7 +832,6 @@ fn a_proxied_call_settles_from_what_its_server_answered() {
     assert_eq!(display.verb, "Ran");
     assert_eq!(display.message, "search");
 
-    // The connector proxy prefixes it.
     let (_, connector) = proxied_effect(
         RemoteToolOrigin::connector("issue"),
         "connector_github_issue",
@@ -884,8 +840,6 @@ fn a_proxied_call_settles_from_what_its_server_answered() {
     );
     assert_eq!(settled_display(&connector).message, "connector issue");
 
-    // A proxy result reporting failure settles as one even though the call
-    // itself did not error.
     let (_, refused) = proxied_effect(
         RemoteToolOrigin::mcp("search"),
         "mcp_docs_search",
@@ -899,7 +853,6 @@ fn a_proxied_call_settles_from_what_its_server_answered() {
     assert!(!refused.success);
     assert_eq!(refused.message, "search");
 
-    // An errored call reports what went wrong, ahead of the result branch.
     let (_, errored) = proxied_effect(
         RemoteToolOrigin::mcp("search"),
         "mcp_docs_search",
@@ -910,8 +863,6 @@ fn a_proxied_call_settles_from_what_its_server_answered() {
     assert!(!errored.success);
     assert_eq!(errored.message, "server unavailable");
 
-    // An answer shaped like nothing the proxy declares settles as a failure
-    // rather than taking the reducer down.
     let (_, unreadable) = proxied_effect(
         RemoteToolOrigin::mcp("search"),
         "mcp_docs_search",
@@ -922,12 +873,6 @@ fn a_proxied_call_settles_from_what_its_server_answered() {
     assert!(!unreadable.success);
     assert_eq!(unreadable.message, "No result");
 
-    // What a real peer publishes is the server's own `structuredContent`,
-    // which shares the proxy result's field names without carrying its
-    // meaning. A tool reporting `ok: false` about its own subject settled a
-    // successful call as a failure, and one carrying a `tool` key renamed
-    // the header, until the settlement stopped reading a payload that names
-    // no server.
     let (_, structured) = proxied_effect(
         RemoteToolOrigin::mcp("search"),
         "mcp_docs_search",
@@ -942,7 +887,6 @@ fn a_proxied_call_settles_from_what_its_server_answered() {
     assert_eq!(structured.message, "search");
 }
 
-/// The Unified Harness publishes an effect's duration as a float.
 #[test]
 fn a_unified_effect_reads_with_a_fractional_duration() {
     let entry: PublicHistoryEntry = serde_json::from_value(json!({"createdAt": 1, "detail": {"display": {"content": null, "message": "quotes.txt", "settledMessage": "quotes.txt", "settledVerb": "Edited", "statusText": "Editing quotes", "suffix": "", "summary": "Edit quotes.txt", "verb": "Editing"}, "input": {"changes": [{"newString": "say \"hi\"\tnow", "oldString": "say 'hi'", "replaceAll": false}], "filePath": "quotes.txt"}, "kind": "file_edit", "toolName": "file_system.search_replace"}, "generationStatus": "completed", "id": "e1", "inputEntryId": "u1", "relatedEntryId": null, "sessionId": "s1", "state": {"approvalSource": "config", "approvalType": "always", "decision": "execute", "display": {"approvalNote": null, "message": "/w/quotes.txt", "success": true, "suffix": "", "verb": "Edited", "warnings": []}, "durationMs": 12.6, "output": {"file": "/w/quotes.txt", "newString": null, "occurrences": [{"newText": "say \"hi\"\tnow", "oldText": "say 'hi'", "startLine": 1}], "oldString": null}, "outputText": "", "status": "completed"}, "title": "file_system.search_replace", "turnId": "t1", "type": "effect", "updatedAt": 2})).unwrap();

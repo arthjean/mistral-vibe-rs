@@ -34,7 +34,6 @@ pub use tools::WorkspaceTools;
 use diff::unified_diff;
 
 pub const DEFAULT_MAX_READ_BYTES: usize = 1_048_576;
-/// The tag a model-facing notice is wrapped in, matching the reference name.
 pub const WARNING_TAG: &str = "vibe_warning";
 pub const DEFAULT_MAX_LINES: usize = 2_000;
 pub const DEFAULT_MAX_DISCOVERED_FILES: usize = 10_000;
@@ -46,8 +45,6 @@ pub struct Workspace {
     max_lines: usize,
     max_discovered_files: usize,
     injected_instructions: Mutex<BTreeSet<PathBuf>>,
-    /// One lock per path, so two edits of the same file serialize their
-    /// read-modify-write instead of racing and losing one of the two.
     write_locks: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>>,
 }
 
@@ -81,9 +78,6 @@ impl Workspace {
         &self.canonical_root
     }
 
-    /// The absolute path a tool result names, which is what the reference
-    /// publishes (`str(path)`, so native separators) and what a client can
-    /// resolve without a working directory.
     #[must_use]
     pub fn absolute_display(&self, relative: &Path) -> String {
         self.canonical_root
@@ -92,7 +86,6 @@ impl Workspace {
             .into_owned()
     }
 
-    /// The lock guarding one path's read-modify-write.
     pub(crate) fn write_lock(&self, relative: &Path) -> Arc<Mutex<()>> {
         lock(&self.write_locks)
             .entry(relative.to_path_buf())
@@ -100,9 +93,6 @@ impl Workspace {
             .clone()
     }
 
-    /// Reads a whole workspace file as text, bounded by the byte budget.
-    ///
-    /// The returned flag reports whether the byte budget cut the file short.
     fn read_text(&self, relative: &Path) -> Result<(String, bool), WorkspaceError> {
         let (directory, relative_to) = self.dir_for(relative)?;
         let mut file = directory
@@ -139,8 +129,6 @@ impl Workspace {
         }
         let content = match String::from_utf8(bytes) {
             Ok(content) => content,
-            // The byte budget can land inside a character. Only the tail may be
-            // split that way; an earlier failure is a genuine encoding error.
             Err(error)
                 if truncated
                     && error.utf8_error().valid_up_to()
@@ -196,13 +184,6 @@ impl Workspace {
         })
     }
 
-    /// Reads at most `limit` lines from `start_line`, bounded by `max_bytes`.
-    ///
-    /// Mirrors reference `read_lines_safe` (`vibe/utils/io.py:169`): the file is
-    /// streamed a line at a time and the read stops at whichever budget it
-    /// reaches first, so a large file is never held whole. Stopping early is
-    /// what leaves the total line count unknown, and the reference says so by
-    /// reporting no total rather than the count it happened to reach.
     pub fn read_lines_bounded(
         &self,
         path: impl AsRef<Path>,
@@ -296,10 +277,6 @@ impl Workspace {
         self.discover_under(Path::new("."), &self.load_ignores())
     }
 
-    /// Walks `root`, skipping every entry matching `ignores`.
-    ///
-    /// `grep` narrows the walk to its `path` argument and chooses its own
-    /// ignore set, which is what `use_default_ignore` selects.
     fn discover_under(
         &self,
         root: &Path,
@@ -327,12 +304,6 @@ impl Workspace {
         Ok(output)
     }
 
-    /// Regex search over `path`, the contract the reference `grep` publishes.
-    ///
-    /// The answer is the reference's own: one `path:line:text` string, the
-    /// count that survived the cap, and whether the cap or the byte budget cut
-    /// it short. Every caller inside this port reads that string, which is what
-    /// keeps one shape of the answer rather than two.
     pub fn search(
         &self,
         pattern: &str,
@@ -351,9 +322,6 @@ impl Workspace {
                 limit: self.max_read_bytes,
             });
         }
-        // The reference `WriteFileConfig.create_parent_dirs` defaults to true,
-        // so a write into a directory that does not exist yet creates it rather
-        // than failing.
         if let Some(parent) = relative_to
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -370,9 +338,6 @@ impl Workspace {
         let mut file = directory
             .open_with(&relative_to, &options)
             .map_err(|source| {
-                // `create_new` is what refuses an overwrite, and the reference
-                // answers that case by naming `edit` rather than reporting a
-                // raw filesystem error.
                 if source.kind() == io::ErrorKind::AlreadyExists {
                     WorkspaceError::AlreadyExists(relative.clone())
                 } else {
@@ -398,10 +363,6 @@ impl Workspace {
         })
     }
 
-    /// [`crate::atomic_file::write_atomically`]'s recipe, staged and renamed
-    /// through the confined directory handle rather than by path, so the
-    /// replacement cannot be redirected outside the workspace. The file keeps
-    /// the process default mode, as every file the user's tools write.
     fn atomic_replace(&self, relative: &Path, content: &[u8]) -> Result<(), WorkspaceError> {
         let (directory, relative_to) = self.dir_for(relative)?;
         let parent = relative_to
@@ -488,7 +449,6 @@ impl Workspace {
             .is_ok_and(|(directory, relative_to)| directory.metadata(&relative_to).is_ok())
     }
 
-    /// Whether a located path names a directory.
     fn is_directory(&self, relative: &Path) -> bool {
         self.dir_for(relative)
             .is_ok_and(|(directory, relative_to)| {
@@ -498,7 +458,6 @@ impl Workspace {
             })
     }
 
-    /// Whether the path a caller wrote resolves to something that exists.
     #[must_use]
     pub fn exists_at(&self, path: &str) -> bool {
         self.located(Path::new(path), false)

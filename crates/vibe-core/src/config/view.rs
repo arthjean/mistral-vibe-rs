@@ -1,15 +1,3 @@
-//! The configuration as the app-server publishes it.
-//!
-//! `ConfigView` is the wire shape a settings screen renders from: the active
-//! model, the toggles a client mirrors, the two audio surfaces and whatever the
-//! load repaired. It is deliberately narrower than [`ConfigSnapshot::public_view`],
-//! which carries every layer and every effective key, because the wire contract
-//! declares exactly these fields and rejects any other.
-//!
-//! Everything here is read from the effective table rather than from a typed
-//! schema: the merge already resolved precedence and filled the per-entry
-//! defaults, so a view is a projection rather than a second interpretation.
-
 use serde_json::{Value as JsonValue, json};
 use toml::{Table, Value};
 
@@ -17,14 +5,7 @@ use super::ConfigSnapshot;
 use crate::middleware::{CompactionSettings, DEFAULT_COMPACTION_PROMPT_ID};
 use crate::provider::config::ThinkingLevel;
 
-/// The audio client the wire declares. Only one is served today, and an entry
-/// naming anything else is published under it rather than failing the view.
 const AUDIO_CLIENT: &str = "mistral";
-/// The per-entry defaults an audio entry that declares none is published with,
-/// as the reference's `TranscribeModelConfig`, `TTSModelConfig`,
-/// `TranscribeProviderConfig` and `TTSProviderConfig` fill them before a view is
-/// projected. The two surfaces default their endpoint differently: transcription
-/// opens a websocket and speech posts.
 const TRANSCRIBE_SAMPLE_RATE: i64 = 16_000;
 const TRANSCRIBE_ENCODING: &str = "pcm_s16le";
 const TRANSCRIBE_LANGUAGE: &str = "en";
@@ -35,9 +16,6 @@ const SPEECH_RESPONSE_FORMAT: &str = "wav";
 const SPEECH_API_BASE: &str = "https://api.mistral.ai";
 
 impl ConfigSnapshot {
-    /// The `ConfigView` the app-server publishes (reference
-    /// `project_config_view`, `vibe/app_server/_projection.py`), every field
-    /// the reference declares and no other.
     #[must_use]
     pub fn config_view(&self) -> JsonValue {
         let active_model = self.active_model_view();
@@ -92,10 +70,6 @@ impl ConfigSnapshot {
         })
     }
 
-    /// Reference `active_model_is_pinned`: a model is pinned when the
-    /// effective document names one and the file an implicit write lands in or
-    /// the session's overrides wrote it, rather than a default, an experiment
-    /// or a project file the write would not reach.
     fn active_model_pinned(&self) -> bool {
         let persisted = match self.selected_target {
             super::ConfigTarget::User => Some(super::ConfigLayerKind::UserToml),
@@ -115,8 +89,6 @@ impl ConfigSnapshot {
             })
     }
 
-    /// How many inactive managed worktrees are kept before the oldest are
-    /// pruned. A value outside the field's `0..=100` reads as the default.
     #[must_use]
     pub fn worktree_limit(&self) -> usize {
         self.effective
@@ -127,9 +99,6 @@ impl ConfigSnapshot {
             .unwrap_or(15)
     }
 
-    /// The provider entry the active model is served from, when the two names
-    /// resolve. `account/read` classifies the account from its backend, so the
-    /// lookup lives beside the view that publishes the model.
     #[must_use]
     pub fn active_provider(&self) -> Option<Table> {
         let provider = self.active_model()?.get("provider")?.as_str()?.to_owned();
@@ -138,19 +107,6 @@ impl ConfigSnapshot {
             .find(|entry| entry.get("name").and_then(Value::as_str) == Some(provider.as_str()))
     }
 
-    /// The five compaction keys, read as one policy.
-    ///
-    /// The threshold is the active model's, which the load resolved from its
-    /// own cap, the global one and its context window
-    /// (`_apply_auto_compact_threshold`); the global key is still read as a
-    /// fallback for a document that configures no model. A negative threshold,
-    /// which only an organization imposing the unset sentinel leaves on a
-    /// model, cannot be represented and reads as zero, the value that disables
-    /// compaction.
-    ///
-    /// The model is resolved the way `get_compaction_model` resolves it: the
-    /// configured `compaction_model` while it shares the active model's
-    /// provider, the active model otherwise.
     #[must_use]
     pub fn compaction_settings(&self) -> CompactionSettings {
         let active = self.active_model();
@@ -182,9 +138,6 @@ impl ConfigSnapshot {
         }
     }
 
-    /// What the active model costs per million tokens: input, output, and the
-    /// cached-input price when the model declares one. Reference
-    /// `_apply_active_model_pricing`; an undeclared price is zero.
     #[must_use]
     pub fn active_model_pricing(&self) -> (f64, f64, Option<f64>) {
         let Some(entry) = self.active_model() else {
@@ -204,8 +157,6 @@ impl ConfigSnapshot {
         )
     }
 
-    /// The name the active model is shown under. Reference
-    /// `ModelConfig.display_name`, which a model entry may leave unset.
     #[must_use]
     pub fn active_model_display_name(&self) -> Option<String> {
         self.active_model()?
@@ -214,11 +165,6 @@ impl ConfigSnapshot {
             .map(ToOwned::to_owned)
     }
 
-    /// The active model entry, carrying the alias the active model resolves to.
-    ///
-    /// Both persisted forms of `models` and the unpinned sentinel the merged
-    /// document carries are resolved by [`super::models::active_model_entry`],
-    /// the one lookup every reader of the active model shares.
     pub(super) fn active_model(&self) -> Option<Table> {
         let alias = self.active_model_alias()?;
         let mut entry = super::models::active_model_entry(&self.effective)?.clone();
@@ -233,10 +179,6 @@ impl ConfigSnapshot {
             .map_or_else(empty_model_view, |entry| model_view(&entry, ""))
     }
 
-    /// The `ConfigView` a unified session publishes: a model that cannot read
-    /// images still receives them as a link to the file, and the session reads
-    /// images whenever a vision model can describe them (reference
-    /// `project_config_view` with `image_fallback=True`).
     #[must_use]
     pub fn unified_config_view(&self) -> JsonValue {
         let mut view = self.config_view();
@@ -263,10 +205,6 @@ impl ConfigSnapshot {
         view
     }
 
-    /// The model that describes images to a blind active model (reference
-    /// `get_vision_fallback_model`): none when the active model reads them,
-    /// else the configured `vision_model`, else the first available model of
-    /// the active model's provider that reads images.
     #[must_use]
     pub fn vision_fallback_model(&self) -> Option<Table> {
         let vision_model = self.effective.get("vision_model").and_then(Value::as_table);
@@ -285,9 +223,6 @@ impl ConfigSnapshot {
         })
     }
 
-    /// The available model entries, each carrying its alias, in the order the
-    /// layers declared the aliases in (reference `available_models`, which
-    /// narrows the declared dictionary to what `allowed_models` admits).
     fn available_models(&self) -> Vec<Table> {
         let Some(models) = self.effective.get("models") else {
             return Vec::new();
@@ -332,8 +267,6 @@ impl ConfigSnapshot {
         )
     }
 
-    /// The aliases of an audio model list, which is what a client offers as
-    /// choices.
     fn audio_aliases(&self, key: &str) -> JsonValue {
         JsonValue::Array(
             self.entries(key)
@@ -348,8 +281,6 @@ impl ConfigSnapshot {
         )
     }
 
-    /// The entry of `key` whose alias matches the value of `active`, falling
-    /// back to the first one so a mistyped active alias still renders.
     fn active_audio_entry(&self, key: &str, active: &str) -> Option<Table> {
         let entries = self.entries(key);
         let alias = self.effective.get(active).and_then(Value::as_str);
@@ -386,11 +317,6 @@ impl ConfigSnapshot {
         })
     }
 
-    /// The provider serving `model`, published under the audio provider shape.
-    ///
-    /// A provider entry that declares no endpoint is published with the default
-    /// of the surface it serves, which is what the reference's provider models
-    /// fill before the projection reads them.
     fn audio_provider_view(&self, key: &str, model: Option<Table>) -> JsonValue {
         let api_base = if key == "tts_providers" {
             SPEECH_API_BASE
@@ -416,7 +342,6 @@ impl ConfigSnapshot {
         })
     }
 
-    /// The tables of a top-level array key, skipping anything that is not one.
     pub fn entries(&self, key: &str) -> Vec<Table> {
         self.effective
             .get(key)
@@ -465,8 +390,6 @@ fn model_view(entry: &Table, alias: &str) -> JsonValue {
     json!({
         "name": table_str(entry, "name", ""),
         "alias": declared,
-        // A level outside the set is published as `off`, which is what a
-        // client renders for a model that does not think.
         "thinking": if ThinkingLevel::parse(&thinking).is_some() {
             thinking
         } else {
@@ -476,16 +399,10 @@ fn model_view(entry: &Table, alias: &str) -> JsonValue {
         "displayName": display_name,
         "maxContextLength": entry.get("max_context_length").and_then(Value::as_integer),
         "thinkingLevels": thinking_levels(entry),
-        // Reference `_project_model_config`: a model reading images natively
-        // receives them so. A model that does not would receive a link to the
-        // file only from a runtime that advertises that fallback, which the
-        // legacy harness does not (`_runtime.py:1230`), so it states none.
         "imageDelivery": supports_images.then_some("native"),
     })
 }
 
-/// The levels a model entry offers, as the load settled them, and all five for
-/// an entry the load never completed.
 fn thinking_levels(entry: &Table) -> Vec<String> {
     entry
         .get("thinking_levels")
@@ -502,11 +419,6 @@ fn thinking_levels(entry: &Table) -> Vec<String> {
         .unwrap_or_else(|| ThinkingLevel::NAMES.map(ToOwned::to_owned).to_vec())
 }
 
-/// The view a configuration with no resolvable active model publishes.
-///
-/// The reference raises instead, but a raise here would take the whole
-/// response down; a client renders an empty model the same way it renders a
-/// missing one.
 fn empty_model_view() -> JsonValue {
     json!({
         "name": "",

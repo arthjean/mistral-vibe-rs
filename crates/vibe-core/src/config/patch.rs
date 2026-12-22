@@ -1,23 +1,8 @@
-//! Addressing configuration values by JSON Pointer.
-//!
-//! The protocol expresses a configuration write as a pointer plus an operation,
-//! so the store speaks the same language. Two operations reach a layer document
-//! from the wire, [`PatchOperation::Set`] and [`PatchOperation::Remove`], joined
-//! by the [`PatchOperation::Replace`] that [`resolve_upsert`] produces when an
-//! entry lands back in a list it already belongs to. Reference
-//! `vibe/core/config/patch.py`.
-//!
-//! Pointer syntax is RFC 6901: an empty string addresses the whole document,
-//! every other pointer starts with `/`, and `~1` is decoded before `~0` so a
-//! token spelling a literal `~1` survives the round trip.
-
 use std::fmt::Write as _;
 
 use thiserror::Error;
 use toml::{Table, Value};
 
-/// A parsed RFC 6901 pointer: the spelling that crossed the wire, and the
-/// tokens it decodes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonPointer {
     raw: String,
@@ -25,7 +10,6 @@ pub struct JsonPointer {
 }
 
 impl JsonPointer {
-    /// Parses `raw`, which is either empty or starts with `/`.
     pub fn parse(raw: &str) -> Result<Self, PatchError> {
         if raw.is_empty() {
             return Ok(Self {
@@ -44,26 +28,21 @@ impl JsonPointer {
         })
     }
 
-    /// Builds a pointer from decoded segments, escaping each one.
     #[must_use]
     pub fn from_segments(segments: impl IntoIterator<Item = impl Into<String>>) -> Self {
         let tokens: Vec<String> = segments.into_iter().map(Into::into).collect();
         let mut raw = String::new();
         for token in &tokens {
-            // Writing into a `String` cannot fail; discarding the result keeps
-            // this free of a panicking unwrap.
             let _ = write!(raw, "/{}", escape_token(token));
         }
         Self { raw, tokens }
     }
 
-    /// The pointer as it crosses the wire.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.raw
     }
 
-    /// This pointer with `token` appended.
     fn child(&self, token: &str) -> Self {
         let mut tokens = self.tokens.clone();
         tokens.push(token.to_owned());
@@ -74,30 +53,22 @@ impl JsonPointer {
     }
 }
 
-/// Escapes one pointer token: `~` first, so an escaped `/` is not escaped twice.
 #[must_use]
 pub(super) fn escape_token(token: &str) -> String {
     token.replace('~', "~0").replace('/', "~1")
 }
 
-/// Decodes one pointer token: `~1` before `~0`, as RFC 6901 requires.
 fn decode_token(token: &str) -> String {
     token.replace("~1", "/").replace("~0", "~")
 }
 
-/// The three operations a configuration document accepts.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PatchOperation {
-    /// Insert or overwrite. On a list, a numeric token inserts at that position
-    /// and `-` appends, as the RFC 6902 `add` this port maps `set` onto does.
     Set(Value),
-    /// Overwrite a value that must already exist.
     Replace(Value),
-    /// Delete a value that must already exist.
     Remove,
 }
 
-/// One addressed change to a configuration document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConfigMutation {
     pub pointer: JsonPointer,
@@ -105,7 +76,6 @@ pub struct ConfigMutation {
 }
 
 impl ConfigMutation {
-    /// Sets the value at a path of literal keys.
     #[must_use]
     pub fn set(path: impl IntoIterator<Item = impl Into<String>>, value: Value) -> Self {
         Self {
@@ -114,7 +84,6 @@ impl ConfigMutation {
         }
     }
 
-    /// Removes the value at a path of literal keys.
     #[must_use]
     pub fn remove(path: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
@@ -123,18 +92,12 @@ impl ConfigMutation {
         }
     }
 
-    /// The mutation an addressed operation expresses.
     #[must_use]
     pub const fn new(pointer: JsonPointer, operation: PatchOperation) -> Self {
         Self { pointer, operation }
     }
 }
 
-/// Applies every mutation to a copy of `document` and returns the result.
-///
-/// The input is never touched, so a failure part way through leaves the caller's
-/// document byte-identical; the reference obtains the same guarantee by deep
-/// copying before it patches.
 pub fn apply_all(document: &Table, mutations: &[ConfigMutation]) -> Result<Table, PatchError> {
     let mut draft = document.clone();
     ensure_parent_paths(&mut draft, mutations);
@@ -144,11 +107,6 @@ pub fn apply_all(document: &Table, mutations: &[ConfigMutation]) -> Result<Table
     Ok(draft)
 }
 
-/// Creates the intermediate tables a `set` needs, so a leaf like
-/// `/tools/bash/allowlist` lands on a document carrying no `[tools.bash]`.
-///
-/// Reference `ensure_parent_paths`: index and append tokens stop the walk, and
-/// an existing non-table parent is left for [`apply`] to reject.
 fn ensure_parent_paths(document: &mut Table, mutations: &[ConfigMutation]) {
     for mutation in mutations {
         if !matches!(mutation.operation, PatchOperation::Set(_)) {
@@ -173,8 +131,6 @@ fn ensure_parent_paths(document: &mut Table, mutations: &[ConfigMutation]) {
     }
 }
 
-/// Applies one mutation in place. A failure can leave the document partially
-/// patched, which is why [`apply_all`] works on a copy.
 fn apply(document: &mut Table, mutation: &ConfigMutation) -> Result<(), PatchError> {
     let pointer = &mutation.pointer;
     let Some((leaf, parents)) = pointer.tokens.split_last() else {
@@ -227,8 +183,6 @@ fn apply_to_array(
                 entries.push(value.clone());
                 Ok(())
             }
-            // `-` names the position after the last entry: nothing lives there
-            // to overwrite or delete.
             PatchOperation::Replace(_) | PatchOperation::Remove => {
                 Err(PatchError::MissingPath { pointer: pointer() })
             }
@@ -238,8 +192,6 @@ fn apply_to_array(
         .parse::<usize>()
         .map_err(|_| PatchError::ArrayIndex { pointer: pointer() })?;
     match &mutation.operation {
-        // The RFC 6902 `add` this port maps `set` onto inserts, and accepts one
-        // position past the end as an append.
         PatchOperation::Set(value) => {
             if index > entries.len() {
                 return Err(PatchError::IndexOutOfRange { pointer: pointer() });
@@ -262,7 +214,6 @@ fn apply_to_array(
     Ok(())
 }
 
-/// A borrowed position inside the document being patched.
 enum Cursor<'a> {
     Table(&'a mut Table),
     Array(&'a mut Vec<Value>),
@@ -290,8 +241,6 @@ impl<'a> Cursor<'a> {
         match value {
             Value::Table(table) => Ok(Self::Table(table)),
             Value::Array(entries) => Ok(Self::Array(entries)),
-            // A scalar carries no fields, and overwriting it would discard a
-            // value the operator set on purpose.
             _ => Err(PatchError::NonTableParent {
                 pointer: pointer.as_str().to_owned(),
             }),
@@ -299,11 +248,6 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Picks the operation that lands `entry` in the list at `pointer`.
-///
-/// Reference `resolve_upsert_op`: an existing entry whose `key_field` matches is
-/// replaced where it stands, anything else is appended, and a missing, empty or
-/// non-list target is created holding this entry alone.
 #[must_use]
 pub fn resolve_upsert(
     existing: Option<&Value>,
@@ -342,11 +286,6 @@ pub fn resolve_upsert(
     )
 }
 
-/// Why a pointer could not be resolved.
-///
-/// Every variant names the pointer and nothing else: a configuration value can
-/// carry a token or a URL with credentials, and an operator only needs to know
-/// which address failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum PatchError {
     #[error("`{pointer}` is not a JSON Pointer; it must be empty or start with `/`")]

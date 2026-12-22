@@ -1,6 +1,3 @@
-//! Finding a saved session: by its identifier, by the short form a directory
-//! is named with, and by what a `continue` from a working directory reopens.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -13,11 +10,6 @@ use super::{
 };
 
 impl SessionStore {
-    /// The session a `continue` in `working_directory` reopens.
-    ///
-    /// Reference `_find_session_to_continue`: the terminal's last-session
-    /// pointer when it names a loadable session reachable from here, and
-    /// otherwise the loadable session with the most recently written log.
     pub fn continue_target(&self, working_directory: &str) -> Result<String, StorageError> {
         if let Some(pointer) = self.read_pointer()?
             && let Ok(metadata) = self.resolve(&pointer)
@@ -61,18 +53,11 @@ impl SessionStore {
         self.resume(&target, current_system_prompt, current_config)
     }
 
-    /// The directory a session is written under.
     pub fn session_directory(&self, selector: &str) -> Result<PathBuf, StorageError> {
         let metadata = self.resolve(selector)?;
         Ok(self.session_path(&metadata))
     }
 
-    /// The session `selector` names for reopening it.
-    ///
-    /// Reference `resolve_legacy_session_reference` then `find_session_by_id`:
-    /// the full identifier, or its first eight characters when exactly one
-    /// session shortens to them; among directories carrying that short
-    /// identifier, the one whose log was written last.
     pub(super) fn resolve(&self, selector: &str) -> Result<SessionMetadata, StorageError> {
         match self.resolve_exact(selector) {
             Ok(metadata) => return Ok(metadata),
@@ -97,10 +82,6 @@ impl SessionStore {
         }
     }
 
-    /// The session recorded under exactly `session_id`: among the directories
-    /// named by its short identifier, the most recently written one that
-    /// records it. A session whose directory predates that naming is found by
-    /// its metadata.
     pub(super) fn resolve_exact(&self, session_id: &str) -> Result<SessionMetadata, StorageError> {
         if validate_session_id(session_id).is_err() {
             return Err(StorageError::SessionNotFound(session_id.to_owned()));
@@ -127,7 +108,6 @@ impl SessionStore {
             .ok_or_else(|| StorageError::SessionNotFound(session_id.to_owned()))
     }
 
-    /// The directories named after `selector`'s short identifier.
     fn candidate_directories(&self, selector: &str) -> Result<Vec<String>, StorageError> {
         let suffix = format!("_{}", short_session_id(selector));
         Ok(self
@@ -137,7 +117,6 @@ impl SessionStore {
             .collect())
     }
 
-    /// Every directory under the root named with this store's prefix.
     pub(super) fn session_directories(&self) -> Result<Vec<String>, StorageError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
@@ -204,8 +183,6 @@ impl SessionStore {
     }
 }
 
-/// Reference `SessionLoader._session_reaches`: a session is offered from the
-/// directory it began in and from the one it now works in.
 fn session_reaches(metadata: &SessionMetadata, working_directory: &str) -> bool {
     [
         metadata.origin_directory.as_deref(),

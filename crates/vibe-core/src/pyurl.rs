@@ -1,26 +1,12 @@
-//! URLs split the way Python's `urllib.parse` splits them.
-//!
-//! The reference compares, validates and rewrites URLs through `urlsplit`,
-//! `urlparse` and `urlunsplit`, which split on delimiters and normalize almost
-//! nothing: the path keeps its dot segments and its encoding, an omitted port
-//! stays omitted, and a relative reference splits as readily as an absolute
-//! one. A WHATWG parser answers differently on each of those, so every
-//! contract that publishes a split URL, compares its parts or hands one back
-//! rebuilt goes through this port instead. Reference behavior is CPython
-//! 3.12's `Lib/urllib/parse.py`, the interpreter the pinned checkout runs.
-
 use std::fmt::Write as _;
 use std::net::Ipv6Addr;
 
-/// `_WHATWG_C0_CONTROL_OR_SPACE`: what `urlsplit` strips off the front.
 const C0_CONTROL_OR_SPACE: &[char] = &[
     '\x00', '\x01', '\x02', '\x03', '\x04', '\x05', '\x06', '\x07', '\x08', '\t', '\n', '\x0b',
     '\x0c', '\r', '\x0e', '\x0f', '\x10', '\x11', '\x12', '\x13', '\x14', '\x15', '\x16', '\x17',
     '\x18', '\x19', '\x1a', '\x1b', '\x1c', '\x1d', '\x1e', '\x1f', ' ',
 ];
 
-/// `uses_netloc`: the schemes `urlunsplit` writes `//` for even when the
-/// network location is empty.
 const USES_NETLOC: &[&str] = &[
     "",
     "ftp",
@@ -51,18 +37,14 @@ const USES_NETLOC: &[&str] = &[
     "itms-services",
 ];
 
-/// `uses_params`: the schemes `urlparse` splits `;params` off for.
 const USES_PARAMS: &[&str] = &[
     "", "ftp", "hdl", "prospero", "http", "imap", "https", "shttp", "rtsp", "rtsps", "rtspu",
     "sip", "sips", "mms", "sftp", "tel",
 ];
 
-/// The `ValueError` `urlsplit` raises on a malformed bracketed host, or that
-/// `SplitResult.port` raises on a port that is not a number in range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidUrl;
 
-/// The parts `urllib.parse` splits a URL into.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PyUrl {
     pub scheme: String,
@@ -73,8 +55,6 @@ pub struct PyUrl {
 }
 
 impl PyUrl {
-    /// `urlsplit`, minus its bracketed-host validation: the scheme
-    /// lowercased, nothing else normalized.
     #[must_use]
     pub fn split(url: &str) -> Self {
         let cleaned: String = url
@@ -115,9 +95,6 @@ impl PyUrl {
         parts
     }
 
-    /// `urlsplit` with its validation: a network location with an unbalanced
-    /// bracket, text around a bracketed host, or a bracketed host that is
-    /// neither an IPv6 address nor an `IPvFuture` literal is refused.
     pub fn try_split(url: &str) -> Result<Self, InvalidUrl> {
         let parts = Self::split(url);
         let netloc = parts.netloc.as_str();
@@ -132,19 +109,15 @@ impl PyUrl {
         Ok(parts)
     }
 
-    /// `urlparse`: as `urlsplit`, with the `;params` of the last segment
-    /// taken off the path for a scheme that carries them.
     #[must_use]
     pub fn parse(url: &str) -> Self {
         Self::split(url).without_params()
     }
 
-    /// `urlparse` with the validation [`Self::try_split`] applies.
     pub fn try_parse(url: &str) -> Result<Self, InvalidUrl> {
         Self::try_split(url).map(Self::without_params)
     }
 
-    /// `_splitparams`, applied only where `uses_params` names the scheme.
     fn without_params(mut self) -> Self {
         if !USES_PARAMS.contains(&self.scheme.as_str()) {
             return self;
@@ -156,7 +129,6 @@ impl PyUrl {
         self
     }
 
-    /// `urlunsplit`.
     #[must_use]
     pub fn unsplit(&self) -> String {
         let mut url = self.path.clone();
@@ -184,8 +156,6 @@ impl PyUrl {
         url
     }
 
-    /// `SplitResult._hostinfo`: the host and the raw port text, after any
-    /// credentials, with a bracketed host taken from between its brackets.
     fn host_info(&self) -> (&str, Option<&str>) {
         let host_info = self
             .netloc
@@ -201,7 +171,6 @@ impl PyUrl {
         (host, (!port.is_empty()).then_some(port))
     }
 
-    /// `SplitResult.hostname`: lowercased, except an IPv6 zone after `%`.
     #[must_use]
     pub fn hostname(&self) -> Option<String> {
         let (host, _) = self.host_info();
@@ -214,8 +183,6 @@ impl PyUrl {
         })
     }
 
-    /// `SplitResult.port`: `None` when omitted, an error when the text is not
-    /// ASCII digits or names no port in `0..=65535`.
     pub fn port(&self) -> Result<Option<u16>, InvalidUrl> {
         let (_, port) = self.host_info();
         let Some(port) = port else {
@@ -237,7 +204,6 @@ impl PyUrl {
     }
 }
 
-/// `_check_bracketed_netloc` and `_check_bracketed_host`.
 fn check_bracketed_netloc(netloc: &str) -> Result<(), InvalidUrl> {
     let host_and_port = netloc.rsplit_once('@').map_or(netloc, |(_, host)| host);
     let host = match host_and_port.split_once('[') {
@@ -271,10 +237,8 @@ fn check_bracketed_netloc(netloc: &str) -> Result<(), InvalidUrl> {
         .map_err(|_| InvalidUrl)
 }
 
-/// The schemes whose omitted port equals an explicit default one.
 pub const DEFAULT_PORTS: [(&str, u16); 2] = [("http", 80), ("https", 443)];
 
-/// The default port of `scheme`, when it has one.
 #[must_use]
 pub fn default_port(scheme: &str) -> Option<u16> {
     DEFAULT_PORTS
@@ -283,21 +247,14 @@ pub fn default_port(scheme: &str) -> Option<u16> {
         .map(|(_, port)| *port)
 }
 
-/// An origin as the reference compares it: scheme, host and effective port.
 pub type OriginKey = (String, Option<String>, Option<u16>);
 
-/// Reference `normalize_url_origin` (`vibe/setup/auth/browser_sign_in_gateway.py`):
-/// the lowercased scheme, the host, and the port with an omitted default one
-/// filled in; a malformed port is an error.
 pub fn normalize_url_origin(parsed: &PyUrl) -> Result<OriginKey, InvalidUrl> {
     let scheme = parsed.scheme.to_ascii_lowercase();
     let port = parsed.port()?.or_else(|| default_port(&scheme));
     Ok((scheme, parsed.hostname(), port))
 }
 
-/// `urllib.parse.quote(text, safe)`: every UTF-8 byte of `text` outside the
-/// unreserved set and the ASCII characters of `safe` written as an uppercase
-/// `%XX` escape. The reference's default `safe` is `"/"`.
 #[must_use]
 pub fn quote(text: &str, safe: &str) -> String {
     let mut quoted = String::with_capacity(text.len());
@@ -314,8 +271,6 @@ pub fn quote(text: &str, safe: &str) -> String {
     quoted
 }
 
-/// `urllib.parse.quote_plus(text)`: [`quote`] with nothing safe, a space
-/// written as `+`.
 #[must_use]
 pub(crate) fn quote_plus(text: &str) -> String {
     quote(text, " ").replace(' ', "+")

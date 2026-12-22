@@ -1,16 +1,3 @@
-//! What a failed model call is, before and after the loop classifies it.
-//!
-//! A backend fails with a [`BackendFailure`]: either a [`BackendError`], the
-//! provider or the network refusing the call (reference `BackendError`,
-//! `vibe/core/llm/exceptions.py`), or a local failure reading what came back.
-//! The loop then decides what the turn fails with, a [`CallFailure`], which is
-//! what `_chat_streaming` and `_complete` raise in `vibe/core/agent_loop/_loop.py`
-//! and what `public_error` (`vibe/app_server/_utils.py`) turns into a code and
-//! details.
-//!
-//! The predicates are the reference's, substring for substring, because a
-//! client branches on the code they select. The prose is this port's own.
-
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -18,8 +5,6 @@ use serde_json::{Map, Value};
 
 use super::types::ToolChoice;
 
-/// Where a credential was read from, which is what a user acts on when the
-/// provider refuses it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyOrigin {
     pub source: KeySource,
@@ -53,8 +38,6 @@ impl fmt::Display for KeyOrigin {
     }
 }
 
-/// What the call was, summarized for a failure report. Reference
-/// `PayloadSummary`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PayloadSummary {
     pub model: String,
@@ -65,24 +48,14 @@ pub struct PayloadSummary {
     pub tool_choice: Option<ToolChoice>,
 }
 
-/// What produced a [`BackendError`], which decides whether it is retried and
-/// how a retry is reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackendErrorSource {
-    /// The provider answered with an error status.
     Status,
-    /// The Mistral client refused the answer, whatever its status.
     Client,
-    /// An OpenAI Responses stream reported a failure in an event.
     Stream,
-    /// The request never got an answer; the value names the transport failure
-    /// as the reference's HTTP client classes it (`ConnectError`, `ReadTimeout`,
-    /// `RemoteProtocolError`, ...).
     Request(TransportKind),
 }
 
-/// A transport failure, named as `httpx` names its exception classes, which is
-/// the detail a retry notice publishes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportKind {
     ConnectError,
@@ -116,7 +89,6 @@ impl TransportKind {
         }
     }
 
-    /// `httpx.TimeoutException`.
     #[must_use]
     pub const fn is_timeout(self) -> bool {
         matches!(
@@ -125,8 +97,6 @@ impl TransportKind {
         )
     }
 
-    /// `httpx.NetworkError`: the failures the Mistral client retries besides
-    /// timeouts.
     #[must_use]
     pub const fn is_network(self) -> bool {
         matches!(
@@ -135,8 +105,6 @@ impl TransportKind {
         )
     }
 
-    /// The failures the generic backend retries: every timeout, a refused or
-    /// broken connection, and a peer that closed without a whole answer.
     #[must_use]
     pub const fn is_retryable(self) -> bool {
         self.is_timeout()
@@ -147,7 +115,6 @@ impl TransportKind {
     }
 }
 
-/// A transport failure with the text the client library gave it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransportFailure {
     pub kind: TransportKind,
@@ -164,14 +131,12 @@ impl fmt::Display for TransportFailure {
     }
 }
 
-/// The provider or the network refused a call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BackendError {
     pub provider: String,
     pub endpoint: String,
     pub status: Option<u16>,
     pub reason: Option<String>,
-    /// Response headers, lowercased.
     pub headers: BTreeMap<String, String>,
     pub body_text: String,
     pub parsed_error: Option<String>,
@@ -214,7 +179,6 @@ impl BackendError {
         self.status == Some(400) && self.body_mentions(&["invalid_model"])
     }
 
-    /// The request identifier the provider stamped on its answer.
     #[must_use]
     pub fn request_id(&self) -> Option<&str> {
         self.headers
@@ -285,7 +249,6 @@ impl fmt::Display for BackendError {
 
 impl std::error::Error for BackendError {}
 
-/// The first 400 characters of a body on one line.
 fn excerpt(body: &str) -> String {
     let flattened = crate::pycompat::strip(body).replace('\n', " ");
     let mut characters = flattened.chars();
@@ -297,10 +260,6 @@ fn excerpt(body: &str) -> String {
     }
 }
 
-/// The message an error body carries, read the way the reference's
-/// `ErrorResponse.primary_message` reads it: `error.message`, then
-/// `error.type`, then `message`, then `detail`. A body of another shape, or
-/// one whose fields have other types, carries none.
 #[must_use]
 pub fn provider_message(body: &str) -> Option<String> {
     if body.is_empty() {
@@ -322,9 +281,6 @@ pub fn provider_message(body: &str) -> Option<String> {
     let (Ok(message), Ok(detail)) = (text("message"), text("detail")) else {
         return None;
     };
-    // An `error` object whose `message` is text or absent reads as the
-    // reference's `ErrorDetail`, which carries nothing else; only one whose
-    // `message` is some other value stays a mapping and names its `type`.
     if let Some(error) = error {
         match error.get("message") {
             Some(Value::String(message)) => return Some(message.clone()),
@@ -341,42 +297,22 @@ pub fn provider_message(body: &str) -> Option<String> {
         .or_else(|| detail.filter(|detail| !detail.is_empty()))
 }
 
-/// A local failure reading an answer, named as the reference's exception
-/// class is, since that class is what decides how the loop reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalKind {
-    /// A malformed event stream line, or answer pieces that do not merge
-    /// (`ValueError`).
     Value,
-    /// A success body that is not JSON (`JSONDecodeError`).
     Json,
-    /// An answer whose shape the reader refuses (`ValidationError`).
     Validation,
-    /// A field read off a value that is not an object (`AttributeError`).
     Attribute,
-    /// A field that is missing where the reader indexes it (`KeyError`).
     Key,
-    /// A value of the wrong type where the reader computes with it
-    /// (`TypeError`).
     Type,
-    /// A stream event that reports an error (`RuntimeError`).
     Runtime,
-    /// A 422 the Mistral client read as a validation report
-    /// (`HTTPValidationError`).
     MistralValidation,
-    /// An answer the Mistral client could not read into its models
-    /// (`ResponseValidationError`).
     MistralResponse,
-    /// A configuration the backend cannot run with (`ValueError` at
-    /// construction).
     Configuration,
-    /// Credentials that could not be minted (`RefreshError`,
-    /// `DefaultCredentialsError`).
     Credentials,
 }
 
 impl LocalKind {
-    /// The reference exception class this failure corresponds to.
     #[must_use]
     pub const fn reference_class(self) -> &'static str {
         match self {
@@ -394,7 +330,6 @@ impl LocalKind {
     }
 }
 
-/// A local failure with its message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalFailure {
     pub kind: LocalKind,
@@ -417,13 +352,10 @@ impl fmt::Display for LocalFailure {
     }
 }
 
-/// How a backend call failed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BackendFailure {
     Backend(Box<BackendError>),
     Local(LocalFailure),
-    /// A Responses stream reported a failure; the backend turns it into a
-    /// [`BackendError`] once it stops retrying.
     ResponsesStream(super::responses::StreamError),
 }
 
@@ -470,7 +402,6 @@ impl From<LocalFailure> for BackendFailure {
     }
 }
 
-/// The code a failed turn publishes. Reference `TurnErrorCode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureCode {
     RateLimit,
@@ -501,10 +432,8 @@ impl FailureCode {
     }
 }
 
-/// What a model call fails the turn with, once the loop classified it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CallFailure {
-    /// The provider answered 429 once the backend stopped retrying.
     RateLimit {
         provider: String,
         model: String,
@@ -520,19 +449,17 @@ pub enum CallFailure {
         model: String,
         cause: Box<BackendError>,
     },
-    /// The model declined to answer.
     Refusal {
         provider: String,
         model: String,
         category: Option<String>,
         explanation: Option<String>,
     },
-    /// A stream ended without saying why.
-    IncompleteStream { provider: String, model: String },
-    /// The provider does not serve the model; the backend error is raised as
-    /// it is.
+    IncompleteStream {
+        provider: String,
+        model: String,
+    },
     InvalidModel(Box<BackendError>),
-    /// Anything else, wrapped with the provider and model it came from.
     Wrapped {
         provider: String,
         model: String,
@@ -540,19 +467,14 @@ pub enum CallFailure {
     },
 }
 
-/// What a wrapped failure wraps.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WrappedCause {
     Backend(Box<BackendError>),
     Local(LocalFailure),
-    /// An answer that reported no usage at all.
-    MissingUsage {
-        streaming: bool,
-    },
+    MissingUsage { streaming: bool },
 }
 
 impl CallFailure {
-    /// Reference `public_error`'s code.
     #[must_use]
     pub fn code(&self) -> FailureCode {
         match self {
@@ -578,8 +500,6 @@ impl CallFailure {
         }
     }
 
-    /// Reference `public_error`'s details: the provider, the model and a
-    /// refusal's reasons, where the failure or its cause carries them.
     #[must_use]
     pub fn details(&self) -> Option<Map<String, Value>> {
         let mut details = Map::new();
@@ -626,7 +546,6 @@ impl CallFailure {
         (!details.is_empty()).then_some(details)
     }
 
-    /// The backend error behind this failure, if one is.
     #[must_use]
     pub fn backend_error(&self) -> Option<&BackendError> {
         match self {

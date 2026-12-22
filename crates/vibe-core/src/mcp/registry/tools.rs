@@ -1,5 +1,3 @@
-//! The tools a healthy server publishes, and the handler each one runs through.
-
 use crate::policy::{PermissionContext, PolicyGuardedTool};
 use crate::remote_tools::public_tool_name;
 use crate::tools::{
@@ -13,8 +11,6 @@ use super::*;
 #[cfg(test)]
 mod tools_tests;
 
-/// Registers a healthy server's tools and builds the view the host reads of
-/// it, with the diagnostics the registration produced.
 pub(super) fn healthy_view(
     state: &Arc<Mutex<McpRegistryState>>,
     config: &McpServerConfig,
@@ -70,14 +66,6 @@ fn reconcile_disabled_tools(
     Ok(disabled)
 }
 
-/// Resolves persisted per-tool disable entries onto the names published today.
-///
-/// An entry names a remote tool, as reference `ToolManager._is_source_disabled`
-/// reads it (`vibe/core/tools/manager.py`), and that reading wins. Only an
-/// entry naming no remote tool of the server falls back to this port's own
-/// spellings: the published name its toggle persists, then the
-/// `mcp_{alias}_{tool}` name it published before it adopted the reference
-/// rule, so a preference an older build wrote keeps disabling its tool.
 fn normalize_disabled_tools(
     alias: &str,
     registered: &[String],
@@ -100,10 +88,6 @@ fn normalize_disabled_tools(
         .collect()
 }
 
-/// The description a published tool carries, reference
-/// `create_mcp_http_proxy_tool_class` and `create_mcp_stdio_proxy_tool_class`:
-/// the server's name in brackets, the tool's own description or a sentence
-/// naming where it comes from, and the server's usage hint.
 fn published_description(config: &McpServerConfig, remote: &RemoteTool) -> String {
     let description = remote
         .description
@@ -134,8 +118,6 @@ fn published_description(config: &McpServerConfig, remote: &RemoteTool) -> Strin
     format!("[{}] {description}{hint}", config.alias)
 }
 
-/// Registers every valid tool `remote_tools` lists: the public and remote
-/// name of each one registered, and a diagnostic for each one refused.
 fn register_remote_tools(
     state: &Arc<Mutex<McpRegistryState>>,
     config: &McpServerConfig,
@@ -165,12 +147,6 @@ fn register_remote_tools(
             public_name.clone(),
             runtime.policy.clone(),
             runtime.approval.clone(),
-            // The reference publishes an MCP tool through the same base class as
-            // a builtin and declares no `resolve_permission` for it, so its
-            // configured permission is the whole decision and an approval for
-            // the session grants the tool itself. There is no fifth scope to
-            // name a server under, and inventing one would be a value the Python
-            // client cannot read.
             Arc::new(|_invocation| Ok(PermissionContext::deferred())),
             handler,
         ));
@@ -178,9 +154,6 @@ fn register_remote_tools(
             name: public_name.clone(),
             description,
             input_schema: remote.input_schema,
-            // The server's output schema is checked by the client session
-            // against the structured content; what the tool returns here is
-            // reference `MCPToolResult`, which that schema does not describe.
             output_schema: None,
             config: Value::Null,
             state: Value::Null,
@@ -205,7 +178,6 @@ fn register_remote_tools(
     (registered, diagnostics)
 }
 
-/// One published tool, reference `MCPHttpProxyTool` or `MCPStdioProxyTool`.
 struct McpToolHandler {
     state: Arc<Mutex<McpRegistryState>>,
     alias: String,
@@ -240,7 +212,6 @@ impl ToolHandler for McpToolHandler {
                     })?;
                 (server.epoch.subscribe(), state.authorization.clone())
             };
-            // Reference `_OpenArgs.model_dump(exclude_none=True)`.
             let arguments = match invocation.arguments.clone() {
                 Value::Object(fields) => Value::Object(
                     fields
@@ -291,7 +262,6 @@ impl McpToolHandler {
                 .await
                 .map_err(|error| failed(&error));
         };
-        // Reference `_call_authorized`.
         let snapshot = match setup.service.resolve(reference).await {
             McpAuthorization::Snapshot(snapshot) => snapshot,
             McpAuthorization::Required(required) => {

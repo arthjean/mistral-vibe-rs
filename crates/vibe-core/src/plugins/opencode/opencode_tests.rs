@@ -1,6 +1,3 @@
-//! The OpenCode adapter's own helpers. What the adapter resolves is measured
-//! against the reference in `plugins_parity_tests`.
-
 use serde_json::{Value, json};
 
 #[test]

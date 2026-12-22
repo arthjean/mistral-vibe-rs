@@ -1,23 +1,3 @@
-//! Fetching a remote of a repository nobody vouched for.
-//!
-//! A fresh worktree branch forks from the remote default branch after updating
-//! it, and that update happens in a checkout whose configuration is the
-//! repository's to write. Git treats several configuration values as commands,
-//! so a plain `git fetch` there would run whatever the repository names. The
-//! reference closes that with `prepare_secure_fetch`
-//! (`vibe/core/git/fetch.py:41-106`), and this is the same policy:
-//!
-//! - the remote URL is read once, validated as explicit HTTPS or SSH (or a local
-//!   path when the caller opts in), and handed to git directly, so no rewrite
-//!   rule or remote helper the repository configures can reinterpret it;
-//! - configuration is read once with its scopes, repository-scoped HTTP settings
-//!   and URL rewrites that would apply are refused, and only credential, HTTP,
-//!   `safe.directory` and rewrite keys from the system and global scopes are
-//!   replayed;
-//! - every executable setting is overridden at command scope, the global and
-//!   system files are cut off, and `PATH`, the SSH client and git's own helper
-//!   directory are pinned to locations outside the checkout.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -32,15 +12,10 @@ use crate::child::output_with_deadline;
 use crate::platform::BackgroundCommand as _;
 use crate::sync::lock;
 
-/// How long a refresh may take before it is abandoned, which the reference
-/// bounds the same way (`vibe/core/git/repo.py:29,440-456`).
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How often a bounded git call checks whether git has exited.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-/// How long the one-shot configuration reads may take
-/// (`vibe/core/git/fetch.py:271-280,383-393`).
 const CONFIG_TIMEOUT: Duration = Duration::from_secs(5);
 
 const TRUSTED_FETCH_SCOPES: [&str; 2] = ["system", "global"];
@@ -71,12 +46,9 @@ static INVALID_PERCENT_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("the escape pattern compiles")
 });
 
-/// The helper directory each trusted git reports, asked once per executable
-/// (`vibe/core/git/fetch.py:377-398`).
 static EXEC_PATHS: LazyLock<Mutex<BTreeMap<PathBuf, String>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
-/// Why a fetch was refused before git ran.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UnsafeFetch(pub(crate) String);
 
@@ -90,18 +62,12 @@ fn unsafe_fetch(message: &str) -> UnsafeFetch {
     UnsafeFetch(message.to_owned())
 }
 
-/// A validated URL and the environment git fetches it under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SecureFetch {
     pub(crate) url: String,
     pub(crate) env: Vec<(String, String)>,
 }
 
-/// Refreshes `remote/branch` into its remote-tracking ref under the policy.
-///
-/// The refspec names its destination itself, which hands the caller the new
-/// tip with no reliance on the repository's `remote.<name>.fetch`
-/// (`vibe/core/git/repo.py:425-458`).
 pub(crate) fn fetch_branch(
     repo: &GitRepo,
     remote: &str,
@@ -139,22 +105,8 @@ pub(crate) fn fetch_branch(
     }
 }
 
-/// How long a refresh of a whole remote may take, which the reference bounds
-/// with the executor every teleport git call runs on
-/// (`vibe/core/teleport/git.py:67`).
 const REMOTE_FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Refreshes every branch of `remote` into its remote-tracking refs under the
-/// policy, with local paths refused.
-///
-/// Reference `GitRepository._fetch` (`vibe/core/teleport/git.py:204-212`),
-/// which a teleport run calls before deciding what has to be pushed. The
-/// caller decides what a failure means: the reference swallows every one.
-///
-/// # Errors
-///
-/// The directory holding no checkout, the policy refusing the remote, git
-/// failing or the refresh outliving its bound, as one sentence.
 pub fn fetch_remote_heads(working_dir: &Path, remote: &str) -> Result<(), String> {
     let repo = GitRepo::open(working_dir).map_err(|error| error.to_string())?;
     let secure = prepare_secure_fetch(&repo, remote, false).map_err(|error| error.0)?;
@@ -182,8 +134,6 @@ pub fn fetch_remote_heads(working_dir: &Path, remote: &str) -> Result<(), String
     }
 }
 
-/// Resolves `remote` without letting repository configuration execute code
-/// (`vibe/core/git/fetch.py:41-106`).
 pub(crate) fn prepare_secure_fetch(
     repo: &GitRepo,
     remote: &str,
@@ -246,8 +196,6 @@ pub(crate) fn prepare_secure_fetch(
         .map(|(key, value)| (key.to_owned(), value)),
     );
     match search_trusted_path("ssh", &project) {
-        // A trusted global rewrite may turn an HTTPS URL into an SSH one after
-        // validation, so the safe client is prepared for both protocols.
         Some(ssh) => set(&mut env, "GIT_SSH_COMMAND", quote_ssh_command(&ssh)),
         None if protocol == "ssh" => {
             return Err(unsafe_fetch(
@@ -284,12 +232,6 @@ fn remote_url(repo: &GitRepo, remote: &str) -> Result<String, UnsafeFetch> {
     url.ok_or_else(|| UnsafeFetch(format!("remote `{remote}` has no fetch URL")))
 }
 
-/// The protocol a URL is fetched over and the exact string git receives.
-///
-/// HTTPS with a host, SSH with a host and user that cannot be read as
-/// options, the scp-like `user@host:path` spelling, and, when the caller opts
-/// in, a local path decoded to the one git will read. Everything else,
-/// including remote helpers, is refused (`vibe/core/git/fetch.py:139-156`).
 pub(crate) fn validated_fetch_url(
     url: &str,
     allow_file: bool,
@@ -336,11 +278,7 @@ fn valid_ssh_endpoint(user: Option<&str>, host: Option<&str>) -> bool {
         && user.is_none_or(|user| !user.starts_with('-'))
 }
 
-/// A git-local path, or [`None`] for a non-local or ambiguous spelling
-/// (`vibe/core/git/fetch.py:159-181`).
 fn canonical_local_file_url(url: &str) -> Option<String> {
-    // Both leading positions accept either slash on Windows, and a checkout can
-    // be opened there later, so every network-path spelling is refused.
     let bytes = url.as_bytes();
     if bytes.len() >= 2 && matches!(bytes[0], b'/' | b'\\') && matches!(bytes[1], b'/' | b'\\') {
         return None;
@@ -355,7 +293,6 @@ fn canonical_local_file_url(url: &str) -> Option<String> {
     if !parsed.scheme.is_empty() || SCP_SSH_URL.is_match(url) {
         return None;
     }
-    // A leading dash could be read as an option by git plumbing.
     (!url.starts_with('-')).then(|| url.to_owned())
 }
 
@@ -408,7 +345,6 @@ fn percent_decode_strict(raw: &str) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
-/// The parts of `urllib.parse.urlsplit` the validation reads.
 #[derive(Debug, Default)]
 struct SplitUrl {
     scheme: String,
@@ -421,11 +357,6 @@ struct SplitUrl {
     port_valid: bool,
 }
 
-/// Splits a URL the way Python's `urlsplit` does for the shapes a remote takes.
-///
-/// A scheme is the text before the first colon when it starts with a letter
-/// and holds only scheme characters, lowercased. A network location follows
-/// only a `//`. Query and fragment are noted, not parsed.
 fn split_url(url: &str) -> SplitUrl {
     let mut split = SplitUrl {
         port_valid: true,
@@ -491,11 +422,6 @@ fn split_url(url: &str) -> SplitUrl {
     split
 }
 
-/// Reads every configuration scope once and keeps only trusted fetch settings
-/// (`vibe/core/git/fetch.py:256-331`).
-///
-/// A read that cannot classify the configuration fails closed rather than
-/// treating it as trusted.
 fn inspect_fetch_config(
     repo: &GitRepo,
     url: &str,
@@ -581,13 +507,7 @@ fn is_trusted_fetch_config_key(key: &str) -> bool {
         || URL_REWRITE_KEY.is_match(key)
 }
 
-/// Refuses a user configuration file that resolves inside the checkout, which
-/// would let the repository author the "trusted" scopes
-/// (`vibe/core/git/fetch.py:348-374`).
 fn ensure_global_config_paths_are_trusted(project: &Path) -> Result<(), UnsafeFetch> {
-    // These are the homes git reads `.gitconfig` from, not the vibe home: git
-    // for Windows honors `HOME` first, so this is the one production read of
-    // `HOME` that does not go through `crate::platform::user_home`.
     let mut homes = Vec::new();
     if let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) {
         homes.push(PathBuf::from(home));
@@ -660,8 +580,6 @@ fn trusted_git_exec_path(executable: &Path) -> Result<String, UnsafeFetch> {
     Ok(path)
 }
 
-/// The inherited `PATH` without relative entries or entries inside the
-/// checkout (`vibe/core/git/fetch.py:207-226`).
 fn trusted_path(project: &Path) -> String {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let trusted = std::env::split_paths(&path)

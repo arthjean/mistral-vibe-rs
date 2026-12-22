@@ -1,9 +1,3 @@
-//! The `web_search` tool: a query answered by the configured search backend.
-//!
-//! The backend is reached with the session's own credentials, so the tool is
-//! published only where those resolve. The response carries sources alongside
-//! the prose, and both travel to the model.
-
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,13 +14,6 @@ use crate::tools::{
     ToolInvocation, ToolOutputSink, ToolPresentationKind, ToolSource, ToolSpec,
 };
 
-/// Directive coverage for `web_search`.
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | The tool answers a query from live web results | "Answer a question from live web results" |
-/// | It is reached for when the answer may have changed since training | "reach for it when the answer may have moved since training" |
-/// | The answer comes back with its sources | "The answer comes back with the pages it rests on" |
 pub(super) fn web_search_spec() -> ToolSpec {
     ToolSpec {
         name: "web_search".to_owned(),
@@ -91,10 +78,6 @@ pub(super) async fn run_web_search(
     let response = client
         .post(&endpoint)
         .bearer_auth(access.api_key.expose_secret())
-        // The reference sends the SDK's own user agent for this call and tags
-        // the request as a secondary one, which is how the endpoint tells a
-        // tool-issued search from a turn. The product name stays this port's:
-        // the prefix is what the endpoint routes on, not the identity.
         .header(reqwest::header::USER_AGENT, SEARCH_USER_AGENT)
         .json(&json!({
             "model": settings.model,
@@ -125,10 +108,6 @@ pub(super) async fn run_web_search(
             "the web search response carries no text".to_owned(),
         ));
     }
-    // `WebSearchResult` declares `query`, `answer` and `sources`, and the agent
-    // loop renders one field per line from it. `sources` is a list of models,
-    // so it reaches the model as Python's repr of a list of dictionaries, empty
-    // list included.
     let sources = sources
         .into_iter()
         .map(|source| {
@@ -144,11 +123,6 @@ pub(super) async fn run_web_search(
         .into_output(json!({"kind": "webSearch", "query": query})))
 }
 
-/// The request metadata reference `build_request_metadata` attaches, with the
-/// fields this port can answer for.
-///
-/// `exclude_none` upstream means an absent field is left out rather than sent
-/// as null, so the same fields are omitted here.
 pub(super) fn search_request_metadata() -> Value {
     json!({
         "os": std::env::consts::OS,
@@ -157,10 +131,6 @@ pub(super) fn search_request_metadata() -> Value {
     })
 }
 
-/// Pulls the answer text and the cited pages out of a conversations response.
-///
-/// `content` is a plain string for a short answer and a chunk list otherwise,
-/// and the citations arrive as `tool_reference` chunks carrying a URL.
 pub(super) fn parse_search_response(payload: &Value) -> (String, Vec<Value>) {
     let mut answer = String::new();
     let mut sources = Vec::new();

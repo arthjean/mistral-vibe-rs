@@ -1,21 +1,3 @@
-//! What a span loses before it leaves the process.
-//!
-//! The reference wraps its exporter with `RedactingSpanExporter` from
-//! `mistralai.extra.observability`, a Python dependency with no Rust
-//! counterpart. What is reproduced here is the behavior that dependency
-//! publishes and the `redaction` corpus family measures: which attribute keys
-//! survive a mode, and which values are replaced.
-//!
-//! Two policies answer that. The content-oriented one leaves every key in place
-//! and scans string values for credentials and personal data, which is what
-//! `otel_redaction = default` installs. The key-oriented one replaces the value
-//! of every key judged sensitive before scanning what remains, which is what
-//! `strict` installs and what makes a prompt or a tool result impossible to
-//! export at all.
-//!
-//! Neither policy adds or drops a key: a consumer counting attributes sees the
-//! same set whatever the mode, and only the values differ.
-
 use std::borrow::Cow;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -29,11 +11,8 @@ use regex::Regex;
 
 use super::OtelRedactionMode;
 
-/// What replaces a redacted value.
 pub const REDACTED_VALUE: &str = "[REDACTED]";
 
-/// Keys whose value is content whatever it holds, replaced wholesale by the
-/// key-oriented policy.
 const SENSITIVE_KEYS: &[&str] = &[
     "client.address",
     "db.query.text",
@@ -58,7 +37,6 @@ const SENSITIVE_KEYS: &[&str] = &[
     "url.query",
 ];
 
-/// Words that make a key content-bearing wherever they appear in it.
 const SENSITIVE_FRAGMENTS: &[&str] = &[
     "api_key",
     "argument",
@@ -80,8 +58,6 @@ const SENSITIVE_FRAGMENTS: &[&str] = &[
     "token",
 ];
 
-/// Keys the key-oriented policy keeps whatever they are named after: the
-/// identifiers and counters an observability consumer reads a trace by.
 const SAFE_KEYS: &[&str] = &[
     "agent.trace.public",
     "client.port",
@@ -106,13 +82,8 @@ const SAFE_KEYS: &[&str] = &[
     "url.scheme",
 ];
 
-/// Key prefixes the key-oriented policy keeps, so the usage counters survive
-/// without naming each one.
 const SAFE_KEY_PREFIXES: &[&str] = &["gen_ai.usage."];
 
-/// Credential shapes, matched against every value both policies keep. Each is a
-/// published token format rather than a guess, so a match is a credential and
-/// not a coincidence.
 const TOKEN_PATTERNS: &[&str] = &[
     r"(?i)bearer\s+[a-z0-9._\-]+",
     r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b",
@@ -144,20 +115,14 @@ const TOKEN_PATTERNS: &[&str] = &[
     r"https://hooks\.zapier\.com/hooks/catch/[A-Za-z0-9/]{16,}",
 ];
 
-/// Personal data the content-oriented policy removes on top of the credential
-/// shapes.
 const PII_PATTERNS: &[&str] = &[
     r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b",
     r"\b(?:\d[ -]?){13,16}\b",
     r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b",
 ];
 
-/// The credential shapes, compiled once. A pattern that fails to compile is
-/// dropped rather than panicking, and a test asserting every pattern compiles is
-/// what keeps that from happening quietly.
 static TOKEN_REGEXES: LazyLock<Vec<Regex>> = LazyLock::new(|| compile(TOKEN_PATTERNS));
 
-/// The credential shapes plus the personal-data ones.
 static CONTENT_REGEXES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let mut patterns = compile(TOKEN_PATTERNS);
     patterns.extend(compile(PII_PATTERNS));
@@ -171,21 +136,13 @@ fn compile(patterns: &[&str]) -> Vec<Regex> {
         .collect()
 }
 
-/// How much a span loses. Reference `default_redaction_policy` builds the
-/// content-oriented one and `AttributeRedactionPolicy` the key-oriented one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RedactionPolicy {
-    /// `otel_redaction = default`: keys and structure are left intact and
-    /// string values are scanned.
     Content,
-    /// `otel_redaction = strict`: a sensitive key loses its value outright, and
-    /// what is kept is still scanned.
     Key,
 }
 
 impl RedactionPolicy {
-    /// The policy a mode installs, and [`None`] for the mode that installs
-    /// none.
     #[must_use]
     pub const fn for_mode(mode: OtelRedactionMode) -> Option<Self> {
         match mode {
@@ -195,8 +152,6 @@ impl RedactionPolicy {
         }
     }
 
-    /// Every attribute, with the values this policy removes replaced. The key
-    /// set is never changed.
     #[must_use]
     pub fn redact_attributes(self, attributes: Vec<KeyValue>) -> Vec<KeyValue> {
         attributes
@@ -211,8 +166,6 @@ impl RedactionPolicy {
             .collect()
     }
 
-    /// The span name, scanned by the content-oriented policy and left alone by
-    /// the key-oriented one, which reads a name as structure.
     #[must_use]
     pub fn redact_span_name(self, name: Cow<'static, str>) -> Cow<'static, str> {
         match self {
@@ -221,8 +174,6 @@ impl RedactionPolicy {
         }
     }
 
-    /// The status. A description often quotes a request or a response, so the
-    /// key-oriented policy replaces it outright rather than scanning it.
     #[must_use]
     pub fn redact_status(self, status: Status) -> Status {
         match status {
@@ -236,10 +187,6 @@ impl RedactionPolicy {
         }
     }
 
-    /// Reference `_should_redact`: a safe key is kept, a sensitive one is
-    /// replaced, a key carrying a sensitive word is replaced, and anything
-    /// whose value is not a scalar is replaced for being structure this policy
-    /// cannot read.
     fn redacts_wholesale(self, attribute: &KeyValue) -> bool {
         let key = attribute.key.as_str().to_lowercase();
         if SAFE_KEYS.contains(&key.as_str())
@@ -290,9 +237,6 @@ impl RedactionPolicy {
     }
 }
 
-/// Reference `_has_sensitive_fragment`: the key is read both as a whole and as
-/// the words separators split it into, so `vibe.request.payload` and
-/// `request_payload` are judged the same.
 fn has_sensitive_fragment(key: &str) -> bool {
     let words = key.replace(['-', '.'], "_");
     let fragments = words
@@ -304,9 +248,6 @@ fn has_sensitive_fragment(key: &str) -> bool {
         .any(|sensitive| fragments.contains(sensitive) || words.contains(sensitive))
 }
 
-/// The exporter every other one is wrapped in when redaction is on. Reference
-/// `RedactingSpanExporter`: the spans reaching the inner exporter are the
-/// redacted ones, and nothing it answers reaches the span-producing code.
 #[derive(Debug)]
 pub struct RedactingSpanExporter<E> {
     inner: E,
@@ -318,8 +259,6 @@ impl<E> RedactingSpanExporter<E> {
         Self { inner, policy }
     }
 
-    /// One span with its attributes, its events, its links, its name and its
-    /// status redacted.
     fn redact(&self, mut span: SpanData) -> SpanData {
         span.name = self.policy.redact_span_name(span.name);
         span.attributes = self.policy.redact_attributes(span.attributes);

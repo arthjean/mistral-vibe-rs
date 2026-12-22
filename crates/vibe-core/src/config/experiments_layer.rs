@@ -1,23 +1,3 @@
-//! Turning a rollout variant into a configuration value.
-//!
-//! This is the only place an experiment reaches the configuration, and it is
-//! deliberately narrow: seven experiments, eight fields, and a mapper per
-//! field that writes nothing at all unless the variant reads as the value the
-//! field declares. A rollout that misfires therefore leaves the document
-//! exactly as the other layers composed it, which is what keeps a malformed
-//! payload from becoming a broken installation. Every routed model definition
-//! that validates is also written into `models` under its alias, so a higher
-//! layer can override one of its fields as it overrides any other model.
-//!
-//! Two properties are load-bearing beyond the mapping itself. The layer is fed
-//! by [`crate::experiments::ExperimentManager::config_variants`] rather than by
-//! `assignments`, so a forced value reaches configuration while only a
-//! confirmed exposure reaches telemetry. And the layer composes *below* the
-//! selected file (see the layer list in [`crate::config`]), so any value an
-//! operator wrote beats any assignment.
-//!
-//! Reference: `vibe/core/config/layers/growthbook.py` at the pinned commit.
-
 use serde_json::{Map, Value as JsonValue};
 use sha2::{Digest, Sha256};
 use toml::{Table, Value};
@@ -28,17 +8,8 @@ use crate::text::hex_encode;
 
 use super::effective::validate_model_definition;
 
-/// The name the reference gives this layer, which is how a caller addresses it
-/// in the reference's orchestrator.
-///
-/// Reference `GrowthbookLayer.NAME`.
 pub const EXPERIMENTS_LAYER_NAME: &str = "growthbook";
 
-/// The experiments that write a field, in the order the reference declares
-/// their mappings. The harness rollout and the terminal client rollout are
-/// read before any configuration exists, so they map to none.
-///
-/// Reference `GROWTHBOOK_CONFIG_MAPPINGS`.
 pub const MAPPED_EXPERIMENTS: [ExperimentName; 7] = [
     ExperimentName::SystemPrompt,
     ExperimentName::CliModelRouting,
@@ -49,10 +20,6 @@ pub const MAPPED_EXPERIMENTS: [ExperimentName; 7] = [
     ExperimentName::RegistrySkills,
 ];
 
-/// The configuration fields one experiment writes, in the order the reference
-/// declares them, and none for an experiment that maps to nothing.
-///
-/// Reference `GROWTHBOOK_CONFIG_MAPPINGS`.
 #[must_use]
 pub const fn configured_fields(name: ExperimentName) -> &'static [&'static str] {
     match name {
@@ -67,23 +34,8 @@ pub const fn configured_fields(name: ExperimentName) -> &'static [&'static str] 
     }
 }
 
-/// Whether a system prompt identifier resolves to a prompt this installation
-/// can load.
-///
-/// The mapper validates before it writes, and what "resolvable" means belongs
-/// to the caller rather than to the mapping: a session hands
-/// [`crate::system_prompt::load_system_prompt`] over its prompt directories,
-/// which covers them as well as the builtins. Reference `load_system_prompt`, whose
-/// failure is what makes the reference mapper answer `None`.
 pub type PromptResolves<'a> = &'a dyn Fn(&str) -> bool;
 
-/// The document one set of configuration variants composes, with the token that
-/// stands for its contents.
-///
-/// An empty variant set, and a variant set that maps to nothing, produce the
-/// same thing: an empty document with no fingerprint, which composes as if the
-/// layer were not there at all. Reference `GrowthbookLayer._build_config_snapshot`,
-/// whose two `EMPTY_CONFIG_SNAPSHOT` branches this reproduces.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentsLayer {
     values: Table,
@@ -91,11 +43,6 @@ pub struct ExperimentsLayer {
 }
 
 impl ExperimentsLayer {
-    /// The layer `variants` composes, keyed by feature key as
-    /// [`crate::experiments::ExperimentManager::config_variants`] answers.
-    ///
-    /// A key this build does not map is skipped, and so is a variant whose
-    /// field mapper refuses it.
     #[must_use]
     pub fn from_variants(
         variants: &Map<String, JsonValue>,
@@ -130,36 +77,22 @@ impl ExperimentsLayer {
         }
     }
 
-    /// The document this layer contributes.
     #[must_use]
     pub const fn values(&self) -> &Table {
         &self.values
     }
 
-    /// The document this layer contributes, consumed.
     #[must_use]
     pub fn into_values(self) -> Table {
         self.values
     }
 
-    /// The token standing for the contents, or [`None`] where the layer wrote
-    /// nothing.
     #[must_use]
     pub fn fingerprint(&self) -> Option<&str> {
         self.fingerprint.as_deref()
     }
 }
 
-/// What one variant writes into one field, or [`None`] where it writes nothing.
-///
-/// Every arm refuses rather than repairs: a prompt that does not resolve, a
-/// routing payload that is not an object, an empty alias, an extra-models
-/// payload with no model in it and a flag outside its "on" spellings all leave
-/// the field unwritten.
-///
-/// Reference `_map_system_prompt_variant`, `_map_default_routing_model`,
-/// `_map_routed_model_config`, `_map_routed_extra_models`, `_map_on` and the
-/// inline managed-shell mapper.
 fn mapped_field(
     field: &str,
     variant: &JsonValue,
@@ -176,11 +109,6 @@ fn mapped_field(
             .as_str()
             .filter(|alias| !alias.is_empty())
             .map(|alias| JsonValue::String(alias.to_owned())),
-        // The definition travels as the text of one model, which the merged
-        // document coerces back into the model itself. Re-encoding it here
-        // rather than carrying the decoded value is what the reference does,
-        // and the ordered JSON is what keeps the text byte-identical to the
-        // payload the proxy wrote.
         "routed_model_config" => {
             let payload = as_json_value(variant);
             let definition = payload.as_object()?.get("model_config")?;
@@ -203,9 +131,6 @@ fn mapped_field(
             (!models.is_empty())
                 .then(|| JsonValue::String(dumps(&JsonValue::Array(models), Dumps::DEFAULT)))
         }
-        // The reference compares against the managed arm and writes `True` for
-        // it alone, so `legacy` writes nothing rather than writing `false`: the
-        // legacy family is what an unwritten field already selects.
         "managed_shell_tools_enabled" => {
             switched_on(variant, &["managed", "true"]).then_some(JsonValue::Bool(true))
         }
@@ -218,11 +143,6 @@ fn mapped_field(
     }
 }
 
-/// Whether a flag variant switches its field on: the boolean `true` itself,
-/// never a number equal to it, or one of `words` once stripped and lowercased
-/// as Python's `str.strip().lower()` reads a string.
-///
-/// Reference `_map_on`, and the managed-shell mapper with its own two words.
 fn switched_on(variant: &JsonValue, words: &[&str]) -> bool {
     match variant {
         JsonValue::Bool(flag) => *flag,
@@ -233,10 +153,6 @@ fn switched_on(variant: &JsonValue, words: &[&str]) -> bool {
     }
 }
 
-/// A variant as the payload it carries: the JSON a string spells, the string
-/// itself where it spells none, and any other value as it came.
-///
-/// Reference `_as_json_value`.
 fn as_json_value(variant: &JsonValue) -> JsonValue {
     match variant {
         JsonValue::String(text) => serde_json::from_str(text).unwrap_or_else(|_| variant.clone()),
@@ -244,13 +160,6 @@ fn as_json_value(variant: &JsonValue) -> JsonValue {
     }
 }
 
-/// Every routed definition that validates as a model, keyed by its alias: the
-/// routed model first, then the extra ones, a later alias replacing an earlier
-/// one. A definition naming no alias is keyed by its name and carries it,
-/// because the reference's alias defaulting writes it into the very entry it
-/// validates.
-///
-/// Reference `_routed_models`.
 fn routed_models(data: &Map<String, JsonValue>) -> Map<String, JsonValue> {
     let mut models = Map::new();
     for field in ["routed_model_config", "routed_extra_models"] {
@@ -289,8 +198,6 @@ fn routed_models(data: &Map<String, JsonValue>) -> Map<String, JsonValue> {
     models
 }
 
-/// One JSON value as the TOML value the layer composes, or [`None`] for a
-/// null, which TOML cannot hold and which an absent key already stands for.
 fn toml_value(value: &JsonValue) -> Option<Value> {
     Some(match value {
         JsonValue::Null => return None,
@@ -310,10 +217,6 @@ fn toml_value(value: &JsonValue) -> Option<Value> {
     })
 }
 
-/// The token standing for one composed document.
-///
-/// Reference `create_dict_fingerprint`: the SHA-256 of the JSON dump of the
-/// data, keys sorted and separators compact.
 fn fingerprint(data: &Map<String, JsonValue>) -> String {
     let text = serde_json::to_string(data).unwrap_or_default();
     hex_encode(&Sha256::digest(text.as_bytes()))

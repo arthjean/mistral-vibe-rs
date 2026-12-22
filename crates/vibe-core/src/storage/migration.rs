@@ -1,13 +1,3 @@
-//! Bringing sessions written by an earlier format forward.
-//!
-//! Two earlier formats kept a session in one JSON file. The reference's
-//! (`vibe/core/session/session_migration.py`) is `<prefix>_*.json` holding
-//! `metadata` and `messages`, and becomes the directory named after the file's
-//! stem; this port's own first format is a camel-case record. Either way the
-//! migration is per-file: one unreadable entry is reported as an issue and the
-//! sessions beside it still land, because a single corrupt file must not cost
-//! an operator their whole history.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write as _;
@@ -57,9 +47,6 @@ pub(super) enum MigrationOutcome {
 }
 
 impl SessionStore {
-    /// Brings sessions saved by an earlier format into directories: the
-    /// reference's single-file `<prefix>_*.json` sessions
-    /// (`session_migration.py`), and this port's own earlier files.
     pub fn migrate_legacy(&self) -> Result<MigrationReport, StorageError> {
         let mut report = MigrationReport {
             migrated: 0,
@@ -88,8 +75,6 @@ impl SessionStore {
                 candidates.push(path);
             }
         }
-        // A store with nothing to move is left exactly as it is: the reference
-        // writes no lock file into a save directory it only reads.
         if candidates.is_empty() && !interrupted {
             return Ok(report);
         }
@@ -238,7 +223,6 @@ impl SessionStore {
                 path: metadata_path,
                 source,
             })?;
-        // Windows refuses to rename a directory while a file inside it is open.
         drop(metadata_file);
         sync_directory(&staging)?;
         let destination = self.root.join(&directory);
@@ -263,9 +247,6 @@ impl SessionStore {
         Ok(MigrationOutcome::Migrated)
     }
 
-    /// Reference `migrate_sessions`: the file's stem names the directory, the
-    /// two halves are written as they were saved, and the file goes once they
-    /// are. A directory already holding the stem leaves the file for later.
     fn migrate_reference_file(
         &self,
         path: &Path,

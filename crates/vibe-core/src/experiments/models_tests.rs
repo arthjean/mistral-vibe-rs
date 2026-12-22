@@ -1,6 +1,3 @@
-//! What the eval models accept, what they ignore, and what a feature resolves
-//! to.
-
 use serde_json::Value;
 
 use super::models::{EvalResponse, ExperimentAttributes, FeatureDefinition};
@@ -16,9 +13,6 @@ fn feature(text: &str) -> FeatureDefinition {
 
 #[test]
 fn a_response_ignores_every_field_the_models_do_not_declare() {
-    // The proxy returns a scrubbed `experiments` block beside `features`, and a
-    // rule keeps whatever bookkeeping its proxy version attached. Neither may
-    // fail the lookup.
     let decoded = response(
         r#"{
             "features": {
@@ -49,7 +43,6 @@ fn a_forced_rule_wins_over_the_default_value() {
         *definition.resolved_value(),
         Value::String("tests".to_owned())
     );
-    // The first rule carrying a force wins, not the first rule.
     let later = feature(r#"{"defaultValue": "cli", "rules": [{}, {"force": "tests"}]}"#);
     assert_eq!(*later.resolved_value(), Value::String("tests".to_owned()));
 }
@@ -58,16 +51,13 @@ fn a_forced_rule_wins_over_the_default_value() {
 fn a_rule_without_a_force_falls_through_to_the_default_value() {
     let none = feature(r#"{"defaultValue": "cli", "rules": [{}, {"tracks": []}]}"#);
     assert_eq!(*none.resolved_value(), Value::String("cli".to_owned()));
-    // A rule forcing null is a rule without a force, upstream as here.
     let forced_null = feature(r#"{"defaultValue": "cli", "rules": [{"force": null}]}"#);
     assert_eq!(
         *forced_null.resolved_value(),
         Value::String("cli".to_owned())
     );
-    // And a null default resolves to null rather than to an error.
     let null_default = feature(r#"{"defaultValue": null, "rules": []}"#);
     assert!(null_default.resolved_value().is_null());
-    // A feature carrying no rules key at all is a feature with no rules.
     let bare = feature(r#"{"defaultValue": "cli"}"#);
     assert_eq!(*bare.resolved_value(), Value::String("cli".to_owned()));
 }
@@ -104,7 +94,6 @@ fn a_malformed_response_is_an_error_rather_than_a_panic() {
             "{document} is not a response this build accepts"
         );
     }
-    // An empty document is a response with no features rather than a failure.
     assert_eq!(response("{}"), EvalResponse::default());
 }
 

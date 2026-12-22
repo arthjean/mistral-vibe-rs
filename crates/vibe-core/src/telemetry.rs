@@ -1,56 +1,17 @@
-//! The datalake client, its envelope and the metadata census every event
-//! carries.
-//!
-//! Reference `vibe/core/telemetry/`: `send.py` owns the endpoint, the credential
-//! rule and the fire-and-forget delivery, `types.py` the two metadata models and
-//! `build_metadata.py` the four builders. The envelope is open. One event is
-//! `{"event", "properties", "correlation_id"?}` and `properties` is the base
-//! metadata census merged with the event's own payload, the payload's keys
-//! winning, which is what lets a client-authored event travel at all.
-//!
-//! Two rules survive that openness. The label validators still refuse a path, a
-//! secret-shaped token and a control character in every value this port authors
-//! itself, through [`TelemetryAttributes`]; they are never applied to properties
-//! a client explicitly recorded, which travel unmodified. And the credential is
-//! resolved from a Mistral provider only, so no third-party key ever reaches a
-//! Mistral-controlled endpoint.
-
 use thiserror::Error;
 
-/// The server a delivery falls back to when a provider's `api_base` carries no
-/// version segment to derive one from. Reference
-/// `_DEFAULT_TELEMETRY_BASE_URL`.
 pub const TELEMETRY_DEFAULT_BASE_URL: &str = "https://api.mistral.ai";
-/// Reference `_DATALAKE_EVENTS_PATH`.
 pub const TELEMETRY_PATH: &str = "/v1/datalake/events";
-/// The variable the shipped Mistral provider reads its key from, which is the
-/// one a document that names none inherits from the defaults.
 pub const TELEMETRY_DEFAULT_API_KEY_VARIABLE: &str = "MISTRAL_API_KEY";
-/// Wall-clock ceiling on one delivery, matching the reference's 5.0 second
-/// `httpx.Timeout`. Named rather than inlined so the parity replay reads the
-/// value the transport actually uses.
 pub const TELEMETRY_TIMEOUT_SECONDS: u64 = 5;
-/// Idle connections kept per host, matching the reference's
-/// `max_keepalive_connections`.
 pub const TELEMETRY_MAX_KEEPALIVE_CONNECTIONS: usize = 5;
-/// Deliveries in flight at once, matching the reference's `max_connections`.
-/// `reqwest` caps idle connections rather than total ones, so the transport
-/// holds this one itself.
 pub const TELEMETRY_MAX_CONNECTIONS: usize = 10;
-/// The scheme the credential is presented under.
 pub const TELEMETRY_AUTHORIZATION_SCHEME: &str = "Bearer";
-/// The source every request-scoped census reports. Reference
-/// `TelemetryRequestMetadata.call_source`.
 pub const TELEMETRY_CALL_SOURCE: &str = "vibe_code";
-/// Reference `TelemetryRequestMetadata.host_kind`.
 pub const TELEMETRY_HOST_KIND: &str = "local";
-/// The only attachment kind the reference counts. Reference `AttachmentKind`.
 pub const TELEMETRY_ATTACHMENT_IMAGE: &str = "image";
-/// The version the user agent and the `version` census field report.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The version this build reports about itself, which is what an event census
-/// and an experiment attribute both carry. Reference `vibe.__version__`.
 #[must_use]
 pub const fn version() -> &'static str {
     VERSION

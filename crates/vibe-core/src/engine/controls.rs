@@ -1,9 +1,3 @@
-//! What a client queues into a running turn, and how the turn takes it.
-//!
-//! A steer joins the transcript the moment it arrives, a model reply or a tool
-//! round in flight included; every other control waits for the next cycle
-//! boundary, where `apply_controls` drains the queue.
-
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
@@ -64,8 +58,6 @@ impl CancellationToken {
 pub enum TurnControl {
     Steer {
         content: String,
-        /// Whether a steer naming a user-invocable skill appends the synthetic
-        /// pair, which is the wire's `injectInvokedSkill` on `turn/steer`.
         inject_invoked_skill: bool,
     },
     InjectContext {
@@ -77,39 +69,26 @@ pub enum TurnControl {
         accepted: bool,
         value: Option<String>,
     },
-    /// Drops the transcript and rotates the session at the next cycle boundary,
-    /// leaving the turn to continue from `continuation` alone, or from nothing
-    /// but the system prompt when it is empty.
     ClearContext {
         continuation: String,
         plan_file_path: Option<String>,
     },
-    /// Moves the turn to another agent profile at the next cycle boundary:
-    /// the next request offers `tools`. Reference `AgentLoop.switch_agent`,
-    /// which reloads the tool manager in the middle of a turn.
     SwitchAgent {
         agent_name: String,
         tools: Vec<crate::provider::ToolDefinition>,
-        /// The profile as the session's record stores it.
         profile: serde_json::Value,
     },
 }
 
-/// What draining the control queue leaves the turn to do.
 pub(super) enum ControlOutcome {
-    /// The turn continues. `true` when the transcript was cleared and the
-    /// session rotated, which the caller checkpoints before the next request.
     Continue(bool),
     Stop(TurnStopReason),
-    /// A steer's mention read failed the turn with this message.
     Failed(String),
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct TurnControlHandle {
     queue: Arc<Mutex<VecDeque<TurnControl>>>,
-    /// Wakes a turn that is waiting on its model or its tools, which takes a
-    /// steer the moment it arrives.
     arrived: Arc<Notify>,
 }
 
@@ -123,8 +102,6 @@ impl TurnControlHandle {
         self.arrived.notified().await;
     }
 
-    /// Takes the queued steers, leaving every other control for the next
-    /// cycle boundary.
     pub(super) fn take_steers(&self) -> Vec<(String, bool)> {
         let mut steers = Vec::new();
         sync::lock(&self.queue).retain(|control| match control {
@@ -152,14 +129,6 @@ where
     C: Compactor,
     S: TranscriptSink,
 {
-    /// Reference `inject_user_context(as_message=True)`, which `turn/steer`
-    /// calls: the message joins the transcript the moment it arrives, a tool
-    /// round in flight included, and with `inject_implicit` the skill it
-    /// invokes and the files it mentions are injected right behind it. The
-    /// answer is the message of a mention read that failed the turn.
-    ///
-    /// Boxed: the mentions run through a tool round, which is where a steer
-    /// can arrive from.
     pub(super) fn apply_steer<'a>(
         &'a self,
         recorder: &'a mut TurnRecorder<'_>,
@@ -198,8 +167,6 @@ where
         })
     }
 
-    /// Drains queued steering, context injection, callback resolutions and
-    /// context clearings.
     pub(super) async fn apply_controls(
         &self,
         recorder: &mut TurnRecorder<'_>,
@@ -236,10 +203,6 @@ where
                         content: content.clone(),
                         as_message,
                     })?;
-                    // The reference appends a real user turn when the caller
-                    // asks for one and marks the message injected otherwise
-                    // (`vibe/core/agent_loop/_loop.py:1104`), which is what
-                    // decides whether a compaction preserves it.
                     messages.push(if as_message {
                         ModelMessage::user(content)
                     } else {
@@ -251,8 +214,6 @@ where
                     accepted,
                     value,
                 } => {
-                    // Only a callback the projection knows about can be resolved
-                    // against it; others are late replies to a dropped turn.
                     if recorder.has_callback(&callback_id) {
                         recorder.emit(EngineEvent::CallbackResolved {
                             callback_id,
@@ -273,9 +234,6 @@ where
                         .compactor
                         .cleared_session_id(&from_session_id)
                         .map_err(EngineError::Compaction)?;
-                    // The system prompt is the harness, not the conversation:
-                    // clearing drops what was said, and the continuation is the
-                    // only instruction the next request carries.
                     messages.retain(|message| matches!(message, ModelMessage::System { .. }));
                     if !continuation.is_empty() {
                         messages.push(ModelMessage::injected_user(continuation));
@@ -302,13 +260,11 @@ where
     }
 }
 
-/// What a model call or a tool round needs to take a steer while it runs.
 pub(super) struct Steering<'a> {
     pub(super) controls: &'a TurnControlHandle,
     pub(super) messages: &'a mut Vec<ModelMessage>,
 }
 
-/// Resolves when a steer may have arrived, and never without a handle.
 pub(super) async fn steer_arrived(steering: Option<&Steering<'_>>) {
     match steering {
         Some(steering) => steering.controls.arrived().await,

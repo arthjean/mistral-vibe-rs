@@ -6,8 +6,6 @@ fn a_name_with_an_extension_is_tried_as_written() {
     assert_eq!(executable_names("server.py"), ["server.py"]);
 }
 
-/// Windows tries every `PATHEXT` extension in order, so `npx` reaches the
-/// `npx.cmd` shim; elsewhere the bare name is the only candidate.
 #[test]
 fn a_bare_name_is_tried_under_the_host_extensions() {
     let names = executable_names("npx");

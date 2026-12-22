@@ -1,20 +1,3 @@
-//! Replays the committed plugins resolve corpus against this port's resolver.
-//!
-//! `scripts/parity/plugins.py --family resolve` wrote the trees of
-//! `tests/plugins-parity/fixtures.json` into a fresh home per case, resolved
-//! them with the pinned reference's `PluginResolver` over a project, a user
-//! and a built-in root, materialized the result without remote ports, and kept
-//! a summary per case in `tests/plugins-parity/corpus.json`. This test writes
-//! the same trees, resolves and materializes them here, builds the same
-//! summary, and compares the two key by key.
-//!
-//! Diagnostic messages are left out on both sides, being this port's own
-//! prose, and so is the prompt of a skill that declares tools, whose guidance
-//! preamble is reworded. Every other difference is accounted for by a
-//! [`Tally`]: it falls under a `LEDGER` entry or the corpus's measured debt
-//! (`crate::parity::debt`), every entry and every debt group still
-//! reproduces, and the sensitivity pass measures what the comparison sees.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -31,22 +14,14 @@ use crate::plugins::native::{PLUGIN_AGENT_TYPE, PluginResolver, ResolvedPluginSe
 const FIXTURES: &str = include_str!("../../tests/plugins-parity/fixtures.json");
 const CORPUS: &str = include_str!("../../tests/plugins-parity/corpus.json");
 
-/// The cases the corpus may not fall below.
 const CASE_FLOOR: usize = 12;
 
-/// The differences this port keeps, each naming the case it holds in and the
-/// pointer into that case's summary.
 const LEDGER: &[PatternDivergence] = &[];
 
-/// The corpus as `scripts/parity/manifest.json` lists it.
 const LISTED: &str = "crates/vibe-core/tests/plugins-parity/corpus.json";
 
-/// The replay's line of the "Measured figures" table.
 const HEADING: &str = "plugins resolve parity:";
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[Note {
     scenarios: &["native-namespaces"],
     pointers: &[
@@ -66,7 +41,6 @@ const DEBT_NOTES: &[Note] = &[Note {
 
 const SKILL_PATH_METADATA: &str = "unified-harness.runtime-skill-path";
 
-/// `path` under `home`, separated by `/` as the corpus host spells it.
 fn relative(home: &Path, path: &Path) -> Value {
     json!(slashed(path.strip_prefix(home).unwrap_or(path)))
 }
@@ -78,16 +52,11 @@ fn slashed(path: &Path) -> String {
         .join("/")
 }
 
-/// `text` with `home` masked. The path after the mask keeps the host
-/// separator, as the reference's `str(Path)` does, so a Windows replay spells
-/// it with `/` like the corpus host.
 fn masked(home: &Path, text: &str) -> String {
     let text = text.replace(&home.to_string_lossy().into_owned(), "<home>");
     if !cfg!(windows) {
         return text;
     }
-    // A file URL spells a Windows path as `/C:/...`, without the verbatim
-    // prefix the canonical home carries.
     let home = home.to_string_lossy();
     let text = text.replace(
         &format!(
@@ -434,9 +403,6 @@ async fn every_plugin_tree_resolves_as_the_reference_resolves_it_or_as_the_ledge
     tally.conclude(HEADING);
 }
 
-/// Recaptures the pinned reference and asserts the committed corpus is still
-/// what it answers. The replay above runs regardless, which is what keeps a
-/// missing checkout from failing `cargo test`.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     Capture {

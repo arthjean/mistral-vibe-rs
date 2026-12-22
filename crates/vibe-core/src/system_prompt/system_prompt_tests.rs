@@ -1,5 +1,3 @@
-//! What the composition does with each input, one rule at a time.
-
 use std::path::PathBuf;
 
 use super::*;

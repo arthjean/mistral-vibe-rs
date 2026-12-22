@@ -1,5 +1,3 @@
-//! The listing cache (`.session_index.json`) and the first-user-message label.
-
 use std::fs::File;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -8,8 +6,6 @@ use serde_json::json;
 use super::*;
 
 const INDEX: &str = ".session_index.json";
-/// 2024-01-02T03:04:05Z, on a whole second so the normalized stamp has no
-/// fraction.
 const STAMP_MS: u64 = 1_704_164_645_000;
 
 fn store_in(root: &Path) -> SessionStore {
@@ -144,7 +140,6 @@ fn an_unchanged_session_is_served_from_the_cache() {
     let metadata = persisted(&store, "cached-session", "/workspace", STAMP_MS);
     store.sessions(None).expect("first listing");
 
-    // A title only the cache holds proves the metadata was not read again.
     let mut index = read_index(temporary.path());
     index[&metadata.directory]["title"] = json!("from cache");
     fs::write(
@@ -196,8 +191,6 @@ fn a_malformed_index_is_rebuilt_from_the_directories() {
     assert_eq!(sessions[0].session_id, "rebuilt-session");
     assert!(read_index(temporary.path()).contains_key(&metadata.directory));
 
-    // One malformed record discards the whole cache, including the valid
-    // entry beside it, so its stale title is not served.
     let mut index = read_index(temporary.path());
     index[&metadata.directory]["title"] = json!("stale");
     index.insert("ghost".to_owned(), json!({"session_id": "ghost"}));

@@ -1,5 +1,3 @@
-//! Agent profiles, skill discovery and the subagent manager.
-
 use std::sync::Arc;
 
 use serde_json::json;
@@ -29,12 +27,6 @@ fn builtin_agent(name: &str, kind: AgentKind) -> AgentProfile {
     }
 }
 
-/// The rename moved the profile vocabulary onto the reference names, and
-/// the permission scope each one maps to has to survive that move.
-///
-/// US-105 replaced the invented scope strings with the four reference
-/// scopes, so a file tool's path glob answers for `outside_directory` and
-/// every other tool's entry for `command_pattern`.
 #[test]
 fn reference_tool_names_keep_the_permission_scope_the_invented_names_produced() {
     for tool in ["read_file", "grep", "edit", "write_file"] {
@@ -45,11 +37,8 @@ fn reference_tool_names_keep_the_permission_scope_the_invented_names_produced() 
         );
     }
 
-    // Nothing rewrites the reference file-tool names any more.
     assert_eq!(canonical_tool_name("read_file"), "read_file");
     assert_eq!(canonical_tool_name("grep"), "grep");
-    // `bash` is the published name now, so a profile naming it must reach
-    // the tool the registry serves rather than the manual shell resource.
     assert_eq!(canonical_tool_name("bash"), "bash");
     assert_eq!(
         profile_permission_scope("bash"),
@@ -57,8 +46,6 @@ fn reference_tool_names_keep_the_permission_scope_the_invented_names_produced() 
     );
 }
 
-/// `_plan_overrides` and the accept-edits profile both name `write_file`
-/// and `edit`, so auto-approval has to resolve against those names.
 #[test]
 fn auto_approval_resolves_against_the_reference_mutating_tool_names() {
     let always = |tool: &str| {
@@ -128,8 +115,6 @@ fn agent_runtime_settings_resolve_profile_policy_without_name_conventions() {
 
     let settings = profile.runtime_settings();
 
-    // `read_file` and `grep` are published verbatim now, so a profile
-    // naming them resolves to itself rather than to an invented local name.
     assert_eq!(settings.enabled_tools, ["read_file", "edit"]);
     assert_eq!(settings.disabled_tools, ["grep"]);
     assert_eq!(settings.approval, AgentApproval::Edits);
@@ -234,9 +219,6 @@ fn allowlisted_edit_approval_does_not_expand_to_every_path() {
     );
 }
 
-/// Reference `AgentRegistry._discover`: every directory searched takes a
-/// builtin name over, so the last one wins, while a custom name keeps the
-/// first file that declared it. The skill roots are their own list.
 #[test]
 fn a_builtin_name_goes_to_the_last_directory_and_a_custom_name_to_the_first() {
     let temporary = tempfile::tempdir().expect("temporary roots");
@@ -294,9 +276,6 @@ fn a_builtin_name_goes_to_the_last_directory_and_a_custom_name_to_the_first() {
     assert_eq!(catalog.skills["probe"].body, "configured body");
 }
 
-/// A profile that does not load is skipped without an issue, as the
-/// reference only logs it, and a legacy `base_disabled` list is folded
-/// into `disabled_tools` on disk.
 #[test]
 fn unloadable_profiles_are_skipped_and_legacy_ones_rewritten() {
     let temporary = tempfile::tempdir().expect("temporary roots");
@@ -337,8 +316,6 @@ fn a_display_name_defaults_to_the_title_cased_file_stem() {
     assert_eq!(title_from_name("my-AGENT"), "My Agent");
 }
 
-/// Writes the child's prompt to its transcript, which is what a running
-/// child does first and what saves its session.
 fn record_prompt(context: &ChildContext) {
     let store = &context.store;
     let mut metadata = store
@@ -373,8 +350,6 @@ impl SubagentRunner for FakeSubagent {
     }
 }
 
-/// A subagent that opens the span its own turn would open, which is what
-/// makes the delegation path itself measurable.
 struct TracingSubagent;
 
 impl SubagentRunner for TracingSubagent {
@@ -401,10 +376,6 @@ impl SubagentRunner for TracingSubagent {
     }
 }
 
-/// US-016: a delegation is awaited inside the tool span that asked for it,
-/// so the child's own agent span hangs off that span rather than opening a
-/// second trace, and it publishes the child conversation id the way
-/// reference `_loop.py` does, one `agent_span` per loop.
 #[tokio::test]
 async fn a_delegated_turn_hangs_off_the_tool_span_that_asked_for_it() {
     let _exclusive = crate::tracing::harness::exclusive();
@@ -537,8 +508,6 @@ async fn delegation_uses_independent_child_sessions_and_bounded_depth() {
         .await
         .expect("same-millisecond delegation completes");
     assert_ne!(effect.child_session_id, second.child_session_id);
-    // Both children are linked into the parent's record, and neither is a
-    // session of its own in the parent's store.
     assert_eq!(
         store
             .open("parent")

@@ -2,9 +2,6 @@ use std::collections::BTreeMap;
 
 use super::merge_headers;
 
-/// A header named again in another case replaces the first spelling's value
-/// rather than travelling beside it, which is where this port departs from
-/// the reference's dictionary merge (`docs/parity.md`, accepted divergences).
 #[test]
 fn a_header_named_in_another_case_is_sent_once() {
     let mut headers = vec![

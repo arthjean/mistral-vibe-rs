@@ -1,20 +1,3 @@
-//! The system message every request of a session opens with.
-//!
-//! Reference `get_universal_system_prompt` (`vibe/core/system_prompt.py`)
-//! joins up to eleven sections with a blank line: the configured prompt with
-//! its date filled in, the headless directive, the commit trailer, the model
-//! name, then (under `include_prompt_detail`) the operating system and shell,
-//! the skills, the subagents and the scratchpad, and finally (under
-//! `include_project_context`) the repository snapshot or the dangerous
-//! directory notice, the other open roots, and the `AGENTS.md` documents.
-//! [`compose`] reproduces that order and every condition in it.
-//!
-//! The words are this port's own. `NOTICE` forbids shipping the reference's
-//! prompt files and the prose its module writes, so every builtin prompt,
-//! template and fixed sentence here covers the same directives in different
-//! wording, and the parity oracle compares the structure and the data a
-//! section carries rather than its prose (`docs/parity.md`, row 19).
-
 use std::path::{Path, PathBuf};
 
 use crate::prompt::library::{PromptFileError, UtilityPrompt, resolve_prompt, with_md_suffix};
@@ -28,13 +11,10 @@ mod system_prompt_tests;
 pub use project_context::{GitContext, ProjectContextSettings, git_context, parse_git_log};
 pub use template::safe_substitute;
 
-/// The setting a system prompt identifier is read from.
 pub const SYSTEM_PROMPT_SETTING: &str = "system_prompt_id";
 
-/// The system prompt a configuration that names none runs under.
 pub const DEFAULT_SYSTEM_PROMPT: &str = "cli";
 
-/// A builtin system prompt. Reference `SystemPrompt`, in its declaration order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemPrompt {
     Cli,
@@ -64,7 +44,6 @@ impl SystemPrompt {
         }
     }
 
-    /// The shipped text, trimmed as the reference trims every prompt it reads.
     #[must_use]
     pub fn text(self) -> &'static str {
         match self {
@@ -77,8 +56,6 @@ impl SystemPrompt {
     }
 }
 
-/// The two experiment variants the reference bundles beside its builtins,
-/// which a `system_prompt_id` reaches through the bundled-file fallback.
 const BUNDLED_VARIANTS: [(&str, &str); 2] = [
     (
         "cli_2026-07_v2",
@@ -90,9 +67,6 @@ const BUNDLED_VARIANTS: [(&str, &str); 2] = [
     ),
 ];
 
-/// The text of a file the reference ships in its prompt directory, by file
-/// name. Every one of them is reachable as a system prompt: reference
-/// `load_system_prompt` admits any bundled `.md` file an identifier names.
 fn bundled_file(file_name: &str) -> Option<&'static str> {
     let stem = file_name.strip_suffix(".md")?;
     SystemPrompt::ALL
@@ -113,18 +87,6 @@ fn bundled_file(file_name: &str) -> Option<&'static str> {
         })
 }
 
-/// The text `prompt_id` names, searching `directories` (the project prompt
-/// directories, then the user one) before the builtins.
-///
-/// Reference `load_system_prompt` over `load_prompt`: the builtins are the
-/// five [`SystemPrompt`] members and, behind them, a bundled file of exactly
-/// the name the identifier gives. An identifier that answers to none of them
-/// is an error naming the five builtins and the directories.
-///
-/// # Errors
-///
-/// [`PromptFileError::InvalidId`] for an identifier that is not a bare file
-/// name, [`PromptFileError::Missing`] for one nothing answers to.
 pub fn load_system_prompt(
     prompt_id: &str,
     directories: &[PathBuf],
@@ -133,8 +95,6 @@ pub fn load_system_prompt(
         .into_iter()
         .map(|prompt| (prompt.id(), prompt.text()))
         .collect::<Vec<_>>();
-    // Reference `load_system_prompt` keys the bundled file under the lowercase
-    // identifier with `setdefault`, so a member of the same name wins.
     let lowered = prompt_id.to_lowercase();
     if let Some(text) = bundled_file(&with_md_suffix(prompt_id)) {
         builtins.push((&lowered, text));
@@ -142,16 +102,11 @@ pub fn load_system_prompt(
     resolve_prompt(prompt_id, SYSTEM_PROMPT_SETTING, directories, &builtins)
 }
 
-/// Today's date as the base prompt's `$current_date` spells it:
-/// `YYYY-MM-DD (Weekday)`, in the local time zone. Reference
-/// `_format_current_date`, which reads `date.today()`.
 #[must_use]
 pub fn current_date() -> String {
     format_date(jiff::Zoned::now().date())
 }
 
-/// `date` as `YYYY-MM-DD (Weekday)`, with the English day names `strftime`
-/// writes under the C locale.
 #[must_use]
 pub fn format_date(date: jiff::civil::Date) -> String {
     let weekday = match date.weekday() {
@@ -171,8 +126,6 @@ pub fn format_date(date: jiff::civil::Date) -> String {
     )
 }
 
-/// The platform name the prompt states. Reference `get_platform_display_name`,
-/// whose fallback for an unlisted platform is `Unix-like`.
 #[must_use]
 pub fn platform_display_name() -> &'static str {
     match std::env::consts::OS {
@@ -186,28 +139,16 @@ pub fn platform_display_name() -> &'static str {
     }
 }
 
-/// The shell the operating system section describes.
-///
-/// Reference `_get_tool_aware_os_system_prompt`: a POSIX host names `$SHELL`;
-/// a Windows session that publishes the `git_bash` tool, or failing that the
-/// `powershell` one, gets that shell's rules; any other Windows session gets
-/// the rules of the shell the legacy command tool resolves to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellEnvironment {
-    /// A POSIX host; the value is `$SHELL`, or `sh` when it is unset.
     Posix { shell: String },
-    /// Windows with the `git_bash` tool published.
     GitBashTool,
-    /// Windows with the `powershell` tool published and no `git_bash`.
     PowerShellTool,
-    /// Windows driving a detected Git Bash through the command tool.
     Bash { executable: String },
-    /// Windows driving `cmd.exe` through the command tool.
     Cmd { executable: String },
 }
 
 impl ShellEnvironment {
-    /// What this host offers a session publishing `available_tools`.
     #[must_use]
     pub fn detect(available_tools: &[String]) -> Self {
         if !cfg!(windows) {
@@ -220,8 +161,6 @@ impl ShellEnvironment {
         )
     }
 
-    /// The Windows answer for a session publishing `available_tools` on a host
-    /// whose command tool resolves to `resolved`.
     #[must_use]
     pub fn for_windows(
         available_tools: &[String],
@@ -245,7 +184,6 @@ impl ShellEnvironment {
     }
 }
 
-/// One skill as the prompt lists it. Reference `SkillInfo`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptSkill {
     pub name: String,
@@ -255,58 +193,41 @@ pub struct PromptSkill {
     pub user_invocable: bool,
 }
 
-/// One subagent as the prompt lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptSubagent {
     pub name: String,
     pub description: String,
 }
 
-/// What the project half of the prompt reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectInputs {
-    /// The session's working directory.
     pub cwd: PathBuf,
-    /// The operator's home, which the dangerous directory table hangs off.
     pub home: Option<PathBuf>,
     pub settings: ProjectContextSettings,
-    /// The open project roots, resolved: the trusted working directory, then
-    /// the `--add-dir` entries. Reference `HarnessFilesManager.project_roots`.
     pub project_roots: Vec<PathBuf>,
-    /// Where the user-level `AGENTS.md` lives, and what it says.
     pub user_instructions: (PathBuf, String),
-    /// The project `AGENTS.md` documents, outermost first.
     pub project_instructions: Vec<(PathBuf, String)>,
 }
 
-/// Everything [`compose`] reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SystemPromptInputs {
-    /// The `system_prompt_id` the base was loaded under.
     pub prompt_id: String,
-    /// The configured prompt's text, before its date is filled in.
     pub base: String,
-    /// What `$current_date` becomes. See [`current_date`].
     pub current_date: String,
     pub headless: bool,
     pub include_commit_signature: bool,
     pub include_model_info: bool,
     pub include_prompt_detail: bool,
     pub include_project_context: bool,
-    /// The alias of the model the session runs.
     pub model_alias: String,
     pub platform: String,
     pub shell: ShellEnvironment,
-    /// The skills the session can load, in discovery order.
     pub skills: Vec<PromptSkill>,
-    /// The subagents the session can start, in registry order.
     pub subagents: Vec<PromptSubagent>,
-    /// The session's scratchpad; a subagent has none.
     pub scratchpad: Option<PathBuf>,
     pub project: ProjectInputs,
 }
 
-/// Which part of the prompt a section is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SectionKind {
     Base,
@@ -324,7 +245,6 @@ pub enum SectionKind {
 }
 
 impl SectionKind {
-    /// The name the parity corpus records the section under.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -350,20 +270,15 @@ pub struct PromptSection {
     pub text: String,
 }
 
-/// The composed prompt, with what its data-bearing sections were built from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComposedSystemPrompt {
     pub sections: Vec<PromptSection>,
-    /// The repository snapshot, when the project context section carries one.
     pub git: Option<GitContext>,
-    /// The dangerous directory the working directory is, when it is one.
     pub dangerous: Option<&'static str>,
-    /// The open roots listed besides the working directory.
     pub additional_directories: Vec<PathBuf>,
 }
 
 impl ComposedSystemPrompt {
-    /// The system message: every section, separated by a blank line.
     #[must_use]
     pub fn text(&self) -> String {
         self.sections
@@ -374,7 +289,6 @@ impl ComposedSystemPrompt {
     }
 }
 
-/// Reference `get_universal_system_prompt`.
 #[must_use]
 pub fn compose(inputs: &SystemPromptInputs) -> ComposedSystemPrompt {
     let mut composed = ComposedSystemPrompt {
@@ -484,8 +398,6 @@ pub fn compose(inputs: &SystemPromptInputs) -> ComposedSystemPrompt {
     composed
 }
 
-/// The directive a run with no human behind it carries. Reference
-/// `_get_headless_section`.
 pub const HEADLESS_SECTION: &str = "# Headless Mode\n\n\
      Nobody is at the keyboard for this run.\n\
      Ask no questions, request no confirmation and wait for no input.\n\
@@ -493,10 +405,6 @@ pub const HEADLESS_SECTION: &str = "# Headless Mode\n\n\
      Finish the whole task in one pass and deliver a complete final result.\n\
      This replaces any earlier instruction to pause for confirmation or to ask the user.";
 
-/// Reference `_add_commit_signature`. The `Co-Authored-By` trailer is
-/// reproduced as the reference writes it: it lands in the repository's history,
-/// where hosts parse it to credit the co-author. The signature line above it is
-/// this port's own wording.
 const COMMIT_SIGNATURE: &str = "Make commits with the `git commit` shell command.\n\
      End every commit message with the trailer below, which credits Mistral Vibe as a co-author.\n\
      Always follow this layout exactly:\n\n\
@@ -506,7 +414,6 @@ const COMMIT_SIGNATURE: &str = "Make commits with the `git commit` shell command
      Co-Authored-By: Mistral Vibe <vibe@mistral.ai>\n\
      ```";
 
-/// Reference `_get_os_system_prompt`.
 fn operating_system_section(platform: &str, shell: &ShellEnvironment) -> String {
     match shell {
         ShellEnvironment::Posix { shell } => {
@@ -555,9 +462,6 @@ const POWERSHELL_RULES: &str = "### SHELL RULES FOR THIS HOST (MANDATORY):\n\
      - Where no dedicated Vibe tool fits, prefer `Get-ChildItem`, `Get-Content` and `Select-String` to Unix-only commands\n\
      ### CHECK THAT A COMMAND SUITS THIS PLATFORM BEFORE PROPOSING IT";
 
-/// Reference `_get_available_skills_section`: the model sees the skills it may
-/// load, sorted by name, and learns how a `/name` message invokes one when any
-/// skill is user-invocable.
 fn skills_section(skills: &[PromptSkill]) -> Option<String> {
     let mut model: Vec<&PromptSkill> = skills
         .iter()
@@ -618,7 +522,6 @@ fn skills_section(skills: &[PromptSkill]) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// Python's `html.escape` with `quote=True`.
 #[must_use]
 pub fn html_escape(value: &str) -> String {
     value
@@ -629,7 +532,6 @@ pub fn html_escape(value: &str) -> String {
         .replace('\'', "&#x27;")
 }
 
-/// Reference `_get_available_subagents_section`, in registry order.
 fn subagents_section(subagents: &[PromptSubagent]) -> Option<String> {
     if subagents.is_empty() {
         return None;
@@ -645,7 +547,6 @@ fn subagents_section(subagents: &[PromptSubagent]) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// Reference `_get_scratchpad_section`.
 fn scratchpad_section(scratchpad: &Path) -> String {
     format!(
         "# Scratchpad Directory\n\n\
@@ -658,9 +559,6 @@ fn scratchpad_section(scratchpad: &Path) -> String {
     )
 }
 
-/// Reference `get_agents_md_section`: the user document, then the project
-/// ones under a heading of their own, inside the `agents_doc` wrapper, or
-/// nothing when no document has content.
 #[must_use]
 pub fn instructions_section(
     user: &(PathBuf, String),
@@ -694,9 +592,6 @@ pub fn instructions_section(
     ))
 }
 
-/// Which dangerous directory `path` is, if any. Reference
-/// `is_dangerous_directory`, whose table compares the resolved path with the
-/// home directory as the environment spells it and with five system folders.
 #[must_use]
 pub fn dangerous_directory(path: &Path, home: Option<&Path>) -> Option<&'static str> {
     let path = crate::platform::resolve_lenient(path);

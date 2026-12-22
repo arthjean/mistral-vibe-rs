@@ -1,16 +1,3 @@
-//! One worktree Vibe created, and the sweep that reclaims the unused ones.
-//!
-//! Reference `ManagedWorktree` (`vibe/core/git/worktree/repository.py:679-1099`).
-//! A worktree is addressed by a path inside it, and [`ManagedWorktree::at`]
-//! returning [`None`] settles whether this port owns it: an unclaimed directory
-//! belongs to someone else, and the caller chooses how to react.
-//!
-//! Removing a worktree that still holds work saves the work first, as a commit
-//! under [`SNAPSHOT_REF_PREFIX`] that nothing checks out, so explicit deletion
-//! and automatic retention can reclaim a directory without making its content
-//! unrecoverable. A snapshot that cannot be written is the one reason left to
-//! keep the directory.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,17 +12,10 @@ use super::{
     WorktreeRecoveryRecord, WorktreeRepository, validate_existing_worktree,
 };
 
-/// The namespace snapshots are written to. It sits in `refs/vibe/`, outside
-/// `refs/heads/`, which keeps them out of branch listings and out of pushes
-/// (`vibe/core/git/worktree/repository.py:35-38`).
 pub const SNAPSHOT_REF_PREFIX: &str = "refs/vibe/reaped";
 
-/// The index a snapshot is staged through, inside the worktree's own git
-/// directory, so the worktree's index is untouched and the file goes away with
-/// the worktree (`vibe/core/git/worktree/repository.py:113-146`).
 const SNAPSHOT_INDEX: &str = "index.vibe-snapshot";
 
-/// How a release ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorktreeReleaseOutcome {
     Removed,
@@ -43,12 +23,10 @@ pub enum WorktreeReleaseOutcome {
     KeptInUse,
     KeptUnmanaged,
     NotFound,
-    /// A reap its requester withdrew before it could complete.
     KeptCancelled,
 }
 
 impl WorktreeReleaseOutcome {
-    /// The wire spelling, which is the reference enum's value.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -62,7 +40,6 @@ impl WorktreeReleaseOutcome {
     }
 }
 
-/// What releasing a worktree did (`vibe/core/git/worktree/repository.py:195-206`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeRelease {
     pub outcome: WorktreeReleaseOutcome,
@@ -70,8 +47,6 @@ pub struct WorktreeRelease {
     pub branch: Option<String>,
     pub branch_deleted: bool,
     pub reasons: Vec<String>,
-    /// The ref that saved a removed worktree's leftover changes, or [`None`]
-    /// when it was clean.
     pub snapshot_ref: Option<String>,
 }
 
@@ -87,7 +62,6 @@ impl WorktreeRelease {
         }
     }
 
-    /// The release of a directory that is not Vibe's.
     #[must_use]
     pub fn kept_unmanaged() -> Self {
         Self::outcome(WorktreeReleaseOutcome::KeptUnmanaged)
@@ -104,28 +78,18 @@ impl WorktreeRelease {
     }
 }
 
-/// Where a retained worktree's session sits when mapped back onto the
-/// repository it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetainedRepositoryMapping {
     pub root: PathBuf,
     pub cwd: PathBuf,
 }
 
-/// A worktree Vibe created, addressed through its claim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedWorktree {
     claim: WorktreeClaim,
 }
 
 impl PreparedWorktree {
-    /// Records everything in the worktree as a commit on a ref no checkout
-    /// uses, and returns that ref.
-    ///
-    /// Untracked files go in, ignored files stay out. A separate index does the
-    /// writing, so an error leaves the worktree untouched, and the caller reads
-    /// an error as the instruction to retain the worktree instead of deleting it
-    /// (`vibe/core/git/worktree/repository.py:113-146`).
     pub fn snapshot(&self) -> Result<String, WorktreeError> {
         let reference = format!("{SNAPSHOT_REF_PREFIX}/{}", self.name);
         let failed = |error: &dyn std::fmt::Display| {
@@ -182,12 +146,6 @@ impl ManagedWorktree {
         Self { claim }
     }
 
-    /// The managed worktree `cwd` sits in, or [`None`] outside every one.
-    ///
-    /// Deliberately not conditioned on the record existing: a caller that
-    /// deletes the record with [`ManagedWorktree::forget`] and only then drops
-    /// its holder still has to find the claim
-    /// (`vibe/core/git/worktree/repository.py:690-696`).
     #[must_use]
     pub fn at(managed: &ManagedRoot, cwd: &Path) -> Option<Self> {
         WorktreeClaim::locate(managed, cwd).map(Self::new)
@@ -203,7 +161,6 @@ impl ManagedWorktree {
         &self.claim.name
     }
 
-    /// The worktree's directory.
     #[must_use]
     pub fn root(&self) -> PathBuf {
         self.claim
@@ -213,9 +170,6 @@ impl ManagedWorktree {
             .join(&self.claim.name)
     }
 
-    /// Where `cwd` sits in the repository a retained worktree came from, or
-    /// [`None`] when the worktree was not retained
-    /// (`vibe/core/git/worktree/repository.py:707-720`).
     #[must_use]
     pub fn retained_repository_mapping(&self, cwd: &Path) -> Option<RetainedRepositoryMapping> {
         let recovery = self.claim.read_recovery()?;
@@ -231,9 +185,6 @@ impl ManagedWorktree {
         })
     }
 
-    /// Keeps the sweep off this worktree until a resolved session installs its
-    /// own holder, or [`None`] when there is no record to hold
-    /// (`vibe/core/git/worktree/repository.py:722-729`).
     pub fn hold_for_attachment(&self) -> Result<Option<PendingSessionHold>, WorktreeError> {
         let holder_id = format!("attach-{}", crate::session_id::random_hex::<16>());
         let _lock = PruneLock::acquire(self.claim.managed())?;
@@ -247,11 +198,6 @@ impl ManagedWorktree {
         }))
     }
 
-    /// Registers `session_id` as standing in this worktree, turning the
-    /// pending hold into it, and ends the preparation marker.
-    ///
-    /// A directory with no record is not Vibe's to hold, so holding it only
-    /// releases the pending hold (`vibe/core/git/worktree/repository.py:731-749`).
     pub fn hold(
         &self,
         session_id: &str,
@@ -290,17 +236,10 @@ impl ManagedWorktree {
         self.claim.holders()
     }
 
-    /// Erases the record when the caller already took the worktree away.
     pub fn forget(&self) {
         self.claim.delete();
     }
 
-    /// Snapshots and removes the oldest inactive managed worktrees until at
-    /// most `limit` remain, answering how many it removed.
-    ///
-    /// Oldest by claim time. A worktree being prepared or held is skipped and
-    /// still counts against the limit, and one whose snapshot or removal fails
-    /// is kept and logged (`vibe/core/git/worktree/repository.py:751-800`).
     pub fn prune(managed: &ManagedRoot, limit: usize) -> Result<usize, WorktreeError> {
         let _lock = PruneLock::acquire(managed)?;
         Self::reclaim_abandoned_reservations(managed);
@@ -320,8 +259,6 @@ impl ManagedWorktree {
             .map(|(_, reap_requested, claim)| (reap_requested, claim));
         let mut excess = claimed.len().saturating_sub(limit);
         let mut removed = 0;
-        // A worktree whose reap is pending is finished whatever the limit, so
-        // a reap a holder deferred completes on the next sweep.
         for (reap_requested, claim) in claimed {
             if !reap_requested && excess == 0 {
                 continue;
@@ -361,9 +298,6 @@ impl ManagedWorktree {
         Ok(removed)
     }
 
-    /// Settles reservations whose preparation died: a directory that became a
-    /// worktree gets its base commit recorded, and an empty one is deleted with
-    /// the branch it created (`vibe/core/git/worktree/repository.py:802-841`).
     fn reclaim_abandoned_reservations(managed: &ManagedRoot) {
         for claim in WorktreeClaim::all(managed) {
             let Some(record) = claim.read() else {
@@ -404,13 +338,6 @@ impl ManagedWorktree {
         }
     }
 
-    /// Releases this worktree for `session_id`, removing it when nobody else
-    /// holds it.
-    ///
-    /// [`None`] means the caller never held it, as with a delete that lands
-    /// once the session has ended; the remaining holders must all have left
-    /// first. Releasing a retained worktree throws away its snapshot
-    /// (`vibe/core/git/worktree/repository.py:848-882`).
     pub fn release(&self, session_id: Option<&str>) -> Result<WorktreeRelease, WorktreeError> {
         let Some(record) = self.claim.read() else {
             if session_id.is_none()
@@ -447,9 +374,6 @@ impl ManagedWorktree {
         self.release_unheld(&record, false)
     }
 
-    /// The sessions standing in this worktree other than `session_id`, which
-    /// never counts as in the way of its own question
-    /// (`vibe/core/git/worktree/record.py:273-278`).
     #[must_use]
     pub fn holders_excluding(&self, session_id: Option<&str>) -> BTreeSet<String> {
         let mut held_by = self.claim.holders();
@@ -459,9 +383,6 @@ impl ManagedWorktree {
         held_by
     }
 
-    /// The outcome a release would have, without touching anything: `Removed`
-    /// means a removal now would succeed. The asking session is discounted
-    /// and no holder is released (`vibe/core/git/worktree/repository.py:993-1038`).
     pub fn probe_release(
         &self,
         session_id: Option<&str>,
@@ -502,10 +423,6 @@ impl ManagedWorktree {
             .with_branch(&record.branch))
     }
 
-    /// Removes a worktree whose discard the caller confirmed: no snapshot,
-    /// and the branch goes with it when Vibe created it unless `delete_branch`
-    /// answers otherwise. The asking session is discounted
-    /// (`vibe/core/git/worktree/repository.py:1040-1089`).
     pub fn force_release(
         &self,
         session_id: Option<&str>,
@@ -517,8 +434,6 @@ impl ManagedWorktree {
             ));
         };
         let root = self.root();
-        // Before the in-use check: a stale claim whose directory is gone is
-        // forgotten rather than kept in use by a leftover starting marker.
         if !root.is_dir() {
             self.claim.delete();
             return Ok(WorktreeRelease::outcome(WorktreeReleaseOutcome::NotFound));
@@ -546,13 +461,6 @@ impl ManagedWorktree {
         })
     }
 
-    /// Snapshots and removes this worktree once nobody holds it, recording the
-    /// request so the reap completes later when a holder is still in the way.
-    ///
-    /// A requester names itself with the request it makes, which a
-    /// cancellation can then withdraw: a request already withdrawn is refused
-    /// as cancelled rather than recorded again
-    /// (`vibe/core/git/worktree/repository.py:1091-1117`).
     pub fn reap(&self, request: Option<(&str, &str)>) -> Result<WorktreeRelease, WorktreeError> {
         let record = {
             let _lock = self.claim.locked()?;
@@ -585,9 +493,6 @@ impl ManagedWorktree {
         self.reap_requested(&record)
     }
 
-    /// Completes a reap asked for earlier, once its last holder is gone, and
-    /// answers [`None`] when none is pending
-    /// (`vibe/core/git/worktree/repository.py:1119-1124`).
     pub fn reap_if_requested(&self) -> Result<Option<WorktreeRelease>, WorktreeError> {
         match self.claim.read() {
             Some(record) if record.reap_requested => self.reap_requested(&record).map(Some),
@@ -595,12 +500,6 @@ impl ManagedWorktree {
         }
     }
 
-    /// Withdraws a pending reap while the worktree is still there.
-    ///
-    /// With no requester every pending reap is withdrawn. A requester withdraws
-    /// the request it names, or its current one, and the withdrawn identity is
-    /// remembered so the request arriving late is refused
-    /// (`vibe/core/git/worktree/repository.py:1126-1166`).
     pub fn cancel_reap(
         &self,
         requester_id: Option<&str>,
@@ -679,8 +578,6 @@ impl ManagedWorktree {
         }
     }
 
-    /// Retention's removal: always snapshot, record how to recover, then
-    /// remove (`vibe/core/git/worktree/repository.py:899-955`).
     fn prune_with_snapshot(&self) -> Result<WorktreeRelease, WorktreeError> {
         let Some(record) = self.claim.read() else {
             return Ok(WorktreeRelease::outcome(
@@ -747,12 +644,6 @@ impl ManagedWorktree {
         })
     }
 
-    /// Puts back the retained worktree `cwd` sits in, answering whether it
-    /// recreated one.
-    ///
-    /// `cwd` has to lie inside the worktree. A worktree that is still there is
-    /// validated and its recovery record consumed; one that is gone is
-    /// recreated from its snapshot (`vibe/core/git/worktree/repository.py:957-1009`).
     pub fn restore(&self, cwd: &Path) -> Result<bool, WorktreeError> {
         let requested = resolve_lenient(&expand_home(cwd));
         let root = self.root();
@@ -786,8 +677,6 @@ impl ManagedWorktree {
                 format!("a restore is already in progress for `{}`", root.display()),
             ));
         }
-        // A restore interrupted between its mkdir and its record leaves only
-        // the empty reservation, which is removed so the restore can be retried.
         if !root.is_symlink()
             && root.is_dir()
             && fs::read_dir(root).is_ok_and(|mut entries| entries.next().is_none())
@@ -823,16 +712,6 @@ impl ManagedWorktree {
         Ok(true)
     }
 
-    /// The removal a release performs once nobody holds the worktree.
-    ///
-    /// Unsaved changes call for a snapshot, not for keeping the directory: a
-    /// dirty worktree gets snapshotted and then removed, and it survives only
-    /// when that snapshot cannot be written. Holders are checked again just
-    /// before the removal, which narrows the window a session in another
-    /// process could join in (`vibe/core/git/worktree/repository.py:1011-1099`).
-    ///
-    /// A reap always snapshots, records how to recover, and gives up when its
-    /// request was withdrawn during the inspection.
     fn release_unheld(
         &self,
         record: &WorktreeRecord,
@@ -937,9 +816,6 @@ impl ManagedWorktree {
     }
 }
 
-/// Recreates a saved working directory git did not restore, since git stores
-/// neither empty directories nor ignored-only trees
-/// (`vibe/core/git/worktree/repository.py:1170-1180`).
 fn ensure_saved_directory(name: &str, requested: &Path) -> Result<(), WorktreeError> {
     if requested.is_dir() {
         return Ok(());

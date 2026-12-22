@@ -1,11 +1,3 @@
-//! The portable snapshot a resolved plugin set projects to.
-//!
-//! Reference `vibe/core/plugins/_snapshot.py` for the model and
-//! `vibe/core/plugins/_adapter.py` for the projection. Only identity and the
-//! catalog travel: host paths become [`PluginPathRef`]s, and late-bound values
-//! (hook environment values, MCP definitions, credentials) stay out, so two
-//! resolves of one tree produce one byte string.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -19,7 +11,6 @@ use super::native::{PluginDescriptor, ResolvedPluginSet};
 use super::paths::{PluginPathRef, plugin_path_ref};
 use crate::text::sha256_hex;
 
-/// The hook environment names the host injects, which a snapshot omits.
 pub const HOST_HOOK_ENVIRONMENT: [&str; 2] = ["PLUGIN_ROOT", "PLUGIN_DATA"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,7 +123,6 @@ pub struct PluginToolGroupSnapshot {
     pub tools: Vec<PluginToolSnapshot>,
 }
 
-/// What a plugin tool is routed to. Reference `PluginSourceKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PluginSourceKind {
@@ -154,14 +144,12 @@ pub struct PluginToolRouteSnapshot {
 }
 
 impl PluginToolRouteSnapshot {
-    /// The `(group, function)` pair routes are keyed by.
     #[must_use]
     pub fn key(&self) -> (String, String) {
         (self.group_name.clone(), self.function_name.clone())
     }
 }
 
-/// Reference `ResolvedPluginSnapshot`, version 1.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolvedPluginSnapshot {
@@ -203,18 +191,12 @@ impl Default for ResolvedPluginSnapshot {
     }
 }
 
-/// A component or path naming a plugin the snapshot does not list.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("snapshot references unknown plugins: {names:?}")]
 pub struct PluginSnapshotIdentityError {
     pub names: Vec<String>,
 }
 
-/// Orders every collection canonically. Reference `build_plugin_snapshot`.
-///
-/// # Errors
-///
-/// A component that names a plugin `entries` does not hold.
 pub fn build_plugin_snapshot(
     mut snapshot: ResolvedPluginSnapshot,
 ) -> Result<ResolvedPluginSnapshot, PluginSnapshotIdentityError> {
@@ -262,13 +244,6 @@ fn route_sort_key(route: &PluginToolRouteSnapshot) -> [&str; 5] {
     ]
 }
 
-/// Checks that each component, along with each path it refers to, belongs to a
-/// plugin the snapshot lists.
-/// Reference `validate_resolved_plugin_snapshot`.
-///
-/// # Errors
-///
-/// The unknown names, sorted.
 pub fn validate_resolved_plugin_snapshot(
     snapshot: &ResolvedPluginSnapshot,
 ) -> Result<(), PluginSnapshotIdentityError> {
@@ -334,27 +309,15 @@ pub fn validate_resolved_plugin_snapshot(
     }
 }
 
-/// The bytes a pinned session stores. Reference `snapshot_bytes`.
-///
-/// # Errors
-///
-/// A value canonical JSON cannot carry.
 pub fn snapshot_bytes(snapshot: &ResolvedPluginSnapshot) -> Result<Vec<u8>, CanonicalJsonError> {
     let value = serde_json::to_value(snapshot).unwrap_or(Value::Null);
     canonical_json(&value)
 }
 
-/// Reference `snapshot_digest`.
-///
-/// # Errors
-///
-/// As [`snapshot_bytes`].
 pub fn snapshot_digest(snapshot: &ResolvedPluginSnapshot) -> Result<String, CanonicalJsonError> {
     snapshot_bytes(snapshot).map(|bytes| sha256_hex(&bytes))
 }
 
-/// The snapshot spelling of a source format, `None` for one no surviving
-/// plugin can have. Reference `_SOURCE_FORMATS`.
 #[must_use]
 pub fn snapshot_source_format(format: DetectedPluginFormat) -> Option<&'static str> {
     match format {
@@ -367,7 +330,6 @@ pub fn snapshot_source_format(format: DetectedPluginFormat) -> Option<&'static s
     }
 }
 
-/// The identity entry of one plugin. Reference `plugin_identity`.
 #[must_use]
 pub fn plugin_identity(plugin: &PluginDescriptor) -> PluginSnapshotEntry {
     PluginSnapshotEntry {
@@ -381,8 +343,6 @@ pub fn plugin_identity(plugin: &PluginDescriptor) -> PluginSnapshotEntry {
     }
 }
 
-/// Projects a materialized plugin set into its snapshot. Reference
-/// `build_snapshot`.
 #[must_use]
 pub fn build_snapshot(materialized: &MaterializedPluginSet) -> ResolvedPluginSnapshot {
     let resolution = &materialized.resolution;
@@ -445,8 +405,6 @@ pub fn build_snapshot(materialized: &MaterializedPluginSet) -> ResolvedPluginSna
             })
             .collect(),
     };
-    // Every component above is owned by a resolved plugin, so the identity
-    // check cannot fail; the unordered projection is the fallback regardless.
     build_plugin_snapshot(snapshot.clone()).unwrap_or(snapshot)
 }
 
@@ -546,8 +504,6 @@ fn hooks(resolution: &ResolvedPluginSet) -> Vec<PluginHookSnapshot> {
         .collect()
 }
 
-/// The environment names a hook snapshot records: everything the host does
-/// not inject, sorted. Reference `hook_environment_names`.
 #[must_use]
 pub fn hook_environment_names<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
     let mut names: Vec<String> = names

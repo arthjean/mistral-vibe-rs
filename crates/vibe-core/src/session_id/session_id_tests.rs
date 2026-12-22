@@ -1,7 +1,5 @@
 use super::*;
 
-/// US-158: the shape is the reference's, and every segment is hexadecimal, so
-/// an identifier this port mints validates wherever a stored one does.
 #[test]
 fn a_minted_identifier_is_uuid_shaped() {
     let minted = generate_session_id(None);
@@ -22,8 +20,6 @@ fn a_minted_identifier_is_uuid_shaped() {
     );
 }
 
-/// US-158: the trailing segment is the identity a rotation carries over, and
-/// two rotations of the same session differ only in their heads.
 #[test]
 fn a_rotation_keeps_the_trailing_segment_and_refreshes_the_head() {
     let original = generate_session_id(None);
@@ -42,8 +38,6 @@ fn a_rotation_keeps_the_trailing_segment_and_refreshes_the_head() {
     );
 }
 
-/// US-158: an identifier this port did not mint still rotates, because the
-/// right split the reference performs has no shape requirement.
 #[test]
 fn an_identifier_without_the_shape_still_yields_a_suffix() {
     assert_eq!(extract_suffix("client-named-session"), "session");
@@ -52,9 +46,6 @@ fn an_identifier_without_the_shape_still_yields_a_suffix() {
     assert!(rotate_session_id("bare").ends_with("-bare"));
 }
 
-/// US-158: an identifier whose trailing segment is empty rotates onto a fresh
-/// one rather than onto nothing, which is what the reference's
-/// `suffix or token_hex(6)` does with the same input.
 #[test]
 fn an_empty_suffix_is_replaced_rather_than_carried() {
     let rotated = rotate_session_id("trailing-");

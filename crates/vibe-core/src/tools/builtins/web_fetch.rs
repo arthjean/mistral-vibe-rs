@@ -1,11 +1,3 @@
-//! The `web_fetch` tool: one URL, rendered as text.
-//!
-//! Redirects are followed by hand, to a bound and only within the origin the
-//! operator approved, because a redirect chain is a way to reach a host the
-//! operator never approved. An HTML body is converted to Markdown the way the
-//! reference converts it (see [`markdown`]), because the Markdown is what its
-//! model reads.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,14 +17,6 @@ use crate::tools::{
     ToolInvocation, ToolOutputSink, ToolPresentationKind, ToolSource, ToolSpec,
 };
 
-/// Directive coverage for `web_fetch`.
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | The tool retrieves the content of one URL | "Retrieve one web page" |
-/// | HTML is converted to Markdown before the model sees it | "HTML arrives as Markdown" |
-/// | Long pages are truncated | "a long page is truncated" |
-/// | The timeout is optional and capped | the `timeout` description, "at most 120" |
 pub(super) fn web_fetch_spec() -> ToolSpec {
     ToolSpec {
         name: "web_fetch".to_owned(),
@@ -63,18 +47,11 @@ pub(super) fn web_fetch_spec() -> ToolSpec {
     }
 }
 
-/// The target of a `web_fetch` call, refused before any network access when it
-/// is empty or carries a scheme other than http.
 pub(super) fn fetch_url(arguments: &Value) -> Result<Url, ToolError> {
     let raw = arguments["url"].as_str().unwrap_or_default().trim();
     if raw.is_empty() {
-        // Reference `_validate_args`: every argument the tool refuses is a
-        // `ToolError`, so the model reads one kind of refusal rather than two.
         return Err(ToolError::Execution("the URL must not be empty".to_owned()));
     }
-    // A URL that already carries a scheme is judged on it. Anything else is a
-    // protocol-relative or bare host, which the reference normalizes to https
-    // rather than refusing.
     if let Ok(url) = Url::parse(raw) {
         if !matches!(url.scheme(), "http" | "https") {
             return Err(ToolError::Execution(format!(
@@ -88,13 +65,6 @@ pub(super) fn fetch_url(arguments: &Value) -> Result<Url, ToolError> {
         .map_err(|error| ToolError::Execution(format!("`{raw}` is not a URL: {error}")))
 }
 
-/// How long one call may wait: what it asked for, or the configured default
-/// when it asked for nothing.
-///
-/// Reference `_validate_args`: a value outside the range is refused rather than
-/// reduced, so an argument that cannot run is reported instead of quietly
-/// becoming another one. Only what survives that check reaches
-/// `_resolve_timeout`, which is why the ceiling appears here once.
 pub(super) fn fetch_timeout(
     arguments: &Value,
     settings: &WebFetchConfig,
@@ -127,25 +97,14 @@ pub(super) fn web_fetch_handler(config: ToolConfigResolver) -> Arc<dyn ToolHandl
     )
 }
 
-/// What a browser asks for, which is what the reference sends alongside its
-/// browser user agent: a page that varies its answer on the request reads these
-/// two headers, so omitting them fetches a different document than the
-/// reference fetched.
 pub(super) const FETCH_ACCEPT: &str = concat!(
     "text/html,application/xhtml+xml,application/xml;q=0.9,",
     "image/avif,image/webp,image/apng,*/*;q=0.8"
 );
 pub(super) const FETCH_ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
 
-/// The agent the retry declares once a challenge answered the browser one.
-///
-/// Reference `_HONEST_USER_AGENT`: a host that fronts its pages behind a bot
-/// challenge often serves them to a client that names itself, so the one retry
-/// stops pretending rather than trying harder.
 pub(super) const HONEST_USER_AGENT: &str = "vibe-cli";
 
-/// The status a Cloudflare challenge answers with, paired with the header that
-/// distinguishes it from an ordinary refusal.
 const CHALLENGE_STATUS: u16 = 403;
 const CHALLENGE_HEADER: &str = "cf-mitigated";
 const CHALLENGE_VALUE: &str = "challenge";
@@ -159,10 +118,6 @@ pub(super) async fn run_web_fetch(
     let host = url.host_str().unwrap_or("the requested host").to_owned();
     let approved = url_origin(&url)
         .ok_or_else(|| ToolError::Execution(format!("`{host}` names no host a fetch can reach")))?;
-    // Reference `_do_fetch` turns the client's own redirect handling off and
-    // follows each hop itself, so every hop is checked against the origin the
-    // operator approved rather than trusted because the server named it.
-    // httpx writes field names in title case, so the client does too.
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .http1_title_case_headers()
@@ -175,8 +130,6 @@ pub(super) async fn run_web_fetch(
         let host = host.clone();
         async move {
             request.headers(headers?).send().await.map_err(|error| {
-                // A URL can carry credentials or a query string, so the failure
-                // names the host and nothing else.
                 if error.is_timeout() {
                     ToolError::Execution(format!(
                         "fetching from {host} timed out after {} seconds",
@@ -188,8 +141,6 @@ pub(super) async fn run_web_fetch(
             })
         }
     };
-    // Reference `_normalize_url` prefixes `https://` to anything that names no
-    // scheme, and httpx renders the result from that text.
     let raw = arguments["url"].as_str().unwrap_or_default().trim();
     let written = if raw.contains("://") {
         raw.to_owned()
@@ -198,14 +149,10 @@ pub(super) async fn run_web_fetch(
     };
     let mut current = url.clone();
     let mut shown = httpx_rendering(&current, &written);
-    // Reference `_fetch_url` hands its headers dictionary to every hop, so once
-    // a challenge made it honest the later hops keep the honest agent.
     let mut agent = settings.user_agent.clone();
     let mut hop = 0_usize;
     let response = loop {
         let mut response = send(current.clone(), agent.clone()).await?;
-        // Reference `_do_fetch`: one retry per hop and no more, so a host that
-        // answers every agent with a challenge fails instead of looping.
         if is_challenge(&response) {
             agent = HONEST_USER_AGENT.to_owned();
             response = send(current.clone(), agent.clone()).await?;
@@ -240,8 +187,6 @@ pub(super) async fn run_web_fetch(
         hop += 1;
     };
     let status = response.status();
-    // Reference `response.is_error`: only a 4xx or a 5xx fails the call, so a
-    // redirect status that names no location answers with its own body.
     if status.is_client_error() || status.is_server_error() {
         return Err(ToolError::Execution(format!(
             "fetching from {host} returned HTTP {}",
@@ -269,20 +214,12 @@ pub(super) async fn run_web_fetch(
             "the body from {host} does not decode as its Content-Encoding says"
         ))
     })?;
-    // Reference `response.text`: no charset names another codec here, and a
-    // byte that is not UTF-8 is replaced rather than refused.
     let body = String::from_utf8_lossy(&decoded).into_owned();
-    // Reference `run`: the converter is reached on `text/html` alone, so a
-    // body that merely names an HTML-adjacent type keeps its own bytes, and a
-    // page the converter fails on fails the call with the converter's message.
     let text = if content_type.contains("text/html") {
         markdown::html_to_markdown(&body).map_err(|error| ToolError::Execution(error.0))?
     } else {
         body
     };
-    // The declared cap is the whole bound: a page cut anywhere else would be
-    // cut at a length the configuration never states, and a body exactly at the
-    // cap is not truncated.
     let limit = settings.max_content_bytes;
     let truncated = text.len() > limit;
     let content = if truncated {
@@ -297,10 +234,6 @@ pub(super) async fn run_web_fetch(
     } else {
         text
     };
-    // `WebFetchResult` declares `url`, `content`, `content_type` and
-    // `was_truncated` in that order, and the agent loop renders one field per
-    // line from it, so both the typed result and the text the model reads
-    // follow the declaration rather than the body alone.
     Ok(Document::new()
         .field("url", shown.clone())
         .field("content", content)
@@ -309,17 +242,8 @@ pub(super) async fn run_web_fetch(
         .into_output(json!({"kind": "webFetch", "url": shown})))
 }
 
-/// The encodings the request offers, which are the ones httpx decodes with
-/// `zstandard` installed, as the reference runtime ships it.
 pub(super) const FETCH_ACCEPT_ENCODING: &str = "gzip, deflate, zstd";
 
-/// The request head the reference sends, field for field and in its order.
-///
-/// httpx starts from its client defaults (`Host`, `Accept-Encoding`,
-/// `Connection`), then applies the call's own three headers. `Host` is set
-/// here rather than left to the client, which would otherwise append it after
-/// the others; it names a port only when the scheme's default is not the one
-/// in use, as httpx writes it.
 fn request_headers(target: &Url, agent: &str) -> Result<reqwest::header::HeaderMap, ToolError> {
     use reqwest::header::{
         ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, CONNECTION, HOST, HeaderMap, HeaderValue,
@@ -353,13 +277,6 @@ fn request_headers(target: &Url, agent: &str) -> Result<reqwest::header::HeaderM
     Ok(headers)
 }
 
-/// The body with every `Content-Encoding` the response names undone.
-///
-/// httpx `Response._get_content_decoder`: the values are split on commas and
-/// lowered, an encoding it does not know is skipped rather than refused, and
-/// the ones it knows are undone last applied first. `deflate` reads the zlib
-/// wrapper and falls back to a raw stream, as its `DeflateDecoder` does, and
-/// an empty body decodes to nothing whatever it claims.
 pub(super) fn decode_content(body: &[u8], encodings: &[String]) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
 
@@ -395,12 +312,6 @@ pub(super) fn decode_content(body: &[u8], encodings: &[String]) -> std::io::Resu
     Ok(data)
 }
 
-/// The origin a URL belongs to, `scheme://host[:port]` with the scheme's
-/// default port left out, or [`None`] for a URL no fetch can reach.
-///
-/// Reference `_url_origin`: this is what an approval names and what every
-/// redirect hop has to stay on. `host_str` already brackets an IPv6 literal the
-/// way the reference does.
 pub(super) fn url_origin(url: &Url) -> Option<String> {
     if !matches!(url.scheme(), "http" | "https") {
         return None;
@@ -412,10 +323,6 @@ pub(super) fn url_origin(url: &Url) -> Option<String> {
     })
 }
 
-/// Where a response redirects to, when it is a redirect that names one.
-///
-/// httpx `Response.has_redirect_location`: the five redirect statuses with a
-/// `Location` header. A `300` or a `304` is an answer, not a hop.
 fn redirect_location(response: &reqwest::Response) -> Option<String> {
     if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
         return None;
@@ -426,18 +333,11 @@ fn redirect_location(response: &reqwest::Response) -> Option<String> {
         .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
 }
 
-/// A URL as `str(httpx.URL)` renders it, given the text it was parsed from.
-///
-/// Both parsers normalize the same way except for one thing: `url` always
-/// writes a `/` path after the authority, while httpx keeps an empty path when
-/// the text had none, so `https://example.com?q` stays without the slash.
 pub(super) fn httpx_rendering(url: &Url, written: &str) -> String {
     let after_scheme = match written.find("://") {
         Some(index) => &written[index + 3..],
         None => match written.strip_prefix("//") {
             Some(rest) => rest,
-            // A relative reference inherits the base's path, which is never
-            // empty once a request was made with it.
             None => return url.as_str().to_owned(),
         },
     };
@@ -455,7 +355,6 @@ pub(super) fn httpx_rendering(url: &Url, written: &str) -> String {
     }
 }
 
-/// Whether a response is the bot challenge the reference retries once.
 fn is_challenge(response: &reqwest::Response) -> bool {
     response.status().as_u16() == CHALLENGE_STATUS
         && response

@@ -1,12 +1,3 @@
-//! The turn's cycle: open it, ask the budget policies, call the model, run
-//! the reply's tools, and settle on a stop reason.
-//!
-//! Everything that happens inside one cycle is delegated to the sibling
-//! modules; what is left here is the order the reference's run loop
-//! (`vibe/core/agent_loop/_loop.py`) asks its questions in, and what a turn
-//! injects for the operator's own message: the skill a slash command invokes
-//! and the files an `@` mention names.
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -57,10 +48,6 @@ where
         .await
     }
 
-    /// Runs one turn under the span the whole trace hangs off. Reference
-    /// `_loop.py` opens `agent_span` around its run loop, which is what puts
-    /// every model call, tool call and hook of the turn under one parent and
-    /// publishes the conversation id the descendants read back.
     pub async fn run_turn_controlled(
         &self,
         session_id: impl Into<String>,
@@ -102,26 +89,12 @@ where
             self.settings.working_directory.clone(),
         );
         let mut messages = input.messages.clone();
-        // Reference `act` cleans the history before a turn opens: a call an
-        // earlier interrupt left unanswered is answered as interrupted.
         crate::events::fill_missing_tool_responses(&mut messages);
         let mut ledger = TurnLedger::new(&self.settings.baseline, &self.settings.limits);
         let mut checkpoints = 0_u32;
-        // Reference `_reactive_recovery_used`, reset at the top of every run:
-        // an overflow is recovered from at most once per user turn, so a
-        // transcript that still overflows after a compaction is reported
-        // instead of compacting again.
         let mut reactive_recovery_used = false;
-        // Reference `first_llm_turn`: the request that answers the operator is
-        // the main call until one completes, an overflow retry included.
         let mut first_call = true;
-        // The budget policies answer at the top of every cycle, as part of the
-        // full pipeline.
         let mut pipeline = MiddlewarePipeline::from_limits(&self.settings.limits);
-        // Automatic compaction is registered after the budget policies and
-        // before anything a caller added, which is the reference's order in
-        // `_setup_middleware`: a cycle that reaches a limit and the threshold at
-        // once stops instead of compacting.
         pipeline.add(Arc::new(AutoCompactMiddleware));
         for middleware in &self.settings.middleware {
             pipeline.add(Arc::clone(middleware));
@@ -133,8 +106,6 @@ where
                 state: LifecycleState::Running,
                 message: None,
             })?;
-            // Reference `_open_user_turn` keeps what was attached to an
-            // injected turn as it does for the operator's.
             messages.push(ModelMessage::User {
                 content: prompt.clone(),
                 injected: true,
@@ -157,9 +128,6 @@ where
                 user_display_content: self.settings.user_display_content.clone(),
             })?;
         }
-        // Reference `_current_user_message_id`: every request and tool event of
-        // this turn reports the operator's message, as the projection published
-        // it.
         let message_id = if self.settings.injected_prompt {
             recorder.last_entry_id()
         } else {
@@ -171,8 +139,6 @@ where
             message_id: message_id.clone(),
         })?;
         if !self.settings.injected_prompt {
-            // Reference `_open_user_turn`: the operator's message is a step of
-            // the session, which is what the turn budget subtracts back out.
             ledger.count_user_message();
             messages.push(ModelMessage::User {
                 content: prompt.clone(),
@@ -184,9 +150,6 @@ where
                 manual_shell: None,
                 compaction_boundary: false,
             });
-            // Reference `prepare_prompt_from_context` leaves the title unset:
-            // a turn names its session only through a generated or supplied
-            // title, never from the prompt itself.
             self.inject_invoked_skill(&mut recorder, &mut messages, &prompt)?;
             if let Some(message) = self
                 .inject_mentioned_files(&mut recorder, &mut messages, &prompt, &cancellation)
@@ -200,8 +163,6 @@ where
                 return Err(EngineError::ToolFailure(message));
             }
         }
-        // Reference `_open_user_turn`: every user turn starts with its full
-        // allowance of post-agent retries.
         if let Some(hooks) = &self.settings.hooks {
             hooks.manager.reset_retry_count();
         }
@@ -209,8 +170,6 @@ where
         checkpoints = checkpoints.saturating_add(1);
 
         let stop_reason = loop {
-            // Cancellation answers before any policy does: a cancelled turn has
-            // no budget question left to ask.
             if cancellation.is_cancelled() {
                 break TurnStopReason::Cancelled;
             }
@@ -233,9 +192,6 @@ where
                     persist(&self.sink, &mut messages, recorder.state()).await?;
                     return Err(EngineError::ToolFailure(message));
                 }
-                // A rotated session is only durable once the transcript lands
-                // under its new identifier, so it checkpoints before the next
-                // request rather than at the end of the cycle.
                 ControlOutcome::Continue(true) => {
                     persist(&self.sink, &mut messages, recorder.state()).await?;
                     checkpoints = checkpoints.saturating_add(1);
@@ -249,12 +205,7 @@ where
                 compaction: &self.settings.compaction,
             });
             match policy.action {
-                // A policy that stops without naming a public status ends the
-                // turn the way a finished conversation does.
                 MiddlewareAction::Stop => {
-                    // Reference `_handle_middleware_result`: the reason is
-                    // published as an assistant message wrapped in the stop
-                    // tag, which is what a programmatic run reports.
                     if let Some(reason) = &policy.reason {
                         let (text_id, _) = recorder.open_model_call();
                         recorder.emit(EngineEvent::ModelText {
@@ -276,9 +227,6 @@ where
                         )
                         .await?
                     {
-                        // The reference does not re-enter the pipeline after a
-                        // compaction: the policy that asked for it would read
-                        // the same context size and ask again.
                         Some(()) => {
                             persist(&self.sink, &mut messages, recorder.state()).await?;
                             checkpoints = checkpoints.saturating_add(1);
@@ -286,9 +234,6 @@ where
                         None => break TurnStopReason::Cancelled,
                     }
                 }
-                // Reference `_handle_middleware_result` appends the message
-                // and publishes nothing: the history a client reads leaves a
-                // harness reminder out.
                 MiddlewareAction::InjectMessage => {
                     if let Some(content) = policy.message {
                         messages.push(ModelMessage::injected_user(content));
@@ -296,8 +241,6 @@ where
                 }
                 MiddlewareAction::Continue => {}
             }
-            // The model reads from the latest compaction envelope on; the
-            // transcript keeps what came before it.
             input.messages = crate::compaction::context::select_model_context(&messages);
             input.session_id = Some(recorder.state().session_id.clone());
             let call_type = if first_call {
@@ -343,9 +286,6 @@ where
                 }
                 StreamOutcome::Completed(Ok(completion)) => *completion,
                 StreamOutcome::Completed(Err(error)) if error.is_context_overflow() => {
-                    // Reference `_should_self_heal`: one recovery per turn, and
-                    // none at all in strict mode, where the operator asked for
-                    // the overflow rather than for a silent repair.
                     if reactive_recovery_used
                         || self.settings.compaction.raise_on_compaction_failure
                     {
@@ -380,8 +320,6 @@ where
                     break TurnStopReason::Refusal;
                 }
                 StreamOutcome::Completed(Err(error)) => {
-                    // Reference `_chat_streaming`: a refused answer is kept
-                    // whole and counted, an interrupted one keeps its text.
                     if let ProviderError::Call(call) = &error
                         && let Some(appended) = &call.appended
                     {
@@ -440,11 +378,6 @@ where
                 tool_calls: completion.tool_calls.clone(),
                 keeps_empty_content: false,
             };
-            // The budgets answer at the top of the next cycle only, as
-            // reference `_conversation_loop` asks them: a reply's tool calls
-            // run before a limit it reached stops the turn. A cancellation
-            // keeps the reply as `_chat_streaming` appended it; calls it left
-            // unanswered are answered when the next turn opens.
             if cancellation.is_cancelled() {
                 messages.push(assistant_message);
                 break TurnStopReason::Cancelled;
@@ -459,9 +392,6 @@ where
                 recorder.emit(EngineEvent::StepCompleted {
                     turn_completing: true,
                 })?;
-                // Reference `_conversation_loop`: a turn about to end runs the
-                // post-agent hooks, and one that denies sends the model back
-                // with its reason as an injected user message.
                 if let Some(retry) = self.run_post_agent_hooks(&mut recorder).await? {
                     messages.push(ModelMessage::injected_user(retry));
                     persist(&self.sink, &mut messages, recorder.state()).await?;
@@ -520,7 +450,6 @@ where
             recorder.emit(EngineEvent::StepCompleted {
                 turn_completing: !matches!(messages.last(), Some(ModelMessage::Tool { .. })),
             })?;
-            // Reference `_drain_pending_injections`, at the end of the step.
             messages.extend(injections.into_iter().map(ModelMessage::injected_user));
             if user_cancelled {
                 break TurnStopReason::Complete;
@@ -548,12 +477,6 @@ where
         })
     }
 
-    /// The model this request addresses.
-    ///
-    /// A turn's own override wins, and the provider answers for the session's
-    /// active model otherwise. The trace span, the request event and the model
-    /// call span all report this one answer, so a client never sees three
-    /// spellings of the same request.
     pub(super) fn resolved_model(&self, input: &ProviderInput) -> Option<String> {
         input
             .model_override
@@ -561,11 +484,6 @@ where
             .or_else(|| self.provider.model().map(ToOwned::to_owned))
     }
 
-    /// Appends the synthetic `skill` call pair when the message is a slash
-    /// invocation, reproducing reference `_inject_invoked_skill`: the model
-    /// reads the same conversation whether the operator or one of its own tool
-    /// calls loaded the skill, and a repeat is acknowledged rather than
-    /// rendered again.
     pub(super) fn inject_invoked_skill(
         &self,
         recorder: &mut TurnRecorder<'_>,
@@ -579,8 +497,6 @@ where
             return Ok(());
         };
         let appended = crate::skills::append_invoked_skill(messages, &invoked);
-        // Reference `_inject_invoked_skill`: the pair records the call's
-        // presentation and the result it answered with.
         let working_directory = self.settings.working_directory.as_deref();
         let detail =
             EffectDetail::for_encoded_call_at("skill", &appended.arguments, working_directory);
@@ -630,15 +546,6 @@ where
         Ok(())
     }
 
-    /// Reads every file the prompt mentions with `@`, as though the model had
-    /// asked for it, before the first model call.
-    ///
-    /// Each distinct file runs through `read_file` like any other call, so its
-    /// permission, its client delegation and its public effect are the tool's
-    /// own. A folder or an image mention is not read, and a session without
-    /// `read_file` reads nothing. The answer is the message of a call that
-    /// failed the turn. Reference `_inject_mentioned_files`
-    /// (`vibe/core/agent_loop/_loop.py`).
     pub(super) async fn inject_mentioned_files(
         &self,
         recorder: &mut TurnRecorder<'_>,
@@ -665,8 +572,6 @@ where
             let call = ModelToolCall {
                 id: crate::session_id::uuid_v4(),
                 name: READ_FILE.to_owned(),
-                // The reference serializes the arguments with `json.dumps`,
-                // whose separators carry a space.
                 arguments: format!(
                     "{{\"file_path\": {}}}",
                     Value::String(resource.path.to_string_lossy().into_owned())
@@ -696,9 +601,6 @@ where
         Ok(None)
     }
 
-    /// Reference `_dispatch_post_turn_hooks`: the post-agent chain's events,
-    /// published once it ends, and the message a denying hook sends the model
-    /// back with.
     async fn run_post_agent_hooks(
         &self,
         recorder: &mut TurnRecorder<'_>,

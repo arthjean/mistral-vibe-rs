@@ -1,9 +1,3 @@
-//! The containment checks every component a native plugin declares passes:
-//! a declared path stays a contained POSIX path, and what it names resolves
-//! inside the plugin. Reference `_contained_component_file`,
-//! `_contained_component_directory` and the tree checks beside them in
-//! `vibe/core/plugins/_native.py`.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -21,8 +15,6 @@ pub(super) fn validate_plugin_relative_path(value: &str, component: &str) -> Res
     let relative = &value[2..];
     let parts: Vec<&str> = relative.split('/').collect();
     let pure = Path::new(relative);
-    // `PurePosixPath` folds repeated and trailing slashes away, so an empty
-    // part only counts when the whole remainder is empty.
     let meaningful: Vec<&str> = parts
         .iter()
         .copied()

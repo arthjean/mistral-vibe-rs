@@ -1,22 +1,3 @@
-//! When a failed request is tried again, how long the backend waits, and how
-//! calls are spaced after a rate limit.
-//!
-//! Two schedules coexist, as in the reference. The generic backend retries
-//! with `async_retry` (`vibe/core/utils/retry.py`): 500 ms doubling to a 60 s
-//! cap plus 50 ms per attempt, a server's `Retry-After` honored up to the cap,
-//! for as long as the elapsed budget allows. The Mistral backend inherits its
-//! client's schedule (`mistralai/client/utils/retries.py`): 500 ms growing by
-//! 1.5 to a 30 s cap plus up to a second of jitter, a positive `Retry-After`
-//! honored as it is, and one more attempt as long as the budget is not yet
-//! overrun.
-//!
-//! [`AdaptivePacer`] is `vibe/core/utils/pacing.py`: no pacing until the first
-//! rate limit, then a minimum gap between call starts that doubles with every
-//! further one and shrinks by half a second once a minute passes without any.
-//!
-//! Every wait goes through a [`Clock`], so a test can run a budget of minutes
-//! in no time and read back each wait it asked for.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -27,27 +8,19 @@ use crate::sync::lock;
 
 pub type SleepFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// Which wait a sleep is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SleepKind {
-    /// A backoff before a retry.
     Retry,
-    /// The pacer spacing two calls.
     Pacer,
 }
 
-/// Time as the retry machinery reads it.
 pub trait Clock: Send + Sync {
-    /// Seconds on a monotonic scale.
     fn monotonic(&self) -> f64;
-    /// The wall clock, which a `Retry-After` date is measured against.
     fn now(&self) -> SystemTime;
     fn sleep(&self, seconds: f64, kind: SleepKind) -> SleepFuture;
-    /// A draw from `[0, 1)`, the jitter the Mistral client adds to a backoff.
     fn jitter(&self) -> f64;
 }
 
-/// The process clock.
 #[derive(Debug)]
 pub struct SystemClock {
     origin: Instant,
@@ -80,7 +53,6 @@ impl Clock for SystemClock {
     }
 }
 
-/// What a client can render about a retry. Reference `RetryCategory`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryCategory {
     RateLimited,
@@ -113,8 +85,6 @@ impl RetryCategory {
     }
 }
 
-/// Why a request is being retried: a category and the raw detail, `HTTP 503`
-/// or the transport failure's name. Reference `RetryReason`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetryReason {
     pub category: RetryCategory,
@@ -130,7 +100,6 @@ impl RetryReason {
         }
     }
 
-    /// The reason a failure is retried for.
     #[must_use]
     pub fn for_failure(failure: &BackendFailure) -> Self {
         match failure {
@@ -170,34 +139,25 @@ impl RetryReason {
     }
 }
 
-/// Told about every retry while the request still waits on it.
 pub trait RetryObserver: Send + Sync {
     fn retrying(&self, reason: &RetryReason);
 
-    /// A retry that waits `delay_seconds` before its next attempt, for an
-    /// observer that publishes when the attempt is due.
     fn retrying_after(&self, reason: &RetryReason, delay_seconds: f64) {
         let _ = delay_seconds;
         self.retrying(reason);
     }
 }
 
-/// An observer that listens to nothing.
 pub struct NoRetryObserver;
 
 impl RetryObserver for NoRetryObserver {
     fn retrying(&self, _reason: &RetryReason) {}
 }
 
-/// The statuses the generic backend retries.
 pub const GENERIC_RETRYABLE_STATUSES: &[u16] = &[408, 409, 425, 429, 500, 502, 503, 504, 529];
 
-/// The statuses the Mistral client retries.
 pub const MISTRAL_RETRYABLE_STATUSES: &[u16] = &[429, 500, 502, 503, 504];
 
-/// Whether the generic backend tries a failed request again: a retryable
-/// status, a Responses stream error that maps to one, or a transport failure
-/// it expects to clear.
 #[must_use]
 pub fn generic_is_retryable(failure: &BackendFailure) -> bool {
     let error = match failure {
@@ -220,8 +180,6 @@ pub fn generic_is_retryable(failure: &BackendFailure) -> bool {
     }
 }
 
-/// A `Retry-After` value in seconds, as the generic backend reads it: ASCII
-/// digits, or an HTTP date measured from `now`, a past one reading as zero.
 #[must_use]
 pub fn generic_retry_after(value: &str, now: SystemTime) -> Option<f64> {
     let value = crate::pycompat::strip(value);
@@ -235,8 +193,6 @@ pub fn generic_retry_after(value: &str, now: SystemTime) -> Option<f64> {
     Some(seconds_between(now, at).max(0.0))
 }
 
-/// The generic backend's wait before retry number `attempt` (counting from
-/// zero). Reference `_next_delay`.
 #[must_use]
 pub fn next_delay(
     retry_after: Option<f64>,
@@ -259,17 +215,13 @@ pub fn next_delay(
     } else {
         0.0
     };
-    // Written out rather than fused, so the rounding is the reference's.
     (exponential + 0.05 * f64::from(attempt)).min(cap)
 }
 
-/// The generic backend's own schedule: 500 ms doubling to a minute.
 pub const GENERIC_DELAY: f64 = 0.5;
 pub const GENERIC_FACTOR: f64 = 2.0;
 pub const GENERIC_CAP: f64 = 60.0;
 
-/// A `Retry-After` value in milliseconds, as the Mistral client reads it: any
-/// number of seconds, or an HTTP date, a past one reading as zero.
 #[must_use]
 pub fn mistral_retry_after_millis(value: &str, now: SystemTime) -> Option<i64> {
     if value.is_empty() {
@@ -284,7 +236,6 @@ pub fn mistral_retry_after_millis(value: &str, now: SystemTime) -> Option<i64> {
     Some((seconds_between(now, at).max(0.0) * 1000.0).round_ties_even() as i64)
 }
 
-/// The Mistral client's wait before retry number `retries`, in seconds.
 #[must_use]
 pub fn mistral_delay(retry_after_millis: Option<i64>, retries: u32, jitter: f64) -> f64 {
     if let Some(millis) = retry_after_millis.filter(|millis| *millis > 0) {
@@ -302,9 +253,6 @@ fn seconds_between(from: SystemTime, to: SystemTime) -> f64 {
     }
 }
 
-/// An RFC 2822 or RFC 9110 date, as `email.utils.parsedate_to_datetime`
-/// accepts one: an optional weekday, day, month name, year, time, and a zone
-/// (a numeric offset or `GMT`/`UT`/`UTC`/`Z`; none reads as UTC).
 fn parse_http_date(value: &str) -> Option<SystemTime> {
     let cleaned = value.replace(',', " ");
     let mut words: Vec<&str> = cleaned.split_whitespace().collect();
@@ -386,7 +334,6 @@ fn zone_offset(zone: &str) -> Option<i64> {
     Some(sign * (hours * 3_600 + minutes * 60))
 }
 
-/// Spaces successive calls after a rate limit. Reference `AdaptivePacer`.
 pub struct AdaptivePacer {
     clock: Arc<dyn Clock>,
     state: Mutex<PacerState>,
@@ -423,7 +370,6 @@ impl AdaptivePacer {
         action(&mut state)
     }
 
-    /// Waits so this call starts at least the current interval after the last.
     pub async fn acquire(&self) {
         let _gate = self.gate.lock().await;
         let wait = self.with_state(|state| {
@@ -482,7 +428,6 @@ impl AdaptivePacer {
         });
     }
 
-    /// The enforced gap between call starts, in seconds.
     #[must_use]
     pub fn min_interval(&self) -> f64 {
         self.with_state(|state| state.min_interval)

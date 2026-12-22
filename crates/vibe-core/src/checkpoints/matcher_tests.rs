@@ -1,9 +1,3 @@
-//! The properties the opcode contract rests on, independent of the corpus.
-//!
-//! The corpus proves this matcher answers what the reference answered on the
-//! fixtures it captured. These assert the shape of the answer, so a divergence
-//! that the fixtures happen not to reach still fails.
-
 use super::matcher::{Match, SequenceMatcher, Tag};
 
 fn lines(text: &str) -> Vec<String> {
@@ -87,8 +81,6 @@ fn the_spans_tile_both_sequences_and_no_two_neighbours_share_a_tag() {
             Tag::Delete => assert!(opcode.i2 > opcode.i1 && opcode.j2 == opcode.j1),
             Tag::Insert => assert!(opcode.i2 == opcode.i1 && opcode.j2 > opcode.j1),
         }
-        // Two non-equal steps in a row would let one change carry two ordinals,
-        // which would split a region identity in half.
         assert!(
             previous != Some(opcode.tag) || opcode.tag == Tag::Equal,
             "two adjacent {} opcodes",
@@ -146,13 +138,6 @@ fn the_sentinel_is_the_whole_answer_when_nothing_matches() {
     );
 }
 
-/// The one construction that tells the heuristic apart from its absence.
-///
-/// CPython drops any element of `b` occurring more than `len(b) / 100 + 1`
-/// times once `b` reaches 200 elements. Here the only line the two sides share
-/// occurs five times in a sequence of 250, so the heuristic would purge it and
-/// report the whole file as one replace. The reference passes `autojunk=False`,
-/// so the line matches.
 #[test]
 fn a_popular_line_above_the_threshold_still_matches() {
     let mut b = Vec::new();
@@ -184,8 +169,6 @@ fn a_popular_line_above_the_threshold_still_matches() {
 
 #[test]
 fn the_earliest_longest_run_wins_a_tie() {
-    // "same" occurs twice in each side; the leftmost pair is the match, which is
-    // what makes the ordinal of a later region stable.
     let a = lines("same\nx\nsame\n");
     let b = lines("same\ny\nsame\n");
     assert_eq!(
@@ -200,8 +183,6 @@ fn the_earliest_longest_run_wins_a_tie() {
 
 #[test]
 fn two_runs_are_reported_once_when_they_touch() {
-    // Recursion can find "one" and "two" separately; collapsing them keeps the
-    // opcode list canonical.
     let a = lines("one\ntwo\ntail\n");
     let b = lines("one\ntwo\nother\n");
     assert_eq!(

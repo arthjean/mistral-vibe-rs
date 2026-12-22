@@ -1,10 +1,3 @@
-//! Where skills are read from, and which of them survive the configuration.
-//!
-//! The corpus replay in `skills_parity_tests` measures these same rules against
-//! the reference's own answers. These tests state them against the port's entry
-//! point, `discover_extensions`, so a regression names the rule it broke rather
-//! than a scenario number.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,7 +5,6 @@ use std::path::{Path, PathBuf};
 use crate::extensions::{DiscoveryRoots, SkillDefinition, discover_extensions};
 use crate::skills::{SearchInputs, SkillDiscovery, SkillScope, SkillSource, search_paths};
 
-/// A `SKILL.md` under `directory`, named after its own frontmatter.
 fn write_skill(directory: &Path, name: &str, description: &str) {
     let skill = directory.join(name);
     fs::create_dir_all(&skill).expect("the skill directory is writable");
@@ -23,9 +15,6 @@ fn write_skill(directory: &Path, name: &str, description: &str) {
     .expect("the skill file is writable");
 }
 
-/// The scenario roots every test here shares: a project directory, a home
-/// directory holding both `.vibe` and `.agents`, and an extra directory a
-/// `skill_paths` entry can name.
 struct Tree {
     _temporary: tempfile::TempDir,
     project: PathBuf,
@@ -36,8 +25,6 @@ struct Tree {
 impl Tree {
     fn new() -> Self {
         let temporary = tempfile::tempdir().expect("a scratch directory is available");
-        // The roots are canonicalized so a platform that hands out a symlinked
-        // temporary directory still compares equal to what discovery resolves.
         let root = crate::platform::canonicalize(temporary.path())
             .expect("the scratch directory resolves");
         let (project, home, extra) = (root.join("project"), root.join("home"), root.join("extra"));
@@ -56,7 +43,6 @@ impl Tree {
         self.home.join(".vibe")
     }
 
-    /// The discovery a trusted session over this tree resolves.
     fn discovery(&self, configured: &[String], trusted: bool) -> SkillDiscovery {
         let projects = if trusted {
             vec![self.project.clone()]
@@ -77,7 +63,6 @@ impl Tree {
         }
     }
 
-    /// The names `discover_extensions` publishes for `skills`.
     fn published(&self, skills: SkillDiscovery) -> Vec<String> {
         discover_extensions(
             &DiscoveryRoots {
@@ -94,8 +79,6 @@ impl Tree {
     }
 }
 
-/// US-165: the four documented roots are read, and the fifth is the deprecated
-/// one this port keeps so an existing installation does not stop loading.
 #[test]
 fn all_five_search_roots_are_walked() {
     let tree = Tree::new();
@@ -122,8 +105,6 @@ fn all_five_search_roots_are_walked() {
     );
 }
 
-/// US-165: precedence runs configured, then project, then user, and a name
-/// found earlier is the one published.
 #[test]
 fn the_first_root_holding_a_name_wins() {
     let tree = Tree::new();
@@ -171,8 +152,6 @@ fn the_first_root_holding_a_name_wins() {
     );
 }
 
-/// US-165: an untrusted workspace contributes no root at all, so a project
-/// shipping a skill cannot publish it without trust.
 #[test]
 fn an_untrusted_project_is_not_walked() {
     let tree = Tree::new();
@@ -183,8 +162,6 @@ fn an_untrusted_project_is_not_walked() {
     assert_eq!(tree.published(tree.discovery(&[], false)), vec!["gamma"]);
 }
 
-/// US-165: two spellings of one directory are walked once, so a skill reached
-/// through a symlinked root is not read twice.
 #[cfg(unix)]
 #[test]
 fn a_root_reached_twice_is_walked_once() {
@@ -210,8 +187,6 @@ fn a_root_reached_twice_is_walked_once() {
     );
 }
 
-/// US-166: a configured directory leads the walk, and the entries that name
-/// nothing walkable are skipped without taking the rest of the roots down.
 #[test]
 fn configured_paths_lead_and_unusable_entries_are_skipped() {
     let tree = Tree::new();
@@ -236,8 +211,6 @@ fn configured_paths_lead_and_unusable_entries_are_skipped() {
     assert_eq!(tree.published(discovery), vec!["alpha", "epsilon"]);
 }
 
-/// US-166: a relative entry is anchored on the working directory and a leading
-/// `~` becomes the home directory, matching the reference's before-validator.
 #[test]
 fn relative_and_tilde_entries_are_expanded() {
     let tree = Tree::new();
@@ -252,8 +225,6 @@ fn relative_and_tilde_entries_are_expanded() {
     );
 }
 
-/// US-166: the key is read per catalog build, so changing it changes what the
-/// next build publishes. This is the behavior-change proof the story owes.
 #[test]
 fn changing_the_configured_paths_changes_the_published_set() {
     let tree = Tree::new();
@@ -266,8 +237,6 @@ fn changing_the_configured_paths_changes_the_published_set() {
     );
 }
 
-/// US-167: `enabled_skills` decides alone, and `disabled_skills` is not
-/// consulted at all while it holds an entry.
 #[test]
 fn the_allowlist_wins_over_the_denylist() {
     let tree = Tree::new();
@@ -302,8 +271,6 @@ fn the_allowlist_wins_over_the_denylist() {
     );
 }
 
-/// A skill the catalog is seeded with rather than walked to, which is the shape
-/// US-169 will hand `discover_extensions` for each builtin.
 fn seeded(name: &str) -> SkillDefinition {
     SkillDefinition {
         name: name.to_owned(),
@@ -322,9 +289,6 @@ fn seeded(name: &str) -> SkillDefinition {
     }
 }
 
-/// US-167: the filter runs after the catalog is seeded, so a pattern matching a
-/// builtin name withholds it exactly as it withholds a skill read from disk.
-/// The reference applies its filters after seeding for the same reason.
 #[test]
 fn a_disabled_pattern_withholds_a_seeded_skill() {
     let tree = Tree::new();
@@ -352,8 +316,6 @@ fn a_disabled_pattern_withholds_a_seeded_skill() {
     );
 }
 
-/// US-168: a file that will not parse is one issue naming it, and the walk
-/// carries on. A directory that ships no `SKILL.md` is not an error.
 #[test]
 fn unloadable_skills_accumulate_as_issues() {
     let tree = Tree::new();

@@ -1,7 +1,3 @@
-//! Project discovery and configuration source resolution, exercised through
-//! `LayeredConfig::load` and the write path rather than through the resolver
-//! alone: what a session reads and writes is the observable contract.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,8 +50,6 @@ fn the_walk_finds_the_nearest_project_file_above_the_working_directory() {
     let nested = repository.join("a/b/c");
     fs::create_dir_all(&nested).expect("nested working directory");
     write_config(&project_config(&repository), "active_model = \"root\"\n");
-    // A file above the working directory is read only when the trust store
-    // covers the folder holding it, as reference `_check_trust` asks.
     crate::trust::TrustStore::for_vibe_home(&vibe_home(root))
         .add_trusted(&repository)
         .expect("repository trusted");
@@ -65,8 +59,6 @@ fn the_walk_finds_the_nearest_project_file_above_the_working_directory() {
         .load()
         .expect("configuration composes");
 
-    // The project file composes above the user file, and an implicit write
-    // still lands in the user file, as the reference's resolver routes it.
     assert_eq!(snapshot.selected_target, ConfigTarget::User);
     assert_eq!(
         store(root, &nested)
@@ -77,7 +69,6 @@ fn the_walk_finds_the_nearest_project_file_above_the_working_directory() {
     );
     assert_eq!(snapshot.effective["active_model"].as_str(), Some("root"));
 
-    // A file closer to the working directory wins over the repository root.
     write_config(
         &project_config(&repository.join("a")),
         "active_model = \"nearest\"\n",
@@ -100,8 +91,6 @@ fn the_walk_finds_the_nearest_project_file_above_the_working_directory() {
 fn the_walk_stops_before_the_directory_holding_the_vibe_home() {
     let temporary = tempfile::tempdir().expect("temporary root");
     let root = temporary.path();
-    // `{root}/home/.vibe/config.toml` is the user file. A walk that inspected
-    // `{root}/home` would adopt it as a project file.
     write_config(
         &vibe_home(root).join("config.toml"),
         "active_model = \"user\"\n",
@@ -155,8 +144,6 @@ fn a_symlinked_working_directory_terminates_the_walk() {
     #[cfg(windows)]
     let linked = std::os::windows::fs::symlink_dir(&target, &link).is_ok();
     if !linked {
-        // Creating a symlink needs a privilege this host does not grant; the
-        // walk is lexical either way.
         return;
     }
 
@@ -186,7 +173,6 @@ fn only_the_project_source_refuses_a_user_write() {
     let snapshot = store.load().expect("configuration composes");
 
     assert_eq!(snapshot.selected_target, ConfigTarget::Project);
-    // The user file is neither read nor writable while its source is closed.
     assert!(snapshot.target_values[&ConfigTarget::User].is_empty());
     assert!(!store.harness_files().persist_allowed());
     let error = store
@@ -234,8 +220,6 @@ fn no_usable_source_writes_to_an_ephemeral_layer_instead_of_disk() {
     );
     assert!(!project_config(&repository).exists());
     assert!(!vibe_home(root).join("config.toml").exists());
-    // A second store over the same paths starts from nothing: the document
-    // never left memory.
     let fresh = super::LayeredConfig::new(
         ConfigPaths {
             vibe_home: vibe_home(root),
@@ -331,10 +315,6 @@ fn an_untrusted_workspace_contributes_no_project_root_and_no_project_hooks() {
     );
 }
 
-/// US-260: reference `project_tools_dirs` folds `find_local_config_dirs` over
-/// the open roots, which keeps `{root}/.vibe/tools` only when it is a directory
-/// and never looks below the root, and reference `user_tools_dirs` answers
-/// nothing at all once the user source is disabled.
 #[test]
 fn tool_directories_follow_the_open_roots_and_the_enabled_sources() {
     let temporary = tempfile::tempdir().expect("temporary root");

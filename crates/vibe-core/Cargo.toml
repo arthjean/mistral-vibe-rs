@@ -8,7 +8,6 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-# `parity::replay`, the corpus replay the parity tests of the other crates share.
 parity-replay = []
 
 [dependencies]
@@ -49,9 +48,6 @@ tree-sitter-bash.workspace = true
 unicode-normalization.workspace = true
 url.workspace = true
 zstd.workspace = true
-# The client-tool capability is one vocabulary, declared once on the wire and
-# read here to gate delegation. Same layer, and `vibe-protocol` depends on no
-# workspace crate, so the graph stays acyclic.
 vibe-protocol = { path = "../vibe-protocol" }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]

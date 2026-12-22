@@ -1,37 +1,13 @@
-//! The two skills the binary ships before any disk walk.
-//!
-//! Reference `BUILTIN_SKILLS` seeds `vibe` and `skill-creator` into every
-//! catalog and reserves their names against disk skills. The set is seeded
-//! here, in `vibe-core`, so the `skill` tool handler and the app-server
-//! catalog read the same two entries.
-//!
-//! The bodies and descriptions are this repository's own prose: `NOTICE`
-//! forbids shipping the reference's 40 589 bytes of builtin text, so both are
-//! written originally against the same directive coverage, and
-//! `skills_parity_tests` holds the divergence in place by failing the moment
-//! either matches the reference digest recorded in the corpus.
-
 use std::collections::BTreeMap;
 
 use crate::extensions::SkillDefinition;
 use crate::skills::{SkillScope, SkillSource};
 
-/// The `vibe` body, with `__VERSION__` standing for the running version and
-/// `__REPOSITORY__` for the published repository, so the documentation link
-/// never names a release that is not running nor a location the manifest does
-/// not declare. Both come from `[workspace.package]`, which stays the one
-/// place either fact is written.
 const VIBE_BODY: &str = include_str!("assets/vibe.md");
 const SKILL_CREATOR_BODY: &str = include_str!("assets/skill_creator.md");
 
-/// The builtin names in the order the reference declares them, which is the
-/// order a catalog listing puts them in, ahead of every discovered skill
-/// (reference `BUILTIN_SKILLS`, seeded first by `_discover_skills`).
 pub const BUILTIN_SKILL_ORDER: [&str; 2] = ["vibe", "skill-creator"];
 
-/// The builtin catalog, keyed by name, in the shape `discover_extensions`
-/// seeds ahead of the disk walk. Both entries carry `source: builtin`, the
-/// `global` scope the reference publishes for them, and no path.
 #[must_use]
 pub fn builtin_skills() -> BTreeMap<String, SkillDefinition> {
     [vibe(), skill_creator()]

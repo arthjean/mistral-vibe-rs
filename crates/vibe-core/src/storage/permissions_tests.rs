@@ -1,4 +1,3 @@
-//! Owner-only remediation of the save directory.
 #![cfg(unix)]
 
 use std::fs;
@@ -86,7 +85,6 @@ fn the_interior_of_a_unified_session_directory_is_not_walked() {
     directory(&unified.join("session-a"), 0o755);
     file(&unified.join("session-a").join("log.jsonl"), 0o644);
     directory(&unified.join("session-a").join("inner"), 0o755);
-    // The same shape elsewhere is walked, for contrast.
     directory(&root.join("logs"), 0o755);
     directory(&root.join("logs").join("session-b"), 0o755);
     file(

@@ -1,6 +1,3 @@
-//! `repr` of the values the reference prints: strings, and whatever
-//! `json.loads` hands back.
-
 use std::fmt::Write as _;
 
 use serde_json::Value;
@@ -8,10 +5,6 @@ use serde_json::Value;
 use super::number::repr_float;
 use super::text::isprintable;
 
-/// `repr(str)`: single quotes unless the text holds one and no double quote,
-/// the backslash and the chosen quote escaped, `\t`, `\n` and `\r` by name,
-/// and every other character `str.isprintable` refuses as `\xhh`, `\uhhhh` or
-/// `\Uhhhhhhhh`.
 #[must_use]
 pub fn repr_str(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
@@ -46,9 +39,6 @@ pub fn repr_str(text: &str) -> String {
     rendered
 }
 
-/// `repr` of the value `json.loads` parses this JSON into: `None`, `True` and
-/// `False`, integers as written, floats as [`repr_float`], and dictionaries in
-/// key order.
 #[must_use]
 pub fn repr_json(value: &Value) -> String {
     let mut rendered = String::new();
@@ -56,8 +46,6 @@ pub fn repr_json(value: &Value) -> String {
     rendered
 }
 
-/// `str` of the value `json.loads` parses this JSON into: a string is itself,
-/// and anything else its [`repr_json`].
 #[must_use]
 pub fn str_json(value: &Value) -> String {
     match value {

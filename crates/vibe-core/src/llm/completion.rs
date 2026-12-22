@@ -1,15 +1,3 @@
-//! The engine's completion contract, answered by a [`Backend`].
-//!
-//! The conversation engine asks for a completion with a
-//! [`ProviderInput`] and reads [`ProviderChunk`]s back. This adapter turns the
-//! input into the reference's call (`_chat_streaming` and `_complete` in
-//! `vibe/core/agent_loop/_loop.py`): the history as `LLMMessage`s, reordered
-//! so every tool call is followed by its results, with the provider's headers,
-//! the session affinity and the model's thinking level; then it folds the
-//! backend's pieces through [`super::call`], so an incomplete stream, an answer
-//! without usage and a refusal fail the call the way the reference raises them,
-//! and every failure reaches the engine already classified.
-
 use std::collections::VecDeque;
 
 use futures_util::StreamExt;
@@ -30,7 +18,6 @@ use crate::provider::{
     ProviderStream, Usage,
 };
 
-/// A provider entry, the models it serves, and the backend that reaches it.
 pub struct LlmCompletion {
     provider: ProviderConfig,
     models: Vec<ModelConfig>,
@@ -39,11 +26,6 @@ pub struct LlmCompletion {
 }
 
 impl LlmCompletion {
-    /// # Errors
-    ///
-    /// A provider address that would send its key in the clear to another
-    /// host, or carries credentials of its own, and a provider entry the
-    /// backend cannot run with.
     pub fn new(
         provider: ProviderConfig,
         models: Vec<ModelConfig>,
@@ -60,8 +42,6 @@ impl LlmCompletion {
         })
     }
 
-    /// The model a call runs on: the configured entry the name matches by
-    /// alias then by API name, or a bare entry for a name none declares.
     fn model_for(&self, input: &ProviderInput) -> ModelConfig {
         let name = input
             .model_override
@@ -92,7 +72,6 @@ impl LlmCompletion {
     }
 }
 
-/// Everything one request is made of, owned so the request can borrow it.
 struct Prepared {
     model: ModelConfig,
     messages: Vec<Message>,
@@ -134,9 +113,6 @@ impl Prepared {
                     }),
             ),
         });
-        // A session's call carries the provider's headers and the session
-        // affinity (`_get_extra_headers`); a utility completion runs outside
-        // any session and sends the user agent alone (`run_utility_completion`).
         let mut headers = match input.session_id.as_deref() {
             Some(session_id) => call::extra_headers(&completion.provider, session_id),
             None => vec![(
@@ -179,9 +155,6 @@ impl Prepared {
     }
 }
 
-/// The engine's history as the reference's messages. The images of the
-/// turn ride on its last user message, and a tool result names the tool its
-/// call asked for.
 fn history(input: &ProviderInput) -> Vec<Message> {
     let mut messages: Vec<Message> = Vec::with_capacity(input.messages.len());
     for message in &input.messages {
@@ -262,9 +235,6 @@ fn history(input: &ProviderInput) -> Vec<Message> {
     messages
 }
 
-/// The chunks of a Unified Harness user message whose blocks carry an
-/// image: its text and its images, in block order. None without an image,
-/// which the dialect sends as one string.
 fn unified_parts(blocks: &[crate::events::PublicContentBlock]) -> Vec<ContentPart> {
     use crate::events::PublicContentBlock;
     if !blocks
@@ -290,7 +260,6 @@ fn unified_parts(blocks: &[crate::events::PublicContentBlock]) -> Vec<ContentPar
 }
 
 fn check_address(provider: &ProviderConfig) -> Result<(), LocalFailure> {
-    // A Vertex provider is addressed by its region, not by `api_base`.
     if provider.backend == BackendKind::Generic && provider.api_style == "vertex-anthropic" {
         return Ok(());
     }
@@ -359,7 +328,6 @@ fn call_error(failed: Failed) -> ProviderError {
     }))
 }
 
-/// What a piece of the answer publishes while it streams.
 fn deltas(piece: &Chunk) -> impl Iterator<Item = ProviderChunk> {
     let reasoning = piece
         .message
@@ -376,8 +344,6 @@ fn deltas(piece: &Chunk) -> impl Iterator<Item = ProviderChunk> {
     reasoning.into_iter().chain(text)
 }
 
-/// What an answered call adds once it is whole: the reasoning items, the tool
-/// calls, the usage and why it stopped.
 fn closing(answered: &Answered) -> Vec<ProviderChunk> {
     let message = answered.message();
     let mut chunks: Vec<ProviderChunk> = message
@@ -420,8 +386,6 @@ struct Folding<'a> {
 }
 
 impl Folding<'_> {
-    /// Reads the backend until something is ready to publish, or the call
-    /// ended.
     async fn advance(&mut self) {
         while self.ready.is_empty() {
             let Some(mut call) = self.call.take() else {
@@ -466,8 +430,6 @@ impl LlmCompletion {
             call: Some(call),
             ready: VecDeque::new(),
         };
-        // The first piece carries the provider's identifier for the call, which
-        // the engine reads when the stream opens.
         folding.advance().await;
         let correlation_id = folding
             .call

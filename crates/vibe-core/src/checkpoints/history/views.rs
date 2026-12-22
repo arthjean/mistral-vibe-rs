@@ -1,6 +1,3 @@
-//! The rendered side of the read model: the diffs a review panel shows, and
-//! where each pending region sits in them.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::{History, lines_of};
@@ -8,9 +5,6 @@ use crate::checkpoints::lines::FileState;
 use crate::checkpoints::matcher::{SequenceMatcher, Tag};
 use crate::checkpoints::models::{Decision, HunkAnchor, HunkSide, Owner, RegionId};
 
-/// The region sets one rendered diff is built from: those applied on its
-/// left-hand side, those applied on its right, and the pending ones among the
-/// latter, which are the ones a control decides.
 struct DiffView {
     baseline: BTreeSet<RegionId>,
     current: BTreeSet<RegionId>,
@@ -18,11 +12,6 @@ struct DiffView {
 }
 
 impl History<'_> {
-    /// What the scope still has pending: the regions it kept, compared with
-    /// those same regions plus the undecided ones.
-    ///
-    /// [`None`] when the owner never touched the path, or has nothing left
-    /// pending in it.
     #[must_use]
     pub fn scope_pending_diff(&self, path: &str, owner: Owner) -> Option<(FileState, FileState)> {
         let view = self.scope_view(path, owner)?;
@@ -32,10 +21,6 @@ impl History<'_> {
         ))
     }
 
-    /// Every pending change of `path`, located in a rendered diff.
-    ///
-    /// With no owner the diff is the accepted baseline against what belongs on
-    /// disk; with one it is that owner's own scope diff.
     #[must_use]
     pub fn pending_hunks(&self, path: &str, owner: Option<Owner>) -> Vec<HunkAnchor> {
         let view = match owner {
@@ -48,7 +33,6 @@ impl History<'_> {
         self.anchor_pending(path, &view)
     }
 
-    /// The whole-file diff: the accepted baseline against what belongs on disk.
     fn all_view(&self, path: &str) -> Option<DiffView> {
         if !self.has_edits(path) {
             return None;
@@ -68,8 +52,6 @@ impl History<'_> {
         })
     }
 
-    /// One owner's scope diff: its kept regions against its kept plus pending
-    /// ones, both on top of everything applied before its edit.
     fn scope_view(&self, path: &str, owner: Owner) -> Option<DiffView> {
         let (position, kept, pending) = self.scope_split(path, owner)?;
         let prefix = self.applied_before(path, position);
@@ -82,9 +64,6 @@ impl History<'_> {
         })
     }
 
-    /// Where `owner`'s edit sits in the file's edit list, with its kept and its
-    /// pending regions. [`None`] when it never touched the path or has nothing
-    /// pending left in it.
     fn scope_split(
         &self,
         path: &str,
@@ -114,11 +93,6 @@ impl History<'_> {
         Some((position, kept, pending))
     }
 
-    /// The pending regions grouped into dependency-connected components.
-    ///
-    /// A decision taken on one hunk applies to its entire component: a revert
-    /// also undoes every hunk stacked on those lines, and a keep also accepts
-    /// the hunks underneath it.
     fn pending_components(
         &self,
         path: &str,
@@ -174,8 +148,6 @@ impl History<'_> {
             .collect()
     }
 
-    /// Locates every pending region of `path` in the rendered
-    /// `baseline -> current` diff of `view`.
     fn anchor_pending(&self, path: &str, view: &DiffView) -> Vec<HunkAnchor> {
         let pending = &view.pending;
         let base_lines = lines_of(&self.reconstruct(path, &view.baseline));
@@ -207,10 +179,6 @@ impl History<'_> {
                 .filter_map(|line| cur_prov.get(line).copied().flatten())
                 .filter(|region_id| pending.contains(region_id))
                 .collect();
-            // The anchor sits on the block's last line, so an inline control
-            // renders after the whole change rather than inside it. Both spans
-            // of a non-equal opcode that reaches here are non-empty on the side
-            // being read, so the subtraction never underflows.
             let (side, line) = if opcode.tag == Tag::Delete {
                 seeds.extend(match_deletions(
                     &base_lines[opcode.i1..opcode.i2],
@@ -242,12 +210,6 @@ impl History<'_> {
     }
 }
 
-/// Which pending deletions produced a rendered delete block.
-///
-/// A deleted line leaves nothing on the current side to carry provenance, so
-/// the block is attributed by its content instead. Each deletion claims one
-/// distinct run, only once in the entire diff, so two unrelated deletions of
-/// the same text never get settled as one.
 fn match_deletions(
     removed: &[String],
     deletions: &[(RegionId, Vec<String>)],

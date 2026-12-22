@@ -1,6 +1,3 @@
-//! The two gates, the credential rule, the attributes and what a resolved
-//! lookup leaves behind.
-
 use std::path::Path;
 use std::sync::Arc;
 use toml::Table;
@@ -27,8 +24,6 @@ const ORACLE_VARIABLE: &str = "ORACLE_MISTRAL_KEY";
 const ORACLE_KEY: &str = "oracle-mistral-sentinel";
 const ORACLE_API_BASE: &str = "https://api.mistral.ai/v1";
 
-/// One forced system-prompt feature, which is what every successful lookup in
-/// these tests answers.
 const ORACLE_RESPONSE: &str = r#"{"features": {"vibe_cli_system_prompt": {"defaultValue": "cli",
     "rules": [{"force": "tests", "tracks": [{"experiment": {"key": "vibe_cli_system_prompt"},
     "result": {"key": "1", "variationId": 1, "inExperiment": true}}]}]}}}"#;
@@ -65,8 +60,6 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("a current-thread runtime builds")
 }
 
-/// The merged document one authored file composes, loaded through the same
-/// layering a session loads: the shipped defaults under the operator's file.
 fn effective(document: &str) -> Table {
     let temporary = tempfile::tempdir().expect("a session scratch directory");
     compose(temporary.path(), document)
@@ -104,8 +97,6 @@ struct Run {
     manager: ExperimentManager,
 }
 
-/// One initialization, driven over a recorder standing where the connection
-/// would be.
 fn initialize(document: &str, outcome: Outcome, organization: Option<&'static str>) -> Run {
     let effective = effective(document);
     let transport = Arc::new(RecordingTransport::new(outcome));
@@ -197,8 +188,6 @@ fn disabled_telemetry_stops_every_request_before_it_is_built() {
     }
 }
 
-/// The experiments opt-out skips the evaluation only: the identity is still
-/// read, because the snapshot segments every telemetry event.
 #[test]
 fn the_experiments_opt_out_keeps_the_snapshot_and_skips_the_lookup() {
     let document = format!("[experiments]\nenable = false\n{MISTRAL_PROVIDER}");
@@ -211,10 +200,6 @@ fn the_experiments_opt_out_keeps_the_snapshot_and_skips_the_lookup() {
     assert_eq!(attributes.organization_id.as_deref(), Some("oracle"));
 }
 
-/// Either opt-out deletes the whole eval cache, every user's entry with it,
-/// because a launch reads that file before any configuration exists. A
-/// configuration that allows the lookup leaves it alone even when it has no
-/// credential to resolve one with.
 #[test]
 fn an_opt_out_deletes_the_eval_cache_and_an_allowed_session_keeps_it() {
     let seeded = r#"{"another-user":{"stored_at_timestamp":1,"payload":{"features":{}}}}"#;
@@ -262,7 +247,6 @@ fn an_opt_out_deletes_the_eval_cache_and_an_allowed_session_keeps_it() {
         }
     }
 
-    // Deleting a cache that was never written is not an error.
     let home = tempfile::tempdir().expect("a vibe home");
     let cache = EvalCache::new(home.path());
     cache.clear();
@@ -271,7 +255,6 @@ fn an_opt_out_deletes_the_eval_cache_and_an_allowed_session_keeps_it() {
 
 #[test]
 fn no_mistral_provider_reports_the_sentinel_and_no_key_reports_nothing() {
-    // Read raw: the shipped defaults declare a Mistral provider of their own.
     let third_party: Table = THIRD_PARTY_PROVIDER.parse().expect("the document parses");
     let resolver = RecordingResolver::answering(Some("oracle"), ORACLE_KEY);
     let mut manager = ExperimentManager::new(RemoteEvalClient::with_url(None));
@@ -327,8 +310,6 @@ fn a_failed_lookup_persists_nothing_and_asks_for_no_refresh() {
     }
 }
 
-/// An empty answer is still an answer: the reference persists it and reports a
-/// refresh, because the manager took a state in.
 #[test]
 fn an_empty_response_is_a_resolved_state() {
     let run = initialize(MISTRAL_PROVIDER, Outcome::ok(r#"{"features": {}}"#), None);
@@ -397,9 +378,6 @@ fn the_gates_default_to_open_on_a_document_that_names_neither() {
     assert!(experiments_allowed(&effective(MISTRAL_PROVIDER)));
 }
 
-/// The rule that keeps a third-party credential off a Mistral-controlled
-/// endpoint, proven with a resolver that would happily hand one over: the
-/// third-party variable resolves, and the lookup still refuses to carry it.
 #[test]
 fn a_third_party_credential_never_resolves_for_a_mistral_endpoint() {
     let generous = |name: &str| match name {
@@ -418,8 +396,6 @@ fn a_third_party_credential_never_resolves_for_a_mistral_endpoint() {
         mistral_provider_and_api_key(&effective(MISTRAL_PROVIDER), &credentials),
         Some((ORACLE_API_BASE.to_owned(), ORACLE_KEY.to_owned()))
     );
-    // A Mistral provider whose variable resolves to nothing stops the lookup
-    // exactly as an absent provider does.
     assert_eq!(
         mistral_provider_and_api_key(
             &effective(&MISTRAL_PROVIDER.replace(ORACLE_VARIABLE, "ORACLE_ABSENT_KEY")),

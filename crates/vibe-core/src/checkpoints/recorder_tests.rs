@@ -1,5 +1,3 @@
-//! What the write shell reads, when it reads it, and what a failed read costs.
-
 use super::checkpointer::Checkpointer;
 use super::files::FileStore;
 use super::files_tests::FakeFiles;
@@ -15,7 +13,6 @@ fn recorder(files: &FakeFiles) -> CheckpointRecorder<&FakeFiles> {
     CheckpointRecorder::new(FileStore::new(files))
 }
 
-/// Every region of `path`, as its owner and the text it produced.
 fn produced(log: &Checkpointer, path: &str) -> (Vec<Owner>, Option<String>) {
     let history = log.history();
     (
@@ -31,8 +28,6 @@ fn produced(log: &Checkpointer, path: &str) -> (Vec<Owner>, Option<String>) {
     )
 }
 
-// -- US-131: driving the turn lifecycle --------------------------------------
-
 #[test]
 fn a_turn_re_reads_what_the_previous_turn_tracked() {
     let files = FakeFiles::new(&[("tracked", "one\n")]);
@@ -46,7 +41,6 @@ fn a_turn_re_reads_what_the_previous_turn_tracked() {
     files.put("tracked", "one\ntwo\n");
     recorder.seal_turn(&mut log);
 
-    // The second turn announces nothing, and a tool mutates the file anyway.
     recorder.create_checkpoint(&mut log, 2).unwrap();
     files.put("tracked", "one\ntwo\nthree\n");
     assert!(recorder.seal_turn(&mut log).is_empty());
@@ -68,7 +62,6 @@ fn a_snapshot_handed_in_becomes_the_paths_state_for_the_turn() {
     let mut log = Checkpointer::new();
 
     recorder.create_checkpoint(&mut log, 1).unwrap();
-    // The tool read the file, then wrote it, then reports what it read.
     recorder
         .add_snapshot(&mut log, "f", text("before the tool\n"))
         .unwrap();
@@ -190,8 +183,6 @@ fn a_hand_edit_made_between_turns_is_captured_when_the_next_turn_reads_the_path(
         .add_snapshot(&mut log, "f", text("original\n"))
         .unwrap();
     recorder.seal_turn(&mut log);
-    // The user edits the file, and nothing tells the engine until the next turn
-    // re-reads it.
     files.put("f", "agent\nby hand\n");
     recorder.create_checkpoint(&mut log, 2).unwrap();
     files.put("f", "agent\nby hand\nagent again\n");

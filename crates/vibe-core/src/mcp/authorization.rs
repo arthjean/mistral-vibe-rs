@@ -1,19 +1,3 @@
-//! Who may connect to an MCP server, and with which headers.
-//!
-//! Reference `MCPAuthenticationService` (`vibe/app_server/_mcp_auth.py`) owns
-//! two counters per server: a descriptor revision, which names the tool
-//! descriptors a credential may publish and keys the descriptor cache, and a
-//! connection revision, which names the headers a connection was opened with.
-//! A server's fingerprint hashes the part of its entry a credential is bound
-//! to, so an edit that changes it advances both. `resolve` hands a discovery or
-//! a call its headers, or says why there are none; `reject` records that a
-//! server refused the headers it was given and advances both counters, so a
-//! descriptor published under the refused credential stops resolving.
-//!
-//! The OAuth credentials themselves live in the keyring behind
-//! [`McpOAuthStore`], and the login that mints them is
-//! `crate::auth::mcp_oauth`.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -28,7 +12,6 @@ use crate::auth::mcp_oauth::{
 use crate::pycompat::{self, Dumps};
 use crate::sync::lock;
 
-/// What kind of credential a server connects with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpAuthorizationKind {
     None,
@@ -36,8 +19,6 @@ pub enum McpAuthorizationKind {
     Oauth,
 }
 
-/// Reference `MCPAuthorizationRef`: a server as the catalog resolved it,
-/// carrying the descriptor revision current at that moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpAuthorizationRef {
     pub server_name: String,
@@ -46,7 +27,6 @@ pub struct McpAuthorizationRef {
     pub descriptor_revision: String,
 }
 
-/// Reference `MCPAuthorizationSnapshot`: the headers one connection may use.
 #[derive(Clone, PartialEq, Eq)]
 pub struct McpAuthorizationSnapshot {
     pub headers: BTreeMap<String, String>,
@@ -65,7 +45,6 @@ impl std::fmt::Debug for McpAuthorizationSnapshot {
     }
 }
 
-/// Why a server cannot be connected to until someone signs in again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpAuthorizationReason {
     Missing,
@@ -75,7 +54,6 @@ pub enum McpAuthorizationReason {
 }
 
 impl McpAuthorizationReason {
-    /// The value reference `MCPAuthorizationRequired.reason` carries.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -87,7 +65,6 @@ impl McpAuthorizationReason {
     }
 }
 
-/// Reference `MCPAuthorizationRequired`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpAuthorizationRequired {
     pub reason: McpAuthorizationReason,
@@ -101,15 +78,10 @@ pub enum McpAuthorization {
     Required(McpAuthorizationRequired),
 }
 
-/// Who bound a catalog: a session by its id, or `None` for the anonymous
-/// catalog every sessionless caller shares.
 pub type McpCatalogOwner = Option<String>;
 
 #[derive(Default)]
 struct ServiceState {
-    /// Every owner's configured servers, oldest binding first: reference
-    /// `_config_catalogs`, where a binding is reinserted at the end so the
-    /// merged view names whichever server bound a contested name last.
     catalogs: Vec<(McpCatalogOwner, BTreeMap<String, McpServerConfig>)>,
     fingerprints: BTreeMap<String, String>,
     descriptor_generations: BTreeMap<String, u64>,
@@ -119,8 +91,6 @@ struct ServiceState {
 }
 
 impl ServiceState {
-    /// Reference `_config_view`: every owner's servers merged, a later
-    /// binding winning a contested name.
     fn merged(&self, excluding: Option<&McpCatalogOwner>) -> BTreeMap<String, McpServerConfig> {
         let mut merged = BTreeMap::new();
         for (owner, servers) in &self.catalogs {
@@ -136,7 +106,6 @@ impl ServiceState {
         merged
     }
 
-    /// The server `name` resolves to, whoever bound it.
     fn owned_server(&self, name: &str) -> Option<McpServerConfig> {
         self.catalogs
             .iter()
@@ -144,8 +113,6 @@ impl ServiceState {
             .find_map(|(_, servers)| servers.get(name).cloned())
     }
 
-    /// Reference `_bound`: the server a name means to the session asking, or
-    /// across every owner for a sessionless caller or one that never bound.
     fn bound(&self, name: &str, owner: &McpCatalogOwner) -> Option<McpServerConfig> {
         if owner.is_some()
             && let Some((_, servers)) = self.catalogs.iter().find(|(key, _)| key == owner)
@@ -155,8 +122,6 @@ impl ServiceState {
         self.owned_server(name)
     }
 
-    /// Reference `_alias_is_shared`: more than one owner answers to `name`,
-    /// so the one credential filed under it is theirs together.
     fn alias_is_shared(&self, name: &str) -> bool {
         self.catalogs
             .iter()
@@ -165,7 +130,6 @@ impl ServiceState {
             > 1
     }
 
-    /// Reference `_install_fingerprint`.
     fn install_fingerprint(&mut self, name: &str, server: &McpServerConfig) {
         let fingerprint = server_fingerprint(server);
         let previous = self
@@ -206,8 +170,6 @@ impl ServiceState {
             .or_default() += 1;
     }
 
-    /// Reference `_delete_credentials_locked` and `login`, after the store
-    /// changed: both revisions move on and no headers are remembered.
     fn credential_changed(&mut self, name: &str) {
         self.advance(name);
         self.authorization_material.remove(name);
@@ -235,7 +197,6 @@ impl ServiceState {
         })
     }
 
-    /// Reference `_accept_material`: new headers name a new connection.
     fn accept_material(&mut self, name: &str, material: String) {
         if self.authorization_material.get(name) == Some(&material) {
             return;
@@ -246,7 +207,6 @@ impl ServiceState {
         self.advance_connection(name);
     }
 
-    /// Reference `_resolve_static` and the tail of `_resolve_oauth`.
     fn offer(&mut self, name: &str, headers: BTreeMap<String, String>) -> McpAuthorization {
         let material = authorization_material(&headers);
         if self.rejected_material.get(name) == Some(&material) {
@@ -257,30 +217,24 @@ impl ServiceState {
     }
 }
 
-/// Reads one environment variable.
 pub type McpEnvironment = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-/// Why a sign-in, a sign-out or a removal could not go ahead.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum McpAuthenticationError {
-    /// Reference `ValueError`: the name is not an OAuth server of the catalog.
     #[error("MCP server `{0}` does not sign in with OAuth")]
     NotOauth(String),
     #[error(transparent)]
     OAuth(#[from] McpOAuthError),
 }
 
-/// Why [`McpAuthenticationService::remove_with_credentials`] left the entry.
 #[derive(Debug, thiserror::Error)]
 pub enum McpServerRemoveError {
     #[error(transparent)]
     Config(#[from] crate::config::ConfigError),
-    /// Reference `MCPServerRemoveError` over a credential failure.
     #[error("{0}")]
     Credentials(McpAuthenticationError),
 }
 
-/// What a removal deleted, held until the configuration entry is gone.
 #[derive(Debug)]
 pub struct McpCredentialRemoval {
     name: String,
@@ -289,7 +243,6 @@ pub struct McpCredentialRemoval {
     pub descriptor_revision: String,
 }
 
-/// Reference `_AuthorizationState`.
 #[derive(Debug, Clone)]
 struct AuthorizationState {
     descriptor_generation: Option<u64>,
@@ -298,24 +251,14 @@ struct AuthorizationState {
     rejected_material: Option<String>,
 }
 
-/// Reference `MCPAuthenticationService`, one per process for every session's
-/// catalog.
-///
-/// Every operation on one server name runs under that name's lock, as the
-/// reference's do, so a login that waits on a browser holds back only the
-/// server it signs in to.
 pub struct McpAuthenticationService {
     state: StdMutex<ServiceState>,
     locks: StdMutex<BTreeMap<String, Arc<Mutex<()>>>>,
     oauth: Option<Arc<McpOAuthStore>>,
-    /// Where a static block's `api_key_env` is read, the process environment
-    /// unless a host supplies another.
     environment: McpEnvironment,
 }
 
 impl McpAuthenticationService {
-    /// A service keeping OAuth credentials in `oauth`; without one every
-    /// OAuth server reads as never signed in.
     #[must_use]
     pub fn new(oauth: Option<Arc<McpOAuthStore>>) -> Self {
         Self {
@@ -326,7 +269,6 @@ impl McpAuthenticationService {
         }
     }
 
-    /// The same service reading `api_key_env` through `environment`.
     #[must_use]
     pub fn with_environment(mut self, environment: McpEnvironment) -> Self {
         self.environment = environment;
@@ -340,9 +282,6 @@ impl McpAuthenticationService {
             .clone()
     }
 
-    /// Reference `bind_catalog`: installs the servers `owner` configured,
-    /// advancing both revisions of any whose fingerprint changed, and forgets
-    /// the ones it no longer configures unless another owner still does.
     pub async fn bind_catalog(&self, servers: &[McpServerConfig], owner: McpCatalogOwner) {
         let mut state = lock(&self.state);
         let position = state.catalogs.iter().position(|(key, _)| *key == owner);
@@ -365,8 +304,6 @@ impl McpAuthenticationService {
             .collect::<Vec<_>>();
         for name in removed {
             owned.remove(&name);
-            // Handed back to a server another owner still binds under the
-            // name, whose references would otherwise resolve as `invalid`.
             if let Some(survivor) = others.get(&name) {
                 state.install_fingerprint(&name, survivor);
                 continue;
@@ -378,18 +315,14 @@ impl McpAuthenticationService {
         state.catalogs.push((owner, owned));
     }
 
-    /// Forgets what `owner` bound, as the reference's weak keys do when the
-    /// session holding one ends.
     pub async fn release(&self, owner: &McpCatalogOwner) {
         lock(&self.state).catalogs.retain(|(key, _)| key != owner);
     }
 
-    /// The server `name` means to `owner`.
     pub async fn bound(&self, name: &str, owner: &McpCatalogOwner) -> Option<McpServerConfig> {
         lock(&self.state).bound(name, owner)
     }
 
-    /// Reference `reference_for`.
     pub async fn reference_for(&self, server: &McpServerConfig) -> McpAuthorizationRef {
         let state = lock(&self.state);
         McpAuthorizationRef {
@@ -408,15 +341,12 @@ impl McpAuthenticationService {
         lock(&self.state).connection_revision(name)
     }
 
-    /// Reference `resolve`.
     pub async fn resolve(&self, reference: &McpAuthorizationRef) -> McpAuthorization {
         let server_lock = self.lock_for(&reference.server_name);
         let _guard = server_lock.lock().await;
         self.resolve_locked(reference).await
     }
 
-    /// Reference `reject`: the server refused the headers of the connection
-    /// `observed` names.
     pub async fn reject(
         &self,
         reference: &McpAuthorizationRef,
@@ -439,8 +369,6 @@ impl McpAuthenticationService {
                 .cloned()
                 .unwrap_or_default();
             state.rejected_material.insert(name.to_owned(), material);
-            // Left alone for a shared alias, since a different owner's server
-            // under that name could be using this very stored credential.
             !state.alias_is_shared(name)
                 && state.owned_server(name).is_some_and(|server| {
                     authorization_kind(&server) == McpAuthorizationKind::Oauth
@@ -458,9 +386,6 @@ impl McpAuthenticationService {
         )
     }
 
-    /// Reference `login`: signs in to `name` interactively, publishing the
-    /// authorization URL through `on_url`, and answers the descriptor
-    /// revision the new credential publishes under.
     pub async fn login(
         &self,
         name: &str,
@@ -471,8 +396,6 @@ impl McpAuthenticationService {
         let _guard = server_lock.lock().await;
         let server = self.require_oauth_server(name, owner)?;
         let store = self.store(name)?;
-        // An OAuth entry declares no headers of its own, reference
-        // `_declared_headers` reading `http_headers()` off it.
         let declared = http_headers_with(&server, self.environment.as_ref());
         perform_login(&store, &server, &declared, on_url).await?;
         let mut state = lock(&self.state);
@@ -480,7 +403,6 @@ impl McpAuthenticationService {
         Ok(state.descriptor_revision(name))
     }
 
-    /// Reference `logout`.
     pub async fn logout(
         &self,
         name: &str,
@@ -495,9 +417,6 @@ impl McpAuthenticationService {
         Ok(state.descriptor_revision(name))
     }
 
-    /// Reference `credential_removal`, entered: the credential is deleted
-    /// and kept aside until [`Self::finish_removal`] says whether the entry
-    /// went too.
     pub async fn begin_removal(
         &self,
         name: &str,
@@ -526,8 +445,6 @@ impl McpAuthenticationService {
         })
     }
 
-    /// Reference `credential_removal`, left: a removal whose entry could not
-    /// be deleted puts the credential and the revisions back.
     pub async fn finish_removal(
         &self,
         removal: McpCredentialRemoval,
@@ -567,9 +484,6 @@ impl McpAuthenticationService {
         restored
     }
 
-    /// Reference `_remove_server_with_credentials`: an OAuth server's
-    /// credentials are deleted before its entry leaves `store`, and put back
-    /// when the entry could not be.
     pub async fn remove_with_credentials(
         &self,
         store: &crate::config::LayeredConfig,
@@ -640,7 +554,6 @@ impl McpAuthenticationService {
         self.resolve_oauth(&server).await
     }
 
-    /// Reference `_resolve_oauth`.
     async fn resolve_oauth(&self, server: &McpServerConfig) -> McpAuthorization {
         let name = server.alias.as_str();
         let required = |reason| lock(&self.state).required(name, reason, None);
@@ -654,9 +567,6 @@ impl McpAuthenticationService {
         };
         let saved = saved.and_then(|saved| normalized_json(&saved));
         if saved != current {
-            // What is stored was minted for another shape of this server, or,
-            // where the alias is shared, is another owner's live grant, which
-            // is left alone: the fingerprint keeps it from being handed over.
             let stale = tokens.is_some() || saved.is_some();
             if stale && !lock(&self.state).alias_is_shared(name) {
                 let _ = store.delete_credentials(name);
@@ -712,9 +622,6 @@ pub fn authorization_kind(server: &McpServerConfig) -> McpAuthorizationKind {
     }
 }
 
-/// Reference `MCPHttp.http_headers`: the declared headers plus the token
-/// header a static block renders from the environment, and nothing for an
-/// OAuth entry, whose bearer is added from the store.
 #[must_use]
 pub fn http_headers(server: &McpServerConfig) -> BTreeMap<String, String> {
     http_headers_with(server, &|variable| std::env::var(variable).ok())
@@ -741,20 +648,17 @@ fn http_headers_with(
     }
 }
 
-/// Reference `_authorization_material`: a digest of the headers themselves.
 fn authorization_material(headers: &BTreeMap<String, String>) -> String {
     let encoded = pycompat::dumps(&json!(headers), FINGERPRINT);
     crate::text::sha256_hex(encoded.as_bytes())
 }
 
-/// The seconds a timeout is configured in, as the reference's float field.
 fn seconds(milliseconds: u64) -> Value {
     #[allow(clippy::cast_precision_loss)]
     let seconds = milliseconds as f64 / 1_000.0;
     json!(seconds)
 }
 
-/// Reference `Fingerprint.compute(server).model_dump(mode="json")`.
 #[must_use]
 pub fn oauth_fingerprint(server: &McpServerConfig) -> Option<Value> {
     let McpAuthConfig::Oauth(oauth) = &server.auth else {
@@ -782,7 +686,6 @@ pub fn oauth_fingerprint(server: &McpServerConfig) -> Option<Value> {
     }))
 }
 
-/// The canonical identity reference `_server_fingerprint` hashes.
 #[must_use]
 pub fn server_identity(server: &McpServerConfig) -> Value {
     let timeouts = |value: &mut Value| {
@@ -852,23 +755,18 @@ pub fn server_identity(server: &McpServerConfig) -> Value {
     }
 }
 
-/// Reference `_server_fingerprint`.
 #[must_use]
 pub fn server_fingerprint(server: &McpServerConfig) -> String {
     let encoded = pycompat::dumps(&server_identity(server), FINGERPRINT);
     crate::text::sha256_hex(encoded.as_bytes())
 }
 
-/// `json.dumps(value, sort_keys=True, separators=(",", ":"))`, the spelling
-/// every fingerprint here is taken over.
 const FINGERPRINT: Dumps = Dumps {
     sort_keys: true,
     separators: Some((",", ":")),
     ..Dumps::DEFAULT
 };
 
-/// A stored fingerprint re-spelled canonically, so one written by either
-/// implementation compares by content rather than by spacing.
 fn normalized_json(stored: &str) -> Option<String> {
     serde_json::from_str::<Value>(stored)
         .ok()

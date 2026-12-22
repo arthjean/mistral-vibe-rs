@@ -1,6 +1,3 @@
-//! The session's permission store: the stored rules and trust roots, what they
-//! make of a call, and the approvals that extend them.
-
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock as StdRwLock};
@@ -19,19 +16,9 @@ use crate::sync::{read, write};
 use crate::tools::config::{SharedToolConfig, ToolConfigResolver, permission_label};
 use crate::tools::{ToolApproval, ToolApprovalSource, ToolApprovalType, ToolVerdict};
 
-/// The rationale a rule stored by an approval carries, which is also what tells
-/// the two apart when a session is rebuilt.
 pub(super) const SESSION_APPROVAL: &str = "session approval";
 pub(super) const PERMANENT_APPROVAL: &str = "permanent approval";
 
-/// Where a permanent approval writes the patterns it grants.
-///
-/// Reference `approve_always(save_permanently=True)` extends
-/// `tools.<name>.allowlist` through the configuration orchestrator, or, for an
-/// approval that carried no pattern, sets `tools.<name>.permission` to
-/// `always`: this hook is called with no pattern then. The store lives one
-/// layer below the configuration writer, so the session hands it this instead
-/// of reaching up.
 pub type AllowlistPersistence = Arc<dyn Fn(&str, &[String]) -> Result<(), String> + Send + Sync>;
 
 #[derive(Debug, Clone)]
@@ -47,7 +34,6 @@ struct TrustRoot {
 }
 
 impl TrustRoot {
-    /// Resolves `path` to the canonical root a trust decision applies to.
     fn resolve(
         path: &Path,
         decision: TrustDecision,
@@ -70,10 +56,6 @@ pub(super) struct PolicyState {
     revision: u64,
     rules: Vec<PermissionRule>,
     roots: BTreeMap<PathBuf, TrustRoot>,
-    /// The session's write boundary: its working directory and every listed
-    /// root, canonical. Reference `Workspace.authorized_roots`
-    /// (`vibe/core/workspace.py`), which authorizes the working directory
-    /// whether or not it is trusted.
     authorized: Vec<PathBuf>,
 }
 
@@ -83,14 +65,6 @@ impl PolicyState {
         self.revision = self.revision.saturating_add(1);
     }
 
-    /// Whether a canonical path sits inside the session's write boundary.
-    ///
-    /// Reference `is_path_within_workdir` asks `Workspace.allows`, which is
-    /// the authorized roots alone: trust decides which configuration a session
-    /// reads, never where its tools reach. A root a caller trusted without
-    /// authorizing it still counts, which is how a store no session opened
-    /// positions paths; one declined or revoked stops counting and its paths
-    /// are asked about like any other outside the boundary, never refused.
     fn reaches(&self, canonical: &Path) -> bool {
         self.authorized
             .iter()
@@ -100,7 +74,6 @@ impl PolicyState {
                 .is_some_and(|root| root.decision != TrustDecision::Untrusted)
     }
 
-    /// The most specific trust root covering `canonical`, if any.
     fn closest_root(&self, canonical: &Path) -> Option<&TrustRoot> {
         self.roots
             .values()
@@ -113,23 +86,10 @@ impl PolicyState {
 pub struct PermissionStore {
     state: Arc<RwLock<PolicyState>>,
     approvals: Arc<Mutex<()>>,
-    /// Reference `PermissionStore._tool_permissions`: the per-tool permission a
-    /// session grants, which outranks the configured one and dies with the
-    /// session.
     tool_permissions: Arc<StdRwLock<BTreeMap<String, PermissionMode>>>,
-    /// The configuration each tool's permission, allowlist, denylist and
-    /// sensitive patterns are read from at every resolution.
     tool_config: ToolConfigResolver,
-    /// Where a permanent approval writes, or [`None`] when this session has
-    /// nowhere to write and every approval dies with it.
     persist_allowlist: Option<AllowlistPersistence>,
-    /// What went wrong while persisting an approval, read by the session that
-    /// reports it. A failed write never fails the call the operator approved,
-    /// so the failure has to be readable somewhere.
     diagnostics: Arc<StdRwLock<Vec<String>>>,
-    /// The authorized roots again, for a reader that cannot wait on the policy
-    /// lock: the shell analysis positions a command's operands synchronously.
-    /// Written only alongside [`PolicyState::authorized`].
     workspace_roots: Arc<StdRwLock<Vec<PathBuf>>>,
 }
 
@@ -145,10 +105,6 @@ impl std::fmt::Debug for PermissionStore {
 }
 
 impl Default for PermissionStore {
-    /// A store holding no operator settings, whose session overrides still
-    /// count: [`Self::set_tool_permission`] is only observed by a resolver this
-    /// store narrowed, so the default one is narrowed here rather than left for
-    /// a caller to remember.
     fn default() -> Self {
         Self {
             state: Arc::default(),
@@ -164,24 +120,17 @@ impl Default for PermissionStore {
 }
 
 impl PermissionStore {
-    /// The same store writing a permanent approval through `persist`.
     #[must_use]
     pub fn with_allowlist_persistence(mut self, persist: AllowlistPersistence) -> Self {
         self.persist_allowlist = Some(persist);
         self
     }
 
-    /// What went wrong while persisting an approval, oldest first.
     #[must_use]
     pub fn diagnostics(&self) -> Vec<String> {
         read(&self.diagnostics).clone()
     }
 
-    /// The same store reading its per-tool settings from `resolver`.
-    ///
-    /// The resolver returned by [`Self::tool_config`] is this one narrowed to
-    /// the session, so the tool families and the policy read one composition
-    /// rather than two.
     #[must_use]
     pub fn with_tool_config(mut self, resolver: ToolConfigResolver) -> Self {
         let permissions = self.tool_permissions.clone();
@@ -190,28 +139,20 @@ impl PermissionStore {
         self
     }
 
-    /// The session-scoped resolver every tool this store guards reads through.
     #[must_use]
     pub fn tool_config(&self) -> ToolConfigResolver {
         self.tool_config.clone()
     }
 
-    /// Grants `tool` a session permission, outranking the configured one.
-    ///
-    /// Reference `AgentLoop.set_tool_permission`, which is where an approval
-    /// carrying no granular requirement lands: there is no pattern to store a
-    /// rule under, so the tool itself is what was approved.
     pub fn set_tool_permission(&self, tool: &str, mode: PermissionMode) {
         write(&self.tool_permissions).insert(tool.to_owned(), mode);
     }
 
-    /// The session permission granted to `tool`, if any.
     #[must_use]
     pub fn tool_permission(&self, tool: &str) -> Option<PermissionMode> {
         read(&self.tool_permissions).get(tool).copied()
     }
 
-    /// The permission settings `tool` resolves right now.
     #[must_use]
     pub fn tool_settings(&self, tool: &str) -> SharedToolConfig {
         self.tool_config.view(tool)
@@ -247,7 +188,6 @@ impl PermissionStore {
         Ok(())
     }
 
-    /// Non-blocking [`PermissionStore::set_trust`], for callers holding a lock.
     pub fn try_set_trust(
         &self,
         path: impl AsRef<Path>,
@@ -262,17 +202,6 @@ impl PermissionStore {
         Ok(())
     }
 
-    /// Authorizes the session's working directory and its listed roots.
-    ///
-    /// Reference `Workspace.for_session(cwd, project_roots)`: the working
-    /// directory is resolved and always authorized, whatever the operator
-    /// decided about trusting it, and each `--add-dir` root joins it. A
-    /// relative listed root is read against the working directory.
-    ///
-    /// # Errors
-    ///
-    /// [`PolicyError::Busy`] while another writer holds the store, and a
-    /// resolution error for a root that cannot be positioned.
     pub fn try_authorize_workspace(
         &self,
         working_directory: &Path,
@@ -292,8 +221,6 @@ impl PermissionStore {
         Ok(())
     }
 
-    /// The roots [`Self::try_authorize_workspace`] authorized, canonical, the
-    /// working directory first; empty for a store no session opened.
     #[must_use]
     pub fn workspace_roots(&self) -> Vec<PathBuf> {
         read(&self.workspace_roots).clone()
@@ -332,11 +259,6 @@ impl PermissionStore {
         resolve_locked(&state, tool, context, &settings)
     }
 
-    /// What the rules make of `context` for `tool`, without asking anyone.
-    ///
-    /// # Errors
-    ///
-    /// Whatever [`Self::resolve`] reports.
     pub async fn outcome(
         &self,
         tool: &str,
@@ -347,13 +269,6 @@ impl PermissionStore {
             .map(PermissionOutcome::from)
     }
 
-    /// Records an approval of `requirements` that was answered elsewhere, as
-    /// an approval asked by [`Self::authorize`] records one.
-    ///
-    /// Reference `UnifiedPermissionResolver.grant`. What `tool` already covers
-    /// is kept as it is, and only the rest is recorded, its outside paths
-    /// granted under `scope`; a tool that refuses the requirements records
-    /// nothing. An approval carrying no requirement grants the tool itself.
     pub async fn grant(
         &self,
         tool: &str,
@@ -365,8 +280,6 @@ impl PermissionStore {
         let uncovered = match self.outcome(tool, &context).await {
             Ok(PermissionOutcome::Unscoped { .. }) => Vec::new(),
             Ok(PermissionOutcome::Needs { requirements, .. }) => requirements,
-            // A tool that refuses the requirements, or already covers them,
-            // records nothing.
             Ok(PermissionOutcome::Refused(_) | PermissionOutcome::Cleared { .. }) | Err(_) => {
                 return;
             }
@@ -381,9 +294,6 @@ impl PermissionStore {
         context: PermissionContext,
         approval: &dyn ApprovalAgent,
     ) -> Result<PolicyLease, PolicyError> {
-        // The settings are read once per call rather than held: an operator who
-        // raises a budget or a permission between two turns is obeyed on the
-        // next one without the surface being registered again.
         let settings = Arc::new(self.tool_settings(tool));
         let context = Arc::new(context);
         let attribution = approval.attribution(tool);
@@ -401,9 +311,6 @@ impl PermissionStore {
         let outcome = resolve_locked(&state, tool, &context, &settings)?.into();
         let revision = state.revision;
         drop(state);
-        // Only the uncovered requirements are presented: a rule the operator
-        // already granted is not asked again, which is what reference
-        // `_resolve_tool_decision` filters before prompting.
         let (uncovered, rationale) =
             match self.settle(outcome, revision, tool, &context, &settings, attribution)? {
                 Settled::Lease(lease) => return Ok(lease),
@@ -424,8 +331,6 @@ impl PermissionStore {
             .await;
         crate::tools::mark_awaiting_approval(false);
         let decision = decision?;
-        // An agent that approves without asking answers as what it stands
-        // for; one that asked answers as the operator.
         let answered = ToolApproval {
             decision: ToolVerdict::Execute,
             approval_type: match attribution {
@@ -452,21 +357,15 @@ impl PermissionStore {
                 } else {
                     GrantLifetime::Session
                 };
-                // Reference `approval_grant_permissions`: the server derives
-                // the grant from the scope the operator chose, and a scope it
-                // did not offer fails the turn once the answer is in.
                 let scope = approval_path_scope(&uncovered, selected)
                     .map_err(|refusal| PolicyError::TurnFailed(refusal.to_string()))?;
                 let revision = self.record(tool, &uncovered, scope, lifetime).await;
                 Ok(self.lease(revision, tool, context, settings, answered))
             }
-            // Reference `get_user_cancellation_message(TOOL_SKIPPED)`.
             ApprovalDecision::Deny => Err(PolicyError::Skipped {
                 reason: format!("<user_cancellation>{tool}</user_cancellation>"),
                 cancelled: true,
             }),
-            // Reference `agent_loop_hooks`: a reason carrying the cancellation
-            // tag counts as the user cancelling.
             ApprovalDecision::Reject(feedback) => Err(PolicyError::Skipped {
                 cancelled: feedback.contains("<user_cancellation>"),
                 reason: feedback,
@@ -476,8 +375,6 @@ impl PermissionStore {
         }
     }
 
-    /// The lease of a call `outcome` settles without asking, or what it
-    /// leaves to ask about.
     fn settle(
         &self,
         outcome: PermissionOutcome,
@@ -510,13 +407,6 @@ impl PermissionStore {
         })
     }
 
-    /// Stores the approval of `uncovered` under `scope`, and returns the
-    /// revision the store is at once it is stored.
-    ///
-    /// An approval carrying no granular requirement has no pattern to store a
-    /// rule under, so what was approved is the tool: reference
-    /// `approve_always` sets the session permission for exactly that case, and
-    /// `set_tool_permission(save_permanently)` writes it for good.
     async fn record(
         &self,
         tool: &str,
@@ -544,16 +434,6 @@ impl PermissionStore {
         state.revision
     }
 
-    /// Extends `tool`'s configured allowlist with the session patterns of
-    /// `requirements` that `lifetime` keeps, or sets its permission to
-    /// `always` when there are no requirements at all, when the session was
-    /// handed somewhere to write them.
-    ///
-    /// A store with no persistence hook keeps the approval for the session
-    /// only, which is what a bare `PermissionStore` in a test wants; the
-    /// app-server hands the real one so a permanent approval survives a
-    /// restart. A failed write is reported and never fails the call the
-    /// operator just approved.
     fn persist_allowlist(
         &self,
         tool: &str,
@@ -616,16 +496,12 @@ pub struct PolicyLease {
     store: PermissionStore,
     revision: u64,
     tool: String,
-    /// What was authorized, carried so revalidation asks the same question
-    /// rather than a newer one.
     context: Arc<PermissionContext>,
     settings: Arc<SharedToolConfig>,
-    /// How the gate settled the call this lease authorizes.
     approval: ToolApproval,
 }
 
 impl PolicyLease {
-    /// How the gate settled the call, which the settled effect publishes.
     #[must_use]
     pub fn approval(&self) -> ToolApproval {
         self.approval
@@ -635,13 +511,6 @@ impl PolicyLease {
         self.revalidated().await.map(drop)
     }
 
-    /// Revalidates, and holds the policy frozen for as long as the returned
-    /// guard lives.
-    ///
-    /// The guard is held across the side effect on purpose: it is what makes
-    /// revocation atomic. `revoke_trust` needs the write lock, so it cannot
-    /// land between this revalidation and the effect it authorizes, and any
-    /// waiting revocation applies to the next call.
     pub(super) async fn revalidated(
         &self,
     ) -> Result<RwLockReadGuard<'_, PolicyState>, PolicyError> {
@@ -650,7 +519,6 @@ impl PolicyLease {
         Ok(state)
     }
 
-    /// Revalidates against a state the caller already holds a guard on.
     fn revalidate_locked(&self, state: &PolicyState) -> Result<(), PolicyError> {
         if state.revision == self.revision {
             return Ok(());
@@ -664,11 +532,6 @@ impl PolicyLease {
     }
 }
 
-/// The provenance of a call the gate let through without asking.
-///
-/// Reference `_should_execute_tool`: an agent that bypasses the gate answers
-/// first, then a call whose raised requirements stored rules already cover is
-/// the smart approval, and anything else the configured permission.
 pub(super) fn granted_without_asking(
     covered: bool,
     attribution: ToolApprovalSource,
@@ -685,7 +548,6 @@ pub(super) fn granted_without_asking(
     }
 }
 
-/// What [`PermissionStore::authorize`] makes of an outcome before asking.
 enum Settled {
     Lease(PolicyLease),
     Asking {
@@ -694,14 +556,6 @@ enum Settled {
     },
 }
 
-/// Resolves what a call may do, from the tool's own context and the stored
-/// rules.
-///
-/// Reference `AgentLoop._resolve_tool_decision`: a context answering `ALWAYS`
-/// or `NEVER` settles the call, and a context asking is filtered against the
-/// stored rules so an approval already granted is not asked again. The trust
-/// roots are this port's own step, and they run before the tool's own answer so
-/// a root the operator revoked closes a call the tool would have granted.
 fn resolve_locked(
     state: &PolicyState,
     tool: &str,
@@ -714,18 +568,9 @@ fn resolve_locked(
         matched_rule: None,
         required_permissions: Vec::new(),
     };
-    // A tool configured to `never` is refused outright, whatever a rule or a
-    // trusted root would otherwise say: reference `get_tool_config` composes
-    // that permission from the operator's table and the session override, and
-    // no approval reopens it. A path leaving the working directory under that
-    // permission is refused here rather than turned into a requirement, which
-    // is the reference's early `NEVER` in the file-tool chain.
     if settings.permission == PermissionMode::Never {
         return Ok(refusal(format!("`{tool}` is configured to never run")));
     }
-    // A path that resolves nowhere is positioned outside every root rather than
-    // inside one, which is where reference `is_path_within_workdir` puts what it
-    // cannot resolve; the guard then fails toward asking rather than refusing.
     let positioned = context
         .paths
         .iter()
@@ -739,9 +584,6 @@ fn resolve_locked(
                 .unwrap_or_else(|| format!("`{tool}` refused this call")),
         ));
     }
-    // A tool that already granted the call answers for its own paths: the
-    // reference returns `ALWAYS` on an allowlist match without ever reaching the
-    // working-directory check, so an allowlisted path outside it stays granted.
     if context.permission == Some(PermissionMode::Always) && context.requirements.is_empty() {
         return Ok(PolicyResolution {
             mode: PermissionMode::Always,
@@ -753,8 +595,6 @@ fn resolve_locked(
             required_permissions: Vec::new(),
         });
     }
-    // Every path outside every root carries its own requirement, named by the
-    // resolved path: reference `resolve_file_tool_permission` since v2.25.8.
     let mut requirements = context.requirements.clone();
     for (path, canonical) in &positioned {
         if canonical
@@ -791,9 +631,6 @@ fn resolve_locked(
     if let Some(rationale) = refused {
         return Ok(refusal(rationale));
     }
-    // Reference `_resolve_tool_decision`: a call that raised requirements and
-    // has none left uncovered runs without asking, and one that raised none is
-    // decided by the permission alone.
     let (mode, rationale) = match (had_requirements, uncovered.is_empty()) {
         (true, true) => (
             PermissionMode::Always,
@@ -831,12 +668,6 @@ fn resolve_locked(
     })
 }
 
-/// The most specific rule answering for `requirement`, or [`None`] when none
-/// does.
-///
-/// A rule naming the tool outranks the `*` one, and a rule naming a scope
-/// outranks one answering for every scope, so a profile's blanket refusal never
-/// hides the narrower grant written next to it.
 fn best_rule<'a>(
     rules: &'a [PermissionRule],
     tool: &str,
@@ -855,9 +686,6 @@ pub(crate) fn canonicalize_for_policy(path: &Path) -> Result<PathBuf, PolicyErro
             source,
         });
     }
-    // A write may target a file whose parent directories do not exist yet, so
-    // the decision is anchored at the deepest ancestor that does and the
-    // remaining components are rejoined to it.
     let mut remainder = Vec::new();
     let mut cursor = path;
     loop {
@@ -886,14 +714,6 @@ pub(crate) fn canonicalize_for_policy(path: &Path) -> Result<PathBuf, PolicyErro
     }
 }
 
-/// Whether `path` exists when every `..` is taken against the directory it
-/// follows, as a POSIX kernel takes it.
-///
-/// Win32 folds `..` lexically before it looks at the disk, so on Windows
-/// `missing\..\..\escape.txt` exists whenever the grandparent does, and a
-/// traversal hidden behind a directory that was never created would resolve
-/// instead of being refused. Each `..` therefore requires the directory before
-/// it to exist.
 fn exists_physically(path: &Path) -> bool {
     if !cfg!(windows) {
         return path.exists();

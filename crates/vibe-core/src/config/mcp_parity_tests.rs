@@ -1,16 +1,3 @@
-//! Differential oracle for the MCP configuration surface.
-//!
-//! `scripts/parity/config_surface.py` drives the reference's own URL
-//! normalization, name suggestion and entry validation over a fixture set and
-//! records what each produced. This module replays that section against the
-//! store: the same URL is normalized the same way or refused, the same alias is
-//! suggested and deduplicated, and the same entry decodes to the same values or
-//! is refused.
-//!
-//! Only observations are recorded. A rejection carries the fact that the
-//! reference refused the input and never its message, which is reference
-//! prose `NOTICE` forbids shipping.
-
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -31,9 +18,6 @@ use super::surface_parity_tests::{LISTED, Observed, reconcile};
 
 const CORPUS_RELATIVE: &str = "tests/config-surface/corpus.json";
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[Note {
     scenarios: &["*"],
     pointers: &["/samplingEnabled"],
@@ -143,9 +127,6 @@ struct DecodedEntry {
     argv: Option<Vec<String>>,
     #[serde(default)]
     env: BTreeMap<String, String>,
-    /// Recorded for completeness. This port defaults an undeclared working
-    /// directory to the session's, where the reference leaves it unset, so the
-    /// two are not compared.
     #[serde(default)]
     #[expect(dead_code, reason = "recorded, deliberately not compared")]
     cwd: Option<String>,
@@ -164,8 +145,6 @@ fn corpus() -> Corpus {
     corpus
 }
 
-/// Decodes `document` through a real load, which is how every reader reaches
-/// the entries.
 fn servers(document: &str) -> Result<Vec<McpServerConfig>, ConfigError> {
     let temporary = tempfile::tempdir().expect("temporary root");
     let home = temporary.path().join("home/.vibe");
@@ -322,7 +301,6 @@ fn every_recorded_entry_decodes_to_the_reference_values_or_the_same_refusal() {
         corpus.mcp.urls.len(),
         corpus.mcp.resolutions.len()
     );
-    // Every decoded value is asserted equal above or settled by the ledger.
     assert_figures(
         "config MCP entries parity:",
         "crates/vibe-core/tests/config-surface/corpus.json",
@@ -441,9 +419,6 @@ fn compare_auth(
                 expected.api_key_format.as_ref(),
                 "scenario `{scenario}` token format"
             );
-            // The reference resolves the token when it makes the request, and
-            // so does this port; the capture seeded one variable, which the
-            // replay answers here rather than mutating the process.
             let mut computed = headers.clone();
             if let Some((name, value)) = statics.token_header(headers, |variable| {
                 (variable == corpus.token_variable).then(|| corpus.token_value.clone())

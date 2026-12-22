@@ -1,17 +1,5 @@
-//! Where Python's `json` module stops reading a document, and why.
-//!
-//! A hook that answers with something other than JSON is reported with the
-//! decoder's own message and position (reference `_parse_structured_response`
-//! formats `JSONDecodeError.msg`, `lineno` and `colno`). `serde_json` stops at
-//! other places with other words, so this scanner walks the document the way
-//! CPython's `json.scanner` does and reports its first complaint. It only
-//! locates errors: a document it accepts is then parsed by `serde_json`.
-
-/// One complaint: the decoder's message and the character offset it names.
 type Failure = (&'static str, usize);
 
-/// The decoder's message, line and column for a document Python refuses, or
-/// `None` for one it reads.
 pub(super) fn decode_error(text: &str) -> Option<(&'static str, usize, usize)> {
     let chars = text.chars().collect::<Vec<_>>();
     let failure = scan_document(&chars).err()?;
@@ -29,8 +17,6 @@ pub(super) fn decode_error(text: &str) -> Option<(&'static str, usize, usize)> {
     Some((message, line, column))
 }
 
-/// Whether the document is one of the three non-finite floats Python's
-/// decoder accepts at the top level and `serde_json` does not.
 pub(super) fn is_non_finite_literal(text: &str) -> bool {
     matches!(
         text.trim_matches(WHITESPACE),
@@ -88,7 +74,6 @@ fn scan_value(chars: &[char], index: usize) -> Result<usize, Failure> {
     }
 }
 
-/// `-?(?:0|[1-9]\d*)(\.\d+)?([eE][-+]?\d+)?`, the decoder's number pattern.
 fn scan_number(chars: &[char], index: usize) -> Option<usize> {
     let digit = |at: usize| chars.get(at).is_some_and(char::is_ascii_digit);
     let mut end = index;
@@ -125,7 +110,6 @@ fn scan_number(chars: &[char], index: usize) -> Option<usize> {
     Some(end)
 }
 
-/// Scans a string whose opening quote sits just before `index`.
 fn scan_string(chars: &[char], index: usize) -> Result<usize, Failure> {
     const UNTERMINATED: &str = "Unterminated string starting at";
     let opening = index - 1;

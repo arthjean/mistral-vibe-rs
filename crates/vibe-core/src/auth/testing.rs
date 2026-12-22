@@ -1,11 +1,3 @@
-//! Scripted counterparts of the capture scripts' stubs.
-//!
-//! A scripted [`KeyringBackend`] mirrors `_KeyringScript`, and a scripted
-//! [`SignInGateway`] plus [`SignInRuntime`] mirror `_StubGateway` and
-//! `_FakeClock`: the corpus replay and the unit tests drive the port over the
-//! same scripted stores, polls, clocks and call journals the reference was
-//! measured with.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -18,12 +10,9 @@ use super::sign_in::{
 use super::sign_in_http::{SignInHttpClient, SignInHttpResponse, SignInTransportError};
 use crate::time::UtcTimestamp;
 
-/// The failure kinds the capture scripts inject.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScriptedError {
-    /// `KeyringError`: the store exists and the operation failed.
     Backend,
-    /// `NoKeyringError`: no store at all.
     NoBackend,
 }
 
@@ -45,8 +34,6 @@ pub(crate) struct ScriptedBackend {
     calls: Mutex<Vec<String>>,
 }
 
-/// One scripted backend: the seeded `service -> secret` entries, the error
-/// every `set` or `get` answers, and the error `delete` answers per service.
 pub(crate) fn scripted(
     stored: &[(&str, &str)],
     set_error: Option<ScriptedError>,
@@ -71,12 +58,10 @@ pub(crate) fn scripted(
 }
 
 impl ScriptedBackend {
-    /// The stored entries, sorted by service as the corpus records them.
     pub(crate) fn stored(&self) -> BTreeMap<String, String> {
         self.stored.lock().expect("scripted store").clone()
     }
 
-    /// The ordered primitive calls, `op:service` as the corpus records them.
     pub(crate) fn calls(&self) -> Vec<String> {
         self.calls.lock().expect("scripted calls").clone()
     }
@@ -133,12 +118,6 @@ impl KeyringBackend for Arc<ScriptedBackend> {
     }
 }
 
-// --------------------------------------------------------------------------
-// The scripted sign-in gateway and runtime
-// --------------------------------------------------------------------------
-
-/// The instant the capture script's clock starts at, `CLOCK_START` in
-/// `scripts/parity/setup_auth.py`.
 pub(crate) const CLOCK_START_ISO: &str = "2026-01-01T00:00:00+00:00";
 
 pub(crate) fn clock_start() -> UtcTimestamp {
@@ -152,16 +131,10 @@ pub(crate) fn error_code_from_value(value: &str) -> SignInErrorCode {
         .unwrap_or_else(|| panic!("no sign-in error code is named {value}"))
 }
 
-/// The counterpart of the capture script's `_StubGateway`: create answers a
-/// fixed process, polls follow a scripted list in the corpus's own JSON
-/// shape, and every call lands in an ordered journal.
 pub(crate) struct ScriptedSignInGateway {
     pub(crate) create_error: Option<String>,
     pub(crate) expires_at: UtcTimestamp,
-    /// Each step `{"status": ..}` with optional `exchangeToken`/`message`, or
-    /// `{"raise": code}`; an exhausted list answers pending.
     pub(crate) polls: VecDeque<Value>,
-    /// A string key, or `{"raise": code}`.
     pub(crate) exchange: Value,
     pub(crate) calls: Vec<String>,
     pub(crate) closed: usize,
@@ -247,8 +220,6 @@ impl SignInGateway for ScriptedSignInGateway {
     }
 }
 
-/// What the scripted opener does when the service reaches it, mirroring the
-/// capture's `accept`, `refuse` and `raise` kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScriptedOpener {
     Accept,
@@ -257,7 +228,6 @@ pub(crate) enum ScriptedOpener {
 }
 
 impl ScriptedOpener {
-    /// The corpus records the kind as the capture script's own string.
     pub(crate) fn from_kind(kind: &str) -> Self {
         match kind {
             "accept" => Self::Accept,
@@ -268,17 +238,12 @@ impl ScriptedOpener {
     }
 }
 
-/// The counterpart of the capture script's `_FakeClock` plus its opener and
-/// verifier patches: sleeping advances the clock and lands in a journal, and
-/// the verifier is the corpus's scripted one.
 pub(crate) struct ScriptedSignInRuntime {
     pub(crate) now: UtcTimestamp,
     pub(crate) sleeps: Vec<f64>,
     pub(crate) opened: Vec<String>,
     pub(crate) opener: ScriptedOpener,
     pub(crate) verifier: String,
-    /// When set, sleeping never resolves, which is how the cancellation test
-    /// parks the flow mid-wait.
     pub(crate) hang_on_sleep: bool,
 }
 
@@ -322,10 +287,6 @@ impl SignInRuntime for ScriptedSignInRuntime {
     }
 }
 
-/// The counterpart of the capture script's `_StubHTTPClient`: records every
-/// request in the corpus's own shape and answers from a scripted list of
-/// `{"transportError": true}`, `{"rawBody": .., "status"?: ..}` or
-/// `{"body": .., "status"?: ..}` steps.
 pub(crate) struct ScriptedHttpClient {
     pub(crate) responses: VecDeque<Value>,
     pub(crate) requests: Vec<Value>,

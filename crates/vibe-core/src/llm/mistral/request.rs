@@ -1,11 +1,3 @@
-//! The request the Mistral client sends, as its request models serialize it.
-//!
-//! Nullable fields go out as `null`, an assistant turn always carries
-//! `prefix` and `tool_calls`, reasoning travels as a `thinking` chunk only
-//! when thinking is on, and the effort collapses to `none` or `high`. A
-//! Unified Harness call goes through the same client from the runtime's own
-//! adapter, which sends only the fields it sets.
-
 use serde_json::{Map, Value, json};
 
 use crate::llm::ModelRequest;
@@ -13,7 +5,6 @@ use crate::llm::adapter::{chat_image, image_parts, thinking_content};
 use crate::llm::types::{ContentPart, Message, Role, Tool, ToolChoice};
 use crate::provider::config::ThinkingLevel;
 
-/// The reasoning effort the Mistral API takes for a thinking level.
 const fn effort(thinking: ThinkingLevel) -> Option<&'static str> {
     match thinking {
         ThinkingLevel::Off => None,
@@ -22,7 +13,6 @@ const fn effort(thinking: ThinkingLevel) -> Option<&'static str> {
     }
 }
 
-/// The request body as the client's request model serializes it.
 pub(super) fn body(request: &ModelRequest<'_>, streaming: bool) -> Value {
     if request.unified {
         return unified_body(request, streaming);
@@ -76,10 +66,6 @@ pub(super) fn body(request: &ModelRequest<'_>, streaming: bool) -> Value {
     Value::Object(body)
 }
 
-/// The body the Unified Harness runtime's adapter hands the same client
-/// (`vibe/adapters/mistral.py` under `harness/runtimes/python/python/mistralai_vibe_local_harness/`):
-/// only the fields it sets reach the wire, `parallel_tool_calls` rides with
-/// the tools, and the metadata goes out only when there is some.
 fn unified_body(request: &ModelRequest<'_>, streaming: bool) -> Value {
     let mut body = Map::new();
     body.insert("model".to_owned(), json!(request.model.name));
@@ -108,9 +94,6 @@ fn unified_body(request: &ModelRequest<'_>, streaming: bool) -> Value {
     Value::Object(body)
 }
 
-/// One message as the unified adapter writes it and the client's models
-/// then serialize it: an assistant turn gains `prefix`, a tool call its
-/// `index`.
 fn unified_message(message: &Message) -> Value {
     let content = |message: &Message| -> Value {
         if !message.parts.is_empty() {

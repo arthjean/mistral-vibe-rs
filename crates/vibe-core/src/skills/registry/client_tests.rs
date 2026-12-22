@@ -1,9 +1,3 @@
-//! Differential tests for the catalog client, mirroring the behaviors
-//! `tests/skills/registry/test_client.py` asserts upstream: the field mask,
-//! the pagination and its cap, the version selector, the status taxonomy and
-//! the malformed-payload handling, all observed through a recording
-//! transport rather than a live service.
-
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -11,10 +5,8 @@ use serde_json::json;
 
 use super::client::{RegistrySkillsClient, RegistryTransport, TransportResponse};
 
-/// One recorded request: the URL and its query parameters.
 type RecordedCall = (String, Vec<(String, String)>);
 
-/// A transport that records every request and answers from a queue.
 #[derive(Default)]
 struct FakeTransport {
     calls: Mutex<Vec<RecordedCall>>,

@@ -1,5 +1,3 @@
-//! `messages.jsonl`: a session's append-only message log.
-
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -18,8 +16,6 @@ use crate::text::sha256_hex;
 use crate::time::format_iso_millis;
 
 impl SessionStore {
-    /// Writes the session with an empty log, which is how a subagent's session
-    /// exists before its first message. Reference `persist_empty_session`.
     pub fn persist_empty(
         &self,
         metadata: &mut SessionMetadata,
@@ -28,7 +24,6 @@ impl SessionStore {
         self.replace_messages(metadata, &[], now_ms)
     }
 
-    /// Creates the session's directory and its empty log, once.
     fn materialize(&self, metadata: &SessionMetadata) -> Result<(), StorageError> {
         let session_path = self.session_path(metadata);
         if session_path.join(MESSAGES_FILE).is_file() {
@@ -57,9 +52,6 @@ impl SessionStore {
         self.append_messages(metadata, std::slice::from_ref(message), now_ms)
     }
 
-    /// Appends `messages` to the log, then writes metadata once.
-    ///
-    /// A session with nothing but a system message is not written at all.
     pub fn append_messages(
         &self,
         metadata: &mut SessionMetadata,
@@ -80,10 +72,6 @@ impl SessionStore {
         self.write_metadata(metadata)
     }
 
-    /// Reports whether `messages` still extends what the log already holds.
-    ///
-    /// A shorter history, or a different message at the persisted boundary,
-    /// means the transcript was rewound or compacted and must be rewritten.
     pub fn extends_persisted_log(
         metadata: &SessionMetadata,
         messages: &[&ModelMessage],
@@ -101,9 +89,6 @@ impl SessionStore {
         Ok(metadata.last_message_fingerprint.as_deref() == Some(&message_fingerprint(boundary)?))
     }
 
-    /// Rewrites the whole log, writing the session even when nothing is left
-    /// in it: the reference's `allow_empty` save, which a rewind to the first
-    /// message makes.
     pub fn replace_messages(
         &self,
         metadata: &mut SessionMetadata,
@@ -121,8 +106,6 @@ impl SessionStore {
             encoded.push(b'\n');
         }
         write_atomically(&path, "messages", &encoded, FileMode::Private)?;
-        // The reference's message list always opens with the system prompt; a
-        // list stored here without one keeps the prompt already recorded.
         if let Some(record) = messages
             .iter()
             .find(|message| matches!(message, ModelMessage::System { .. }))
@@ -233,11 +216,6 @@ impl SessionStore {
     }
 }
 
-/// What one batch of messages appends to a log: the records of every message
-/// but the system ones, how many there are, and the last of them.
-///
-/// A system message never reaches the log: it replaces the prompt `meta.json`
-/// records, because only the current one is ever replayed.
 pub(super) struct LogAppend<'a> {
     encoded: Vec<u8>,
     count: u64,
@@ -245,8 +223,6 @@ pub(super) struct LogAppend<'a> {
 }
 
 impl<'a> LogAppend<'a> {
-    /// Encodes `messages`, recording the system prompt among them on
-    /// `metadata`.
     pub(super) fn encode(
         messages: &'a [ModelMessage],
         metadata: &mut SessionMetadata,
@@ -269,8 +245,6 @@ impl<'a> LogAppend<'a> {
         Ok(appended)
     }
 
-    /// Appends the records to the log at `path` in one synced write, and
-    /// counts them and fingerprints the last on `metadata`.
     pub(super) fn write(
         self,
         path: &Path,
@@ -309,7 +283,6 @@ pub(super) fn message_fingerprint(message: &ModelMessage) -> Result<String, Stor
     Ok(sha256_hex(payload.as_bytes()))
 }
 
-/// The record a message is written to the log as.
 fn message_record(message: &ModelMessage) -> Result<Value, StorageError> {
     record::to_value(message).map_err(StorageError::Json)
 }

@@ -1,8 +1,3 @@
-//! What the corpus cannot measure about the sign-in service: the PKCE
-//! entropy floor, the timestamp normalization, the cancellation contract, the
-//! detached browser launcher and the redaction of every derived string. The
-//! behavioral surface itself is replayed in `setup_auth_parity_tests`.
-
 use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll};
@@ -35,11 +30,6 @@ fn service_with(
     )
 }
 
-// --------------------------------------------------------------------------
-// PKCE (US-187)
-// --------------------------------------------------------------------------
-
-/// RFC 7636 appendix B: the published verifier and its challenge.
 #[test]
 fn the_challenge_matches_the_rfc_7636_test_vector() {
     assert_eq!(
@@ -48,8 +38,6 @@ fn the_challenge_matches_the_rfc_7636_test_vector() {
     );
 }
 
-/// 64 random bytes as unpadded base64url: 86 characters, all unreserved,
-/// 512 bits of entropy over the RFC 7636 §7.1 floor of 256.
 #[test]
 fn the_generated_verifier_is_86_unreserved_characters_and_unique() {
     let first = generate_code_verifier().expect("the OS random source answers");
@@ -63,10 +51,6 @@ fn the_generated_verifier_is_86_unreserved_characters_and_unique() {
     );
     assert_ne!(first, second, "two draws answered the same verifier");
 }
-
-// --------------------------------------------------------------------------
-// Timestamps (US-187)
-// --------------------------------------------------------------------------
 
 #[test]
 fn a_trailing_z_is_accepted_and_normalized_to_utc() {
@@ -109,20 +93,12 @@ fn malformed_timestamps_parse_to_none() {
     }
 }
 
-/// Reference `_parse_expires_at` hands the stamp to `fromisoformat`, which
-/// reads a bare date as its midnight.
 #[test]
 fn a_bare_date_is_read_as_its_midnight() {
     let parsed = UtcTimestamp::parse_iso8601("2026-01-01").expect("a bare date parses");
     assert_eq!(parsed.to_iso8601(), "2026-01-01T00:00:00+00:00");
 }
 
-// --------------------------------------------------------------------------
-// Cancellation (US-189)
-// --------------------------------------------------------------------------
-
-/// Dropping the flow mid-wait and closing the service closes the gateway,
-/// and no exchange ever ran, so there is no credential to have persisted.
 #[test]
 fn a_cancelled_wait_closes_the_gateway_and_exchanges_nothing() {
     let gateway = ScriptedSignInGateway::new(
@@ -151,10 +127,6 @@ fn a_cancelled_wait_closes_the_gateway_and_exchanges_nothing() {
     assert_eq!(gateway.closed, 1, "the gateway was not closed");
     assert_eq!(gateway.calls, ["create", "poll"]);
 }
-
-// --------------------------------------------------------------------------
-// The sign-in URL stays retrievable (US-190)
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_sign_in_url_stays_retrievable_after_the_browser_opened() {
@@ -201,8 +173,6 @@ fn a_refused_browser_still_hands_the_caller_the_url() {
     assert!(started_url.is_some(), "the URL for manual use was lost");
 }
 
-/// A launcher that fails outright and one that merely declines both mean no
-/// browser opened, and the reference collapses them into the same code.
 #[test]
 fn a_raising_opener_produces_the_same_code_as_a_refusing_one() {
     let mut service = service_with(vec![], ScriptedOpener::Raise);
@@ -223,10 +193,6 @@ fn a_raising_opener_produces_the_same_code_as_a_refusing_one() {
     assert_eq!(runtime.opened.len(), 1);
 }
 
-// --------------------------------------------------------------------------
-// The detached launcher (US-190)
-// --------------------------------------------------------------------------
-
 #[test]
 fn the_launch_candidates_match_the_platform() {
     let candidates = browser_launch_candidates();
@@ -245,9 +211,6 @@ fn the_launch_candidates_match_the_platform() {
     }
 }
 
-/// US-013 (Windows support): no candidate is a command interpreter, so a
-/// URL carrying shell syntax reaches the opener as one literal argument, and
-/// the URL survives the scheme check byte for byte.
 #[test]
 fn no_launcher_hands_the_url_to_a_command_interpreter() {
     let interpreters = [
@@ -280,9 +243,6 @@ fn no_launcher_hands_the_url_to_a_command_interpreter() {
     );
 }
 
-/// US-013 (Windows support): only an `http` or `https` URL reaches a
-/// launcher; anything else is refused before a process exists, which leaves
-/// the caller holding the URL to print.
 #[test]
 fn a_url_that_is_not_a_web_page_is_refused_before_any_launch() {
     assert!(openable_browser_url("https://auth.example/authorize"));
@@ -302,8 +262,6 @@ fn a_url_that_is_not_a_web_page_is_refused_before_any_launch() {
     }
 }
 
-/// US-013 (Windows support): no production source drives `cmd` through
-/// `start`, the launch that let a URL's `&` run a command.
 #[test]
 fn no_production_source_launches_through_cmd_start() {
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -342,8 +300,6 @@ fn a_missing_launcher_reports_the_spawn_failure() {
     assert!(launch_detached("vibe-no-such-launcher", &[], "https://example.invalid").is_err());
 }
 
-/// The launcher must never draw over the terminal ratatui owns: every child
-/// descriptor points at the null device, proven from the child's own view.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_launched_child_holds_only_null_descriptors() {
@@ -376,8 +332,6 @@ fn the_launched_child_holds_only_null_descriptors() {
     }
 }
 
-/// A launcher that blocks must not stall the flow: the spawn returns without
-/// waiting on the child.
 #[test]
 fn a_blocking_launcher_does_not_block_the_spawn() {
     let started = std::time::Instant::now();
@@ -396,10 +350,6 @@ fn a_blocking_launcher_does_not_block_the_spawn() {
         "the spawn waited on the child"
     );
 }
-
-// --------------------------------------------------------------------------
-// Redaction (US-188, FR-16)
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_attempt_debug_output_redacts_the_verifier() {

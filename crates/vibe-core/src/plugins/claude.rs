@@ -1,12 +1,3 @@
-//! Reading a Claude Code plugin.
-//!
-//! Reference `vibe/core/plugins/_claude.py`. The manifest at
-//! `.claude-plugin/plugin.json` names skills, static commands, MCP servers and
-//! hooks, each of which also has a conventional location. Skills and MCP
-//! servers translate directly, commands become synthesized skills, and the
-//! command hooks of three lifecycles run under the `claude_code` protocol.
-//! Everything else is recorded as unsupported.
-
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -32,7 +23,6 @@ use crate::skills::SkillScope;
 
 const FORMAT: DetectedPluginFormat = DetectedPluginFormat::ClaudeCode;
 const MANIFEST: &str = ".claude-plugin/plugin.json";
-/// The default timeout of a Claude command hook, in seconds.
 const DEFAULT_HOOK_TIMEOUT: f64 = 600.0;
 
 #[expect(clippy::expect_used, reason = "compile-time constant patterns")]
@@ -47,8 +37,6 @@ static SEMVER: LazyLock<Regex> = LazyLock::new(|| {
     .expect("semver pattern compiles")
 });
 
-/// The declared fields of `_ClaudeManifest`: the key a document spells, and
-/// the field name `populate_by_name` also accepts when it differs.
 const FIELDS: [(&str, Option<&str>); 25] = [
     ("name", None),
     ("$schema", Some("schema_id")),
@@ -77,7 +65,6 @@ const FIELDS: [(&str, Option<&str>); 25] = [
     ("channels", None),
 ];
 
-/// The manifest after validation. Reference `_ClaudeManifest`.
 struct Manifest {
     object: AliasedObject,
     name: String,
@@ -127,7 +114,6 @@ fn parse_manifest(raw: &Value) -> Result<Manifest, String> {
     })
 }
 
-/// Reads a Claude Code plugin. Reference `ClaudePluginAdapter.adapt`.
 #[must_use]
 pub fn adapt(root: &Path, data_root_base: &Path, scope: SkillScope) -> PluginAdapterResult {
     let manifest_path = root.join(".claude-plugin").join("plugin.json");
@@ -481,7 +467,6 @@ fn report_unsupported_components(
     }
 }
 
-/// One hook configuration: where it was read, and its object.
 struct HookSource {
     path: PathBuf,
     object: Map<String, Value>,
@@ -509,8 +494,6 @@ fn adapt_hooks(
             ));
             continue;
         };
-        // Events run in the order the document lists them, which the
-        // order-preserving `serde_json::Map` keeps.
         for (event_name, raw_rules) in &groups {
             adapt_hook_group(
                 &source.path,

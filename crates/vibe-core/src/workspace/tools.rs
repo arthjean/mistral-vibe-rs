@@ -1,12 +1,3 @@
-//! The four file tools, and the permission chain they are published behind.
-//!
-//! Each tool is one handler plus one specification, and every one of them runs
-//! the same three-step shape: read the call's arguments, answer from the
-//! connected client when it hosts the filesystem, and otherwise reach the
-//! workspace. Naming each handler rather than declaring it inside the
-//! registration is what keeps that shape visible: a registration that inlines
-//! four of them reads as one function with four unrelated halves.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -40,8 +31,6 @@ use specs::{
     read_file_spec, write_file_spec,
 };
 
-/// The permission chain one file tool is published behind, built from its
-/// published name, the workspace root and the guard.
 type PermissionChain = fn(&'static str, &Path, &ToolGuard) -> Arc<RequirementResolver>;
 
 pub struct WorkspaceTools {
@@ -60,31 +49,18 @@ impl WorkspaceTools {
         }
     }
 
-    /// Routes file access through the connected client when it declared the
-    /// matching capability.
-    ///
-    /// A client that hosts the editor holds buffers the workspace cannot see, so
-    /// the file the agent reads is the one the user is looking at rather than
-    /// the one last saved to disk. A client that declared nothing leaves every
-    /// tool on the workspace's own filesystem access.
     #[must_use]
     pub fn with_client_io(mut self, client_io: Option<ClientToolIo>) -> Self {
         self.client_io = client_io;
         self
     }
 
-    /// Publishes `read_file`, `grep`, `edit` and `write_file`, each behind the
-    /// shared permission chain.
     pub fn register(
         &self,
         registry: &ToolRegistry,
         guard: &ToolGuard,
     ) -> Result<Vec<RegistrationOutcome>, ToolError> {
         let root = self.workspace.root().to_path_buf();
-        // Reference `ReadFileTool`, `GrepTool`, `EditTool` and `WriteFileTool`
-        // all resolve their permission through one chain over their own path
-        // argument, which is what this table declares: the published name, the
-        // handler behind it, and the chain read over that tool's arguments.
         let published: [(
             &'static str,
             ToolSpec,
@@ -147,12 +123,6 @@ impl WorkspaceTools {
     }
 }
 
-/// `read_file`: the file the operator is looking at, and the instruction files
-/// the read just brought into scope.
-///
-/// A client hosting the editor answers first, because its buffer may be ahead
-/// of what is on disk. The budget is read per call, so an operator who raises
-/// it between two turns is obeyed on the second one.
 fn read_handler(
     workspace: Arc<Workspace>,
     client: Option<ClientToolIo>,
@@ -162,8 +132,6 @@ fn read_handler(
         move |invocation: &ToolInvocation, output: ToolOutputSink| -> OwnedToolHandlerFuture {
             let workspace = workspace.clone();
             let client = client.clone();
-            // The budget is read per call, so an operator who raises it
-            // between two turns is obeyed on the second one.
             let settings: ReadFileConfig = config.view("read_file");
             let args = parsed::<ReadFileArgs>(invocation);
             Box::pin(async move {
@@ -179,9 +147,6 @@ fn read_handler(
                     Some(result) => result,
                     None => local_read(&workspace, &path, offset, limit, &settings)?,
                 };
-                // Reference `read_file` raises rather than truncating when
-                // the rendered content passes the budget, because a silently
-                // clipped file reads as a complete one.
                 if result.content.len() > settings.max_read_bytes {
                     return Err(ToolError::Execution(format!(
                         "the rendered output is {} bytes, over the {}-byte budget; narrow it \
@@ -195,9 +160,6 @@ fn read_handler(
                     .map_err(|error| ToolError::Execution(error.to_string()))?;
                 let model_text = match instruction_extra(&discovered) {
                     Some(extra) => {
-                        // The reference announces the discovery as it
-                        // happens, so the operator sees why the turn grew
-                        // rather than only reading the result.
                         output.emit(format!(
                             "discovered {}\n",
                             discovered
@@ -228,7 +190,6 @@ fn read_handler(
     )
 }
 
-/// `grep`: content search under one path, bounded by the configured cap.
 fn grep_handler(workspace: Arc<Workspace>, config: ToolConfigResolver) -> Arc<dyn ToolHandler> {
     Arc::new(
         move |invocation: &ToolInvocation, _output: ToolOutputSink| -> OwnedToolHandlerFuture {
@@ -251,11 +212,6 @@ fn grep_handler(workspace: Arc<Workspace>, config: ToolConfigResolver) -> Arc<dy
                 let outcome = workspace
                     .search(&pattern, &path, &options)
                     .map_err(|error| ToolError::Execution(error.to_string()))?;
-                // The projection drops the pattern the model reads and adds
-                // the match list a client renders. The search root is what the
-                // relative paths `rg` prints resolve against, which is why the
-                // projection is built here rather than derived downstream: the
-                // typed result never carries it.
                 let projected = json!({
                     "matches": outcome.matches,
                     "match_count": outcome.match_count,
@@ -274,10 +230,6 @@ fn grep_handler(workspace: Arc<Workspace>, config: ToolConfigResolver) -> Arc<dy
     )
 }
 
-/// The match list the `grep` projection carries, one entry per printed line.
-///
-/// Reference `GrepResult.parsed_matches`: a line that carries no separator at
-/// all names no match and is dropped rather than published half-parsed.
 fn parsed_matches(matches: &str, base: &Path) -> Vec<Value> {
     matches
         .lines()
@@ -285,13 +237,6 @@ fn parsed_matches(matches: &str, base: &Path) -> Vec<Value> {
         .collect()
 }
 
-/// One `path:line:text` line, split on its first two separators only.
-///
-/// Reference `GrepMatch.from_output_line`. A single-letter first segment
-/// followed by two more is a Windows drive letter rather than a path of its
-/// own, and the line number is dropped rather than guessed when it does not
-/// read as one. The path is anchored on the search root, so a client resolves
-/// it without knowing where the agent was launched from.
 fn parsed_match(raw: &str, base: &Path) -> Option<Value> {
     let mut parts = raw.splitn(4, ':');
     let first = parts.next()?;
@@ -312,9 +257,6 @@ fn parsed_match(raw: &str, base: &Path) -> Option<Value> {
     Some(json!({ "path": anchored_match_path(base, &path), "line": line }))
 }
 
-/// One printed match path, anchored on the search root and normalized the way
-/// `Path.resolve` normalizes: an absolute path stands on its own, and the
-/// no-op components a relative one carries are dropped.
 fn anchored_match_path(base: &Path, printed: &str) -> String {
     use std::path::Component;
 
@@ -332,8 +274,6 @@ fn anchored_match_path(base: &Path, printed: &str) -> String {
     resolved.to_string_lossy().into_owned()
 }
 
-/// `edit`: one anchored replacement, refused before it opens anything when the
-/// anchor is empty, absent or identical to its replacement.
 fn edit_handler(
     workspace: Arc<Workspace>,
     review: Arc<ReviewManager>,
@@ -353,8 +293,6 @@ fn edit_handler(
                     replace_all,
                 } = args?;
                 let path = tool_path_argument("file_path", file_path);
-                // The three refusals the reference raises before it opens
-                // anything, each naming its own cause.
                 if path.trim().is_empty() {
                     return Err(ToolError::Execution(
                         "edit file_path cannot be empty".to_owned(),
@@ -393,12 +331,6 @@ fn edit_handler(
                     old_string: old_text,
                     new_string: new_text,
                 };
-                // The projection drops the sentence the model reads and adds
-                // the replacements a client renders, each widened to the lines
-                // it sat on. An anchor made of newlines alone matches the file
-                // without sitting on a line of its own, and the reference
-                // still publishes one occurrence for it: the bare replacement,
-                // anchored nowhere.
                 let occurrences = if mutation.occurrences.is_empty() {
                     vec![json!({
                         "start_line": Value::Null,
@@ -440,8 +372,6 @@ fn edit_handler(
     )
 }
 
-/// `write_file`: a new file only. Every refusal runs before anything touches
-/// the filesystem, so a rejected write leaves no directory behind.
 fn write_handler(
     workspace: Arc<Workspace>,
     review: Arc<ReviewManager>,
@@ -466,11 +396,6 @@ fn write_handler(
                 review
                     .capture_before_mutation(&path)
                     .map_err(|error| ToolError::Execution(error.to_string()))?;
-                // Every check runs before anything touches the filesystem,
-                // so a refused write leaves no directory behind. The
-                // existence check runs again inside the write itself, which
-                // is what keeps a race from overwriting a file that
-                // appeared in between.
                 if content.len() > settings.max_write_bytes {
                     return Err(ToolError::Execution(format!(
                         "the content is {} bytes, exceeding the {}-byte write budget",
@@ -518,15 +443,6 @@ fn write_handler(
     )
 }
 
-/// The permission resolver a file tool is published behind.
-///
-/// Reference `ReadFileTool`, `GrepTool`, `EditTool` and `WriteFileTool` all
-/// answer `resolve_permission` by handing their own name, configuration and
-/// path argument to one shared chain. This is that chain's entry point: the
-/// argument is resolved against the workspace root, the configuration is read
-/// at every call so an operator's edit lands without a re-registration, and an
-/// empty path falls back to the root for the tool whose argument defaults to
-/// it ([`PathArgs::EMPTY_IS_ROOT`]).
 fn file_tool_permission<A: PathArgs>(
     tool: &'static str,
     root: &Path,
@@ -543,9 +459,6 @@ fn file_tool_permission<A: PathArgs>(
                 A::ARGUMENT
             )));
         }
-        // Reference `resolve_file_tool_permission` expands `~` and anchors a
-        // relative path on the working directory before anything is matched,
-        // which is the same resolution the handler reaches the file through.
         let path = if requested.is_empty() {
             root.clone()
         } else {
@@ -561,19 +474,10 @@ fn file_tool_permission<A: PathArgs>(
     })
 }
 
-/// A path argument as the tool reads it, after the permission chain accepted
-/// it. The chain already refused one that does not normalize, so the argument
-/// as written is only the fallback for a handler invoked without it.
 fn tool_path_argument(argument: &str, raw: String) -> String {
     tool_path::normalized(argument, &raw).unwrap_or(raw)
 }
 
-/// The parent directory `path` needs and does not have, or [`None`] when it
-/// has one.
-///
-/// A path that cannot be resolved is not reported here: the write that follows
-/// names it, and answering "the parent is missing" for it would name the wrong
-/// problem.
 fn missing_parent(workspace: &Workspace, path: &str) -> Option<String> {
     let relative = workspace.located(Path::new(path), false).ok()?;
     let parent = relative
@@ -585,13 +489,6 @@ fn missing_parent(workspace: &Workspace, path: &str) -> Option<String> {
     Some(path_display(parent))
 }
 
-/// The path a delegated request carries, or the error the local path would
-/// have raised for it.
-///
-/// The path resolves exactly as it would locally, so a client is handed the
-/// file the permission chain approved. What travels is the resolved absolute
-/// path, which is the only form a client can resolve: the request carries no
-/// working directory.
 fn delegated_path(
     workspace: &Workspace,
     path: &str,
@@ -604,13 +501,6 @@ fn delegated_path(
     Ok((workspace.root().join(relative), display))
 }
 
-/// Reads one file through the client, or `None` when it hosts no filesystem.
-///
-/// The client answers with a window rather than a file, so the totals it
-/// implies are what it returned: asking for one line past the budget is how the
-/// answer reports that it stopped short without a second round trip, and a
-/// short answer at the top of the file is the only one that can be called
-/// complete.
 async fn delegated_read(
     workspace: &Workspace,
     client: Option<&ClientToolIo>,
@@ -649,8 +539,6 @@ async fn delegated_read(
         .map(|line| (*line).to_owned())
         .collect::<Vec<_>>();
     let was_truncated = byte_truncated || all_lines.len() > line_limit;
-    // Reference `ClientToolIO.read_lines`: the client answers a window, so
-    // the total is only known for a file it reports empty from the top.
     let total_lines = (content.is_empty() && start == 1).then_some(0);
     Ok(Some(build_read_result(
         display,
@@ -664,11 +552,6 @@ async fn delegated_read(
     )))
 }
 
-/// Writes one file through the client, or `None` when it hosts no filesystem.
-///
-/// Nothing on disk changes, so nothing is checkpointed: the buffer the client
-/// now holds is its own to save, and a rewind that restored the untouched file
-/// would claim an edit the workspace never made.
 async fn delegated_write(
     workspace: &Workspace,
     client: Option<&ClientToolIo>,
@@ -678,8 +561,6 @@ async fn delegated_write(
     let Some(client) = client.filter(|client| client.supports_write()) else {
         return Ok(None);
     };
-    // A write may target a file that does not exist yet, on the client's side
-    // as much as on ours.
     let (absolute, display) = delegated_path(workspace, path, false)?;
     client
         .write_text_file(&absolute.to_string_lossy(), content)
@@ -694,12 +575,6 @@ async fn delegated_write(
     }))
 }
 
-/// Edits one file through the client, or `None` when it hosts no filesystem.
-///
-/// The read and the write are both delegated, so the text the operations run
-/// against is the buffer's rather than the file's. A client that hosts reads
-/// but not writes leaves the whole edit local: applying an edit to a buffer and
-/// saving it to disk would write over the very content it was not read from.
 async fn delegated_edit(
     workspace: &Workspace,
     client: Option<&ClientToolIo>,
@@ -734,12 +609,6 @@ async fn delegated_edit(
     }))
 }
 
-/// One `read_file` call answered from the workspace itself.
-///
-/// The three refusals the reference raises each name their own cause: an empty
-/// argument, a path that does not exist, and a directory. Collapsing them into
-/// one message would leave a model unable to tell a typo from a wrong kind of
-/// target.
 fn local_read(
     workspace: &Workspace,
     path: &str,
@@ -773,11 +642,6 @@ fn local_read(
     Ok(build_read_result(display, read, offset, limit))
 }
 
-/// The result one bounded read produces, warnings included.
-///
-/// An empty selection is not an empty success: the reference tells an empty
-/// file from an offset past the last line from a read that returned nothing at
-/// all, and says which in the content the model receives.
 fn build_read_result(
     file_path: String,
     read: BoundedRead,
@@ -813,16 +677,10 @@ fn build_read_result(
     }
 }
 
-/// A notice the model reads as one, under the tag the reference publishes.
 fn warning(message: String) -> String {
     format!("<{WARNING_TAG}>{message}</{WARNING_TAG}>")
 }
 
-/// The block appended to a read whose directories carry their own `AGENTS.md`.
-///
-/// The prose is this port's own: `NOTICE` forbids reproducing the reference's,
-/// and what the block has to do is name the directory and carry its
-/// instructions.
 fn instruction_extra(discovered: &[(String, String)]) -> Option<String> {
     if discovered.is_empty() {
         return None;
@@ -840,11 +698,6 @@ fn instruction_extra(discovered: &[(String, String)]) -> Option<String> {
     Some(format!("<{WARNING_TAG}>\n{sections}\n</{WARNING_TAG}>"))
 }
 
-/// What an edit reports once it has been applied.
-///
-/// Two messages rather than one, because the reference distinguishes the single
-/// replacement from the sweep, and a model that asked for `replace_all` needs to
-/// read back that every occurrence moved.
 fn edit_message(replace_all: bool) -> String {
     if replace_all {
         "the file was updated and every occurrence was replaced".to_owned()

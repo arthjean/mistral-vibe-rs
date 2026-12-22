@@ -1,15 +1,3 @@
-//! Committing a batch of configuration files, all of them or none.
-//!
-//! A configuration write can span the user file and a project file at once, and
-//! a process that dies between the two must not leave the pair disagreeing. So
-//! every write is staged beside its destination, a journal records the staged
-//! set, the swaps happen only once every stage succeeded, and a journal found
-//! at startup is rolled forward or rolled back before anything is read.
-//!
-//! Nothing here knows what a configuration document means. It moves bytes into
-//! place atomically and answers for the crash windows between them, which is
-//! why it is separable from the layering that produces those bytes.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write as _;
@@ -313,15 +301,8 @@ pub(super) fn write_journal(path: &Path, journal: &ConfigJournal) -> Result<(), 
     write_atomically(path, "journal", &encoded, FileMode::Private).map_err(ConfigError::from)
 }
 
-/// The advisory lock every configuration read and write is serialized behind.
-///
-/// The guard itself is [`atomic_file::FileLock`]; what this adds is the
-/// configuration's own error vocabulary and the knowledge of where the lock
-/// file lives.
 pub(super) struct ConfigFileLock(
-    /// Held for its `Drop`, which is what releases the lock.
-    #[expect(dead_code, reason = "the guard's whole job is its drop")]
-    atomic_file::FileLock,
+    #[expect(dead_code, reason = "the guard's whole job is its drop")] atomic_file::FileLock,
 );
 
 impl ConfigFileLock {

@@ -1,14 +1,3 @@
-//! The loopback page the authorization server redirects the browser to.
-//!
-//! Reference `LoopbackCallbackHandler.serve_once`: bound on `127.0.0.1` at the
-//! entry's `redirect_port` once the authorization URL is out, it answers the
-//! first request that reaches it and closes. A request carrying a `code`
-//! parameter gets the success page and ends the wait with that code and the
-//! `state` beside it; anything else, including a connection that sends
-//! nothing, gets the failure page with `400` and fails the login. Nothing
-//! bounds the wait: the reference waits for the browser as long as it takes.
-//! The pages are this port's own.
-
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
@@ -31,7 +20,6 @@ const FAILURE_PAGE: &str = concat!(
     "</main>\n</body>\n</html>\n"
 );
 
-/// Waits for the one callback of a login: the code and the state beside it.
 pub(super) async fn serve_once(port: u16) -> Result<(String, Option<String>), FlowError> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await
@@ -42,8 +30,6 @@ pub(super) async fn serve_once(port: u16) -> Result<(String, Option<String>), Fl
                 FlowError::Io(error.to_string())
             }
         })?;
-    // Connections are served concurrently, as `asyncio.start_server` serves
-    // them, and the first one to finish decides the login.
     let (sender, mut outcomes) = mpsc::unbounded_channel();
     let mut handlers = Vec::new();
     let outcome = loop {
@@ -59,7 +45,6 @@ pub(super) async fn serve_once(port: u16) -> Result<(String, Option<String>), Fl
         }
     };
     drop(listener);
-    // A connection still being read has nothing left to decide.
     for handler in handlers {
         handler.abort();
     }
@@ -92,7 +77,6 @@ async fn handle(stream: TcpStream) -> Result<(String, Option<String>), FlowError
             "received a request it could not read".to_owned(),
         ));
     };
-    // Latin-1, as the reference decodes the request target.
     let target = target
         .iter()
         .map(|byte| char::from(*byte))

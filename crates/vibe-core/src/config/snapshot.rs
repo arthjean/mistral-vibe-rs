@@ -1,6 +1,3 @@
-//! What one load of a layered configuration composes, and the readers a
-//! session takes its settings through.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -23,13 +20,7 @@ pub struct ConfigSnapshot {
     pub fingerprints: BTreeMap<ConfigTarget, Option<String>>,
     pub target_values: BTreeMap<ConfigTarget, Table>,
     pub layer_values: Vec<ConfigLayer>,
-    /// What the load repaired rather than rejected, in the order the repairs
-    /// were made. Reference `VibeConfigSchema.validation_warnings`.
     pub validation_warnings: Vec<String>,
-    /// Whether a session started without a cached rollout is still waiting
-    /// for the lookup that may route it onto another model. Reference
-    /// `AgentLoop.awaiting_experiment_model`, published as
-    /// `ConfigView.awaitingExperimentModel`.
     pub awaiting_experiment_model: bool,
 }
 
@@ -40,10 +31,6 @@ pub struct IntegrationPreference {
 }
 
 impl ConfigSnapshot {
-    /// The alias new turns run on, with the unpinned sentinel resolved.
-    ///
-    /// The merged document keeps the sentinel, so anything selecting a model
-    /// reads it through here rather than through `active_model` directly.
     #[must_use]
     pub fn active_model_alias(&self) -> Option<&str> {
         active_model_alias(&self.effective)
@@ -64,8 +51,6 @@ impl ConfigSnapshot {
                 "layer": layer.kind,
                 "values": redact_table(&layer.values),
             })).collect::<Vec<_>>(),
-            // What the load repaired rather than rejected, so a client can say
-            // so instead of silently running on a different model.
             "validationWarnings": self.validation_warnings,
         })
     }
@@ -84,13 +69,6 @@ impl ConfigSnapshot {
             .unwrap_or(JsonValue::Null)
     }
 
-    /// The effective keys [`registry::FIELDS`] does not declare, in document
-    /// order.
-    ///
-    /// The reference merge drops a key its schema does not know; this port keeps
-    /// it, so a key persisted by a newer client survives a round trip through
-    /// this one. This accessor is how that set is reported rather than silently
-    /// carried.
     #[must_use]
     pub fn unregistered_keys(&self) -> Vec<&str> {
         self.effective
@@ -100,67 +78,36 @@ impl ConfigSnapshot {
             .collect()
     }
 
-    /// The `enabled_tools` allowlist the configuration carries.
-    ///
-    /// Reference `VibeConfigSchema.enabled_tools`: when it holds an entry, only
-    /// the tools it matches are published. Entries are glob or `re:` patterns,
-    /// matched by [`crate::matching::NameFilter`].
     #[must_use]
     pub fn enabled_tools(&self) -> Vec<String> {
         self.string_array("enabled_tools")
     }
 
-    /// The `disabled_tools` denylist the configuration carries, applied after
-    /// the allowlist as reference `available_tools` applies it.
     #[must_use]
     pub fn disabled_tools(&self) -> Vec<String> {
         self.string_array("disabled_tools")
     }
 
-    /// The extra tool directories the configuration names.
-    ///
-    /// Reference `VibeConfigSchema.tool_paths`: entries are concatenated across
-    /// layers and expanded by `_expand_paths`, and `_compute_search_paths`
-    /// walks them right after the builtin directory. They stay strings here
-    /// because expansion needs the home and the working directory, which
-    /// [`crate::tools::descriptions::search_paths`] is the one place that
-    /// knows.
     #[must_use]
     pub fn tool_paths(&self) -> Vec<String> {
         self.string_array("tool_paths")
     }
 
-    /// The extra skill directories the configuration names.
-    ///
-    /// Reference `VibeConfigSchema.skill_paths`: entries are concatenated
-    /// across layers and expanded by `_expand_paths`. They stay strings here
-    /// because expansion needs the home and the working directory, which
-    /// [`crate::skills::search_paths`] is the one place that knows.
     #[must_use]
     pub fn skill_paths(&self) -> Vec<String> {
         self.string_array("skill_paths")
     }
 
-    /// The `enabled_skills` allowlist. When it holds an entry, only the skills
-    /// it matches are published and `disabled_skills` is ignored.
     #[must_use]
     pub fn enabled_skills(&self) -> Vec<String> {
         self.string_array("enabled_skills")
     }
 
-    /// The `disabled_skills` denylist, consulted only when `enabled_skills`
-    /// holds nothing.
     #[must_use]
     pub fn disabled_skills(&self) -> Vec<String> {
         self.string_array("disabled_skills")
     }
 
-    /// Whether the registry-skills experiment is enabled.
-    ///
-    /// Reference `experimental_enable_registry_skills` gates loading the
-    /// pinned registry skills into a session, the session-start sync, and the
-    /// `/skills` browser (`vibe/core/skills/manager.py:188`,
-    /// `vibe/core/agent_loop/_loop.py:858-866`).
     #[must_use]
     pub fn registry_skills_enabled(&self) -> bool {
         self.effective
@@ -169,8 +116,6 @@ impl ConfigSnapshot {
             .unwrap_or(false)
     }
 
-    /// The string entries of a top-level array key, skipping anything that is
-    /// not a string so one mistyped entry cannot take the session down.
     fn string_array(&self, key: &str) -> Vec<String> {
         self.effective
             .get(key)
@@ -211,7 +156,6 @@ impl ConfigSnapshot {
         Ok(servers)
     }
 
-    /// The alias of every configured server, under the name a reader sees.
     pub fn mcp_aliases(&self) -> Result<BTreeSet<String>, ConfigError> {
         config_array(&self.effective, IntegrationCollection::McpServers)?
             .into_iter()

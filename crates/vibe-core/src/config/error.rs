@@ -1,5 +1,3 @@
-//! Every way loading or writing a layered configuration fails.
-
 use std::path::PathBuf;
 
 use thiserror::Error;
@@ -18,8 +16,6 @@ pub enum ConfigError {
     #[error("invalid TOML at `{path}`")]
     InvalidToml {
         path: PathBuf,
-        /// Boxed so a Windows `PathBuf` beside it keeps every
-        /// `Result<_, ConfigError>` under Clippy's large-error bound.
         #[source]
         source: Box<toml::de::Error>,
     },
@@ -49,19 +45,10 @@ pub enum ConfigError {
     UntrustedProject,
     #[error("invalid provider entry: {0}")]
     InvalidProvider(String),
-    /// `system_prompt_id` names no prompt. Reference `_check_system_prompt`
-    /// refuses the configuration rather than the first session using it.
     #[error(transparent)]
     SystemPrompt(crate::prompt::library::PromptFileError),
-    /// `compaction_prompt_id` names no prompt. Reference
-    /// `_check_compaction_prompt` refuses the configuration rather than the
-    /// first compaction. Boxed so the error stays as small as the variant
-    /// beside it that carries the same failure.
     #[error(transparent)]
     CompactionPrompt(Box<crate::prompt::library::PromptFileError>),
-    /// The session did not enable the source backing this target, so writing to
-    /// it would persist to a file the caller opted out of. Reference
-    /// `persist_allowed`.
     #[error("configuration target `{0:?}` is not an enabled source for this session")]
     PersistenceDisabled(ConfigTarget),
     #[error("configuration changed concurrently for target `{target:?}`")]
@@ -72,12 +59,8 @@ pub enum ConfigError {
     RollbackFailed { commit: String, rollback: String },
     #[error(transparent)]
     Patch(#[from] PatchError),
-    /// The merged-configuration preflight refused the request, so nothing was
-    /// written. Reference `ConfigPatchValidationError`.
     #[error("the configuration change was rejected: {0}")]
     PatchRejected(String),
-    /// A target's write failed past the preflight. The reference reports these
-    /// as the failures `apply_patch` returns.
     #[error("a configuration write failed: {0}")]
     WriteFailed(String),
     #[error("invalid VIBE environment key `{0}`")]
@@ -97,8 +80,6 @@ pub enum ConfigError {
     },
     #[error("proxy value for `{0}` contains a forbidden control character")]
     InvalidProxyValue(ProxyKey),
-    /// Reference `set_proxy_var`: a proxy URL needs an `http://` or `https://`
-    /// scheme, which is what `httpx` accepts at startup.
     #[error("{0} needs an http:// or https:// URL, not '{1}'")]
     InvalidProxyScheme(ProxyKey, String),
     #[error("invalid MCP configuration: {0}")]
@@ -119,9 +100,6 @@ pub enum ConfigError {
         "compaction model `{alias}` names provider `{provider}`, which is not configured under `[[providers]]`"
     )]
     CompactionModelProviderMissing { alias: String, provider: String },
-    /// An allowlist the organization's managed layer enforces admits none of
-    /// the configured models. Reference `validate_merged`, which fails closed
-    /// rather than letting a model the operator configured run.
     #[error("no configured model fits the enforced `allowed_models`")]
     AdminAllowlistMatchesNothing,
     #[error("vision model `{alias}` needs `supports_images = true`")]

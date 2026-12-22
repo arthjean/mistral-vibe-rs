@@ -1,6 +1,3 @@
-//! US-066: addressing configuration values by JSON Pointer, and the write path
-//! US-067 routes through it.
-
 use std::fs;
 
 use toml::{Table, Value};
@@ -16,7 +13,6 @@ fn table(toml: &str) -> Table {
     toml.parse::<Table>().expect("fixture parses")
 }
 
-/// A store over the shipped defaults, with `user` written to the selected file.
 fn store(user: &str) -> (tempfile::TempDir, LayeredConfig, PathBuf) {
     let temporary = tempfile::tempdir().expect("temporary root");
     let home = temporary.path().join("home/.vibe");
@@ -49,8 +45,6 @@ fn pointer(path: &str) -> JsonPointer {
 
 #[test]
 fn escapes_are_decoded_in_the_order_rfc_6901_requires() {
-    // `~1` becomes `/` before `~0` becomes `~`, so `~01` addresses the literal
-    // key `m~1` rather than a second slash.
     let document = table("[models]\n\"a/b\" = {}\n\"a~b\" = {}\n\"m~1\" = {}\n");
     for (spelling, key) in [("a~1b", "a/b"), ("a~0b", "a~b"), ("m~01", "m~1")] {
         let patched = apply_all(
@@ -78,8 +72,6 @@ fn escapes_are_decoded_in_the_order_rfc_6901_requires() {
             pointer: "models/active".to_owned()
         })
     );
-    // The empty pointer is legal and addresses the whole document, which no
-    // configuration operation may replace.
     assert_eq!(
         apply_all(&Table::new(), &[set("", "local".into())]),
         Err(PatchError::WholeDocument)
@@ -103,7 +95,6 @@ fn a_set_creates_the_tables_its_leaf_needs() {
         Value::Array(vec!["git status".into()])
     );
     assert_eq!(patched["theme"], Value::String("nord".to_owned()));
-    // The caller's document is never touched.
     assert!(!document.contains_key("tools"));
 }
 
@@ -118,8 +109,6 @@ fn a_parent_that_holds_no_fields_fails_without_mutating() {
     );
     assert_eq!(document["tools"], Value::String("all".to_owned()));
 
-    // A later operation failing discards the earlier ones too, because the
-    // whole batch is applied to a copy.
     let attempted = apply_all(
         &document,
         &[
@@ -148,8 +137,6 @@ fn list_positions_append_insert_and_stay_inside_the_list() {
         Value::Array(vec!["one".into(), "two".into(), "three".into()])
     );
 
-    // One position past the end is the append RFC 6902 allows; anything beyond
-    // it names a position that does not exist.
     assert!(apply_all(&document, &[set("/names/2", "three".into())]).is_ok());
     assert_eq!(
         apply_all(&document, &[set("/names/9", "nine".into())]),
@@ -248,7 +235,6 @@ fn an_upsert_replaces_a_matching_entry_and_appends_anything_else() {
         )
     );
 
-    // An absent, empty or non-list target is created holding this entry alone.
     let created = ConfigMutation::new(
         servers.clone(),
         PatchOperation::Set(Value::Array(vec![Value::Table(docs.clone())])),
@@ -271,7 +257,6 @@ fn an_upsert_replaces_a_matching_entry_and_appends_anything_else() {
         created
     );
 
-    // The resolved operation is applied by the same core that resolved it.
     let document = table("[[mcp_servers]]\nname = \"other\"\n");
     let patched = apply_all(
         &document,
@@ -292,10 +277,6 @@ fn an_upsert_replaces_a_matching_entry_and_appends_anything_else() {
     assert_eq!(patched["mcp_servers"][1]["name"], Value::from("docs"));
 }
 
-/// A patch pins each target's fingerprint from the snapshot it opened with, and
-/// the write is refused when the file no longer matches. The window between the
-/// two is internal, so the refusal is driven here with the exact write
-/// [`LayeredConfig::apply_patch`] composes.
 #[test]
 fn a_target_that_changed_underneath_the_patch_is_refused_rather_than_overwritten() {
     let (_temporary, config, user_path) = store("theme = \"nord\"\n");
@@ -335,8 +316,6 @@ fn a_target_that_changed_underneath_the_patch_is_refused_rather_than_overwritten
     );
 }
 
-/// A pointer addresses a model through the alias-keyed map the merged document
-/// exposes, and the file keeps the `[[models]]` list the reference reads.
 #[test]
 fn a_model_is_patched_through_its_alias_and_written_back_as_a_list() {
     let (_temporary, config, user_path) = store(
@@ -369,17 +348,12 @@ fn a_model_is_patched_through_its_alias_and_written_back_as_a_list() {
         "the persisted form stopped being a list: {persisted}"
     );
     assert!(persisted.contains("temperature = 0.7"), "{persisted}");
-    // The entry the operator never touched is still the one the defaults ship.
     assert_eq!(
         outcome.snapshot.effective["models"]["mistral-medium-3.5"]["provider"].as_str(),
         Some("mistral")
     );
 }
 
-/// Patching addresses models through a sorted map, and the file keeps the order
-/// the operator wrote. The reference walks a dictionary that preserves file
-/// order, and `model_order` reads the persisted list to pick the fallback an
-/// unknown `active_model` resolves to, so re-sorting on write would move it.
 #[test]
 fn a_write_keeps_the_model_order_the_file_already_had() {
     let (_temporary, config, user_path) = store(
@@ -400,7 +374,6 @@ fn a_write_keeps_the_model_order_the_file_already_had() {
             .expect("models stayed a list")
     };
 
-    // A write that never mentions models leaves their order alone.
     config
         .apply_patch(
             &[ConfigPatchOp {
@@ -415,7 +388,6 @@ fn a_write_keeps_the_model_order_the_file_already_had() {
         ["zeta", "alpha"]
     );
 
-    // A model added by pointer lands after the entries already on file.
     config
         .apply_patch(
             &[ConfigPatchOp {

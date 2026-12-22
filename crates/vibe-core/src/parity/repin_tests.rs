@@ -1,11 +1,3 @@
-//! `scripts/parity/repin.py capture`, run end to end in a throwaway copy of
-//! the repository layout with a stand-in driver, so the tests need no
-//! reference checkout and never touch the committed manifest.
-//!
-//! The stand-in records the commit `repin.py` hands it, as a real driver does
-//! through `reference.require_pin`, and its behavior is chosen per test
-//! through `STAND_IN_MODE`.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -16,8 +8,6 @@ use super::replay::repository;
 
 const CORPUS: &str = "crates/sample/tests/sample/corpus.json";
 
-/// The stand-in driver: writes a corpus of `STAND_IN_COUNT` scenarios to the
-/// path after `--output`, recording the commit `repin.py` sanctioned.
 const STAND_IN: &str = r#"
 import json, os, sys
 from pathlib import Path
@@ -39,8 +29,6 @@ corpus = {
 output.write_text(json.dumps(corpus) + "\n", encoding="utf-8", newline="")
 "#;
 
-/// A copy of the repository layout `repin.py` reads, holding one corpus of
-/// 20 scenarios at the pin and its manifest entry.
 struct World {
     _directory: tempfile::TempDir,
     root: PathBuf,
@@ -255,13 +243,9 @@ fn a_corpus_edited_outside_the_tool_is_refused_before_the_driver_runs() {
     assert!(world.corpus().contains("s99"), "the driver never ran");
 }
 
-/// A commit a rolling re-pin left behind, for the transition tests.
 const LEFT: &str = "fedcba9876543210fedcba9876543210fedcba98";
 
 impl World {
-    /// The world in the middle of a rolling re-pin: its `pin.py` names
-    /// [`LEFT`] as the previous commit, the corpus records it, and the
-    /// transition list names the corpus.
     fn in_transition() -> Self {
         let world = Self::new();
         let pin = world.root.join("scripts/parity/pin.py");
@@ -327,7 +311,6 @@ fn a_capture_at_the_target_drops_its_corpus_from_the_transition_list() {
 #[test]
 fn the_python_verifier_holds_the_transition_rules() {
     let world = World::in_transition();
-    // `verify` lists what git tracks, so the world becomes a repository.
     for arguments in [&["init", "-q"][..], &["add", "-A"][..]] {
         let status = Command::new("git")
             .args(arguments)

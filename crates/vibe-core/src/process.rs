@@ -21,9 +21,6 @@ use crate::workspace::{GitInspector, GitInspectorFuture, GitState, WorkspaceErro
 
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 1_048_576;
 pub(super) const DEFAULT_CLEANUP_GRACE: Duration = Duration::from_secs(2);
-/// How long one delegated request may stay unanswered before the tool reports
-/// the delegation rather than holding the turn open on a client that stopped
-/// responding.
 pub const DEFAULT_CLIENT_TOOL_TIMEOUT: Duration = Duration::from_secs(30);
 
 mod client;
@@ -57,10 +54,6 @@ pub enum TerminalState {
     Exited {
         code: Option<i32>,
         success: bool,
-        /// The signal that ended the child, which a process killed by one
-        /// reports instead of a code. Kept off the wire: the terminal state a
-        /// client reads is unchanged, and the shell tools read it to report the
-        /// negated signal number the way Python's `Popen.returncode` does.
         #[serde(default, skip)]
         signal: Option<i32>,
     },
@@ -86,20 +79,8 @@ pub struct ProcessSpec {
     pub arguments: Vec<String>,
     pub working_directory: PathBuf,
     pub environment: BTreeMap<String, String>,
-    /// Inherited variables the child must not see, removed before
-    /// [`ProcessSpec::environment`] is applied.
     pub unset_environment: Vec<String>,
-    /// The ceiling on what one process may capture.
-    ///
-    /// This is the only bound on a drain: the queue behind it is unbounded, so
-    /// the readers stop at this many bytes and say so rather than letting a
-    /// chatty child lose a chunk to a queue that happened to be full.
     pub max_output_bytes: usize,
-    /// Whether the child must run under a terminal.
-    ///
-    /// A requirement rather than a request: a host that opens no terminal fails
-    /// the spawn, since a session reporting a backend it never got would claim
-    /// a capability it does not have.
     pub terminal: bool,
 }
 
@@ -135,11 +116,9 @@ struct ManagedProcess {
     readers: Mutex<Vec<JoinHandle<()>>>,
     state: Mutex<TerminalState>,
     output_dropped: Arc<AtomicBool>,
-    /// The terminal this process runs on, absent on the pipe backend.
     backend: Option<&'static str>,
 }
 
-/// The writing half of one terminal.
 enum TerminalInput {
     Piped(ChildStdin),
     Terminal(PtyWriter),
@@ -185,10 +164,6 @@ impl TerminalManager {
             max_output_bytes: spec.max_output_bytes,
         };
         let mut backend = None;
-        // A caller that asked for a terminal gets one or gets an error. Falling
-        // through to pipes here would publish a session claiming a capability it
-        // does not have, which is the shape reference `_windows.py` refuses when
-        // it raises once its backend ladder is exhausted.
         let started = if spec.terminal {
             let (name, child, streams) = crate::pty::spawn(PtySpec {
                 program: &spec.program,
@@ -205,9 +180,6 @@ impl TerminalManager {
                     .collect(),
             })?;
             backend = Some(name);
-            // A terminal merges the two streams into one, so a chunk read off it
-            // is reported the way the child wrote it: in order, on the stream a
-            // terminal has.
             let reader = spawn_terminal_reader(streams.reader, sink.clone());
             Some((
                 Box::new(child) as Box<ChildGroup<dyn Leader>>,
@@ -266,7 +238,6 @@ impl TerminalManager {
         Ok(terminal_id)
     }
 
-    /// Which terminal `terminal_id` runs on, absent when it runs on pipes.
     pub async fn backend(&self, terminal_id: &str) -> Result<Option<&'static str>, ProcessError> {
         self.process(terminal_id)
             .await
@@ -284,9 +255,6 @@ impl TerminalManager {
             .ok_or_else(|| ProcessError::StdinClosed(terminal_id.to_owned()))?;
         match input {
             TerminalInput::Piped(input) => input.write_all(bytes).await,
-            // A terminal write reaches the line discipline rather than a pipe,
-            // which is what turns a control byte into a signal for the
-            // foreground process group.
             TerminalInput::Terminal(writer) => writer.write_all(bytes.to_vec()).await,
         }
         .map_err(|source| ProcessError::Io {
@@ -361,10 +329,6 @@ impl TerminalManager {
         self.read(terminal_id).await
     }
 
-    /// Signals a live process group and records the resulting exit status.
-    ///
-    /// The state stays `Running` on failure so a caller can retry rather than
-    /// observe a terminal state for a process that is still alive.
     async fn interrupt_running(&self, process: &ManagedProcess) -> Result<(), ProcessError> {
         let status = process
             .child
@@ -494,9 +458,6 @@ impl TerminalManager {
     }
 
     async fn join_readers(&self, process: &ManagedProcess) {
-        // A pseudoconsole reaches end of file when it is closed rather than
-        // when its child exits, so it is closed before its reader is awaited.
-        // One that does not close leaves the reader short of its end.
         if process
             .child
             .lock()
@@ -522,7 +483,6 @@ impl TerminalManager {
 }
 
 impl ManagedProcess {
-    /// Names the terminal a shutdown failure belongs to.
     fn termination_error(&self, error: TerminationError) -> ProcessError {
         match error {
             TerminationError::Deadline => ProcessError::CleanupDeadline(self.id.clone()),
@@ -574,14 +534,6 @@ impl GitInspector for TerminalManager {
     }
 }
 
-/// Hands `arguments` to `program`.
-///
-/// `cmd.exe` does not split its command line the way the C runtime does: it
-/// reads everything after `/c` as the command, quotes included. Quoting each
-/// argument for the C runtime, as std does, turns `echo "a b"` into
-/// `"echo \"a b\""`, which `cmd.exe` then prints with the backslashes. So the
-/// arguments reach it as one raw command line, as the hook runner already
-/// passes its own (`hooks/executor.rs`).
 fn pass_arguments(command: &mut Command, program: &std::path::Path, arguments: &[String]) {
     #[cfg(windows)]
     if crate::tools::shell::is_cmd(program) {
@@ -592,8 +544,6 @@ fn pass_arguments(command: &mut Command, program: &std::path::Path, arguments: &
     command.args(arguments);
 }
 
-/// Where every reader of one terminal delivers what it reads: one queue, one
-/// cursor, and one output budget across its streams.
 #[derive(Clone)]
 struct OutputSink {
     sender: mpsc::UnboundedSender<ProcessChunk>,
@@ -604,8 +554,6 @@ struct OutputSink {
 }
 
 impl OutputSink {
-    /// Queues what one read returned, as far as the budget allows, and records
-    /// whatever had to be dropped.
     fn push(&self, stream: ProcessStream, bytes: &[u8]) {
         let read = bytes.len();
         let previous = self.output_bytes.fetch_add(read, Ordering::AcqRel);
@@ -632,11 +580,6 @@ impl OutputSink {
     }
 }
 
-/// Drains a terminal into the same queue the pipe readers feed.
-///
-/// The handle is blocking and cannot be aborted, so it runs on its own thread
-/// and the join handle the manager keeps waits on a signal instead: aborting
-/// that wait is instant, where aborting a blocking task would not be.
 fn spawn_terminal_reader(
     mut reader: Box<dyn std::io::Read + Send>,
     sink: OutputSink,
@@ -647,8 +590,6 @@ fn spawn_terminal_reader(
 
         let mut buffer = vec![0_u8; 8_192];
         loop {
-            // A terminal whose child is gone reports `EIO` rather than end of
-            // file, so any error ends the drain the way a zero-length read does.
             let read = match reader.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(read) => read,
@@ -718,10 +659,6 @@ pub enum ProcessError {
     CleanupFailures(Vec<String>),
 }
 
-/// Suspends this process the way `Ctrl+Z` does in a shell job.
-///
-/// The caller is responsible for restoring the terminal first: the process stops
-/// where the signal is delivered and resumes on the following line.
 #[cfg(unix)]
 pub fn suspend_current_process() -> Result<(), String> {
     nix::sys::signal::kill(nix::unistd::Pid::this(), nix::sys::signal::Signal::SIGTSTP)

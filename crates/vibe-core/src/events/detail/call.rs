@@ -1,6 +1,3 @@
-//! What an effect's call header says, and the input it publishes, from the
-//! arguments the call was made with.
-
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -14,17 +11,10 @@ use super::{
 };
 use crate::pycompat;
 
-/// Projects raw call arguments onto the fields the kind's input model declares.
-///
-/// The reference input models forbid surplus fields, so the projection copies
-/// what the variant declares and drops the rest instead of forwarding an object
-/// a conforming client would reject.
 pub(super) fn project_input(kind: ToolEffectKind, arguments: &Value) -> Value {
     match kind {
         ToolEffectKind::Tool => match arguments {
             Value::Object(_) => arguments.clone(),
-            // A generic input is not nullable, so a call with no object
-            // arguments publishes an empty one rather than a null.
             Value::Null => json!({}),
             value => json!({"value": value}),
         },
@@ -59,8 +49,6 @@ pub(super) fn project_input(kind: ToolEffectKind, arguments: &Value) -> Value {
             "filePath": string_argument(arguments, FILE_PATH_KEYS),
             "content": string_argument(arguments, &["content", "text"]),
         }),
-        // Reference `UserQuestionEffectDetail.input` is the validated request,
-        // published under its aliases with every default filled in.
         ToolEffectKind::UserQuestion
             if let Some(request) =
                 serde_json::from_value::<UserQuestionRequest>(arguments.clone())
@@ -96,20 +84,12 @@ pub(super) fn project_input(kind: ToolEffectKind, arguments: &Value) -> Value {
             "branch": string_argument(arguments, &["branch"]),
             "path": string_argument(arguments, &["path"]),
         }),
-        // Reference `ProcessEffectDetail.input` is any JSON value, and no tool
-        // of this port publishes a scratchpad call, so its arguments stand as
-        // they came.
         ToolEffectKind::Process | ToolEffectKind::Scratchpad => arguments.clone(),
     }
 }
 
-/// The reference default read window, published when a call did not name one.
 const DEFAULT_READ_LIMIT: u64 = 2000;
 
-/// The header a client shows while the call runs.
-///
-/// A proxied call takes none of the per-kind branches: the reference presents
-/// it through the base class, whose display is the published name alone.
 pub(super) fn call_display(
     kind: ToolEffectKind,
     tool_name: &str,
@@ -135,15 +115,12 @@ pub(super) fn call_display(
             call_summary(kind, tool_name, arguments, wire_order, working_directory);
         (verb.to_owned(), settled_verb.to_owned(), summary, message)
     };
-    // The three file tools mark a path inside a session scratchpad, which is
-    // the only suffix a call header carries.
     let suffix = match kind {
         ToolEffectKind::FileRead | ToolEffectKind::FileWrite | ToolEffectKind::FileEdit => {
             scratchpad_suffix(&string_argument(arguments, FILE_PATH_KEYS)).to_owned()
         }
         _ => String::new(),
     };
-    // A call whose arguments never arrived would otherwise render a bare verb.
     let message = if message.is_empty() {
         summary.clone()
     } else {
@@ -154,9 +131,6 @@ pub(super) fn call_display(
         content: call_content(kind, arguments),
         suffix,
         verb,
-        // A kind that names its own subject names it in both headers, which is
-        // what keeps a settled call from renaming what it was acting on. Only a
-        // presentation that names none falls back to the summary below.
         message: Some(message.clone()),
         settled_verb,
         settled_message: Some(message),
@@ -166,11 +140,6 @@ pub(super) fn call_display(
     display
 }
 
-/// The body a call header shows under its summary. Reference
-/// `WriteFile.format_call_display` shows what is being written and
-/// `Edit.format_call_display` the two strings in Python's literal syntax;
-/// every other tool shows none. Arguments its model would refuse fall back to
-/// the generic display, which shows none either.
 fn call_content(kind: ToolEffectKind, arguments: &Value) -> Option<String> {
     optional_string_argument(arguments, FILE_PATH_KEYS)?;
     match kind {
@@ -207,9 +176,6 @@ fn call_summary(
             {
                 extras.push(format!("from line {offset}"));
             }
-            // Reference `ReadFileTool.format_call_display` names the window only
-            // when it differs from the default one, so a call that spells the
-            // default out reads the same as one that leaves it implied.
             if let Some(limit) = number_argument(arguments, &["limit", "maxLines", "max_lines"])
                 && limit != DEFAULT_READ_LIMIT
             {
@@ -288,10 +254,6 @@ fn call_summary(
             );
             (format!("Running {message}"), message)
         }
-        // A tool with no presentation of its own shows its arguments, and the
-        // summary is all there is to show. No tool of this port publishes the
-        // worktree, process or scratchpad kinds, so a call under any of them
-        // reads the same way.
         ToolEffectKind::Tool
         | ToolEffectKind::Todo
         | ToolEffectKind::Worktree
@@ -303,8 +265,6 @@ fn call_summary(
     }
 }
 
-/// The todo effect names its own verbs: the same kind reads, writes, or fails
-/// to recognize its action.
 fn todo_call_display(arguments: &Value) -> (String, String, String, String) {
     match string_argument(arguments, &["action"]).as_str() {
         "read" => (
@@ -334,8 +294,6 @@ fn todo_call_display(arguments: &Value) -> (String, String, String, String) {
     }
 }
 
-/// The fallback for tools without their own presentation: the first three
-/// arguments, in the order the call carried them.
 pub(super) fn generic_call_summary(
     tool_name: &str,
     arguments: &Value,

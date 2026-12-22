@@ -1,13 +1,5 @@
-//! The stage machine one teleport run walks, and the two events it ends with.
-//!
-//! Reference `vibe/core/teleport/telemetry.py`: `TeleportTelemetryTracker`
-//! and the early-failure sender.
-
 use super::{ProjectPicker, ProjectSelectionSource, TelemetryRecord};
 
-/// Reference `TeleportFailureStage`, in its declaration order: the tracker
-/// walks it forward as each yield event arrives, so the last stage entered is
-/// the one a failure is attributed to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TeleportFailureStage {
     NoHistory,
@@ -20,8 +12,6 @@ pub enum TeleportFailureStage {
 }
 
 impl TeleportFailureStage {
-    /// The vocabulary in declaration order, which is the order the corpus
-    /// records it in.
     pub const ALL: [Self; 7] = [
         Self::NoHistory,
         Self::Ineligible,
@@ -41,14 +31,11 @@ impl TeleportFailureStage {
             Self::GitCheck => "git_check",
             Self::Push => "push",
             Self::WorkflowStart => "workflow_start",
-            // The reference emits the British spelling for this stage, as it
-            // does for the ACP stop reason and `TodoStatus`, so it stays.
             Self::Cancelled => "cancelled",
         }
     }
 }
 
-/// Reference `TeleportContextSummaryStatus`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TeleportContextSummaryStatus {
     #[default]
@@ -70,8 +57,6 @@ impl TeleportContextSummaryStatus {
     }
 }
 
-/// Reference `send_teleport_completed`, merged with the picker payload when the
-/// run showed one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeleportCompleted {
     pub push_required: bool,
@@ -81,8 +66,6 @@ pub struct TeleportCompleted {
     pub picker: Option<ProjectPicker>,
 }
 
-/// Reference `send_teleport_failed`: the completed payload plus the stage, the
-/// error class and the two optional failure details.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeleportFailed {
     pub stage: TeleportFailureStage,
@@ -96,12 +79,6 @@ pub struct TeleportFailed {
     pub picker: Option<ProjectPicker>,
 }
 
-/// Reference `TeleportTelemetryTracker`: the stage machine one teleport run
-/// walks, and the two events it ends with.
-///
-/// The tracker is fed the progress the run reports and answers a completed or a
-/// failed record at the end. A run that succeeded never sends a failure, which
-/// is the reference's own short circuit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeleportTracker {
     nb_session_messages: u64,
@@ -116,8 +93,6 @@ pub struct TeleportTracker {
     context_summary_chars: Option<u64>,
 }
 
-/// What one teleport run reported about its progress. Reference
-/// `TeleportYieldEvent`'s six variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TeleportProgress {
     SummarizingContext,
@@ -129,8 +104,6 @@ pub enum TeleportProgress {
 }
 
 impl TeleportTracker {
-    /// A tracker starting at `stage`, which is what an early failure before any
-    /// progress is attributed to.
     #[must_use]
     pub fn new(
         nb_session_messages: u64,
@@ -151,8 +124,6 @@ impl TeleportTracker {
         }
     }
 
-    /// Reference `record_event`: a push request leaves the run at `cancelled`,
-    /// because the operator has to answer it before anything else happens.
     pub fn record_progress(&mut self, progress: TeleportProgress) {
         match progress {
             TeleportProgress::SummarizingContext => {
@@ -171,9 +142,6 @@ impl TeleportTracker {
         }
     }
 
-    /// Reference `record_service_error`: a saved-link selection whose service
-    /// error is a 403 or a 404 reports the link as cleared, because that is the
-    /// link the service just refused.
     pub fn record_service_error(
         &mut self,
         error_class: impl Into<String>,
@@ -191,31 +159,26 @@ impl TeleportTracker {
         }
     }
 
-    /// Reference `record_context_summary_generated`.
     pub fn record_context_summary_generated(&mut self, chars: u64) {
         self.context_summary = TeleportContextSummaryStatus::Generated;
         self.context_summary_chars = Some(chars);
     }
 
-    /// Reference `record_context_summary_failed`.
     pub fn record_context_summary_failed(&mut self) {
         self.context_summary = TeleportContextSummaryStatus::Failed;
         self.context_summary_chars = None;
         self.stage = TeleportFailureStage::ContextSummary;
     }
 
-    /// Reference `record_cancelled`.
     pub fn record_cancelled(&mut self) {
         self.stage = TeleportFailureStage::Cancelled;
         self.error_class = Some(CANCELLED_ERROR_CLASS.to_owned());
     }
 
-    /// Reference `record_unexpected_error`.
     pub fn record_unexpected_error(&mut self, error_class: impl Into<String>) {
         self.error_class = Some(error_class.into());
     }
 
-    /// Reference `send_success`.
     #[must_use]
     pub fn completed(&self) -> TelemetryRecord {
         TelemetryRecord::TeleportCompleted(TeleportCompleted {
@@ -227,8 +190,6 @@ impl TeleportTracker {
         })
     }
 
-    /// Reference `send_failure_if_needed`: a run that succeeded, or one that
-    /// never classified an error, sends nothing.
     #[must_use]
     pub fn failed(&self) -> Option<TelemetryRecord> {
         if self.success {
@@ -249,11 +210,8 @@ impl TeleportTracker {
     }
 }
 
-/// Reference `record_cancelled`, which names the exception Python raises.
 const CANCELLED_ERROR_CLASS: &str = "CancelledError";
 
-/// Reference `send_teleport_early_failure_telemetry`: a run that failed before
-/// it started reports the stage it never left, with no push and no summary.
 #[must_use]
 pub fn teleport_early_failure(
     stage: TeleportFailureStage,

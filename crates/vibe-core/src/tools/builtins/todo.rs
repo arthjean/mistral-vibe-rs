@@ -1,10 +1,3 @@
-//! The `todo` tool: the plan the model keeps for itself.
-//!
-//! A call replaces the whole list rather than patching it, because the model
-//! answers with the plan as it now stands. The transcript renders the widget
-//! from the typed result, so the items travel there rather than in the display
-//! metadata.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
@@ -19,16 +12,6 @@ use crate::tools::{
     ToolAvailability, ToolError, ToolExecutionOutput, ToolPresentationKind, ToolSource, ToolSpec,
 };
 
-/// Directive coverage for `todo`, whose reference description this port must
-/// cover without reproducing (`NOTICE`).
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | Every call names an action, `read` or `write` | the `action` description |
-/// | `write` replaces the whole list rather than patching it | "replaces the whole list" |
-/// | Ids are stable across updates so an item can be re-stated | the `id` description |
-/// | Exactly one item is `in_progress` at a time | "Keep one item in_progress" |
-/// | An item is completed as soon as it is done, not in a batch at the end | "mark it completed as soon as it is done" |
 pub(super) fn todo_spec() -> ToolSpec {
     let item = ObjectSchema::new()
         .define(
@@ -70,9 +53,6 @@ pub(super) fn todo_spec() -> ToolSpec {
             .define("TodoItem", item)
             .required(
                 "action",
-                // Reference v2.25.5 `TodoArgs.action` is `Literal["read", "write"]`,
-                // which Pydantic publishes as an inline enum and enforces before
-                // the call runs.
                 Property::string()
                     .constrained("enum", json!(["read", "write"]))
                     .described(
@@ -110,7 +90,6 @@ pub(super) fn run_todo(
     let action = arguments["action"].as_str().unwrap_or_default();
     let mut stored = sync::lock(todos);
     let (verb, items) = match action {
-        // A list that was never written reads back empty, not as an error.
         "read" => (
             "Retrieved",
             stored.get(session_id).cloned().unwrap_or_default(),
@@ -144,11 +123,7 @@ pub(super) fn run_todo(
     };
     drop(stored);
     let total = items.len();
-    // Reference `TodoResult.message` is a computed field, so it is rendered
-    // from the verb and the count rather than stored.
     let message = format!("{verb} {total} todos");
-    // The transcript renders the todo widget from the typed result, so the
-    // items travel there rather than in the display metadata.
     Ok(Document::new()
         .field("verb", verb)
         .field(

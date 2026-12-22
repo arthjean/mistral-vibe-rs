@@ -9,8 +9,6 @@ use super::*;
 use crate::llm::MapCredentials;
 use crate::provider::config::ApiSettings;
 
-/// Answers one request with `status` and `body`, and hands back the request
-/// it read: its head and its JSON body.
 async fn one_shot(status: u16, body: Value) -> (String, tokio::task::JoinHandle<(String, Value)>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let base = format!("http://{}/v1", listener.local_addr().expect("an address"));
@@ -134,7 +132,6 @@ async fn the_fast_model_summarizes_on_the_mistral_provider() {
     assert_eq!(body["messages"][1]["content"], user_content(&INPUT));
 }
 
-/// Reference `result.message.content or ""`.
 #[tokio::test]
 async fn an_answer_without_content_is_an_empty_summary() {
     let (base, request) = one_shot(200, completion(Value::Null)).await;

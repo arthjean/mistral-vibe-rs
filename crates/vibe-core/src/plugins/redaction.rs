@@ -1,10 +1,3 @@
-//! What a plugin catalog publishes in place of a value that may be a secret.
-//!
-//! Reference `vibe/core/plugins/_redaction.py`. Positions that may carry a
-//! credential (environment values, header values, argument values, a URL's
-//! user information, query and fragment) are published by name or rewritten,
-//! never verbatim.
-
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -21,7 +14,6 @@ static URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)[a-z][a-z0-9+.\-]*://[^\s"'<>]+"#).expect("url pattern compiles")
 });
 
-/// The names of a mapping, sorted. Reference `redact_names`.
 #[must_use]
 pub fn redact_names<'a>(values: impl IntoIterator<Item = &'a String>) -> Vec<String> {
     let mut names: Vec<String> = values.into_iter().cloned().collect();
@@ -29,8 +21,6 @@ pub fn redact_names<'a>(values: impl IntoIterator<Item = &'a String>) -> Vec<Str
     names
 }
 
-/// The executable and every option name survive; every operand and option
-/// value is replaced. Reference `redact_argv`.
 #[must_use]
 pub fn redact_argv(argv: &[String]) -> Vec<String> {
     let Some((first, rest)) = argv.split_first() else {
@@ -49,7 +39,6 @@ pub fn redact_argv(argv: &[String]) -> Vec<String> {
     redacted
 }
 
-/// What [`redact_argv`] masks, namely every operand and every option value.
 #[must_use]
 pub fn argv_values(argv: &[String]) -> Vec<String> {
     argv.iter()
@@ -64,17 +53,11 @@ pub fn argv_values(argv: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// A URL without its user information, query and fragment. Reference
-/// `redact_url`, which publishes `display_url_or_raw`
-/// (`vibe/utils/url.py`): the network location rebuilt from the host, an IPv6
-/// host bracketed again, and the port; a location that cannot be rebuilt is
-/// stripped as text, and a URL that cannot even be split publishes as empty.
 #[must_use]
 pub fn redact_url(url: &str) -> String {
     display_url(url).unwrap_or_else(|| strip_url_credentials(url).unwrap_or_default())
 }
 
-/// Reference `display_url` over `urlsplit`: `None` where either raises.
 fn display_url(url: &str) -> Option<String> {
     let parts = crate::pyurl::PyUrl::try_split(url).ok()?;
     let host = parts.hostname().unwrap_or_default();
@@ -98,9 +81,6 @@ fn display_url(url: &str) -> Option<String> {
     )
 }
 
-/// Reference `strip_url_credentials`: the user information, query and
-/// fragment dropped as text, a value without a scheme read as
-/// protocol-relative and published without the `//` that reading added.
 fn strip_url_credentials(value: &str) -> Option<String> {
     let schemeless = !value.contains("://") && !value.starts_with("//");
     let parts = crate::pyurl::PyUrl::try_split(&if schemeless {
@@ -129,8 +109,6 @@ fn strip_url_credentials(value: &str) -> Option<String> {
     })
 }
 
-/// Free text with every URL rewritten and every known secret removed,
-/// longest first. Reference `redact_failure`.
 #[must_use]
 pub fn redact_failure<'a>(message: &str, secrets: impl IntoIterator<Item = &'a str>) -> String {
     let mut redacted = URL
@@ -151,7 +129,6 @@ pub fn redact_failure<'a>(message: &str, secrets: impl IntoIterator<Item = &'a s
     redacted
 }
 
-/// Every value of a mapping replaced. Reference `redact_values`.
 #[must_use]
 pub fn redact_values(values: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     values

@@ -1,7 +1,3 @@
-//! One discovery over the whole configuration: which servers are retired,
-//! which answer from a cache, which have to be reached, and what each one
-//! publishes.
-
 use futures_util::future::join_all;
 
 use super::credentials::{Authorized, authorized, publish_required, resolve_authorization};
@@ -9,23 +5,18 @@ use super::tools::healthy_view;
 use super::*;
 use crate::mcp::descriptor_cache::{self, descriptor_cache_key};
 
-/// What one server's discovery came to.
 enum Outcome {
     Disabled,
     Cached(Vec<RemoteTool>),
     Discovered(Vec<RemoteTool>),
-    /// Why the server publishes nothing, and the status its view reports.
     Unavailable(McpServerStatus, McpError),
 }
 
-/// How far one server's discovery got: settled without reaching the server,
-/// or `R`, what reaching it takes and then what it answered.
 enum Step<R> {
     Settled(Outcome),
     Reach(R),
 }
 
-/// A server whose descriptors have to be fetched.
 struct Pending {
     peer: Arc<dyn McpPeer>,
     snapshot: McpAuthorizationSnapshot,
@@ -34,7 +25,6 @@ struct Pending {
 }
 
 impl McpRegistry {
-    /// Reference `get_tools_async` over the whole configuration.
     pub(super) async fn discover_locked(
         &self,
         configs: Vec<McpServerConfig>,
@@ -57,7 +47,6 @@ impl McpRegistry {
                 Step::Settled(outcome) => return Step::Settled(outcome),
                 Step::Reach(pending) => pending,
             };
-            // Reference `_discover_server`.
             let peer = &pending.peer;
             let discover = |headers: BTreeMap<String, String>| -> McpFuture<'_, Vec<RemoteTool>> {
                 Box::pin(async move { peer.discover(&headers).await })
@@ -81,9 +70,6 @@ impl McpRegistry {
                 }
             });
         }
-        // Reference `get_tools_async` answers the servers served from a cache
-        // first and the ones it had to discover after them, each group in
-        // configuration order, and that is the order the tools publish in.
         let (cached, rest): (Vec<_>, Vec<_>) = configs
             .into_iter()
             .zip(outcomes)
@@ -96,10 +82,6 @@ impl McpRegistry {
         diagnostics
     }
 
-    /// Reference `sync_active_servers`, plus retiring what a changed or a
-    /// removed entry published: the aliases to retire, the setup the discovery
-    /// resolves authorizations under, and the servers it must reach whatever
-    /// is cached.
     async fn sync_active_servers(
         &self,
         configs: &[McpServerConfig],
@@ -141,8 +123,6 @@ impl McpRegistry {
         (replaced, state.authorization.clone(), forced)
     }
 
-    /// Settles one server from what is known without reaching it, or names
-    /// what reaching it takes.
     async fn plan(
         &self,
         config: &McpServerConfig,
@@ -212,7 +192,6 @@ impl McpRegistry {
         }
     }
 
-    /// Records what reaching one server answered.
     async fn settle(
         &self,
         alias: &str,
@@ -263,8 +242,6 @@ impl McpRegistry {
         }
     }
 
-    /// The server's peer: the one already connected when its entry did not
-    /// change, which keeps a pooled stdio session across rediscoveries.
     async fn peer_for(
         &self,
         config: &McpServerConfig,
@@ -299,8 +276,6 @@ impl McpRegistry {
         Ok(peer)
     }
 
-    /// Publishes what one server's discovery came to: its tools, and the view
-    /// the host reads.
     async fn apply(
         &self,
         config: McpServerConfig,
@@ -388,7 +363,6 @@ impl McpRegistry {
     }
 }
 
-/// The view of a server that publishes nothing, and the diagnostic it carries.
 fn unavailable_view(
     config: &McpServerConfig,
     status: McpServerStatus,
@@ -408,8 +382,6 @@ fn unavailable_view(
     (view, vec![diagnostic])
 }
 
-/// Reference `_memory_hit`: a record discovered within the TTL, which the
-/// persistent cache is told was used.
 fn memory_hit(
     state: &mut McpRegistryState,
     key: &str,

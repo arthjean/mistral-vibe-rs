@@ -1,19 +1,7 @@
-//! What an MCP call hands back: reference `MCPToolResult`, and the text the
-//! model reads for it.
-//!
-//! Reference `_parse_call_result` (`vibe/core/tools/mcp/tools.py`) keeps the
-//! structured content when the server sent any and otherwise joins the text
-//! blocks, and ignores the result's error flag: a result the server marked as
-//! failed still reaches the model as `ok: True`. The agent loop renders the
-//! model one `field: value` line per field, which spells the structured
-//! content as Python's `repr` of a dictionary, keys in the order the server
-//! sent them.
-
 use serde_json::Value;
 
 use crate::tools::document::Document;
 
-/// Reference `MCPToolResult` for one answered call.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct McpToolResult {
     pub(crate) server: String,
@@ -23,7 +11,6 @@ pub(crate) struct McpToolResult {
 }
 
 impl McpToolResult {
-    /// Reference `_parse_call_result` over a validated `CallToolResult`.
     pub(crate) fn parse(server: String, tool: String, result: &Value) -> Self {
         let structured = result
             .get("structuredContent")
@@ -55,7 +42,6 @@ impl McpToolResult {
         }
     }
 
-    /// The published result, `MCPToolResult` in its declared field order.
     pub(crate) fn document(self) -> Document {
         Document::new()
             .field("ok", true)

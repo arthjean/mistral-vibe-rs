@@ -1,13 +1,3 @@
-//! What the corpus cannot measure: the invariants this port owes its callers
-//! rather than the reference.
-//!
-//! The differential comparisons live in
-//! `crate::telemetry::telemetry_parity_tests`, which replays the `exporterConfig`,
-//! `spans`, `providerNames` and `redaction` families against the pinned
-//! reference. What is asserted here is the never-raise policy, the baggage API
-//! US-013 was asked to prove exists, and the failure modes a collector never
-//! sees because nothing is exported.
-
 #![expect(
     deprecated,
     reason = "`opentelemetry-semantic-conventions` 0.32.1 deprecates the whole `gen_ai.*` family \
@@ -29,8 +19,6 @@ use super::harness::{Harness, exclusive, uninstall};
 use super::redaction::{REDACTED_VALUE, RedactingSpanExporter, RedactionPolicy};
 use super::*;
 
-/// A failure with no backend behind it, named the way the reference's plain
-/// exception is named so the status description is comparable.
 #[derive(Debug)]
 struct RuntimeError(&'static str);
 
@@ -46,8 +34,6 @@ impl TracedError for RuntimeError {
     }
 }
 
-/// A failure carrying a backend status, which is what stops a span from
-/// recording the exception.
 #[derive(Debug)]
 struct BackendError(Option<i64>);
 
@@ -193,10 +179,6 @@ async fn a_turn_publishes_its_conversation_id_to_every_descendant() {
             session_id: Some("session"),
         },
         async {
-            // The baggage API this story was asked to name:
-            // `opentelemetry::baggage::BaggageExt::with_baggage` writes it and
-            // `Context::baggage` reads it back, with the attachment scoped to
-            // the future rather than to a thread.
             assert_eq!(
                 conversation_from_baggage(&Context::current()),
                 Some("session".to_owned()),
@@ -421,8 +403,6 @@ fn every_pattern_compiles() {
     );
 }
 
-/// An inner exporter that always fails, which is what proves the wrapper never
-/// turns an export failure into a caller's problem.
 #[derive(Debug)]
 struct FailingExporter;
 
@@ -490,12 +470,6 @@ fn the_redaction_mode_reads_the_published_choices() {
     );
 }
 
-/// The one thing no corpus family can measure: whether an installed provider
-/// reaches a collector at all. The exporter runs on the batch processor's own
-/// thread, which blocks on the export rather than driving it on a reactor, so
-/// an HTTP client that needs one exports nothing and takes its thread down with
-/// it. A local collector is what tells the two apart, and this test fails the
-/// moment the transport stops being able to run there.
 #[tokio::test]
 async fn an_installed_provider_reaches_a_local_collector() {
     let _exclusive = exclusive();
@@ -557,9 +531,6 @@ async fn an_installed_provider_reaches_a_local_collector() {
     );
 }
 
-/// The tracer this build asks for, which is what a collector reads the scope
-/// from. Held here rather than in a family so a rename fails a test rather than
-/// only a corpus comparison.
 #[test]
 fn the_tracer_is_named_after_the_product() {
     let _exclusive = exclusive();

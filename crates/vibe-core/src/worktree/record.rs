@@ -1,23 +1,3 @@
-//! Who owns a managed worktree, and who is standing in it.
-//!
-//! Reference `vibe/core/git/worktree/record.py`. A managed worktree is the
-//! directory `<vibe home>/worktrees/<bucket>/<name>`, and everything known
-//! about it lives beside the buckets rather than inside them, under
-//! `.claims/<bucket>/<name>/`:
-//!
-//! - `record.json`, the ownership record written when the name is reserved and
-//!   completed with the base commit once `git worktree add` returned;
-//! - `recovery.json`, written when retention removed the worktree after saving
-//!   its state to a snapshot ref;
-//! - `holders/`, one empty file per session working in the worktree, each held
-//!   under an exclusive advisory lock for as long as the session lives, plus a
-//!   `.starting` marker a preparation holds while it is in flight.
-//!
-//! The layout, the file names and the JSON shapes are the reference's, and the
-//! locks are the same `flock` the reference takes, so a worktree prepared by
-//! either implementation is managed by the other: a session of one holds off a
-//! retention sweep of the other.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Component, Path, PathBuf};
@@ -32,32 +12,17 @@ use crate::time::UtcTimestamp;
 
 use super::{ManagedRoot, WorktreeError};
 
-/// Where claims are kept, next to the buckets. Bucket names always take the
-/// `<name>-<12 hex>` shape, which no name starting with a dot can match
-/// (`vibe/core/git/worktree/record.py:25-31`).
 pub const CLAIMS_DIR_NAME: &str = ".claims";
 const RECORD_FILENAME: &str = "record.json";
 const RECOVERY_FILENAME: &str = "recovery.json";
 const HOLDERS_DIR_NAME: &str = "holders";
 const STARTING_HOLDER: &str = ".starting";
 const PRUNE_LOCK_FILENAME: &str = ".prune";
-/// The registry lock every holder change and holder scan serializes on, which
-/// is the session lease's directory lock (`vibe/core/session/session_lease.py:124-137`).
 const REGISTRY_LOCK_FILENAME: &str = ".registry";
 
-/// The holder files this process keeps locked, with how many times each was
-/// taken. A second hold of the same file from this process must not open it
-/// again: `flock` locks belong to the open file description, so a second
-/// descriptor would contend with the first (`vibe/core/git/worktree/record.py:36-37`).
 static HELD_FILES: LazyLock<Mutex<HashMap<PathBuf, (File, usize)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// The ownership record of one managed worktree.
-///
-/// Field order and names are the reference's `WorktreeRecord`, because the file
-/// is shared with it. `base_commit` is [`None`] between the directory claim
-/// and a completed `git worktree add`, when the record describes a
-/// reservation rather than a worktree (`vibe/core/git/worktree/record.py:45-70`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeRecord {
     #[serde(default = "record_version")]
@@ -70,16 +35,10 @@ pub struct WorktreeRecord {
     pub branch_created: bool,
     #[serde(with = "timestamp")]
     pub claimed_at: UtcTimestamp,
-    /// A reap was asked for and is still pending, which lets a retention sweep
-    /// finish one a holder was still in the way of.
     #[serde(default)]
     pub reap_requested: bool,
-    /// The pending reap of each requester, by the request it last made, so a
-    /// cancellation withdraws one requester's reap without another's.
     #[serde(default)]
     pub reap_requests: BTreeMap<String, String>,
-    /// The requests a cancellation withdrew, which a delayed request carrying
-    /// the same identity is refused under.
     #[serde(default)]
     pub reap_cancellations: BTreeSet<String>,
 }
@@ -106,9 +65,6 @@ impl WorktreeRecord {
     }
 }
 
-/// What retention left behind when it removed a worktree with work in it:
-/// where the state went, and enough to put the worktree back
-/// (`vibe/core/git/worktree/record.py:73-100`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeRecoveryRecord {
     #[serde(default = "record_version")]
@@ -123,10 +79,6 @@ pub struct WorktreeRecoveryRecord {
 }
 
 impl WorktreeRecoveryRecord {
-    /// The recovery record for a removal of `record`'s worktree.
-    ///
-    /// A reservation that never became a worktree has no base to recover to,
-    /// so it has no recovery record either.
     pub fn new(record: &WorktreeRecord, snapshot_ref: &str) -> Result<Self, WorktreeError> {
         let base_commit = record.base_commit.clone().ok_or_else(|| {
             WorktreeError::record("an incomplete worktree claim cannot be recovered")
@@ -143,8 +95,6 @@ impl WorktreeRecoveryRecord {
     }
 }
 
-/// The instant a record carries, spelled as pydantic spells an aware UTC
-/// `datetime`: ISO 8601 with a `Z`, fractional seconds only when nonzero.
 mod timestamp {
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -170,9 +120,6 @@ mod timestamp {
     }
 }
 
-/// The directory name a repository's managed worktrees live under: the
-/// primary checkout's name and twelve hex digits of the common git directory's
-/// digest (`vibe/core/git/worktree/record.py:103-105`).
 #[must_use]
 pub fn managed_bucket_name(repo_root: &Path, common_git_dir: &Path) -> String {
     let digest = crate::text::sha256_hex(
@@ -188,8 +135,6 @@ pub fn managed_bucket_name(repo_root: &Path, common_git_dir: &Path) -> String {
     )
 }
 
-/// An exclusive lock on one file under the claims root, released when the
-/// guard is dropped.
 fn directory_lock(managed: &ManagedRoot, name: &str) -> Result<FileLock, WorktreeError> {
     let root = managed.claims();
     fs::create_dir_all(&root).map_err(|source| WorktreeError::io(&root, source))?;
@@ -197,11 +142,6 @@ fn directory_lock(managed: &ManagedRoot, name: &str) -> Result<FileLock, Worktre
     FileLock::acquire(&path).map_err(|source| WorktreeError::io(&path, source))
 }
 
-/// Holds the retention lock for its lifetime.
-///
-/// Every sweep takes it, and so does every attachment hold, so a worktree
-/// cannot be judged abandoned while a session is on its way into it
-/// (`vibe/core/git/worktree/record.py:112-121`).
 pub struct PruneLock {
     _lock: FileLock,
 }
@@ -214,15 +154,10 @@ impl PruneLock {
     }
 }
 
-/// Holds the claims registry lock for its lifetime ([`WorktreeClaim::locked`]).
 pub struct ClaimLock {
     _lock: FileLock,
 }
 
-/// One managed worktree, addressed by its bucket and name.
-///
-/// The two travel as one value because they are meaningless apart and
-/// indistinguishable as bare strings (`vibe/core/git/worktree/record.py:124-130`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WorktreeClaim {
     managed: ManagedRoot,
@@ -240,10 +175,6 @@ impl WorktreeClaim {
         }
     }
 
-    /// The claim `path` sits in, or [`None`] outside every managed worktree.
-    ///
-    /// A path is placed by where it resolves, so a spelling through a link
-    /// names the same claim (`vibe/core/git/worktree/record.py:132-142`).
     #[must_use]
     pub fn locate(managed: &ManagedRoot, path: &Path) -> Option<Self> {
         let resolved = resolve_lenient(path);
@@ -259,11 +190,6 @@ impl WorktreeClaim {
         (bucket != CLAIMS_DIR_NAME).then(|| Self::new(managed, &bucket, &name))
     }
 
-    /// Every claimed name of one bucket.
-    ///
-    /// It reads the claims and never lists the bucket directory: an unclaimed
-    /// entry there is either a reservation in progress or the user's own, and
-    /// automatic cleanup must leave both alone (`vibe/core/git/worktree/record.py:144-157`).
     #[must_use]
     pub fn in_bucket(managed: &ManagedRoot, bucket: &str) -> Vec<Self> {
         let Ok(entries) = fs::read_dir(managed.claims().join(bucket)) else {
@@ -277,7 +203,6 @@ impl WorktreeClaim {
         claims
     }
 
-    /// Every claim of every bucket.
     #[must_use]
     pub fn all(managed: &ManagedRoot) -> Vec<Self> {
         let Ok(entries) = fs::read_dir(managed.claims()) else {
@@ -300,16 +225,11 @@ impl WorktreeClaim {
         &self.managed
     }
 
-    /// Where this claim's files are.
     #[must_use]
     pub fn directory(&self) -> PathBuf {
         self.managed.claims().join(&self.bucket).join(&self.name)
     }
 
-    /// Holds the claims registry lock for as long as the guard lives, which
-    /// is how a record is read and rewritten without losing a concurrent
-    /// update (`vibe/core/git/worktree/record.py:178-183`). Nothing that takes
-    /// the lock itself, such as reading the holders, may run under it.
     pub fn locked(&self) -> Result<ClaimLock, WorktreeError> {
         Ok(ClaimLock {
             _lock: directory_lock(&self.managed, REGISTRY_LOCK_FILENAME)?,
@@ -320,12 +240,6 @@ impl WorktreeClaim {
         self.write_json(RECORD_FILENAME, record)
     }
 
-    /// The record, or [`None`] when there is none or it cannot be read.
-    ///
-    /// It errs on the safe side: a record that cannot be parsed makes the
-    /// worktree count as foreign, so no deletion ever rests on it, and the file
-    /// stays where it is in case it is the last clue left
-    /// (`vibe/core/git/worktree/record.py:163-175`).
     #[must_use]
     pub fn read(&self) -> Option<WorktreeRecord> {
         read_json(&self.directory().join(RECORD_FILENAME))
@@ -350,9 +264,6 @@ impl WorktreeClaim {
         self.discard_empty_directories();
     }
 
-    /// Deletes the record, then the claim directories once they are empty. Any
-    /// remaining holder keeps them alive: without its marker, a later release
-    /// could remove the worktree out from under a session still using it.
     pub fn delete(&self) {
         self.finish_starting();
         let _ = fs::remove_file(self.directory().join(RECORD_FILENAME));
@@ -376,9 +287,6 @@ impl WorktreeClaim {
         }
     }
 
-    /// The holder file for `session_id`, refusing any id that would name a
-    /// file outside the holders directory rather than sanitizing it into one
-    /// that still unlinks the wrong path (`vibe/core/git/worktree/record.py:217-230`).
     fn holder_path(&self, session_id: &str) -> Result<PathBuf, WorktreeError> {
         let holders = self.directory().join(HOLDERS_DIR_NAME);
         let mut components = Path::new(session_id).components();
@@ -398,9 +306,6 @@ impl WorktreeClaim {
         self.acquire_holder(&self.holder_path(session_id)?, true)
     }
 
-    /// Drops a holder. The last holder out of a claim whose record was already
-    /// deleted takes the empty directories with it, because nothing else
-    /// revisits them (`vibe/core/git/worktree/record.py:235-243`).
     pub fn remove_holder(&self, session_id: &str) -> Result<(), WorktreeError> {
         self.release_holder(&self.holder_path(session_id)?);
         if !self.directory().join(RECORD_FILENAME).exists() {
@@ -409,15 +314,11 @@ impl WorktreeClaim {
         Ok(())
     }
 
-    /// The sessions standing in this worktree, the in-flight preparation
-    /// marker excluded.
     #[must_use]
     pub fn holders(&self) -> BTreeSet<String> {
         self.live_holders(|name| name != STARTING_HOLDER)
     }
 
-    /// Marks a preparation in flight. Not reference counted: a second one for
-    /// the same claim is refused, which is what serializes two restores.
     pub fn mark_starting(&self) -> Result<(), WorktreeError> {
         self.acquire_holder(&self.holder_path(STARTING_HOLDER)?, false)
     }
@@ -509,7 +410,6 @@ impl WorktreeClaim {
         let target = directory.join(file);
         let rendered = serde_json::to_string_pretty(value)
             .map_err(|error| WorktreeError::record(error.to_string()))?;
-        // Owner-only, as the reference's `NamedTemporaryFile` staging leaves it.
         write_atomically(&target, file, rendered.as_bytes(), FileMode::Private)
             .map_err(|error| WorktreeError::io(&target, error.source))
     }
@@ -530,17 +430,10 @@ fn holder_is_owned(holder: &Path) -> bool {
     lock(&HELD_FILES).contains_key(holder)
 }
 
-/// Whether a holder file belongs to a live session.
-///
-/// A marker is live while some process holds its lock. One nobody holds was
-/// left by a process that died, and is removed on the way past, which is the
-/// only liveness signal available across unrelated processes
-/// (`vibe/core/git/worktree/record.py:365-393`).
 fn holder_is_live(holder: &Path) -> bool {
     holder_is_owned(holder) || !discard_stale_holder(holder)
 }
 
-/// Removes `holder` when no process holds it, answering whether it did.
 fn discard_stale_holder(holder: &Path) -> bool {
     let Ok(file) = OpenOptions::new().read(true).append(true).open(holder) else {
         return false;
@@ -553,13 +446,6 @@ fn discard_stale_holder(holder: &Path) -> bool {
     fs::remove_file(holder).is_ok()
 }
 
-/// A stand-in holder covering the gap between resolving a worktree and
-/// attaching the session to it.
-///
-/// The session gets an id only later, yet pruning must already count the
-/// worktree as busy; this placeholder fills that interval and goes away once the
-/// real session holder exists or the start is given up
-/// (`vibe/core/git/worktree/repository.py:48-62`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingSessionHold {
     pub claim: WorktreeClaim,

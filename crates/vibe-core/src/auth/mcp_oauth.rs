@@ -1,19 +1,3 @@
-//! OAuth for remote MCP servers: the credential store and the login.
-//!
-//! Reference `vibe/core/auth/mcp_oauth.py`. A credential is filed in the OS
-//! keyring under the server's configured name, as three entries of service
-//! `ai.mistral.vibe`: `mcp-oauth:{alias}:tokens`, `mcp-oauth:{alias}:client_info`
-//! and `mcp-oauth:{alias}:fingerprint`, each holding the JSON the reference
-//! writes, so a credential one implementation stored is read by the other.
-//! The fingerprint records which shape of the entry (url, scopes, client
-//! identity) the tokens were minted for.
-//!
-//! The authorization flow itself is the MCP Python SDK's
-//! `OAuthClientProvider.async_auth_flow` (`mcp/client/auth/oauth2.py`, SDK
-//! 1.28.1), with the reference's `RefreshAwareOAuthClientProvider` override,
-//! ported step for step in [`flow`]; the loopback callback it waits on is in
-//! [`callback`].
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -33,77 +17,53 @@ mod flow;
 mod mcp_oauth_tests;
 
 const USERNAME_PREFIX: &str = "mcp-oauth";
-/// Reference `_CLIENT_NAME`, the name a registration and an `initialize`
-/// identify the client by.
 pub const CLIENT_NAME: &str = "Mistral Vibe";
-/// Reference `_LOGIN_TIMEOUT_SECONDS`, httpx's per-operation timeout.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
-/// Reference `_MCP_ACCEPT`.
 const MCP_ACCEPT: &str = "application/json, text/event-stream";
-/// Reference `_OAUTH_INVALID_GRANT`.
 const OAUTH_INVALID_GRANT: &str = "invalid_grant";
-/// Reference `_EXPIRED_TOKEN_TIME`: a stored grant that states a lifetime and
-/// no deadline reads as already expired.
 const EXPIRED_TOKEN_TIME: f64 = -1.0;
-/// The MCP protocol version the SDK sends, `LATEST_PROTOCOL_VERSION`.
 const LATEST_PROTOCOL_VERSION: &str = "2025-11-25";
 
-/// Where an MCP OAuth credential entry lives: reference `_kr_username`.
 #[must_use]
 pub fn mcp_oauth_username(alias: &str, kind: &str) -> String {
     format!("{USERNAME_PREFIX}:{alias}:{kind}")
 }
 
-/// Why an MCP OAuth operation ended without a credential.
-///
-/// The variants are the reference's exception classes; the sentences are
-/// this port's own.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum McpOAuthError {
-    /// Reference `MCPOAuthHeadlessError`.
     #[error(
         "MCP server `{alias}` cannot keep OAuth tokens: this host has no OS credential store. Use a static `api_key_env` credential instead"
     )]
     Headless { alias: String },
-    /// Reference `MCPOAuthPortInUse`.
     #[error(
         "the OAuth callback for MCP server `{alias}` needs local port {port}, which another program holds; pick a free `auth.redirect_port` for it"
     )]
     PortInUse { alias: String, port: u16 },
-    /// Reference `MCPOAuthInvalidGrant`.
     #[error(
         "the authorization server refused the stored refresh token of MCP server `{alias}` ({reason}); sign in again with `/mcp login {alias}`"
     )]
     InvalidGrant { alias: String, reason: String },
-    /// Reference `MCPOAuthTransientRefreshError`.
     #[error(
         "refreshing the OAuth token of MCP server `{alias}` failed for now ({reason}); the stored credential is kept"
     )]
     TransientRefresh { alias: String, reason: String },
-    /// Reference `MCPOAuthLoginFailed`.
     #[error("signing in to MCP server `{alias}` did not complete: {reason}")]
     LoginFailed { alias: String, reason: String },
-    /// Reference `MCPOAuthError` raised by the loopback callback.
     #[error("the OAuth callback for MCP server `{alias}` {detail}")]
     Callback { alias: String, detail: String },
-    /// Reference `MCPOAuthCredentialCleanupFailed`.
     #[error("the OAuth credential of MCP server `{alias}` could not be removed: {reason}")]
     CleanupFailed { alias: String, reason: String },
-    /// Reference `MCPOAuthCredentialRestoreFailed`.
     #[error(
         "the OAuth credential of MCP server `{alias}` could not be put back after an interrupted removal: {reason}"
     )]
     RestoreFailed { alias: String, reason: String },
-    /// A keyring write the reference lets escape as `KeyringError`.
     #[error("the OS credential store refused an OAuth entry: {0}")]
     Keyring(String),
-    /// An entry the SDK refuses before any request, reference `ValueError`.
     #[error("{0}")]
     Config(String),
 }
 
 impl McpOAuthError {
-    /// The reference exception class this error stands for.
     #[must_use]
     pub const fn kind(&self) -> &'static str {
         match self {
@@ -121,22 +81,10 @@ impl McpOAuthError {
     }
 }
 
-/// The keyring entries of one credential, reference `KeyringTokenStorage`
-/// and the `_kr_*` helpers.
-///
-/// The entries go through the same store an API key does, as the `_kr_*`
-/// helpers go through `get_api_key_from_keyring`, `set_api_key_in_keyring`
-/// and `delete_api_key_from_keyring`: reads consult the current service only
-/// (`search_legacy_services=False`) and go through its cache, a write
-/// remembers what it wrote and a delete forgets it. A host without any
-/// credential store is `Headless`; the reference's
-/// `VIBE_TEST_DISABLE_KEYRING` hook makes every read empty and every write
-/// fail, which is a different thing.
 pub struct McpOAuthStore {
     keyring: KeyringStore,
 }
 
-/// No credential store is reachable, reference `MCPOAuthHeadlessError`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Headless;
 
@@ -148,8 +96,6 @@ impl McpOAuthStore {
         }
     }
 
-    /// The production store: the OS keyring, disabled by the reference's
-    /// test hook.
     #[must_use]
     pub fn native() -> Self {
         Self {
@@ -157,29 +103,22 @@ impl McpOAuthStore {
         }
     }
 
-    /// Reference `_kr_get`.
     pub fn get(&self, account: &str) -> Result<Option<String>, Headless> {
         match self.keyring.read(account, false) {
             Ok(value) => Ok(value),
             Err(KeyringFailure::NoBackend) => Err(Headless),
-            // Reference `get_api_key_from_keyring` answers a store failure as
-            // an absent entry, and caches nothing.
             Err(_) => Ok(None),
         }
     }
 
-    /// Whether any credential store is reachable, the check reference
-    /// `KeyringTokenStorage.__init__` makes before touching an entry.
     pub fn available(&self, alias: &str) -> Result<(), Headless> {
         self.get(&mcp_oauth_username(alias, "tokens")).map(|_| ())
     }
 
-    /// Reference `_kr_set`.
     pub fn set(&self, account: &str, value: &str) -> Result<(), KeyringFailure> {
         self.keyring.set_api_key(account, value)
     }
 
-    /// Reference `_kr_delete`: an absent entry is not a failure.
     pub fn delete(&self, account: &str) -> Result<(), KeyringFailure> {
         match self.keyring.delete_api_key(account) {
             Err(KeyringFailure::NoEntry) => Ok(()),
@@ -187,15 +126,12 @@ impl McpOAuthStore {
         }
     }
 
-    /// Reference `KeyringTokenStorage.get_tokens`: the stored grant and the
-    /// deadline it is read with.
     pub fn tokens(&self, alias: &str) -> Result<Option<StoredTokens>, Headless> {
         Ok(self
             .get(&mcp_oauth_username(alias, "tokens"))?
             .and_then(|raw| StoredTokens::parse(&raw)))
     }
 
-    /// Reference `KeyringTokenStorage.set_tokens`.
     pub fn set_tokens(
         &self,
         alias: &str,
@@ -228,7 +164,6 @@ impl McpOAuthStore {
         self.delete(&mcp_oauth_username(alias, "client_info"))
     }
 
-    /// The stored fingerprint as its JSON text, reference `Fingerprint.load`.
     pub fn fingerprint(&self, alias: &str) -> Result<Option<String>, Headless> {
         self.get(&mcp_oauth_username(alias, "fingerprint"))
     }
@@ -237,7 +172,6 @@ impl McpOAuthStore {
         self.delete(&mcp_oauth_username(alias, "fingerprint"))
     }
 
-    /// Reference `delete_oauth_credentials`.
     pub fn delete_credentials(&self, alias: &str) -> Result<(), McpOAuthError> {
         if self.available(alias).is_err() {
             return Ok(());
@@ -251,7 +185,6 @@ impl McpOAuthStore {
         self.delete_fingerprint(alias).map_err(cleanup)
     }
 
-    /// Reference `snapshot_oauth_credentials`.
     pub fn snapshot(&self, alias: &str) -> CredentialBackup {
         if self.available(alias).is_err() {
             return CredentialBackup {
@@ -274,7 +207,6 @@ impl McpOAuthStore {
         }
     }
 
-    /// Reference `restore_oauth_credentials`.
     pub fn restore(&self, alias: &str, backup: &CredentialBackup) -> Result<(), McpOAuthError> {
         if !backup.keyring_available {
             return Ok(());
@@ -294,8 +226,6 @@ impl McpOAuthStore {
     }
 }
 
-/// Reference `OAuthCredentialBackup`: what a removal deleted, held so it can
-/// be put back.
 pub struct CredentialBackup {
     keyring_available: bool,
     entries: BTreeMap<&'static str, Option<String>>,
@@ -310,7 +240,6 @@ impl std::fmt::Debug for CredentialBackup {
     }
 }
 
-/// SDK `OAuthToken`: what a token endpoint answers.
 #[derive(Clone, PartialEq)]
 pub struct OAuthToken {
     pub access_token: String,
@@ -331,8 +260,6 @@ impl std::fmt::Debug for OAuthToken {
 }
 
 impl OAuthToken {
-    /// `OAuthToken.model_validate_json`: `token_type` title-cased and held to
-    /// `Bearer`, `expires_in` read as pydantic's lax integer.
     pub(crate) fn validate(value: &Value) -> Result<Self, String> {
         let fields = value
             .as_object()
@@ -359,7 +286,6 @@ impl OAuthToken {
     }
 }
 
-/// Python's `str.title`.
 fn title_case(text: &str) -> String {
     let mut titled = String::with_capacity(text.len());
     let mut previous_cased = false;
@@ -382,8 +308,6 @@ fn optional_string(value: Option<&Value>, field: &str) -> Result<Option<String>,
     }
 }
 
-/// Pydantic's lax `int | None`: an integer, a float without a fraction, or a
-/// string of digits.
 fn lax_optional_int(value: Option<&Value>) -> Result<Option<i64>, String> {
     match value {
         None | Some(Value::Null) => Ok(None),
@@ -410,7 +334,6 @@ fn lax_optional_int(value: Option<&Value>) -> Result<Option<i64>, String> {
     }
 }
 
-/// Reference `StoredOAuthTokens`: the grant as the keyring holds it.
 #[derive(Clone, PartialEq)]
 pub struct StoredTokens {
     pub access_token: String,
@@ -464,7 +387,6 @@ impl StoredTokens {
         })
     }
 
-    /// `model_dump_json()`, fields in declaration order.
     fn to_json(&self) -> String {
         ordered_json(&[
             ("access_token", json!(self.access_token)),
@@ -476,7 +398,6 @@ impl StoredTokens {
         ])
     }
 
-    /// The deadline `KeyringTokenStorage.get_tokens` reads the grant with.
     #[must_use]
     pub fn expiry(&self) -> Option<f64> {
         match (self.expires_at, self.expires_in) {
@@ -486,8 +407,6 @@ impl StoredTokens {
         }
     }
 
-    /// The `Authorization` value reference `_resolve_oauth` builds from the
-    /// grant `get_tokens` validated, whose type is title-cased.
     #[must_use]
     pub fn authorization_value(&self) -> String {
         format!("{} {}", title_case(&self.token_type), self.access_token)
@@ -504,7 +423,6 @@ impl StoredTokens {
     }
 }
 
-/// SDK `OAuthClientInformationFull`: a registered client.
 #[derive(Clone, PartialEq)]
 pub struct ClientInformation {
     fields: Vec<(&'static str, Value)>,
@@ -519,8 +437,6 @@ impl std::fmt::Debug for ClientInformation {
     }
 }
 
-/// `OAuthClientInformationFull`'s fields in declaration order, with the kind
-/// pydantic validates each as.
 const CLIENT_FIELDS: [(&str, FieldKind); 19] = [
     ("redirect_uris", FieldKind::UrlList),
     ("token_endpoint_auth_method", FieldKind::AuthMethod),
@@ -555,8 +471,6 @@ enum FieldKind {
 }
 
 impl ClientInformation {
-    /// `OAuthClientInformationFull.model_validate`, normalized as
-    /// `model_dump(mode="json")` writes it back.
     pub(crate) fn validate(value: &Value) -> Result<Self, String> {
         let source = value
             .as_object()
@@ -623,8 +537,6 @@ impl ClientInformation {
         Self::validate(&serde_json::from_str(raw).ok()?).ok()
     }
 
-    /// A client the entry names by id, reference `build_oauth_provider`'s
-    /// `fallback_client_info`, or one a metadata document identifies.
     pub(crate) fn declared(
         client_id: &str,
         redirect_uri: &str,
@@ -670,18 +582,15 @@ impl ClientInformation {
     }
 }
 
-/// Pydantic's `AnyUrl` string form.
 fn any_url(text: &str) -> Option<String> {
     url::Url::parse(text).ok().map(String::from)
 }
 
-/// Pydantic's `AnyHttpUrl` string form: an `http` or `https` URL with a host.
 pub(crate) fn any_http_url(text: &str) -> Option<String> {
     let url = url::Url::parse(text).ok()?;
     (matches!(url.scheme(), "http" | "https") && url.host().is_some()).then(|| String::from(url))
 }
 
-/// Reference `Fingerprint.compute(server).model_dump_json()`.
 #[must_use]
 pub fn fingerprint_json(server: &McpServerConfig) -> Option<String> {
     let value = crate::mcp::authorization::oauth_fingerprint(server)?;
@@ -693,8 +602,6 @@ pub fn fingerprint_json(server: &McpServerConfig) -> Option<String> {
     ]))
 }
 
-/// Pydantic's `model_dump_json()`: compact, fields in declaration order,
-/// non-ASCII text left as it is.
 fn ordered_json(fields: &[(&str, Value)]) -> String {
     let mut rendered = String::from("{");
     for (index, (name, value)) in fields.iter().enumerate() {
@@ -709,12 +616,9 @@ fn ordered_json(fields: &[(&str, Value)]) -> String {
     rendered
 }
 
-/// Where the login flow publishes the authorization URL, reference `on_url`.
 pub type AuthUrlSink =
     Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
-/// The OAuth client an MCP server entry declares, reference
-/// `build_oauth_provider`'s inputs.
 #[derive(Debug, Clone)]
 pub(crate) struct OAuthClientConfig {
     pub alias: String,
@@ -727,7 +631,6 @@ pub(crate) struct OAuthClientConfig {
 }
 
 impl OAuthClientConfig {
-    /// Reference `build_oauth_provider`, before the provider exists.
     pub(crate) fn for_server(server: &McpServerConfig) -> Result<Self, McpOAuthError> {
         let McpAuthConfig::Oauth(oauth) = &server.auth else {
             return Err(McpOAuthError::Config(format!(
@@ -767,8 +670,6 @@ impl OAuthClientConfig {
     }
 }
 
-/// The HTTP client the flow sends through, reference `VibeAsyncHTTPClient`
-/// without redirects.
 fn http_client(timeout: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -778,9 +679,6 @@ fn http_client(timeout: Duration) -> Result<reqwest::Client, String> {
         .map_err(|error| error.to_string())
 }
 
-/// Reference `perform_oauth_login`: signs in to `server` interactively,
-/// publishing the authorization URL through `on_url`, and records the
-/// fingerprint the new credential was minted for.
 pub async fn perform_login(
     store: &McpOAuthStore,
     server: &McpServerConfig,
@@ -870,25 +768,17 @@ async fn attempt_login(
         })),
         purpose: "request",
     };
-    // A login is done at the headers: an authorized server may answer with an
-    // event stream that never ends, so the body is never read.
     provider.run(request).await.map(drop)
 }
 
-/// How a refresh of an expired credential ended, for the authorization
-/// service.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefreshOutcome {
-    /// Nothing was refused; the store holds whatever the exchange left.
     Completed,
     InvalidGrant,
     Failed,
-    /// A failure the reference lets escape `resolve`.
     Unexpected(String),
 }
 
-/// Reference `MCPAuthenticationService._refresh_oauth`: a plain `GET` of the
-/// server through a provider that refuses to open a browser.
 pub async fn refresh_credential(store: &McpOAuthStore, server: &McpServerConfig) -> RefreshOutcome {
     let config = match OAuthClientConfig::for_server(server) {
         Ok(config) => config,
@@ -909,7 +799,6 @@ pub async fn refresh_credential(store: &McpOAuthStore, server: &McpServerConfig)
     };
     match provider.run(request).await {
         Ok(response) => {
-            // httpx reads the whole answer of a plain `get`.
             let _ = response.bytes().await;
             RefreshOutcome::Completed
         }

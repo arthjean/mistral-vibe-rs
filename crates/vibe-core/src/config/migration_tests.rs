@@ -1,5 +1,3 @@
-//! The four configuration migrations, and the load path that applies them once.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -57,7 +55,6 @@ allowlist = ["git status", "git log *", "git log", "cargo *"]
         vec!["cargo", "find", "git log", "git status"],
         "`find` is added, the trailing wildcards are stripped and the duplicates collapse"
     );
-    // A second pass has nothing left to do.
     let mut settled = fixture.clone();
     assert!(!migrate_document(&mut settled));
     assert_eq!(settled, fixture);
@@ -87,8 +84,6 @@ allowlist = ["git status"]
         vec![BASH_READ_ONLY_MIGRATION]
     );
 
-    // Recorded: the operator can remove any of them and they stay removed. The
-    // list keeps `find`, which the first migration owns.
     let mut trimmed = fixture.clone();
     let kept = vec![
         Value::String("find".to_owned()),
@@ -268,7 +263,6 @@ fn migrating_rewrites_the_user_file_once_and_leaves_an_untrusted_project_alone()
     );
     assert!(snapshot.validation_warnings.is_empty());
 
-    // Migrations run once per store: an external edit is not migrated again.
     fs::write(&user_path, "active_model = \"devstral-2\"\n").expect("external edit");
     assert!(store.migrate_sources().expect("migrations run").is_empty());
     assert_eq!(
@@ -287,9 +281,6 @@ fn composing_a_configuration_never_rewrites_a_file() {
     let original = "active_model = \"devstral-2\"\n";
     fs::write(&project_path, original).expect("project fixture");
 
-    // The reference migrates when the orchestrator is built, not when
-    // `ConfigBuilder.build` merges, and the committed corpus records the
-    // unmigrated merge.
     let snapshot = store(root, &repository)
         .with_project_trusted(true)
         .load()
@@ -334,9 +325,6 @@ fn a_failed_migration_write_is_reported_and_leaves_the_file_intact() {
     let repository = root.join("home/work");
     fs::create_dir_all(repository.join(".vibe")).expect("project directory");
     fs::create_dir_all(vibe_home(root)).expect("vibe home");
-    // The blocked file is the project one. `migrate_sources` restores the vibe
-    // home's own mode before it writes anything, so a mode set on that
-    // directory would not survive long enough to block the write.
     let project_path = repository.join(".vibe/config.toml");
     let original = "active_model = \"devstral-2\"\n";
     fs::write(&project_path, original).expect("project fixture");
@@ -370,11 +358,8 @@ fn a_failed_migration_write_is_reported_and_leaves_the_file_intact() {
     );
 }
 
-/// Makes `path` unwritable for the migration, reporting whether the host let us.
 #[cfg(windows)]
 fn block_writes(path: &Path) -> bool {
-    // Renaming onto a read-only file fails on Windows, which is the failure the
-    // migration has to survive.
     let Ok(metadata) = fs::metadata(path) else {
         return false;
     };
@@ -388,7 +373,6 @@ fn block_writes(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
 
     if nix_is_root() {
-        // A privileged process writes through the directory mode anyway.
         return false;
     }
     let Some(parent) = path.parent() else {
@@ -403,8 +387,6 @@ fn block_writes(path: &Path) -> bool {
 }
 
 #[cfg(windows)]
-// The Unix hazard the lint warns about cannot apply: this arm is Windows-only,
-// and it restores exactly the read-only bit `block_writes` set.
 #[allow(clippy::permissions_set_readonly_false)]
 fn restore_writes(path: &Path) {
     if let Ok(metadata) = fs::metadata(path) {

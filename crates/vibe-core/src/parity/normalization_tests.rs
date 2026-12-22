@@ -1,22 +1,7 @@
-//! What the black-box drivers' normalization keeps, tested on the shared
-//! modules under `scripts/parity/` without starting any subject.
-//!
-//! A normalization maps what both sides vary on (identities, clocks,
-//! counters) to placeholders. Mapped too broadly, it erases the regression it
-//! should expose: an integer where the reference sends a timestamp string, a
-//! counter sequence that resets, a list that comes back empty or reordered.
-//! These tests drive `blackbox.time_token`, the event counter ranks of
-//! `app_server_client.Normalizer`, the list shape of
-//! `app_server_protocol.shape` and the `--renormalize` pass of
-//! `scripts/parity/sensitivity.py` through `python3`, which every host that
-//! runs the replays already has.
-
 use std::process::Command;
 
 use super::replay::repository;
 
-/// Runs `body` under `python3` with `scripts/parity` importable and returns
-/// its standard output, failing with its standard error when it fails.
 fn python(body: &str) -> String {
     let root = repository();
     let program = format!(
@@ -116,7 +101,6 @@ fn the_renormalization_pass_reports_what_a_normalization_erases() {
 
 #[test]
 fn the_python_ranking_is_the_rust_one() {
-    // Both halves sample the same sites of the same document.
     let answer =
         python("import sensitivity\nprint(sensitivity.rank(sensitivity.SEED, ['corpus', 'op']))");
     assert_eq!(

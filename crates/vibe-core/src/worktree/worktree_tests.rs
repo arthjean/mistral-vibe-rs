@@ -1,12 +1,3 @@
-//! What the corpus cannot reach.
-//!
-//! The differential replay beside this file compares this module against the
-//! reference over scripted repositories, and it covers every shape that a
-//! capture can script. Three things it cannot script: a rollback whose own
-//! removal fails, a repository git refuses to read, and what happens after a
-//! session ends. Those are here, driven through the same public functions the
-//! CLI calls.
-
 use std::process::Command;
 
 use super::git::{GIT_USAGE_ERROR_STATUS, GitRepo, parse_worktree_records};
@@ -47,23 +38,17 @@ fn symlink(target: &Path, link: &Path) {
     std::os::windows::fs::symlink_dir(target, link).expect("the fixture symlink is created");
 }
 
-/// The managed root this port uses, which lets a test inspect the leftovers of
-/// a run.
 fn managed_directory(vibe_home: &Path, checkout: &Path) -> PathBuf {
     super::paths::managed_worktree_root(vibe_home, checkout, &checkout.join(".git"))
         .expect("the managed root stays under the vibe home")
 }
 
-/// A case root with no symbolic links in it, so `strip_prefix` against a
-/// canonicalized checkout root behaves.
 fn case_root() -> (tempfile::TempDir, PathBuf) {
     let scratch = tempfile::tempdir().expect("tempdir");
     let root = crate::platform::canonicalize(scratch.path()).expect("the case root resolves");
     (scratch, root)
 }
 
-/// One committed checkout at `root/repo`, optionally keeping its git data
-/// outside the working tree.
 fn checkout(root: &Path, separate_git_dir: Option<&Path>) -> PathBuf {
     let checkout = root.join("repo");
     fs::create_dir_all(&checkout).expect("the checkout is writable");
@@ -88,14 +73,6 @@ fn checkout(root: &Path, separate_git_dir: Option<&Path>) -> PathBuf {
     checkout
 }
 
-/// A base that exists in the checkout and cannot exist in the new worktree.
-///
-/// Preparation records the base relative to the checkout and reopens it inside
-/// the worktree it just created, so an untracked subdirectory answers every git
-/// question asked beforehand and is missing from the fresh checkout afterward.
-/// That is the way to make construction fail after `git worktree add` has
-/// already run, which is exactly the span the rollback covers, and it is the
-/// shape the corpus records as `prepare/missing-base`.
 fn vanishing_base(checkout: &Path) -> PathBuf {
     let base = checkout.join("scratch");
     fs::create_dir_all(&base).expect("the untracked subdirectory is writable");
@@ -118,13 +95,6 @@ fn branch_is_present(checkout: &Path, branch: &str) -> bool {
         .success()
 }
 
-// --------------------------------------------------------------------------
-// US-272: the commit count is taken against HEAD
-// --------------------------------------------------------------------------
-
-/// A worktree moved below where the session started discards nothing, and
-/// saying so is not an error: `rev-list --count base..HEAD` answers zero when
-/// `HEAD` is an ancestor of `base` rather than refusing the range.
 #[test]
 fn a_head_below_the_session_start_counts_no_commits() {
     let (_scratch, root) = case_root();
@@ -149,8 +119,6 @@ fn a_head_below_the_session_start_counts_no_commits() {
     assert!(state.is_clean());
 }
 
-/// A worktree whose `HEAD` git cannot resolve is a typed failure naming the
-/// worktree, not a count of zero that would let removal proceed.
 #[test]
 fn an_unresolvable_head_fails_and_names_the_worktree() {
     let (_scratch, root) = case_root();
@@ -177,12 +145,6 @@ fn an_unresolvable_head_fails_and_names_the_worktree() {
     assert_eq!(name, "review");
 }
 
-// --------------------------------------------------------------------------
-// US-273: a preparation that fails leaves nothing behind
-// --------------------------------------------------------------------------
-
-/// Construction failing after `git worktree add` undoes both halves of what the
-/// call created.
 #[test]
 fn a_failed_construction_removes_the_worktree_and_the_branch_it_created() {
     let (_scratch, root) = case_root();
@@ -213,7 +175,6 @@ fn a_failed_construction_removes_the_worktree_and_the_branch_it_created() {
     );
 }
 
-/// A branch that existed before the run is not this run's to delete.
 #[test]
 fn a_failed_construction_keeps_a_branch_it_did_not_create() {
     let (_scratch, root) = case_root();
@@ -233,8 +194,6 @@ fn a_failed_construction_keeps_a_branch_it_did_not_create() {
     );
 }
 
-/// A rollback that cannot finish is attached to the failure it was undoing,
-/// and the pair reaches the caller with both halves readable.
 #[test]
 fn a_failing_rollback_is_attached_to_the_original_failure() {
     let (_scratch, root) = case_root();
@@ -264,8 +223,6 @@ fn a_failing_rollback_is_attached_to_the_original_failure() {
     );
 }
 
-/// A failure raised before `git worktree add` ran has nothing to undo, so the
-/// rollback is never entered and the managed root stays empty.
 #[test]
 fn a_failure_before_the_checkout_removes_nothing() {
     let (_scratch, root) = case_root();
@@ -285,13 +242,6 @@ fn a_failure_before_the_checkout_removes_nothing() {
     assert!(!branch_is_present(&checkout, "review"));
 }
 
-// --------------------------------------------------------------------------
-// US-274: the primary checkout
-// --------------------------------------------------------------------------
-
-/// A repository keeping its git data outside the working tree can prepare a
-/// worktree and remove it again, which needs the repository root to be the
-/// primary checkout and not the directory beside the git data.
 #[test]
 fn a_separate_git_directory_repository_prepares_and_removes() {
     let (_scratch, root) = case_root();
@@ -306,9 +256,6 @@ fn a_separate_git_directory_repository_prepares_and_removes() {
     assert!(!branch_is_present(&checkout, "review"));
 }
 
-/// A linked worktree of such a repository has no primary checkout to name, and
-/// refusing is what keeps a later `worktree remove` from running in a directory
-/// that is not a checkout.
 #[test]
 fn a_linked_worktree_of_a_separate_git_directory_repository_refuses() {
     let (_scratch, root) = case_root();
@@ -333,8 +280,6 @@ fn a_linked_worktree_of_a_separate_git_directory_repository_refuses() {
     assert!(!branch_is_present(&checkout, "review"));
 }
 
-/// Reusing a worktree reached through a symbolic link finds the same
-/// repository, because both sides of the comparison are resolved first.
 #[test]
 fn a_symlinked_managed_root_still_reads_as_the_same_repository() {
     let (_scratch, root) = case_root();
@@ -356,12 +301,6 @@ fn a_symlinked_managed_root_still_reads_as_the_same_repository() {
     assert!(!second.branch_created);
 }
 
-// --------------------------------------------------------------------------
-// US-275: absent is not the same as unreadable
-// --------------------------------------------------------------------------
-
-/// Exit 0 is present and exit 1 is absent, which is the whole of what the probe
-/// is allowed to conclude.
 #[test]
 fn the_branch_probe_tells_present_from_absent() {
     let (_scratch, root) = case_root();
@@ -373,8 +312,6 @@ fn the_branch_probe_tells_present_from_absent() {
     assert!(!repo.branch_exists("missing").expect("the probe answers"));
 }
 
-/// Any other status is a repository git could not read, and reporting it as
-/// absent would take the create-a-branch path on it.
 #[test]
 fn a_failing_branch_probe_is_an_error_naming_the_branch() {
     let (_scratch, root) = case_root();
@@ -398,13 +335,6 @@ fn a_failing_branch_probe_is_an_error_naming_the_branch() {
     );
 }
 
-// --------------------------------------------------------------------------
-// US-276: the refusal a name earns
-// --------------------------------------------------------------------------
-
-/// The corpus proves which names are refused; what it cannot carry is the
-/// sentence, because the sentence is this port's own and the reference's stays
-/// out of the repository.
 #[test]
 fn the_name_refusal_names_the_flag_and_the_rule() {
     let message = WorktreeError::InvalidName.to_string();
@@ -418,12 +348,6 @@ fn the_name_refusal_names_the_flag_and_the_rule() {
     );
 }
 
-// --------------------------------------------------------------------------
-// US-277: the branch gate
-// --------------------------------------------------------------------------
-
-/// A name every filesystem can carry is still not always a ref git will make,
-/// and the gate has to run before anything exists.
 #[test]
 fn an_unusable_branch_is_refused_before_anything_is_created() {
     let (_scratch, root) = case_root();
@@ -452,8 +376,6 @@ fn an_unusable_branch_is_refused_before_anything_is_created() {
     );
 }
 
-/// The gate reads the branch it is handed, not the worktree it belongs to,
-/// which is what lets US-282 pass a branch of its own through it.
 #[test]
 fn the_branch_gate_judges_the_branch_it_is_given() {
     let (_scratch, root) = case_root();
@@ -468,12 +390,6 @@ fn the_branch_gate_judges_the_branch_it_is_given() {
     );
 }
 
-// --------------------------------------------------------------------------
-// US-278: what the worktree hands back
-// --------------------------------------------------------------------------
-
-/// The corpus drives the four `target_cwd` guards; the base guard sits one step
-/// earlier and refuses naming both paths.
 #[test]
 fn a_base_outside_the_checkout_names_both_paths() {
     let (_scratch, root) = case_root();
@@ -494,8 +410,6 @@ fn a_base_outside_the_checkout_names_both_paths() {
     );
 }
 
-/// A base spelled through a symbolic link is placed by where it resolves, which
-/// is what keeps the session directory inside the worktree.
 #[test]
 fn a_base_reached_through_a_link_is_placed_where_it_resolves() {
     let (_scratch, root) = case_root();
@@ -514,8 +428,6 @@ fn a_base_reached_through_a_link_is_placed_where_it_resolves() {
     );
 }
 
-/// A symbolic link anywhere below the first component under the anchor makes
-/// the path unstable, and that is what an existing worktree is checked for.
 #[test]
 fn a_link_below_the_anchor_is_a_linked_component() {
     let (_scratch, root) = case_root();
@@ -532,27 +444,15 @@ fn a_link_below_the_anchor_is_a_linked_component() {
     ));
 }
 
-/// The first component under the anchor is the operating system's business:
-/// refusing it would refuse every managed root on a platform that aliases one.
 #[cfg(unix)]
 #[test]
 fn a_root_level_alias_alone_is_not_a_linked_component() {
-    // Only the operating system can place a link directly under the anchor, so
-    // the assertion needs one that is already there. Most Linux distributions
-    // ship `/bin -> usr/bin`; on a system that does not, there is nothing here
-    // to observe.
     let alias = Path::new("/bin");
     if alias.is_symlink() {
         assert!(!super::paths::has_linked_path_component(alias));
     }
 }
 
-// --------------------------------------------------------------------------
-// US-279: the managed root
-// --------------------------------------------------------------------------
-
-/// The digest is taken over the path the reference would have hashed, so the
-/// prefix Windows canonicalization adds never reaches it.
 #[test]
 fn the_verbatim_prefix_is_stripped_before_the_digest() {
     let home = Path::new("/synthetic/home");
@@ -572,8 +472,6 @@ fn the_verbatim_prefix_is_stripped_before_the_digest() {
     );
 }
 
-/// A repository directory that resolves out of the managed root is refused
-/// rather than written to, and the refusal names both paths.
 #[test]
 fn a_repository_directory_outside_the_managed_root_is_refused() {
     let (_scratch, root) = case_root();
@@ -606,7 +504,6 @@ fn a_repository_directory_outside_the_managed_root_is_refused() {
     assert_eq!(reported, &managed_root);
 }
 
-/// A checkout at `root/repo` with one linked worktree on its own branch.
 fn checkout_with_one_linked_worktree(root: &Path) -> PathBuf {
     let checkout = checkout(root, None);
     let linked = root.join("linked");
@@ -693,19 +590,8 @@ fn enumeration_answers_with_the_linked_worktrees_alone() {
     assert_eq!(linked[0].repo_root, checkout);
 }
 
-/// Nothing in this port changes the process working directory, which is what
-/// makes the reference's `_leave_worktree_if_current_directory` guard
-/// (`vibe/core/git/worktree/repository.py:158-172`) unnecessary here rather than missing: it
-/// exists upstream only because `os.chdir` can leave the interpreter standing
-/// inside the directory `remove_worktree` is about to delete. A session here
-/// carries its directory as a value, so removal never has one to leave.
-///
-/// The scorecard records that as an accepted divergence, and this test is what
-/// holds it: the moment any crate starts moving the process, the divergence has
-/// stopped being true and the row has to move with it.
 #[test]
 fn no_crate_changes_the_process_working_directory() {
-    // Composed rather than written whole, so this test does not match itself.
     let call = format!("set_current{}", "_dir");
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -748,8 +634,6 @@ fn no_crate_changes_the_process_working_directory() {
     }
     callers.sort();
 
-    // Without this the walk passes by finding nothing to read, which is the one
-    // way a guard like this stops guarding without ever failing.
     assert!(
         scanned > 100,
         "the walk read {scanned} files under {}, so it scanned nothing worth trusting",
@@ -762,10 +646,6 @@ fn no_crate_changes_the_process_working_directory() {
     );
 }
 
-/// A worktree `git worktree add` refuses (here the branch is already checked
-/// out in the primary checkout) fails with an error naming the path git was
-/// handed, which carries no verbatim prefix, and leaves neither the directory
-/// nor a branch behind.
 #[test]
 fn a_worktree_git_refuses_names_its_path_and_leaves_nothing_behind() {
     let (_scratch, root) = case_root();

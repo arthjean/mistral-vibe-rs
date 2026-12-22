@@ -1,6 +1,3 @@
-//! The comparison and ledger semantics every replay runs on: typed prose,
-//! segment-exact pointers, bounded entries.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -11,8 +8,6 @@ use super::{
     pointer_matches, pointer_within,
 };
 
-/// A corpus the manifest lists, which [`assert_ledger`] resolves a row and a
-/// commit from. Row 15 is what it measures.
 const LISTED: &str = "crates/vibe-app-server/tests/review-parity/corpus.json";
 
 fn digest(length: u64, sha256: &str) -> Value {
@@ -226,8 +221,6 @@ fn a_field_entry_counts_per_scenario_so_a_shift_between_scenarios_is_caught() {
         reason: "a test entry",
     };
     let entries: [&dyn Entry; 1] = [&field];
-    // Four differences in all, as two scenarios of two would give, but one
-    // scenario regressed to three while the other improved to one.
     let (stale, miscounted) = count_problems(&entries, &[covered(&[("one", 3), ("two", 1)])]);
     assert!(stale.is_empty(), "{stale:?}");
     assert_eq!(
@@ -339,8 +332,6 @@ fn a_gap_of_the_row_the_corpus_measures_is_not_a_ledger_entry() {
     )
     .expect("the corpus parses");
     let recorded = super::scenarios(&corpus);
-    // Row 15 is what the review corpus measures: in every state of the pin,
-    // a gap it keeps is a gap to close or measured debt, never an entry.
     assert!(
         std::panic::catch_unwind(|| {
             assert_ledger(LISTED, &recorded, [&entry as &dyn Entry]);

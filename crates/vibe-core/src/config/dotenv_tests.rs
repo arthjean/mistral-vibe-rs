@@ -1,6 +1,3 @@
-//! The global dotenv file: parsing, precedence, and the paths that carry no
-//! file at all.
-
 use std::fs;
 
 use super::dotenv::{DotenvValues, resolve};
@@ -39,11 +36,8 @@ fn a_variable_absent_from_the_process_is_read_from_the_file() {
         values.variable("VIBE_DOTENV_DOUBLE").as_deref(),
         Some("line\nbreak")
     );
-    // An empty value leaves the variable unset, quoted or not.
     assert_eq!(values.variable("VIBE_DOTENV_EMPTY"), None);
     assert_eq!(values.variable("VIBE_DOTENV_QUOTED_EMPTY"), None);
-    // A malformed line is skipped rather than failing the read, and nothing it
-    // carried reaches the resolved variables.
     let composed = values.environment();
     assert_eq!(
         composed
@@ -60,8 +54,6 @@ fn a_variable_absent_from_the_process_is_read_from_the_file() {
 fn a_non_empty_process_value_wins_over_the_file() {
     let temporary = tempfile::tempdir().expect("temporary root");
     let home = temporary.path();
-    // `PATH` is set in every environment this suite runs in, so it stands in
-    // for a variable the operator exported.
     let process = std::env::var("PATH").expect("PATH is set");
     fs::write(
         home.join(".env"),
@@ -113,9 +105,6 @@ fn a_missing_file_yields_no_values_and_no_error() {
     assert_eq!(values.variable("VIBE_DOTENV_MISSING"), None);
 }
 
-/// The reference accepts a FIFO at the dotenv path so a secret manager can
-/// stream the file. The path is opened rather than stat-ed, which is what makes
-/// that work.
 #[cfg(unix)]
 #[test]
 fn a_fifo_standing_in_for_the_file_is_read() {
@@ -129,7 +118,6 @@ fn a_fifo_standing_in_for_the_file_is_read() {
         .status()
         .is_ok_and(|status| status.success());
     if !created {
-        // No `mkfifo` on this host; the open-don't-stat rule is unchanged.
         return;
     }
     let writer_path = path.clone();
@@ -148,8 +136,6 @@ fn a_fifo_standing_in_for_the_file_is_read() {
     );
 }
 
-/// The cases python-dotenv 1.2.2 was probed with, as reference
-/// `load_dotenv_values` reads them through `dotenv_values`.
 #[test]
 fn the_file_is_read_as_python_dotenv_reads_it() {
     let values = DotenvValues::parse(concat!(

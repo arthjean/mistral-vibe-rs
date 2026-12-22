@@ -1,11 +1,3 @@
-//! Describing images to a model that cannot read them.
-//!
-//! Reference `vibe/core/vision/` and `vibe/app_server/_vision.py`: a blind
-//! session model is handed what a vision model of its configuration says an
-//! image shows. Each image is described once per session, keyed by what it
-//! is rather than where it was sent from, so history never stops matching
-//! itself.
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -21,35 +13,26 @@ use crate::provider::config::{BackendKind, ModelConfig, ProviderConfig, Thinking
 use crate::sync;
 use crate::telemetry::TelemetryCallType;
 
-/// Reference `MAX_DESCRIPTION_TOKENS`.
 pub const MAX_DESCRIPTION_TOKENS: u64 = 2_048;
-/// Reference `MAX_INSTRUCTION_CHARS`: how much of the prompt steers a
-/// description.
 const MAX_INSTRUCTION_CHARS: usize = 2_000;
-/// Reference `MAX_CONCURRENT_DESCRIPTIONS`.
 const MAX_CONCURRENT_DESCRIPTIONS: usize = 4;
 
-/// What the vision model is told it is for.
 const DESCRIBE_SYSTEM_PROMPT: &str = "You turn an image into text for an assistant that cannot see it. \
 Report what the image shows as plainly and completely as you can: transcribe every legible piece of \
 text verbatim, name the interface, chart or diagram it depicts and lay out how its parts relate. \
 Report only what is visible; do not guess at what is not.";
 
-/// What stands in for an image no description was produced for.
 pub const UNREADABLE_IMAGE: &str = "This image could not be described. Ask the user what it shows.";
 
-/// An image to describe, already read into base64.
 #[derive(Debug, Clone)]
 pub struct ImageToDescribe {
     pub alias: String,
     pub mime_type: String,
     pub data: String,
-    /// Reference `attachment_key`.
     pub key: String,
 }
 
 impl ImageToDescribe {
-    /// An image the request carried inline.
     #[must_use]
     pub fn inline(alias: &str, mime_type: &str, data: &str) -> Self {
         let hex = crate::text::hex_encode(&Sha1::digest(data.as_bytes()));
@@ -61,7 +44,6 @@ impl ImageToDescribe {
         }
     }
 
-    /// An image read from `path`, keyed by the file's stat.
     #[must_use]
     pub fn file(alias: &str, mime_type: &str, data: &str, path: &std::path::Path) -> Self {
         let key = std::fs::metadata(path).map_or_else(
@@ -84,7 +66,6 @@ impl ImageToDescribe {
     }
 }
 
-/// Where a description is asked for.
 pub struct VisionRoute {
     pub model: ModelConfig,
     pub provider: ProviderConfig,
@@ -92,27 +73,23 @@ pub struct VisionRoute {
     pub metadata: serde_json::Map<String, serde_json::Value>,
 }
 
-/// One image no description came back for.
 #[derive(Debug, Clone)]
 pub struct FailedDescription {
     pub alias: String,
     pub reason: String,
 }
 
-/// Reference `ImageDescriber`: the descriptions one session has gathered.
 #[derive(Debug, Default)]
 pub struct ImageDescriber {
     cache: Mutex<HashMap<String, String>>,
 }
 
 impl ImageDescriber {
-    /// The description `image` already has.
     #[must_use]
     pub fn cached(&self, image: &ImageToDescribe) -> Option<String> {
         sync::lock(&self.cache).get(&image.key).cloned()
     }
 
-    /// The text that replaces `image` in the turn input.
     #[must_use]
     pub fn image_text(&self, image: &ImageToDescribe) -> String {
         let body = self
@@ -121,8 +98,6 @@ impl ImageDescriber {
         format!("<image alias=\"{}\">\n{body}\n</image>", image.alias)
     }
 
-    /// Describes every image not described yet, `instruction` steering what
-    /// each description dwells on. Answers the images that failed.
     pub async fn describe_all(
         &self,
         images: &[ImageToDescribe],
@@ -170,8 +145,6 @@ impl ImageDescriber {
 type DescribeCall<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + 'a>>;
 
-/// Reference `complete_vision`: one call with reasoning off, at the model's
-/// own temperature.
 async fn describe(
     image: &ImageToDescribe,
     route: &VisionRoute,
@@ -239,8 +212,6 @@ async fn describe(
     Ok(text)
 }
 
-/// Reference `FailedDescription.reason`: the provider's own message, else
-/// the first line of the failure.
 fn reason(error: &BackendFailure) -> String {
     if let BackendFailure::Backend(error) = error
         && let Some(parsed) = error
@@ -259,7 +230,6 @@ fn reason(error: &BackendFailure) -> String {
         .to_owned()
 }
 
-/// The metadata a description request carries.
 #[must_use]
 pub fn request_metadata(session_id: Option<&str>) -> serde_json::Map<String, serde_json::Value> {
     crate::llm::utility::request_metadata(None, session_id, TelemetryCallType::SecondaryCall)

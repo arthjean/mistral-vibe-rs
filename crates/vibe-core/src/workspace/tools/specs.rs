@@ -1,6 +1,3 @@
-//! What the four file tools publish: each one's schema, and the argument type
-//! a call is read into once that schema has accepted it.
-
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Number, Value, json};
@@ -11,36 +8,25 @@ use crate::tools::{
     ToolAvailability, ToolError, ToolInvocation, ToolPresentationKind, ToolSource, ToolSpec,
 };
 
-/// The arguments of one call, read into the shape its schema declares.
-///
-/// The registry coerces and validates a call against that schema and applies
-/// its defaults before any handler runs, so a payload that does not read here
-/// means a schema and its argument type disagree.
 pub(super) fn parsed<T: DeserializeOwned>(invocation: &ToolInvocation) -> Result<T, ToolError> {
     T::deserialize(&invocation.arguments).map_err(|error| ToolError::Execution(error.to_string()))
 }
 
-/// Reference `ReadFileArgs`.
 #[derive(Deserialize)]
 pub(super) struct ReadFileArgs {
     pub(super) file_path: String,
-    /// Null starts the read at line one.
     pub(super) offset: Option<usize>,
     pub(super) limit: usize,
 }
 
-/// Reference `GrepArgs`.
 #[derive(Deserialize)]
 pub(super) struct GrepArgs {
     pub(super) pattern: String,
     pub(super) path: String,
-    /// Any integer the schema accepts; only a non-negative one is a cap, and
-    /// anything else falls back to the configured default.
     pub(super) max_matches: Option<Number>,
     pub(super) use_default_ignore: bool,
 }
 
-/// Reference `EditArgs`.
 #[derive(Deserialize)]
 pub(super) struct EditArgs {
     pub(super) file_path: String,
@@ -49,23 +35,16 @@ pub(super) struct EditArgs {
     pub(super) replace_all: bool,
 }
 
-/// Reference `WriteFileArgs`.
 #[derive(Deserialize)]
 pub(super) struct WriteFileArgs {
     pub(super) file_path: String,
     pub(super) content: String,
 }
 
-/// The arguments of a file tool, as the permission chain in front of it reads
-/// them.
 pub(super) trait PathArgs: DeserializeOwned {
-    /// The argument that names the path, as the schema spells it.
     const ARGUMENT: &'static str;
-    /// Whether an empty path names the working directory rather than being
-    /// missing, which is what `GrepArgs.path` defaulting to it declares.
     const EMPTY_IS_ROOT: bool = false;
 
-    /// The path argument as the call wrote it.
     fn path(&self) -> &str;
 }
 
@@ -102,7 +81,6 @@ impl PathArgs for WriteFileArgs {
     }
 }
 
-/// Reference `ReadFileArgs.limit` default.
 const DEFAULT_READ_LINE_LIMIT: usize = 2000;
 
 pub(super) fn read_file_spec() -> ToolSpec {
@@ -227,15 +205,6 @@ pub(super) fn edit_spec() -> ToolSpec {
     }
 }
 
-/// Directive coverage for `write_file`, whose reference description this port
-/// must cover without reproducing (`NOTICE`).
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | The path is absolute | "absolute path" in the `file_path` description |
-/// | An existing file is not overwritten; `edit` modifies it | "never overwrites an existing file: reach for `edit`" |
-/// | Missing parent directories are created | "Missing parent directories are created" |
-/// | The content replaces the whole file | "the whole file content" in the `content` description |
 pub(super) fn write_file_spec() -> ToolSpec {
     ToolSpec {
         name: "write_file".to_owned(),

@@ -1,10 +1,3 @@
-//! Connecting a plugin set's declared sources and cataloging their tools.
-//!
-//! Reference `vibe/core/plugins/_catalog.py`. Each plugin-owned MCP server is
-//! discovered and each managed connector looked up; the tools they answer with
-//! become tool groups and execution routes, with group names settled across
-//! the whole set and colliding function names dropped and reported.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::PathBuf;
@@ -27,27 +20,19 @@ use super::snapshot::PluginSourceKind;
 use crate::mcp::RemoteTool;
 use crate::pycompat::{self, Dumps};
 
-/// Why a plugin-owned MCP server published no catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginMcpDiscoveryFailure {
-    /// The server lists nothing until it is authorized.
     AuthorizationRequired,
-    /// The server did not answer; the text is the client's.
     Failed(String),
 }
 
-/// A boxed discovery in flight.
 pub type DiscoveryFuture<'a> =
     Pin<Box<dyn Future<Output = Result<Vec<RemoteTool>, PluginMcpDiscoveryFailure>> + Send + 'a>>;
 
-/// Opens a connection to a single MCP server a plugin ships and lists the
-/// tools it exposes. Reference
-/// `PluginMCPDiscovery`.
 pub trait PluginMcpDiscovery: Send + Sync {
     fn discover<'a>(&'a self, definition: &'a PluginMcpServerDefinition) -> DiscoveryFuture<'a>;
 }
 
-/// One tool a managed connector offers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConnectorTool {
     pub name: String,
@@ -55,10 +40,7 @@ pub struct ConnectorTool {
     pub input_schema: Value,
 }
 
-/// The managed connectors available to the account. Reference
-/// `PluginConnectorCatalog`.
 pub trait PluginConnectorCatalog: Send + Sync {
-    /// `None` when the connector is not available to this account.
     fn tools(&self, source_id: &str) -> Option<Vec<ConnectorTool>>;
 }
 
@@ -89,7 +71,6 @@ impl Candidate {
     }
 }
 
-/// Reference `build_tool_catalog`.
 pub async fn build_tool_catalog(
     resolution: &ResolvedPluginSet,
     mcp_discovery: Option<&dyn PluginMcpDiscovery>,
@@ -530,8 +511,6 @@ fn exposure(override_: Option<&PluginToolOverride>) -> String {
         .unwrap_or_else(|| "programmatic".to_owned())
 }
 
-/// Both schemas as JSON objects canonical JSON can carry, or `None`.
-/// Reference `_digestible_schemas`.
 fn digestible_schemas(input: &Value, output: Option<&Value>) -> Option<(Value, Option<Value>)> {
     if !input.is_object() || output.is_some_and(|output| !output.is_object() && !output.is_null()) {
         return None;
@@ -544,7 +523,6 @@ fn digestible_schemas(input: &Value, output: Option<&Value>) -> Option<(Value, O
     Some((input.clone(), output))
 }
 
-/// Reference `_schema_fingerprint`.
 #[must_use]
 pub fn schema_fingerprint(
     name: &str,

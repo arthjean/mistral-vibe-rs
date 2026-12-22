@@ -1,14 +1,3 @@
-//! The listing cache.
-//!
-//! Reference `SessionIndex` (`vibe/core/session/session_index.py`): listing
-//! every saved session would read every `meta.json`, so a summary of each is
-//! kept in `<save_dir>/.session_index.json`, keyed by directory name and
-//! stamped with the metadata file's modification time. A listing stats each
-//! session directory and re-reads only those whose metadata changed; a cache it
-//! cannot parse is rebuilt from the directories, which stay the source of truth.
-//! The file's layout is the reference's, so either implementation reuses the
-//! other's cache.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -22,16 +11,12 @@ use crate::atomic_file::{FileMode, write_atomically};
 use crate::time::{format_iso_micros, normalize_iso_utc};
 
 const INDEX_FILE: &str = ".session_index.json";
-/// Reference `_PREVIEW_MAX_CHARS`.
 const PREVIEW_MAX_CHARS: usize = 200;
 
-/// Reference `SessionInfo`: what a listing knows of one session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub session_id: String,
-    /// Where the session works now.
     pub cwd: String,
-    /// Where it began, when the record names it.
     pub origin_directory: Option<String>,
     pub parent_session_id: Option<String>,
     pub title: Option<String>,
@@ -39,16 +24,9 @@ pub struct SessionInfo {
     pub end_time: Option<String>,
     pub bumped_at: Option<String>,
     pub pinned_at: Option<String>,
-    /// The end time, else the start time, else the metadata's modification
-    /// time, always in UTC: what a listing sorts by.
     pub updated_at: String,
 }
 
-/// One cached record, written as its info with the stamp beside it.
-///
-/// It is read back by [`entry_from_payload`] rather than a derived
-/// `Deserialize`: the reference reads each field on its own, so one of the
-/// wrong type is dropped rather than discarding the whole cache.
 #[derive(Debug, Clone, Serialize)]
 struct Entry {
     mtime_ns: u64,
@@ -56,7 +34,6 @@ struct Entry {
     info: SessionInfo,
 }
 
-/// Reference `SessionLoader.list_sessions`.
 pub(super) fn list(
     store: &SessionStore,
     cwd: Option<&str>,
@@ -72,8 +49,6 @@ pub(super) fn list(
     Ok(sessions)
 }
 
-/// Reference `SessionIndex._reconcile`: the cache brought in line with the
-/// directories, and rewritten when that changed anything.
 fn reconcile(store: &SessionStore) -> Result<BTreeMap<String, Entry>, StorageError> {
     let root = store.root();
     if !root.is_dir() {
@@ -110,17 +85,12 @@ fn reconcile(store: &SessionStore) -> Result<BTreeMap<String, Entry>, StorageErr
     let before = entries.len();
     entries.retain(|name, _| seen.contains(name));
     dirty |= entries.len() != before;
-    if dirty {
-        // The cache is advisory: a listing that cannot rewrite it still lists.
-        if let Ok(encoded) = serde_json::to_vec(&entries) {
-            let _ = write_atomically(&index_path, "session-index", &encoded, FileMode::Private);
-        }
+    if dirty && let Ok(encoded) = serde_json::to_vec(&entries) {
+        let _ = write_atomically(&index_path, "session-index", &encoded, FileMode::Private);
     }
     Ok(entries)
 }
 
-/// Reference `SessionIndex._load_persisted`: one malformed record discards
-/// the whole cache.
 fn load_persisted(path: &Path) -> BTreeMap<String, Entry> {
     let Ok(bytes) = fs::read(path) else {
         return BTreeMap::new();
@@ -138,7 +108,6 @@ fn load_persisted(path: &Path) -> BTreeMap<String, Entry> {
     entries
 }
 
-/// Reference `_entry_from_payload`.
 fn entry_from_payload(payload: &Value) -> Option<Entry> {
     let object = payload.as_object()?;
     let mtime_ns = object.get("mtime_ns")?.as_u64()?;
@@ -168,15 +137,12 @@ fn entry_from_payload(payload: &Value) -> Option<Entry> {
     })
 }
 
-/// Reference `SessionIndex._read_entry` and `_build_info`.
 fn read_entry(session_path: &Path, mtime_ns: u64) -> Option<Entry> {
     let log_size = fs::metadata(session_path.join(MESSAGES_FILE)).ok()?.len();
     let bytes = fs::read(session_path.join(METADATA_FILE)).ok()?;
     let Value::Object(metadata) = serde_json::from_slice::<Value>(&bytes).ok()? else {
         return None;
     };
-    // An empty log lists only when the session recorded no messages; any other
-    // empty log is an interrupted write a resume would refuse.
     if log_size == 0 && metadata.get("total_messages") != Some(&Value::from(0)) {
         return None;
     }
@@ -229,7 +195,6 @@ fn read_entry(session_path: &Path, mtime_ns: u64) -> Option<Entry> {
     })
 }
 
-/// Reference `SessionLoader.get_first_user_message`.
 pub(super) fn first_user_message(store: &SessionStore, session_id: &str) -> String {
     let suffix = format!("_{}", super::short_session_id(session_id));
     let latest = store
@@ -257,14 +222,12 @@ pub(super) fn first_user_message(store: &SessionStore, session_id: &str) -> Stri
             continue;
         }
         if let Some(text) = message.get("content").and_then(content_text) {
-            // Reference `_preview_snippet`.
             return crate::pycompat::clip(&text, PREVIEW_MAX_CHARS);
         }
     }
     "(no user messages)".to_owned()
 }
 
-/// Reference `SessionLoader._extract_text_from_content`.
 fn content_text(content: &Value) -> Option<String> {
     let text = match content {
         Value::String(text) => text.clone(),
@@ -291,7 +254,6 @@ fn modified_ns(path: &Path) -> Option<u64> {
     u64::try_from(modified.duration_since(UNIX_EPOCH).ok()?.as_nanos()).ok()
 }
 
-/// Reference `_mtime_to_utc_iso`.
 fn mtime_to_utc_iso(mtime_ns: u64) -> String {
     format_iso_micros(mtime_ns / 1_000)
 }

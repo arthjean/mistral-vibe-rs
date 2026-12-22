@@ -1,7 +1,3 @@
-//! Persistence edges the corpus states but cannot show directly: the
-//! owner-only mode of the fallback file, the unusable variable name, and the
-//! removal that clears the rest before surfacing a backend failure.
-
 use std::collections::BTreeMap;
 use std::fs;
 

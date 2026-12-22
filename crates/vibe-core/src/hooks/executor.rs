@@ -1,13 +1,3 @@
-//! Running one hook process.
-//!
-//! Reference `vibe/core/hooks/executor.py`: the command runs through the
-//! platform shell in a session of its own, in the session's directory, reads
-//! its invocation on stdin, and answers on stdout within its timeout. Each
-//! stream is kept up to a mebibyte and drained past it, so a chatty hook is
-//! truncated rather than blocked. A hook is under no obligation to read its
-//! stdin, so a broken pipe while writing it is not a failure: the hook's own
-//! output and exit status answer for it.
-
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -18,10 +8,8 @@ use tokio::process::Command;
 use super::models::{HookConfig, HookExecutionResult};
 use crate::child::ChildGroup;
 
-/// Reference `_MAX_OUTPUT_BYTES`.
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 
-/// Runs `hook` with `stdin` as its input. Reference `HookExecutor.run`.
 pub(crate) async fn run_hook(hook: &HookConfig, stdin: &[u8], cwd: &Path) -> HookExecutionResult {
     let failed = |message: String| HookExecutionResult {
         hook_name: hook.name.clone(),
@@ -92,7 +80,6 @@ pub(crate) async fn run_hook(hook: &HookConfig, stdin: &[u8], cwd: &Path) -> Hoo
             failed(format!("Failed to start: {error}"))
         }
         None => {
-            // Reference `kill_async_subprocess`: SIGKILL to the whole group.
             let _ = child.signal(true);
             let _ = child.wait().await;
             HookExecutionResult {
@@ -106,13 +93,6 @@ pub(crate) async fn run_hook(hook: &HookConfig, stdin: &[u8], cwd: &Path) -> Hoo
     }
 }
 
-/// Kills the hook's process group when its run is dropped before it settles.
-///
-/// Reference `HookExecutor.run` kills the process on any `BaseException`, a
-/// canceled turn included. Tokio's `kill_on_drop` reaches only the shell it
-/// started, and `dash` forks the hook command rather than replacing itself
-/// with it, so without this the hook would outlive the turn that canceled it.
-/// On Windows the job object already takes the whole tree down on drop.
 #[cfg(unix)]
 struct AbandonedGroup(Option<i32>);
 
@@ -125,8 +105,6 @@ impl Drop for AbandonedGroup {
     }
 }
 
-/// `asyncio.wait_for` times out at once for a deadline of zero or less and
-/// never for an infinite or NaN one.
 fn timeout_duration(seconds: f64) -> Option<Duration> {
     if seconds.is_nan() || seconds.is_infinite() && seconds > 0.0 {
         return None;
@@ -134,8 +112,6 @@ fn timeout_duration(seconds: f64) -> Option<Duration> {
     Some(Duration::try_from_secs_f64(seconds.max(0.0)).unwrap_or(Duration::MAX))
 }
 
-/// Reference `create_subprocess_shell`: `/bin/sh -c` on POSIX, `cmd.exe /c`
-/// through `COMSPEC` on Windows.
 fn shell_command(command_line: &str) -> Command {
     #[cfg(unix)]
     {
@@ -152,7 +128,6 @@ fn shell_command(command_line: &str) -> Command {
     }
 }
 
-/// Reference `_read_capped`: keeps the first mebibyte and drains the rest.
 async fn read_capped(stream: Option<impl AsyncRead + Unpin>) -> io::Result<Vec<u8>> {
     let Some(mut stream) = stream else {
         return Ok(Vec::new());
@@ -170,9 +145,6 @@ async fn read_capped(stream: Option<impl AsyncRead + Unpin>) -> io::Result<Vec<u
     Ok(kept)
 }
 
-/// Reference `decode_console_safe`: the encoding a byte-order mark names, with
-/// the mark dropped, then UTF-8, then Latin-1, which every byte decodes, with
-/// line endings left as written.
 pub(crate) fn decode_console(bytes: &[u8]) -> String {
     let marked = if let Some(rest) = bytes.strip_prefix(b"\xef\xbb\xbf") {
         std::str::from_utf8(rest).ok().map(str::to_owned)
@@ -196,7 +168,6 @@ pub(crate) fn decode_console(bytes: &[u8]) -> String {
     }
 }
 
-/// UTF-16 in the byte order a mark named, or `None` when it does not decode.
 fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
     let units = bytes
         .chunks(2)
@@ -205,7 +176,6 @@ fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
     String::from_utf16(&units).ok()
 }
 
-/// UTF-32 in the byte order a mark named, or `None` when it does not decode.
 fn decode_utf32(bytes: &[u8], unit: fn([u8; 4]) -> u32) -> Option<String> {
     bytes
         .chunks(4)

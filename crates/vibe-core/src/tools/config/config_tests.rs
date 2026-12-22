@@ -1,6 +1,3 @@
-//! How a tool configuration composes, and what it does with a value it cannot
-//! carry.
-
 use std::sync::Arc;
 use std::thread;
 
@@ -21,8 +18,6 @@ fn a_tool_with_no_settings_resolves_to_its_declared_defaults() {
     assert_eq!(grep.exclude_patterns.len(), 23);
     assert_eq!(grep.shared.permission, PermissionMode::Always);
     assert_eq!(grep.shared.sensitive_patterns, DOTENV_PATTERNS);
-    // The reference returns the class defaults untouched when neither an
-    // override nor a session permission exists.
     assert_eq!(
         resolver.resolve("grep").into_table(),
         ToolConfigResolver::new().resolve("grep").into_table()
@@ -35,7 +30,6 @@ fn an_operator_setting_reaches_the_tool_that_declares_it() {
     resolver.update(settings("[grep]\ndefault_max_matches = 500\n"));
     let grep: GrepConfig = resolver.view("grep");
     assert_eq!(grep.default_max_matches, 500);
-    // The keys the operator left alone still answer with their defaults.
     assert_eq!(grep.max_output_bytes, 64_000);
 }
 
@@ -157,7 +151,6 @@ fn a_number_the_other_numeric_kind_can_hold_exactly_is_accepted() {
     assert_eq!(bash.default_timeout, 120);
     assert!(resolver.diagnostics().is_empty());
 
-    // A float carrying a fraction is not a whole number of seconds.
     resolver.update(settings("[bash]\ndefault_timeout = 120.5\n"));
     assert_eq!(
         resolver.view::<ShellCommandConfig>("bash").default_timeout,
@@ -215,9 +208,6 @@ fn the_shell_lists_follow_the_branch_the_host_drives() {
             .len(),
         13
     );
-    // A Windows host driving Git Bash reads the POSIX lists, as
-    // `uses_posix_shell` does. `ShellTools::register` is what narrows the
-    // resolver to that branch, and it keeps the settings the operator wrote.
     windows.update(settings("[git_bash]\ndefault_timeout = 42\n"));
     let git_bash = windows.clone().with_posix_shell(true);
     assert_eq!(
@@ -236,8 +226,6 @@ fn the_shell_lists_follow_the_branch_the_host_drives() {
     );
 }
 
-/// A refresh replaces the settings whole, so a resolution racing one reads
-/// either table and never falls back to the declared defaults.
 #[test]
 fn resolution_racing_a_settings_write_reads_the_operator_settings() {
     let resolver = ToolConfigResolver::new();

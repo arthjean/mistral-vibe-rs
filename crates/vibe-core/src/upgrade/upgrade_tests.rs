@@ -61,8 +61,6 @@ async fn cancelling_an_upgrade_terminates_the_running_command() {
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_command_that_ignores_termination_is_killed_after_the_grace() {
-    // Time is paused, so the two-second grace elapses as soon as nothing
-    // else can run: what this measures is the escalation, not the wait.
     let outcome = run_upgrade_commands(
         &commands(&["trap '' TERM; sleep 60"]),
         std::future::ready(()),

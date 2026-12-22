@@ -1,64 +1,3 @@
-//! The sensitivity pass: how much of a deliberate change a replay can see.
-//!
-//! A replay that passes says the port matches the corpus wherever its differ
-//! looks and its ledger does not excuse. That claim is only as strong as what
-//! the differ and the ledger could have reported, so every [`super::replay::Tally`]
-//! ends, once its own assertions hold, by applying mutation operators to the
-//! port's observations and asking whether the replay would have failed.
-//!
-//! **Operators.** [`Operator`] lists them: delete a key, add a key, change a
-//! scalar's value, change a scalar's type, change a string's length, reorder
-//! a list, drop a list element. A prose digest (`{"prose", "sha256"}`, what a
-//! capture records for authored text) is a string to them: its length or its
-//! hash changes, never its keys.
-//!
-//! **Sampling.** Every applicable site of every scenario is ranked by a hash
-//! of the [`SEED`], the corpus, the heading, the operator, the scenario and
-//! the pointer, and the first [`DEFAULT_SAMPLES`] sites per operator are
-//! mutated, so the same tree always measures the same mutations.
-//! [`SAMPLES_VARIABLE`] raises the count, or `all` mutates every site, for a
-//! full matrix on demand.
-//!
-//! **Detection.** A mutated scenario is evaluated as the replay evaluates it:
-//! the replay's differ, the first ledger entry that covers each pointer and
-//! admits its values, then the measured debt. The mutation is detected when a
-//! difference falls outside both, or when the number of differences any
-//! entry or debt group covers changes, since each of those fails the replay
-//! ([`super::replay::Tally::conclude`]). A mutation the evaluation answers
-//! exactly as it answered the unmutated scenario is undetected.
-//!
-//! **Masked and unseen.** A debt group pins what the port answers inside its
-//! gap ([`super::debt::Level`]), so on Linux a mutation there changes its
-//! fingerprint and is detected like any other. An undetected mutation that
-//! lands on a difference the unmutated scenario already held (its pointer at,
-//! under or above one) is *masked*: the ledger entry that admits that
-//! difference whatever it holds, or the debt group whose answers moved
-//! between its measuring runs and so pin nothing, counts it once, and is the
-//! entry that says why the oracle cannot see the change. The pass attributes every masked mutation to
-//! that entry by label (`maskedBy` in the matrix). Any other undetected
-//! mutation is *unseen*: the differ or the ledger cannot see the change at
-//! all.
-//!
-//! **The threshold.** A replay detects at least [`THRESHOLD`] of what it
-//! applied, masked mutations counted as undetected. Below it, every operator
-//! with an unseen mutation needs a [`Blind`] entry stating why the oracle
-//! cannot see it. A blind entry for an operator with no unseen mutation is
-//! stale and fails, as a ledger entry that stops reproducing does.
-//!
-//! **The matrix.** Every pass writes what it applied and detected per
-//! operator, with the seed and the corpus's scorecard row, to
-//! `target/parity/sensitivity/<name>.json` and appends it to
-//! `target/parity/sensitivity/matrix.jsonl`, the operator-by-row matrix
-//! `scripts/parity/live_summary.py` prints in a CI job summary.
-//!
-//! **Normalization.** A black-box driver normalizes what the subject wrote
-//! before any replay sees it, so a change its normalization erases is
-//! invisible here. A [`super::replay::Replay`] whose driver re-normalizes
-//! (`scripts/parity/sensitivity.py`) captures the port with `--raw` and runs
-//! the driver's `--renormalize`, which mutates the raw runs with the same
-//! operators and reports what came out of normalization unchanged; the
-//! matrix records that report under `normalization`.
-
 #![allow(
     clippy::expect_used,
     clippy::panic,
@@ -73,46 +12,30 @@ use serde_json::{Map, Value, json};
 
 use super::live::records;
 
-/// The seed every pass samples from, recorded in the matrix.
 pub const SEED: u64 = 0x5e25_1717_ab1e_0023;
 
-/// How many sites per operator a pass mutates by default.
 pub const DEFAULT_SAMPLES: usize = 24;
 
-/// The variable that overrides [`DEFAULT_SAMPLES`]: a count, or `all`.
 pub const SAMPLES_VARIABLE: &str = "VIBE_PARITY_SENSITIVITY_SAMPLES";
 
-/// The least share of applied mutations a replay detects without declaring
-/// what it cannot see.
 pub const THRESHOLD: f64 = 0.95;
 
-/// Where the matrix is written, under the records directory.
 pub const DIRECTORY: &str = "sensitivity";
 
-/// The key [`Operator::AddKey`] inserts, which no capture records.
 pub const PROBE_KEY: &str = "__sensitivityProbe";
 
-/// One way of changing an observation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Operator {
-    /// Removes one key of an object.
     DeleteKey,
-    /// Adds [`PROBE_KEY`] to an object.
     AddKey,
-    /// Changes a string, number, boolean or digest, keeping its type.
     ChangeValue,
-    /// Replaces a scalar with one of another JSON type.
     ChangeType,
-    /// Makes a string or a digest one character longer.
     ChangeLength,
-    /// Rotates a list whose elements are not all equal.
     Reorder,
-    /// Removes one element of a list.
     DropElement,
 }
 
 impl Operator {
-    /// Every operator, in the order the matrix lists them.
     pub const ALL: [Self; 7] = [
         Self::DeleteKey,
         Self::AddKey,
@@ -123,7 +46,6 @@ impl Operator {
         Self::DropElement,
     ];
 
-    /// The name the matrix and `--mutate` use.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -144,19 +66,12 @@ impl fmt::Display for Operator {
     }
 }
 
-/// An operator class a replay cannot see, and why: the declaration its
-/// unseen mutations need below [`THRESHOLD`].
 #[derive(Clone, Copy, Debug)]
 pub struct Blind {
     pub operator: Operator,
-    /// Why the oracle cannot report this operator, such as an own-words
-    /// entry whose band admits any rewording, or a differ that compares only
-    /// some fields.
     pub reason: &'static str,
 }
 
-/// Whether `value` is a prose digest, the `{prose, sha256}` every capture
-/// writes ([`super::replay::digest`]).
 #[must_use]
 pub fn is_digest(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
@@ -164,7 +79,6 @@ pub fn is_digest(value: &Value) -> bool {
     })
 }
 
-/// The pointers of `value` at which `operator` applies.
 #[must_use]
 pub fn sites(value: &Value, operator: Operator) -> Vec<String> {
     let mut found = Vec::new();
@@ -232,14 +146,11 @@ fn collect_sites(value: &Value, pointer: &str, operator: Operator, found: &mut V
     }
 }
 
-/// `pointer` split into its parent and its last segment, unescaped.
 fn split(pointer: &str) -> Option<(&str, String)> {
     let (parent, last) = pointer.rsplit_once('/')?;
     Some((parent, last.replace("~1", "/").replace("~0", "~")))
 }
 
-/// `value` with `operator` applied at `pointer`, a site [`sites`] returned,
-/// or [`None`] when the site does not hold what the operator changes.
 #[must_use]
 pub fn mutate(value: &Value, operator: Operator, pointer: &str) -> Option<Value> {
     let mut mutated = value.clone();
@@ -322,8 +233,6 @@ fn changed_scalar(value: &Value, operator: Operator) -> Option<Value> {
     }
 }
 
-/// `text` with its last character replaced by another one, so its length in
-/// characters holds.
 fn flip_last(text: &str) -> String {
     let mut characters: Vec<char> = text.chars().collect();
     if let Some(last) = characters.last_mut() {
@@ -332,8 +241,6 @@ fn flip_last(text: &str) -> String {
     characters.into_iter().collect()
 }
 
-/// A 64-bit hash of `parts`, stable across runs and hosts (FNV-1a, then the
-/// `SplitMix64` finalizer).
 #[must_use]
 pub fn rank(seed: u64, parts: &[&str]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64 ^ seed;
@@ -348,11 +255,6 @@ pub fn rank(seed: u64, parts: &[&str]) -> u64 {
     hash ^ (hash >> 31)
 }
 
-/// How many sites per operator this run mutates, [`None`] for every site.
-///
-/// # Panics
-///
-/// When [`SAMPLES_VARIABLE`] holds neither a count nor `all`.
 #[must_use]
 pub fn samples() -> Option<usize> {
     match std::env::var(SAMPLES_VARIABLE) {
@@ -364,43 +266,33 @@ pub fn samples() -> Option<usize> {
     }
 }
 
-/// One mutation the pass applied.
 #[derive(Clone, Debug)]
 pub struct Mutation {
     pub scenario: String,
     pub pointer: String,
     pub detected: bool,
-    /// For a mutation that overlaps a difference the unmutated scenario
-    /// already held (its pointer at or under one, or one under it), the
-    /// label of the ledger entry or debt group that counts that difference.
     pub masked_by: Option<String>,
 }
 
 impl Mutation {
-    /// Whether the replay missed it with no entry already counting the
-    /// difference it landed on.
     #[must_use]
     pub const fn unseen(&self) -> bool {
         !self.detected && self.masked_by.is_none()
     }
 }
 
-/// What one pass applied and detected, per operator.
 #[derive(Debug, Default)]
 pub struct Matrix {
     pub operators: BTreeMap<Operator, Vec<Mutation>>,
-    /// How many sites each operator could have mutated.
     pub sites: BTreeMap<Operator, usize>,
 }
 
 impl Matrix {
-    /// How many mutations the pass applied.
     #[must_use]
     pub fn applied(&self) -> usize {
         self.operators.values().map(Vec::len).sum()
     }
 
-    /// How many of them the replay would have reported.
     #[must_use]
     pub fn detected(&self) -> usize {
         self.operators
@@ -410,7 +302,6 @@ impl Matrix {
             .count()
     }
 
-    /// The detected share, 1 when nothing applied.
     #[must_use]
     pub fn rate(&self) -> f64 {
         let applied = self.applied();
@@ -425,7 +316,6 @@ impl Matrix {
         rate
     }
 
-    /// The operators with at least one undetected mutation.
     #[must_use]
     pub fn undetected_operators(&self) -> Vec<Operator> {
         self.operators
@@ -435,10 +325,6 @@ impl Matrix {
             .collect()
     }
 
-    /// What the threshold refuses, given the blind entries a replay declares:
-    /// below [`THRESHOLD`], an operator with unseen mutations and no blind
-    /// entry; at any rate, a blind entry whose operator has no unseen
-    /// mutation (stale) or that states no reason.
     #[must_use]
     pub fn problems(&self, blind: &[Blind]) -> Vec<String> {
         let mut problems = Vec::new();
@@ -487,7 +373,6 @@ impl Matrix {
         problems
     }
 
-    /// The matrix as the record writes it.
     #[must_use]
     pub fn document(
         &self,
@@ -543,8 +428,6 @@ impl Matrix {
     }
 }
 
-/// How many raw mutations a renormalization report applied and how many its
-/// normalization erased, summed over its operators.
 #[must_use]
 pub fn erasures(report: &Value) -> (u64, u64) {
     report["operators"].as_object().into_iter().flatten().fold(
@@ -558,7 +441,6 @@ pub fn erasures(report: &Value) -> (u64, u64) {
     )
 }
 
-/// Writes `document`, a [`Matrix::document`], under the records directory.
 pub fn write(document: &Value) {
     let corpus = document["corpus"].as_str().unwrap_or_default();
     let heading = document["heading"].as_str().unwrap_or_default();

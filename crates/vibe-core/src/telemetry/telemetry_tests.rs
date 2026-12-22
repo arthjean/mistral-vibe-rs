@@ -1,10 +1,3 @@
-//! What the telemetry contract holds beyond what the corpus replays.
-//!
-//! The differential answers live in `telemetry_parity_tests`; these cover the
-//! boundaries the reference has no case for: the label invariant this port
-//! keeps on the events it authors, the credential that never leaves the
-//! process, and the gate's failure mode.
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -62,7 +55,6 @@ fn document(toml: &str) -> Table {
     toml.parse::<Table>().expect("the document parses")
 }
 
-/// The shipped shape: one Mistral provider serving the active model.
 fn mistral_document(enable_telemetry: bool) -> Table {
     document(&format!(
         r#"
@@ -114,10 +106,6 @@ fn context() -> TelemetryContext {
     }
 }
 
-// -- US-005: the reference envelope ---------------------------------------
-
-/// The body is `{"event", "properties"}` plus `"correlation_id"` only when one
-/// is present: no `schemaVersion`, no `product`, no nesting.
 #[test]
 fn the_envelope_is_the_reference_open_properties_body() {
     let mut properties = Map::new();
@@ -136,7 +124,6 @@ fn the_envelope_is_the_reference_open_properties_body() {
         serde_json::to_value(&with).expect("JSON")["correlation_id"],
         json!("oracle-correlation")
     );
-    // Reference `if correlation_id:` drops an empty one rather than sending it.
     assert!(
         TelemetryEnvelope::new("vibe.ready", properties, Some(String::new()))
             .correlation_id
@@ -144,8 +131,6 @@ fn the_envelope_is_the_reference_open_properties_body() {
     );
 }
 
-/// The endpoint is the server derived from the provider's `api_base`, and the
-/// default base answers for a base carrying no version segment.
 #[test]
 fn the_endpoint_is_derived_from_the_provider_base() {
     for (api_base, expected) in [
@@ -162,10 +147,7 @@ fn the_endpoint_is_derived_from_the_provider_base() {
             Some("https://api.mistral.ai/v1/datalake/events"),
         ),
         ("", Some("https://api.mistral.ai/v1/datalake/events")),
-        // A bearer token never travels in the clear, and never past a
-        // credential of someone else's.
         ("http://plain.example.test/v1", None),
-        // A loopback stand-in is reached in the clear, as a model endpoint is.
         (
             "http://127.0.0.1:8080/v1",
             Some("http://127.0.0.1:8080/v1/datalake/events"),
@@ -180,8 +162,6 @@ fn the_endpoint_is_derived_from_the_provider_base() {
     }
 }
 
-/// A delivery carries the three reference headers, and the user agent varies by
-/// backend the way `get_user_agent` varies it.
 #[test]
 fn the_headers_are_the_reference_three() {
     let headers = telemetry_headers(
@@ -221,9 +201,6 @@ fn the_headers_are_the_reference_three() {
     );
 }
 
-/// A third-party provider serving the active model does not supply the key: the
-/// Mistral provider configured beside it does, and a document with no Mistral
-/// provider at all resolves nothing.
 #[test]
 fn only_a_mistral_provider_supplies_the_credential() {
     let both = document(
@@ -270,8 +247,6 @@ alias = "oracle"
     assert!(!TelemetryConfig::resolve(&third_party_only, &credentials).is_active());
 }
 
-/// A provider naming a variable nothing answers for resolves no credential, and
-/// one naming no variable at all resolves no target.
 #[tokio::test]
 async fn an_unresolvable_variable_sends_nothing() {
     for (variable, active) in [("ORACLE_ABSENT_KEY", false), ("ORACLE_MISTRAL_KEY", true)] {
@@ -301,8 +276,6 @@ async fn an_unresolvable_variable_sends_nothing() {
     }
 }
 
-/// A failed delivery is swallowed by the observer, the turn is unaffected, and
-/// the flush still joins the pending send.
 #[tokio::test]
 async fn a_failed_delivery_never_reaches_the_caller() {
     let client = TelemetryClient::new(
@@ -319,9 +292,6 @@ async fn a_failed_delivery_never_reaches_the_caller() {
     observer.flush().await;
 }
 
-/// The label validators still refuse a path, a secret-shaped token and a
-/// control character in an event this port authors, and properties a client
-/// recorded travel unmodified.
 #[test]
 fn authored_labels_are_validated_and_client_properties_are_not() {
     for sensitive in [
@@ -350,10 +320,6 @@ fn authored_labels_are_validated_and_client_properties_are_not() {
     );
 }
 
-/// Reference `TelemetryClient.send_telemetry_event` reached through
-/// `telemetry/record`: the census travels under the client's own properties,
-/// the client's keys win, nothing it recorded is rewritten, and the correlation
-/// it asked for is the turn that made the last request.
 #[tokio::test]
 async fn a_client_recorded_event_carries_the_census_under_its_own_properties() {
     let observer = TelemetryEventObserver::new(
@@ -368,9 +334,7 @@ async fn a_client_recorded_event_carries_the_census_under_its_own_properties() {
         .expect("the request event");
     let mut properties = Map::new();
     properties.insert("rating".to_owned(), json!(4));
-    // A value the label validators would refuse on an event this port authors.
     properties.insert("note".to_owned(), json!("/home/arthur/private.rs\nsecond"));
-    // A census key the client overrides, which the reference lets it do.
     properties.insert("version".to_owned(), json!("client-authored"));
     observer.record_client_event(
         "vibe.user_rating_feedback",
@@ -411,7 +375,6 @@ async fn a_client_recorded_event_carries_the_census_under_its_own_properties() {
         Some(&json!("oracle-client"))
     );
 
-    // A rating the client did not correlate carries no identifier.
     observer.record_client_event("vibe.at_mention_inserted", Map::new(), None, false);
     observer.flush().await;
     let sent = observer
@@ -426,8 +389,6 @@ async fn a_client_recorded_event_carries_the_census_under_its_own_properties() {
     assert_eq!(envelope.properties.get("session_id"), None);
 }
 
-/// An observer reached from outside a runtime drops the delivery rather than
-/// failing the path that produced the event.
 #[test]
 fn an_observer_outside_a_runtime_drops_the_delivery() {
     let observer = TelemetryEventObserver::new(
@@ -443,8 +404,6 @@ fn an_observer_outside_a_runtime_drops_the_delivery() {
     assert_eq!(observer.client.transport.calls.load(Ordering::SeqCst), 0);
 }
 
-/// A correlation identifier this port authors is still bounded: the observer
-/// refuses one that is not.
 #[test]
 fn an_authored_correlation_identifier_is_bounded() {
     let observer = TelemetryEventObserver::new(
@@ -463,8 +422,6 @@ fn an_authored_correlation_identifier_is_bounded() {
     );
 }
 
-// -- US-006: the metadata census ------------------------------------------
-
 fn lifecycle_event(state: LifecycleState) -> EventEnvelope {
     EventEnvelope {
         session_id: "oracle-session".to_owned(),
@@ -479,7 +436,6 @@ fn lifecycle_event(state: LifecycleState) -> EventEnvelope {
     }
 }
 
-/// The request boundary event the engine emits before every model call.
 fn request_event() -> EventEnvelope {
     EventEnvelope {
         session_id: "oracle-session".to_owned(),
@@ -501,7 +457,6 @@ fn request_event() -> EventEnvelope {
     }
 }
 
-/// One tool call answered, as the engine reports the pair.
 fn tool_events(content: &str, is_error: bool) -> [EventEnvelope; 2] {
     [
         EventEnvelope {
@@ -539,8 +494,6 @@ fn tool_events(content: &str, is_error: bool) -> [EventEnvelope; 2] {
     ]
 }
 
-/// The base census carries the reference fields it has values for, and a
-/// field with no value is dropped rather than sent as null.
 #[test]
 fn the_base_census_carries_the_reference_fields() {
     let properties = context().base_metadata(Some("oracle-session")).properties();
@@ -567,7 +520,6 @@ fn the_base_census_carries_the_reference_fields() {
     assert_eq!(properties["version"], json!(VERSION));
     assert_eq!(properties["os"], json!(platform_id()));
 
-    // No launch context, no session: only what the process knows about itself.
     let bare = TelemetryContext::default().base_metadata(None).properties();
     let mut keys = bare.keys().cloned().collect::<Vec<_>>();
     keys.sort_unstable();
@@ -579,8 +531,6 @@ fn the_base_census_carries_the_reference_fields() {
     assert_eq!(keys, expected);
 }
 
-/// The request census adds the reference's request fields: `call_source`
-/// defaults to `vibe_code` and `host_kind` is `local`.
 #[test]
 fn the_request_census_adds_the_request_fields() {
     let properties = context()
@@ -607,8 +557,6 @@ fn the_request_census_adds_the_request_fields() {
     );
 }
 
-/// An unenrolled session resolves no exposure, and the key is dropped rather
-/// than sent as an empty object; a filled map is sent as the reference sends it.
 #[test]
 fn experiments_are_absent_rather_than_empty() {
     assert!(
@@ -634,8 +582,6 @@ fn experiments_are_absent_rather_than_empty() {
     );
 }
 
-/// Reference `build_attachment_counts`: the count is reported only when the
-/// provider accepts images, and never as a zero.
 #[test]
 fn attachment_counts_follow_the_image_support_gate() {
     assert!(attachment_counts(0, true).is_empty());
@@ -646,9 +592,6 @@ fn attachment_counts_follow_the_image_support_gate() {
     );
 }
 
-/// Every terminal this port can name is a value the published vocabulary
-/// carries, so a census field can never report a terminal a client cannot
-/// parse.
 #[test]
 fn every_detected_terminal_is_a_published_value() {
     let markers = [
@@ -700,10 +643,6 @@ fn every_detected_terminal_is_a_published_value() {
     }
 }
 
-// -- US-007: the gate ------------------------------------------------------
-
-/// `enable_telemetry` decides in both directions, and an absent key is the
-/// reference's default of true.
 #[tokio::test]
 async fn enable_telemetry_decides_in_both_directions() {
     for (document, expected) in [
@@ -727,8 +666,6 @@ async fn enable_telemetry_decides_in_both_directions() {
     );
 }
 
-/// A configuration the caller cannot read resolves to disabled rather than
-/// propagating, which is the reference's `_is_enabled` fallback.
 #[tokio::test]
 async fn an_unreadable_configuration_resolves_to_disabled() {
     let transport = RecordingTransport::default();
@@ -743,8 +680,6 @@ async fn an_unreadable_configuration_resolves_to_disabled() {
     );
 }
 
-/// The gate is read on every send, so a document edited mid-session decides the
-/// next event rather than the one the process started with.
 #[tokio::test]
 async fn a_reloaded_document_decides_the_next_event() {
     let enabled = Arc::new(Mutex::new(true));
@@ -768,9 +703,6 @@ async fn a_reloaded_document_decides_the_next_event() {
     );
 }
 
-// -- The engine projection -------------------------------------------------
-
-/// What one engine event projects to, as the observer projects it.
 fn project(event: &EventEnvelope) -> Vec<TelemetryRecord> {
     let observer = TelemetryEventObserver::new(
         TelemetryClient::disabled(RecordingTransport::default()),
@@ -779,7 +711,6 @@ fn project(event: &EventEnvelope) -> Vec<TelemetryRecord> {
     observer.project(event)
 }
 
-/// The properties one record puts on the wire.
 fn properties(record: &TelemetryRecord) -> Map<String, Value> {
     record
         .attributes(None)
@@ -787,7 +718,6 @@ fn properties(record: &TelemetryRecord) -> Map<String, Value> {
         .into_properties()
 }
 
-/// The engine projection never copies event content into a property.
 #[test]
 fn engine_projection_never_copies_event_content() {
     let [call, result] = tool_events("sk-secret /home/arthur/private", true);
@@ -814,7 +744,6 @@ fn engine_projection_never_copies_event_content() {
     assert!(!encoded.contains("private"));
 }
 
-/// A turn completing is not a session closing.
 #[test]
 fn turn_completion_is_not_misreported_as_session_close() {
     assert!(project(&lifecycle_event(LifecycleState::Completed)).is_empty());
@@ -824,8 +753,6 @@ fn turn_completion_is_not_misreported_as_session_close() {
     );
 }
 
-/// US-009: the request event carries the eight reference fields, and the
-/// envelope reports it on the session it was observed on.
 #[tokio::test]
 async fn a_request_event_reports_the_reference_payload() {
     let transport = RecordingTransport::default();
@@ -864,9 +791,6 @@ async fn a_request_event_reports_the_reference_payload() {
     );
 }
 
-/// US-009: an answered tool call reports the twelve reference fields, with the
-/// model, the profile and the message identifier read off the request it
-/// belongs to.
 #[test]
 fn a_tool_call_reports_the_reference_payload() {
     let observer = TelemetryEventObserver::new(
@@ -919,8 +843,6 @@ fn a_tool_call_reports_the_reference_payload() {
     );
 }
 
-/// US-009: a call the operator declined is `skipped` with the reference's
-/// verdict, and a call that failed on its own is a `failure` with none.
 #[test]
 fn a_declined_call_is_skipped_and_a_failed_one_is_a_failure() {
     for (content, status, decision) in [
@@ -953,8 +875,6 @@ fn a_declined_call_is_skipped_and_a_failed_one_is_a_failure() {
     }
 }
 
-/// US-009: the mode a bash result reports wins over the requested one, and
-/// neither being a boolean omits the key.
 #[test]
 fn the_bash_mode_is_read_from_the_result_first() {
     for (arguments, result, expected) in [
@@ -985,9 +905,6 @@ fn the_bash_mode_is_read_from_the_result_first() {
     }
 }
 
-/// US-008: the session census carries the four counts plus the launch context
-/// the reference repeats, and no launch context reports an unknown entrypoint
-/// with the client fields absent.
 #[test]
 fn the_new_session_payload_carries_the_launch_context() {
     let session = records::NewSession {
@@ -1021,8 +938,6 @@ fn the_new_session_payload_carries_the_launch_context() {
     assert_eq!(bare["terminal_emulator"], Value::Null);
 }
 
-/// US-008: the startup event reports each duration as null when its
-/// measurement never happened.
 #[test]
 fn an_unmeasured_startup_duration_is_null() {
     let record = TelemetryRecord::Startup(records::Startup {
@@ -1035,8 +950,6 @@ fn an_unmeasured_startup_duration_is_null() {
     assert_eq!(properties["session_init_duration_ms"], Value::Null);
 }
 
-/// US-010: the leading slash is stripped, as the reference's `lstrip` strips
-/// it.
 #[test]
 fn a_slash_command_reports_the_bare_name() {
     let record = TelemetryRecord::SlashCommandUsed {
@@ -1048,8 +961,6 @@ fn a_slash_command_reports_the_bare_name() {
     assert_eq!(properties["command_type"], json!("skill"));
 }
 
-/// US-011: the tracker walks the reference's stages, clears a saved link the
-/// service refused, and sends no failure for a run that succeeded.
 #[test]
 fn the_teleport_tracker_walks_the_reference_stages() {
     let picker = ProjectPicker {
@@ -1109,11 +1020,6 @@ fn the_teleport_tracker_walks_the_reference_stages() {
     );
 }
 
-/// US-011: reference `count_multi_repo_matches`. A project counts when it
-/// carries more than one repository and one of them is the current remote, so
-/// the ordinary multi-repository project is what the count is about; a
-/// single-repository project and a multi-repository project linked elsewhere
-/// both count for nothing, and a workspace on no remote counts nothing at all.
 #[test]
 fn the_multi_repo_count_counts_linked_projects_carrying_several_repositories() {
     let remote = "git@example.test:vibe.git";
@@ -1136,8 +1042,6 @@ fn the_multi_repo_count_counts_linked_projects_carrying_several_repositories() {
     );
 }
 
-/// US-012: playback that never started reports zero rather than a negative or
-/// an absent measure, and the key set is the reference's.
 #[test]
 fn a_read_aloud_that_never_played_reports_zero() {
     let record = TelemetryRecord::ReadAloudEnded {
@@ -1165,8 +1069,6 @@ fn a_read_aloud_that_never_played_reports_zero() {
     assert_eq!(properties["speed_selection"], Value::Null);
 }
 
-/// US-012: a transcription failure carries the endpoint's own message, which is
-/// the one payload the label validators are not applied to.
 #[test]
 fn a_transcription_failure_carries_its_message() {
     let record = TelemetryRecord::TranscriptionFailed {
@@ -1188,8 +1090,6 @@ fn a_transcription_failure_carries_its_message() {
     );
 }
 
-/// Every event name this build publishes is produced by a record, so a declared
-/// name can never ship without a producer.
 #[test]
 fn every_published_event_name_has_a_record() {
     let records = [
@@ -1343,8 +1243,6 @@ fn compaction_outcome(
     }
 }
 
-/// US-151: the auto-compaction record carries the tokens before, the threshold
-/// and the status, which is the reference's payload.
 #[test]
 fn a_compaction_outcome_reports_the_reference_payload() {
     for (status, label) in [
@@ -1364,9 +1262,6 @@ fn a_compaction_outcome_reports_the_reference_payload() {
     }
 }
 
-/// US-151: a classified failure reports the failure record too, carrying the
-/// reason and the session's parent, which the reference writes beside the
-/// session it passes.
 #[test]
 fn a_classified_failure_reports_both_records() {
     let projections = project(&compaction_outcome(
@@ -1385,7 +1280,6 @@ fn a_classified_failure_reports_both_records() {
     );
 }
 
-/// US-151: telemetry disabled writes nothing, whatever the compaction did.
 #[tokio::test]
 async fn a_disabled_client_writes_no_compaction_record() {
     let client = TelemetryClient::new(

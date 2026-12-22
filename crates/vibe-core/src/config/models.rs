@@ -1,27 +1,10 @@
-//! Which model a session runs on: the configured entries, the allowlist
-//! narrowing them, and the alias and entry every reader resolves.
-//!
-//! Reference `available_models`, `resolve_default_model_alias` and
-//! `get_active_model`. The rules run over a merged document, which carries
-//! `models` keyed by alias, or over one layer's, which lists them.
-
 use toml::{Table, Value};
 
 use super::{ACTIVE_MODEL_FIELD, ConfigLayer, ROUTED_DEFAULT_MODEL_FIELD, merge, registry};
 use crate::matching::NameFilter;
 
-/// The patterns narrowing which configured models may be selected.
 pub(super) const ALLOWED_MODELS_FIELD: &str = "allowed_models";
 
-/// Reference `available_models`: the aliases of the configured models whose
-/// name `allowed_models` admits, in the order they are configured. An empty
-/// list admits every model, and so does a list that admits none, which the
-/// load reports as a warning rather than leaving no model to select.
-///
-/// The reference fails closed instead where the organization's managed layer
-/// enforces the list, and the load refuses such a list before any reader sees
-/// it (`require_admin_allowlist_match`), so a loaded document never reaches
-/// the degraded branch under an enforced list.
 #[must_use]
 pub fn available_model_aliases(effective: &Table) -> Vec<&str> {
     let Some(models) = effective.get(merge::MODELS_FIELD).and_then(Value::as_table) else {
@@ -36,7 +19,6 @@ pub fn available_model_aliases(effective: &Table) -> Vec<&str> {
     if allowed.is_empty() { every } else { allowed }
 }
 
-/// The aliases of the models whose name one of `patterns` admits.
 pub(super) fn allowed_aliases<'a>(models: &'a Table, patterns: &[String]) -> Vec<&'a str> {
     let filter = NameFilter::new(patterns);
     models
@@ -46,14 +28,10 @@ pub(super) fn allowed_aliases<'a>(models: &'a Table, patterns: &[String]) -> Vec
         .collect()
 }
 
-/// The API name of a merged entry, which is what `allowed_models` matches. An
-/// entry is completed from its layers before any reader runs; a hand-built one
-/// naming nothing is addressed by its alias.
 fn model_name<'a>(alias: &'a str, entry: &'a Value) -> &'a str {
     entry.get("name").and_then(Value::as_str).unwrap_or(alias)
 }
 
-/// The `allowed_models` entries, blank ones included: the filter skips them.
 pub(super) fn allowed_model_patterns(effective: &Table) -> Vec<String> {
     effective
         .get(ALLOWED_MODELS_FIELD)
@@ -65,9 +43,6 @@ pub(super) fn allowed_model_patterns(effective: &Table) -> Vec<String> {
         .collect()
 }
 
-/// Reference `resolve_default_model_alias`: the routed alias when it names an
-/// available model, the shipped default alias when that one is available or
-/// nothing is, and the first available model otherwise.
 #[must_use]
 pub fn default_model_alias(effective: &Table) -> Option<&str> {
     let models = effective.get(merge::MODELS_FIELD)?.as_table()?;
@@ -85,15 +60,6 @@ pub fn default_model_alias(effective: &Table) -> Option<&str> {
         .or_else(|| available.first().copied())
 }
 
-/// Reference `get_active_model`'s alias step: the pinned alias while
-/// `allowed_models` admits it, or the resolved default when the operator
-/// pinned nothing or pinned a model the list excludes. A pin naming no
-/// configured model resolves to nothing, where the reference raises; the load
-/// unpins such a pin, so only a table built by hand reaches that branch.
-///
-/// Every reader of the active model goes through this rather than through
-/// `active_model` itself, because the merged document carries the reference's
-/// unpinned sentinel where an installation was never pinned.
 #[must_use]
 pub fn active_model_alias(effective: &Table) -> Option<&str> {
     let pinned = effective
@@ -115,11 +81,6 @@ pub fn active_model_alias(effective: &Table) -> Option<&str> {
     default_model_alias(effective)
 }
 
-/// The entry the active model resolves to.
-///
-/// Reference `get_active_model`, which `_check_compaction_model_provider`
-/// compares against, so the unpinned sentinel resolves here rather than
-/// reading as an alias no model carries.
 pub(super) fn active_model_entry(effective: &Table) -> Option<&Table> {
     model_entry(
         effective.get(merge::MODELS_FIELD)?,
@@ -127,11 +88,6 @@ pub(super) fn active_model_entry(effective: &Table) -> Option<&Table> {
     )
 }
 
-/// The entry for `alias` in a `models` value, in either persisted shape: the
-/// alias-keyed table a merge composes, or the `[[models]]` list a layer
-/// carries, where an entry answers to its alias, or to its name when it
-/// declares none. Reference `_default_alias_to_name`, which is also how
-/// [`merge`] keys a listed entry.
 pub(super) fn model_entry<'a>(models: &'a Value, alias: &str) -> Option<&'a Table> {
     match models {
         Value::Table(models) => models.get(alias)?.as_table(),
@@ -146,11 +102,6 @@ pub(super) fn model_entry<'a>(models: &'a Value, alias: &str) -> Option<&'a Tabl
     }
 }
 
-/// The aliases in the order the layers declare them, lowest layer first.
-///
-/// The merged model map is keyed rather than ordered, so the order a persisted
-/// list was written in is recovered here; it is what "the first configured
-/// model" means when an `active_model` has to fall back.
 pub(super) fn model_order(layers: &[ConfigLayer]) -> Vec<String> {
     let mut order: Vec<String> = Vec::new();
     for layer in layers {

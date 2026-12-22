@@ -1,6 +1,3 @@
-//! The tools one session publishes, and the path one call takes through
-//! them: argument validation, the handler, and the output budget.
-
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write};
@@ -23,11 +20,6 @@ use crate::matching::NameFilter;
 use crate::sync;
 use crate::text::truncate_utf8;
 
-/// A runtime prerequisite re-read every time the surface is published.
-///
-/// The reference asks each tool class `is_available` on every `available_tools`
-/// access, so a prerequisite that disappears mid-session withdraws the tool at
-/// the next publication rather than at call time.
 pub type ToolCondition = Arc<dyn Fn() -> bool + Send + Sync>;
 
 #[derive(Clone)]
@@ -35,24 +27,9 @@ struct RegisteredTool {
     spec: ToolSpec,
     handler: Arc<dyn ToolHandler>,
     discovery_index: u64,
-    /// Where this name sits in the published order, which is the discovery
-    /// index of its *first* registration rather than of the variant that owns
-    /// it now.
-    ///
-    /// Reference `_all_tools` is a dict keyed by name: a second variant
-    /// reassigns the key and a dict keeps a reassigned key at its original
-    /// position, so the winning variant is published where the name was first
-    /// seen. Carrying the position separately from `discovery_index` is what
-    /// keeps the tie-break of [`Self::available`] and the published order
-    /// answering two different questions.
     position: u64,
-    /// Who published this name, so a second claim on it can name the first.
     origin: String,
-    /// The prerequisite this tool is published under, when it has one.
     condition: Option<ToolCondition>,
-    /// The remote this tool proxies, when it is not implemented here. The
-    /// published name does not carry it back, so the registration that knew it
-    /// is where it is kept.
     remote: Option<RemoteToolOrigin>,
 }
 
@@ -68,21 +45,8 @@ pub struct ToolRegistry {
     tools: Arc<RwLock<BTreeMap<String, RegisteredTool>>>,
     next_discovery_index: Arc<AtomicU64>,
     max_output_bytes: usize,
-    /// How a slash-invoked skill resolves for this session, installed when the
-    /// `skill` tool registers so the synthetic pair and the tool answer from
-    /// one catalog and one loaded ledger.
     invoked_skills: Arc<RwLock<Option<Arc<dyn crate::skills::InvokedSkillResolver>>>>,
-    /// The composition every tool family publishes behind, installed when the
-    /// session's builtin surface registers. A family that registers later than
-    /// that surface, as `task` does once its turn resolves a subagent runner,
-    /// reads the session's own store, approval agent and configuration from
-    /// here rather than being handed a second composition.
     guard: Arc<RwLock<Option<crate::policy::ToolGuard>>>,
-    /// Where the descriptions an operator wrote are read from, installed when
-    /// the session's workspace tools register. It is a source rather than a
-    /// resolved map because reference `ToolManager` recomputes its descriptions
-    /// per construction, so a file written mid-session reaches the next
-    /// publication.
     descriptions: Arc<RwLock<Option<Arc<dyn descriptions::DescriptionSource>>>>,
 }
 
@@ -123,41 +87,28 @@ impl ToolRegistry {
         }
     }
 
-    /// Installs where this session reads description overrides from, replacing
-    /// any earlier source so a re-registration after a working-directory change
-    /// reads the directories that change resolved.
     pub fn set_descriptions(&self, source: Arc<dyn descriptions::DescriptionSource>) {
         *sync::write(&self.descriptions) = Some(source);
     }
 
-    /// The session's description source, absent until the workspace tools
-    /// register.
     #[must_use]
     pub fn descriptions(&self) -> Option<Arc<dyn descriptions::DescriptionSource>> {
         sync::read(&self.descriptions).clone()
     }
 
-    /// Installs the guard the session's tools are published behind, replacing
-    /// any earlier one so a re-registration after an agent switch carries the
-    /// approval agent that registration resolved.
     pub fn set_guard(&self, guard: crate::policy::ToolGuard) {
         *sync::write(&self.guard) = Some(guard);
     }
 
-    /// The session's guard, absent until the builtin surface registers.
     #[must_use]
     pub fn guard(&self) -> Option<crate::policy::ToolGuard> {
         sync::read(&self.guard).clone()
     }
 
-    /// Installs the session's invoked-skill resolver, replacing any earlier
-    /// one: a re-registration after an agent switch re-reads the discovery it
-    /// was handed then.
     pub fn set_invoked_skills(&self, resolver: Arc<dyn crate::skills::InvokedSkillResolver>) {
         *sync::write(&self.invoked_skills) = Some(resolver);
     }
 
-    /// The invoked-skill resolver, absent until the `skill` tool registers.
     #[must_use]
     pub fn invoked_skills(&self) -> Option<Arc<dyn crate::skills::InvokedSkillResolver>> {
         sync::read(&self.invoked_skills).clone()
@@ -172,11 +123,6 @@ impl ToolRegistry {
         self.insert(spec, handler, origin, false, None, None)
     }
 
-    /// Registers a tool published only while `condition` holds.
-    ///
-    /// The condition is re-read at publication rather than frozen here, so a
-    /// prerequisite that appears or disappears mid-session moves the tool in and
-    /// out of the surface the way the reference `is_available` does.
     pub fn register_conditional(
         &self,
         spec: ToolSpec,
@@ -187,17 +133,6 @@ impl ToolRegistry {
         self.insert(spec, handler, origin, false, Some(condition), None)
     }
 
-    /// Registers a tool that must own its published name outright.
-    ///
-    /// Remote providers publish `{alias}_{tool}`, a rule two different
-    /// providers can land on for the same string. Priority-based replacement
-    /// would let the later claim silently shadow the earlier one, so an
-    /// exclusive registration that finds the name taken is rejected and both
-    /// sources are named.
-    ///
-    /// `remote` names the server-side tool the registration proxies, which the
-    /// projection needs to present the call and which `{alias}_{tool}` cannot
-    /// be split back into.
     pub fn register_exclusive(
         &self,
         spec: ToolSpec,
@@ -208,8 +143,6 @@ impl ToolRegistry {
         self.insert(spec, handler, origin.into(), true, None, remote)
     }
 
-    /// The remote a published tool proxies, or nothing when this session
-    /// implements it.
     #[must_use]
     pub fn remote_origin(&self, name: &str) -> Option<RemoteToolOrigin> {
         sync::read(&self.tools).get(name)?.remote.clone()
@@ -227,8 +160,6 @@ impl ToolRegistry {
         spec.validate()?;
         let discovery_index = self.next_discovery_index.fetch_add(1, Ordering::Relaxed);
         let mut tools = sync::write(&self.tools);
-        // A provider re-registering its own tool is a refresh, not a second
-        // claim on the name, so only a different origin is a duplicate.
         if exclusive
             && let Some(existing) = tools.get(&spec.name)
             && existing.origin != origin
@@ -249,9 +180,6 @@ impl ToolRegistry {
             } else {
                 RegistrationOutcome::Inserted
             };
-            // A replacement inherits the position of the name it takes over, so
-            // a late high-priority variant is published where the name first
-            // appeared rather than at the end of the surface.
             let position = tools
                 .get(&spec.name)
                 .map_or(discovery_index, |existing| existing.position);
@@ -273,13 +201,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Every registration in the order this session discovered it.
-    ///
-    /// The registry is keyed by name so that a lookup stays a lookup, but
-    /// reference `available_tool_specs` and `registered_tools` both walk an
-    /// insertion-ordered dict. Every view that leaves this module is therefore
-    /// resequenced here rather than published in the map's own alphabetical
-    /// order, which no reader upstream would ever see.
     fn in_discovery_order(tools: &BTreeMap<String, RegisteredTool>) -> Vec<&RegisteredTool> {
         let mut ordered = tools.values().collect::<Vec<_>>();
         ordered.sort_by_key(|tool| tool.position);
@@ -294,27 +215,6 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// The surface a session publishes: every available tool the filters keep.
-    ///
-    /// Reference `available_tools` narrows with `enabled_tools` only when that
-    /// list carries an entry, and applies `disabled_tools` last, so a name both
-    /// lists match is withheld. The narrowing is decided by the written list
-    /// rather than by what it compiled to, which is why `enabled` arrives as an
-    /// [`Option`]: upstream tests the list itself and then matches with
-    /// `name_matches`, where a blank entry and an uncompilable expression are
-    /// both skipped. A list of nothing but those therefore narrows to nothing,
-    /// and reading the compiled filter instead would publish everything.
-    ///
-    /// Reference `available_tool_specs` then prefers the description an
-    /// operator wrote over the tool's own, which is why the override is applied
-    /// here rather than at registration: it reaches a tool registered later
-    /// than the source, which is every MCP and connector tool, and it is re-read
-    /// per publication rather than cached. The directories are read before the
-    /// registry lock is taken, so a slow filesystem never holds it.
-    ///
-    /// The order is the discovery order both reference filters preserve, not
-    /// the name order this registry stores under: see
-    /// [`Self::in_discovery_order`].
     pub fn available(&self, enabled: Option<&NameFilter>, disabled: &NameFilter) -> Vec<ToolSpec> {
         let overrides = self
             .descriptions()
@@ -336,8 +236,6 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// The registered names no publication can carry, because the prerequisite
-    /// they were registered under does not hold.
     pub fn withheld(&self) -> Vec<String> {
         let tools = sync::read(&self.tools);
         tools
@@ -351,12 +249,6 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// Removes every tool `source` published, answering their names.
-    ///
-    /// A source that republishes its whole surface retracts it first, so the
-    /// tools it registers again take the end of the discovery order: reference
-    /// `integrate_connectors_async` drops the connector tools from the manager
-    /// and appends the new ones.
     pub fn retract_source(&self, source: ToolSource) -> Vec<String> {
         let mut tools = sync::write(&self.tools);
         let retracted = tools
@@ -408,10 +300,6 @@ impl ToolRegistry {
         true
     }
 
-    /// What the policy in front of `name` makes of a call, the way invoking
-    /// it would read it, without asking anyone or running it: `None` when the
-    /// tool is not published, its arguments do not validate, or nothing
-    /// guards it.
     pub async fn resolve_permission(
         &self,
         name: &str,
@@ -476,9 +364,6 @@ impl ToolRegistry {
             output.emit(chunk)?;
         }
         if let Some(schema) = &registered.spec.output_schema {
-            // A typed result is the tool's own output rather than the model's
-            // input, so it keeps the single-violation diagnostic: what a handler
-            // needs is the first place its result went wrong.
             validate_at(&result.typed_result, schema, schema, "$result", 0).map_err(
                 |violations| match violations.into_iter().next() {
                     Some(first) => ToolError::SchemaViolation {
@@ -530,8 +415,6 @@ impl ToolExecutor for ToolRegistry {
                 .ok_or_else(|| ToolError::Unavailable(name.to_owned()).to_string())?
         };
         coerce_and_validate(name, &mut arguments, &schema).map_err(|error| error.to_string())?;
-        // A remote tool's arguments model keeps what it does not declare
-        // (reference `_OpenArgs`); a built-in one ignores it.
         if Self::remote_origin(self, name).is_some() {
             apply_defaults(&mut arguments, &schema);
         } else {

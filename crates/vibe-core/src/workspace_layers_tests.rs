@@ -1,19 +1,3 @@
-//! The crate layering `[workspace.metadata.vibe] dependency-layers` declares
-//! in the workspace `Cargo.toml` (AGENTS.md, "Architecture"), read from
-//! `cargo metadata`.
-//!
-//! The layers are numbered from 1 in the order the manifest lists them. The
-//! rules:
-//!
-//! - every workspace member sits in exactly one layer, and every name a layer
-//!   lists is a workspace member;
-//! - a crate depends only on crates of its own layer or of an earlier one.
-//!   Normal, build and dev-dependencies all count: a test that reached up to
-//!   an adapter would couple the lower crate to it as surely as its library
-//!   code would, and Cargo would build the adapter to test the core. Every
-//!   dev-dependency edge of the workspace points down or within its layer (the
-//!   adapters' dev-dependency on `vibe-e2e`, in layer 1, among them).
-
 use std::collections::BTreeMap;
 use std::process::Command;
 
@@ -21,8 +5,6 @@ use serde_json::{Value, json};
 
 use crate::parity::replay::repository;
 
-/// What breaks the layering in a `cargo metadata --format-version 1` document,
-/// one line each.
 fn layer_problems(metadata: &Value) -> Vec<String> {
     let mut problems = Vec::new();
     let members: BTreeMap<&str, &Value> = metadata["packages"]
@@ -136,7 +118,6 @@ fn a_synthetic_workspace_names_each_edge_into_a_later_layer() {
         package("protocol", &[]),
         package("server", &[("core", None), ("core", Some("dev"))]),
         package("adapter", &[("server", None)]),
-        // Reaches up from layer 1 three ways, each named.
         package(
             "leaf",
             &[

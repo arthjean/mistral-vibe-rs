@@ -1,7 +1,3 @@
-//! The two integration collections, MCP servers and connectors: how an entry
-//! is identified and what enablement it carries, and the store's writes that
-//! add, toggle and remove one.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -140,11 +136,6 @@ pub(super) fn optional_mcp_timeout(
     Ok(milliseconds as u64)
 }
 
-/// A configured collection of external tool providers.
-///
-/// MCP servers and connectors share one persistence shape: an array of tables
-/// keyed by an identity, each carrying `disabled` and `disabled_tools`. The
-/// differences between them live here rather than at every call site.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum IntegrationCollection {
     McpServers,
@@ -159,7 +150,6 @@ impl IntegrationCollection {
         }
     }
 
-    /// The field an entry is identified by, which connectors allow to be `id`.
     pub(super) fn identity(self, table: &Table) -> Option<&str> {
         match self {
             Self::McpServers => table.get("name"),
@@ -168,11 +158,6 @@ impl IntegrationCollection {
         .and_then(Value::as_str)
     }
 
-    /// The identity an entry is matched under.
-    ///
-    /// An MCP server is read under its normalized alias, so it has to be
-    /// addressed under that one too: a persisted `my server` answers to
-    /// `my_server`, which is the only name any reader ever sees.
     pub(super) fn identity_key(self, table: &Table) -> Option<String> {
         let identity = self.identity(table)?;
         Some(match self {
@@ -181,7 +166,6 @@ impl IntegrationCollection {
         })
     }
 
-    /// How this collection names a field in a diagnostic.
     const fn field_label(self) -> &'static str {
         match self {
             Self::McpServers => "MCP server field",
@@ -189,11 +173,6 @@ impl IntegrationCollection {
         }
     }
 
-    /// The enablement one entry declares.
-    ///
-    /// `disabled` and `disabled_tools` are the pair this collection's doc names
-    /// as shared, so both collections read them here rather than each spelling
-    /// out the same two shapes with its own error vocabulary.
     pub(super) fn preference(self, entry: &Table) -> Result<IntegrationPreference, ConfigError> {
         let label = self.field_label();
         let enabled = match entry.get("disabled") {
@@ -229,17 +208,6 @@ impl IntegrationCollection {
     }
 }
 
-// --------------------------------------------------------------------------
-// Persistence
-// --------------------------------------------------------------------------
-
-/// Reading and writing the two collections against the file writes land in.
-///
-/// These sit here rather than on the store's own module because every one of
-/// them is expressed in the vocabulary [`IntegrationCollection`] declares: the
-/// identity an entry is keyed by, the enablement pair it carries, and the array
-/// it lives in. The store contributes the layering and the transaction; this
-/// contributes what an entry means.
 impl LayeredConfig {
     pub fn preflight_mcp_add(&self, config: &McpServerConfig) -> Result<(), ConfigError> {
         let snapshot = self.load()?;
@@ -251,8 +219,6 @@ impl LayeredConfig {
         preflight_mcp_add(&snapshot.effective, config)?;
         let collection = IntegrationCollection::McpServers;
         let target = snapshot.selected_target;
-        // Rejects a target whose `mcp_servers` is not a list before the upsert
-        // decides to append to it.
         config_array_for_target(&snapshot, target, collection)?;
         let mutation = patch::resolve_upsert(
             snapshot
@@ -270,13 +236,6 @@ impl LayeredConfig {
         }])
     }
 
-    /// Adds `config` to the file writes land in, or reports that an equivalent
-    /// entry is already there.
-    ///
-    /// Reference `persist_remote_mcp_server` and `persist_stdio_mcp_server`,
-    /// which the `vibe mcp add` command reaches: unlike [`Self::persist_mcp_add`]
-    /// it treats a re-add of the same server as a no-op instead of a collision,
-    /// so running the same command twice is idempotent rather than fatal.
     pub fn persist_mcp_server(
         &self,
         config: &McpServerConfig,
@@ -295,8 +254,6 @@ impl LayeredConfig {
             mcp::McpAddDecision::Append(requested) => requested,
         };
         let target = snapshot.selected_target;
-        // Rejects a target whose `mcp_servers` is not a list before the upsert
-        // decides to append to it.
         config_array_for_target(&snapshot, target, collection)?;
         let mutation = patch::resolve_upsert(
             snapshot
@@ -305,10 +262,6 @@ impl LayeredConfig {
                 .and_then(|values| values.get(collection.key())),
             &JsonPointer::from_segments([collection.key()]),
             "name",
-            // The caller's own shape is what lands on disk: the decoded form
-            // exists to answer the equivalence question, and writing it would
-            // pin fields the reference leaves for a reader to resolve, such as
-            // a stdio entry's working directory.
             mcp_server_table(config),
         );
         self.batch_write(&[ConfigWrite {
@@ -322,14 +275,6 @@ impl LayeredConfig {
         })
     }
 
-    /// Adds a remote server that signs in with OAuth, or reports the one
-    /// already addressing that URL.
-    ///
-    /// Reference `persist_oauth_mcp_server`, which the catalog's `add` reaches:
-    /// a URL some entry already addresses answers that entry, uncreated, when
-    /// it signs in with OAuth and was not asked for under another name; an
-    /// alias is derived from the URL when none is requested, and a requested
-    /// one is taken as it is or refused.
     pub fn persist_oauth_mcp_server(
         &self,
         request: &mcp::McpOAuthAddition<'_>,
@@ -421,12 +366,6 @@ impl LayeredConfig {
         })
     }
 
-    /// Switches a configured server, or one of its tools, off or back on.
-    ///
-    /// Reference `persist_mcp_toggle` for a server: only the field the toggle
-    /// is about is written, a tool is appended to or dropped from the entry's
-    /// `disabled_tools` in place, and a name no entry of the file writes land
-    /// in carries is left alone without complaint.
     pub fn persist_mcp_toggle(
         &self,
         name: &str,
@@ -454,12 +393,6 @@ impl LayeredConfig {
         Ok(())
     }
 
-    /// Switches a connector, or one of its tools, off or back on.
-    ///
-    /// Reference `_persist_connector_toggle`: the entry named `name` in the
-    /// file writes land in changes only the field the toggle is about, and a
-    /// name no entry carries gains an entry of its own. Answers the snapshot
-    /// the write produced.
     pub fn persist_connector_toggle(
         &self,
         name: &str,
@@ -472,8 +405,6 @@ impl LayeredConfig {
         let mut entries = config_array_for_target(&snapshot, target, collection)?;
         let named = |entry: &Table| entry.get("name").and_then(Value::as_str) == Some(name);
         if !entries.iter().filter_map(Value::as_table).any(named) {
-            // A toggle applied to an entry holding only the name writes exactly
-            // what a new entry carries.
             let mut entry = Table::new();
             entry.insert("name".to_owned(), Value::String(name.to_owned()));
             entries.push(Value::Table(entry));
@@ -493,8 +424,6 @@ impl LayeredConfig {
         )
     }
 
-    /// Reference `SkillsController._set_enabled`: `name` removed from, or
-    /// appended once to, the `disabled_skills` of the file writes land in.
     pub fn persist_skill_toggle(
         &self,
         name: &str,
@@ -530,10 +459,6 @@ impl LayeredConfig {
         )
     }
 
-    /// Drops the entry named `name` from the file writes land in.
-    ///
-    /// A name no entry carries is reported as not removed rather than raised:
-    /// asking twice is not an error, and the second answer says so.
     pub fn persist_mcp_remove(&self, name: &str) -> Result<mcp::McpRemoval, ConfigError> {
         let name = mcp::normalize_mcp_server_name(name);
         if name.is_empty() {
@@ -575,14 +500,6 @@ impl LayeredConfig {
         })
     }
 
-    /// The URL of the persisted OAuth server named `name`, in the file writes
-    /// land in.
-    ///
-    /// Reference `find_persisted_oauth_mcp_server`: a name no entry carries, an
-    /// entry that does not decode, and an entry whose authentication is not
-    /// OAuth all answer `None`, because none of them left a credential behind.
-    /// The lookup reads the same target [`Self::persist_mcp_remove`] writes, so
-    /// a project entry of the same name is never consulted.
     #[must_use]
     pub fn persisted_oauth_mcp_server(&self, name: &str, working_directory: &Path) -> Option<Url> {
         let name = mcp::normalize_mcp_server_name(name);
@@ -635,7 +552,6 @@ impl LayeredConfig {
         )
     }
 
-    /// Persists enablement against the target the snapshot selected.
     fn persist_integration_state(
         &self,
         collection: IntegrationCollection,
@@ -651,7 +567,6 @@ impl LayeredConfig {
         self.replace_array_cas(target, expected_fingerprint, collection.key(), entries)
     }
 
-    /// Persists enablement for one entry, failing if the target changed.
     fn persist_integration_state_cas(
         &self,
         collection: IntegrationCollection,
@@ -682,10 +597,6 @@ impl LayeredConfig {
     }
 }
 
-/// Writes one toggle into `entry`, touching only the field it is about:
-/// `tool_name` appended once to, or dropped from, `disabled_tools` in place, or
-/// `disabled` itself when no tool is named. Reference `persist_mcp_toggle` and
-/// `_persist_connector_toggle` share this shape.
 fn apply_toggle(entry: &mut Table, disabled: bool, tool_name: Option<&str>) {
     let Some(tool_name) = tool_name else {
         entry.insert("disabled".to_owned(), Value::Boolean(disabled));
@@ -715,15 +626,6 @@ fn apply_toggle(entry: &mut Table, disabled: bool, tool_name: Option<&str>) {
     );
 }
 
-/// The `collection` array `target` should hold once `name` carries `enabled`
-/// and `disabled_tools`.
-///
-/// Read from one snapshot rather than one per caller: the fingerprint a write
-/// is guarded by and the entries it writes describe the same read, so a file
-/// edited between the two cannot be written over with a stale array.
-///
-/// The entry is created in the target when it is only present in another layer,
-/// so disabling a default-provided server writes an explicit record.
 fn integration_entries(
     snapshot: &ConfigSnapshot,
     collection: IntegrationCollection,

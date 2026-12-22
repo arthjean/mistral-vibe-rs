@@ -1,16 +1,3 @@
-//! Running a tool on the connected client instead of on this host.
-//!
-//! An editor that hosts the session may own the filesystem and the terminal the
-//! agent should be reaching: its buffers can be ahead of what is on disk, and
-//! its terminal is the one the user is watching. A client declares which of
-//! those it hosts, and a tool that has a matching capability delegates rather
-//! than acting locally.
-//!
-//! Delegation is a request-response over a port the client answers, which means
-//! every one of them can be abandoned: a cancelled turn has to release the
-//! terminal the client opened for it, so the lifecycles here own the cleanup
-//! rather than leaving it to the tool that started the call.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -53,20 +40,8 @@ pub enum ToolIoError {
     Request(String),
 }
 
-/// What a client declared it hosts, re-exported from the wire contract that
-/// publishes it.
-///
-/// Gating delegation on the same enum the handshake carries is what keeps the
-/// two from drifting: a capability cannot be added to one vocabulary without
-/// appearing in the other.
 pub use vibe_protocol::ClientToolCapability;
 
-/// One server-to-client tool request, serialized as the method name the
-/// reference routes and the parameter object it validates.
-///
-/// The variant names carry their reference method names and the fields their
-/// reference aliases, so a request is put on the wire by serializing it rather
-/// than by a second mapping that could drift from this one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "camelCase")]
 pub enum ClientToolRequest {
@@ -129,7 +104,6 @@ pub enum ClientToolRequest {
 }
 
 impl ClientToolRequest {
-    /// The reference method name this request is issued under.
     #[must_use]
     pub const fn method(&self) -> &'static str {
         match self {
@@ -156,12 +130,6 @@ impl ClientToolRequest {
         }
     }
 
-    /// Rejects a request the reference model would refuse before it costs a
-    /// round trip.
-    ///
-    /// `line` and `limit` are bounded at one and `outputByteLimit` above zero
-    /// upstream, so a call that violates either is a fault on this side and is
-    /// reported as one rather than delegated for the client to reject.
     fn validate(&self) -> Result<(), ToolIoError> {
         match self {
             Self::ReadTextFile { line, limit, .. } => {
@@ -189,14 +157,9 @@ impl ClientToolRequest {
 pub trait ClientToolPort: Send + Sync {
     fn request<'a>(&'a self, request: ClientToolRequest) -> ToolIoFuture<'a>;
 
-    /// Whether the connected client declared this capability during
-    /// `initialize`. Asked per call rather than snapshotted, so a reconnection
-    /// that changes the declaration is honored by tools already registered.
     fn supports(&self, capability: ClientToolCapability) -> bool;
 }
 
-/// What one delegated command needs, mirroring the reference
-/// `ShellCommandRequest`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientShellRequest {
     pub tool_call_id: Option<String>,
@@ -208,8 +171,6 @@ pub struct ClientShellRequest {
     pub timeout: Duration,
 }
 
-/// What a delegated command produced, mirroring the reference
-/// `ShellCommandResult`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientShellResult {
     pub stdout: String,
@@ -218,11 +179,6 @@ pub struct ClientShellResult {
     pub truncated: bool,
 }
 
-/// The file and terminal access one session delegates to its client.
-///
-/// Every request carries the session the tools were registered for, which is
-/// what lets a client route the delegation back to the buffer or terminal the
-/// user is looking at.
 #[derive(Clone)]
 pub struct ClientToolIo {
     session_id: String,
@@ -274,8 +230,6 @@ impl ClientToolIo {
         }
     }
 
-    /// The same delegation with a stated deadline, which is how a test drives a
-    /// client that never answers without waiting out the default.
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
@@ -297,10 +251,6 @@ impl ClientToolIo {
         self.port.supports(ClientToolCapability::Terminal)
     }
 
-    /// Reads a file through the client, returning what its buffer holds.
-    ///
-    /// `line` is sent only past the first, matching the reference, which leaves
-    /// the field absent when the read starts at the top of the file.
     pub async fn read_text_file(
         &self,
         path: &str,
@@ -348,11 +298,6 @@ impl ClientToolIo {
             })?
     }
 
-    /// Runs one command on a client terminal, from creation to release.
-    ///
-    /// The lifecycle runs in its own task so an abandoned call still reaches the
-    /// kill and the release: a terminal the client opened on our behalf is ours
-    /// to close, and dropping the future is not an excuse to leak it.
     pub async fn run_shell(
         &self,
         request: ClientShellRequest,
@@ -495,10 +440,6 @@ async fn run_client_shell_lifecycle(context: ClientShellLifecycle) {
     } = context;
     let created = tokio::time::timeout(request_timeout, port.request(create));
     tokio::pin!(created);
-    // A cancellation raised while the client is still minting the terminal
-    // cannot be sent to it: the reference declares no method to withdraw a
-    // creation, and a terminal id that arrives after we stopped waiting is
-    // still ours to close. So the creation is awaited out and then killed.
     let cancelled = tokio::select! {
         created = &mut created => Some(created),
         changed = cancel.changed() => {
@@ -534,8 +475,6 @@ async fn run_client_shell_lifecycle(context: ClientShellLifecycle) {
         }
     };
     active_terminals.lock().await.insert(terminal_id.clone());
-    // Ends a terminal the caller stopped waiting for: the client kills and
-    // releases it, and a caller still listening learns why.
     let abandon = async |result_sender: oneshot::Sender<_>| {
         cleanup_client_terminal(
             &port,
@@ -587,9 +526,6 @@ async fn run_client_shell_lifecycle(context: ClientShellLifecycle) {
             }));
             (waited, output)
         }
-        // A wait this client failed or never answered leaves its command
-        // running, so the kill precedes the release rather than the release
-        // standing alone.
         Err(error) => {
             let killed = cleanup_client_request(
                 &port,
@@ -606,8 +542,6 @@ async fn run_client_shell_lifecycle(context: ClientShellLifecycle) {
             (Value::Null, Err(error))
         }
     };
-    // The release closes every path, including the ones the client failed, so a
-    // terminal it opened for us is never left behind.
     let release = cleanup_client_request(
         &port,
         ClientToolRequest::TerminalRelease {
@@ -625,8 +559,6 @@ async fn run_client_shell_lifecycle(context: ClientShellLifecycle) {
     let _ = result_sender.send(result);
 }
 
-/// What `request` answers, or `None` once the caller cancels or stops
-/// listening first.
 async fn unless_abandoned<T>(
     request: impl Future<Output = T>,
     cancel: &mut watch::Receiver<bool>,
@@ -642,11 +574,6 @@ async fn unless_abandoned<T>(
     }
 }
 
-/// The command outcome the reference assembles from the wait and the output.
-///
-/// A terminal that reports neither an exit code nor a signal has told us
-/// nothing about how the command ended, which upstream treats as a fault rather
-/// than as a success with an unknown status.
 pub(crate) fn shell_result(
     waited: &Value,
     output: &Value,

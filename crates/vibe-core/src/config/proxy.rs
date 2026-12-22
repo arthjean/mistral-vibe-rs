@@ -41,7 +41,6 @@ impl ProxyKey {
         }
     }
 
-    /// Reference `PROXY_URL_VARS` (`vibe/core/proxy_setup.py`).
     #[must_use]
     pub const fn is_url(self) -> bool {
         matches!(self, Self::Http | Self::Https | Self::All)
@@ -107,8 +106,6 @@ impl ProxyEnvironmentStore {
         if changes.is_empty() {
             return Ok(());
         }
-        // Every value is checked before any is written, so a refused change
-        // leaves the file as it was.
         for (key, value) in changes {
             let Some(value) = value.as_deref() else {
                 continue;

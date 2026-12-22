@@ -1,5 +1,3 @@
-//! US-069: publishing configuration changes to subscribers.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -45,8 +43,6 @@ fn a_key_filter_matches_ancestors_and_descendants_but_never_a_prefix() {
     let (models, on_models) = recorder();
     let (singular, on_singular) = recorder();
     let (everything, on_everything) = recorder();
-    // A subscription on a leaf hears about its parent being replaced whole, so
-    // the rule is exercised in both directions.
     let (leaf, on_leaf) = recorder();
     bus.subscribe(filter(&["models"]), on_models);
     bus.subscribe(filter(&["model"]), on_singular);
@@ -77,7 +73,6 @@ fn an_unsubscribed_listener_stops_hearing_and_a_failing_one_spares_the_others() 
     let counted = Arc::clone(&calls);
     bus.subscribe(None, move |_| {
         counted.fetch_add(1, Ordering::Relaxed);
-        // A subscriber that fails must not silence the ones behind it.
         unreachable!("subscriber failure is contained");
     });
     let (late, on_late) = recorder();
@@ -90,13 +85,10 @@ fn an_unsubscribed_listener_stops_hearing_and_a_failing_one_spares_the_others() 
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert_eq!(late.lock().expect("recorded").as_slice(), ["theme"]);
 
-    // Publishing again after the cancelled subscriber is gone is not an error.
     bus.publish(&event(&["theme"]));
     assert_eq!(late.lock().expect("recorded").len(), 2);
 }
 
-/// A real write is what publishes: the store composes the event, so a
-/// subscriber sees the same document the next load would produce.
 #[test]
 fn a_write_publishes_the_documents_it_moved_between_and_the_reason_given() {
     let temporary = tempfile::tempdir().expect("temporary root");
@@ -138,15 +130,11 @@ fn a_write_publishes_the_documents_it_moved_between_and_the_reason_given() {
     );
     drop(published);
 
-    // Writing the value already in place moves nothing, so nothing is
-    // published.
     config
         .apply_patch(&[set("nord")], "settings screen")
         .expect("the repeat applies");
     assert_eq!(events.lock().expect("recorded").len(), 1);
 
-    // A change to another field does not reach a subscription filtered on
-    // `theme`.
     config
         .apply_patch(
             &[ConfigPatchOp {
@@ -159,8 +147,6 @@ fn a_write_publishes_the_documents_it_moved_between_and_the_reason_given() {
     assert_eq!(events.lock().expect("recorded").len(), 1);
 }
 
-/// NFR: no event payload carries a value from a key the sensitive-key rule
-/// covers.
 #[test]
 fn a_published_document_carries_no_secret() {
     let temporary = tempfile::tempdir().expect("temporary root");
@@ -195,8 +181,6 @@ fn a_published_document_carries_no_secret() {
     config
         .apply_patch(&set("https://proxy.example/s3cr3t"), "proxy setup")
         .expect("the patch applies");
-    // A second secret is still a change, even though both read `[redacted]`
-    // once the payload is built.
     config
         .apply_patch(&set("https://proxy.example/s3cr3t-two"), "proxy setup")
         .expect("the replacement applies");
@@ -231,7 +215,6 @@ fn the_diff_names_the_deepest_node_two_documents_stop_agreeing_at() {
         ])
     );
     assert!(changed_keys(&before, &before).is_empty());
-    // A list is compared whole: the reference records the field, not the entry.
     assert_eq!(
         changed_keys(&json!({"names": [1]}), &json!({"names": [1, 2]})),
         BTreeSet::from(["names".to_owned()])

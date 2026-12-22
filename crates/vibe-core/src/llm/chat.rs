@@ -1,12 +1,3 @@
-//! The two chat-completions dialects.
-//!
-//! `openai` (reference `OpenAIAdapter`, `vibe/core/llm/backend/generic.py`)
-//! sends each message as the message model dumps it, with the reasoning under
-//! the provider's `reasoning_field_name`, and reads a delta back through the
-//! same model. `reasoning` (reference `ReasoningAdapter`,
-//! `vibe/core/llm/backend/reasoning_adapter.py`) sends an assistant's
-//! reasoning as a typed `thinking` block and reads such blocks back.
-
 use serde_json::{Map, Value, json};
 
 use super::adapter::{
@@ -21,8 +12,6 @@ use crate::pycompat::truthy;
 
 pub(super) const ENDPOINT: &str = "/chat/completions";
 
-/// A message as the message model dumps it, without the fields that never
-/// reach a provider.
 fn openai_message(message: &Message, reasoning_field: &str) -> Value {
     let mut dumped = Map::new();
     dumped.insert("role".to_owned(), json!(message.role.as_str()));
@@ -171,7 +160,6 @@ pub fn prepare_reasoning(parts: &RequestParts<'_>) -> PreparedRequest {
     }
 }
 
-/// Moves a custom reasoning field back under `reasoning_content`.
 fn reasoning_from_api(object: &Map<String, Value>, field: &str) -> Map<String, Value> {
     let mut renamed = object.clone();
     if field != "reasoning_content"
@@ -234,11 +222,6 @@ fn openai_message_of(
     Ok(None)
 }
 
-/// One event or body of the `openai` dialect.
-///
-/// # Errors
-///
-/// A choice with neither message nor delta, and fields of the wrong type.
 pub fn parse_openai(
     data: &Map<String, Value>,
     provider: &ProviderConfig,
@@ -262,7 +245,6 @@ fn get_or_attribute<'a>(
         .ok_or_else(|| LocalFailure::new(LocalKind::Attribute, format!("{what} is not an object")))
 }
 
-/// Reads the text and thinking blocks of a content value.
 fn content_blocks(content: &Value) -> Result<(Option<String>, Option<String>), LocalFailure> {
     let blocks = match content {
         Value::String(text) => return Ok(((!text.is_empty()).then(|| text.clone()), None)),
@@ -285,8 +267,6 @@ fn content_blocks(content: &Value) -> Result<(Option<String>, Option<String>), L
                     None => continue,
                     Some(Value::Array(inner)) => inner,
                     Some(Value::String(inner)) => {
-                        // Iterating a string walks its characters, each one
-                        // a string of its own.
                         thinking.push_str(inner);
                         continue;
                     }
@@ -395,11 +375,6 @@ fn reasoning_message_of(object: &Map<String, Value>) -> Result<Message, LocalFai
     })
 }
 
-/// One event or body of the `reasoning` dialect.
-///
-/// # Errors
-///
-/// Blocks and tool calls of the wrong shape.
 pub fn parse_reasoning(data: &Map<String, Value>) -> Result<Chunk, LocalFailure> {
     let mut message = None;
     if let Some(Value::Array(choices)) = data.get("choices")

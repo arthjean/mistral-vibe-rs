@@ -1,9 +1,3 @@
-//! A session under ConPTY returns everything its child wrote and leaves no
-//! descendant behind, as a session under a POSIX terminal does (US-017).
-//!
-//! The children run under Git Bash, whose `/proc/<pid>/winpid` names the
-//! Windows process behind a background job; a host without it skips.
-
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -21,7 +15,6 @@ fn terminal_spec(bash: PathBuf, script: &str, cwd: &std::path::Path) -> ProcessS
     spec
 }
 
-/// Whether the Windows process `pid` is still running, as `tasklist` sees it.
 fn alive(pid: u32) -> bool {
     let listed = std::process::Command::new("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
@@ -30,8 +23,6 @@ fn alive(pid: u32) -> bool {
     String::from_utf8_lossy(&listed.stdout).contains(&format!("\"{pid}\""))
 }
 
-/// Reads the session until its output holds a line that is a number: the
-/// Windows ID of the background job the script started.
 async fn background_pid(manager: &TerminalManager, terminal_id: &str) -> u32 {
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut seen = Vec::new();
@@ -60,12 +51,9 @@ async fn assert_gone_within_two_seconds(pid: u32) {
     assert!(!alive(pid), "process {pid} survived its session");
 }
 
-/// The reader reaches the end of a mebibyte within two seconds of the child's
-/// exit, drops nothing and loses no byte, in fifty runs out of fifty.
 #[tokio::test]
 async fn a_conpty_session_returns_its_whole_output_every_time() {
     const LINES: usize = 25_000;
-    // Forty characters, ended by the terminal's CRLF.
     const LINE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let Some(bash) = git_bash() else {
         eprintln!("skipping: no Git Bash on this host");
@@ -122,7 +110,6 @@ async fn a_conpty_session_returns_its_whole_output_every_time() {
     }
 }
 
-/// Killing a session ends the background job its child started.
 #[tokio::test]
 async fn an_interrupted_conpty_session_leaves_no_descendant() {
     let Some(bash) = git_bash() else {
@@ -152,8 +139,6 @@ async fn an_interrupted_conpty_session_leaves_no_descendant() {
     assert_gone_within_two_seconds(descendant).await;
 }
 
-/// A job the child left running when it exited is ended once the session is
-/// released, through the pseudoconsole it is still attached to.
 #[tokio::test]
 async fn a_released_conpty_session_ends_the_job_its_child_left_behind() {
     let Some(bash) = git_bash() else {

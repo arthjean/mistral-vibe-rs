@@ -8,8 +8,6 @@ fn a_location_that_cannot_be_read_contributes_nothing() {
     assert!(certificates(Some(&missing), std::slice::from_ref(&missing)).is_empty());
 }
 
-/// The certificates a named location holds are added to the system roots
-/// rather than replacing them, so the client still builds with both sets.
 #[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn named_certificates_join_the_system_roots() {

@@ -1,18 +1,8 @@
-//! Guards the bytes every production `include_str!` embeds.
-//!
-//! `.gitattributes` checks text out with LF on every platform, so a Windows
-//! build embeds the same prompts and assets as a Linux one. This test fails
-//! when an asset slips past that rule (a missing attribute, a file committed
-//! with CRLF, a checkout made before the attribute existed), naming the asset
-//! and the source file that embeds it.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::parity::replay::repository;
 
-/// A source file or directory that only builds under `cfg(test)`: its
-/// embedded corpora and fixtures may carry `\r` on purpose.
 fn is_test_only(path: &Path) -> bool {
     path.components().any(|component| {
         let name = component.as_os_str().to_string_lossy();
@@ -23,7 +13,6 @@ fn is_test_only(path: &Path) -> bool {
     })
 }
 
-/// Every production `.rs` file under `crates/*/src`.
 fn production_sources(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut pending = vec![root.join("crates")];
@@ -49,7 +38,6 @@ fn production_sources(root: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The literal arguments of every `include_str!` in `source`.
 fn embedded_paths(source: &str) -> Vec<String> {
     let mut paths = Vec::new();
     let mut rest = source;
@@ -89,8 +77,6 @@ fn no_production_asset_embeds_a_carriage_return() {
             }
         }
     }
-    // The scan must have found the prompt library; zero assets means the walk
-    // itself broke and the assertion below would pass vacuously.
     assert!(embedded >= 20, "only {embedded} embedded assets were found");
     assert!(
         offenders.is_empty(),

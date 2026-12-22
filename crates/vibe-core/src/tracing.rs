@@ -1,23 +1,3 @@
-//! The OpenTelemetry surface: the exporter this build installs, the four span
-//! families it opens, and the attributes each one carries.
-//!
-//! Reference `vibe/core/tracing.py` holds all of it in one module, and this one
-//! keeps that shape. `enable_otel`, `otel_endpoint` and `otel_redaction` are the
-//! three configuration keys that decide whether anything is installed at all;
-//! before this module they were declared and read by nothing.
-//!
-//! Two rules run through everything here. Tracing never changes an outcome: a
-//! span that cannot be created leaves the body running and the caller none the
-//! wiser, which is what the reference's `_safe_span` buys with its
-//! `INVALID_SPAN` fallback and this port gets from a non-recording span. And
-//! nothing content-bearing leaves the process unfiltered: [`redaction`] wraps
-//! the exporter unless `otel_redaction` is `none`.
-//!
-//! The conversation id travels as baggage rather than as an argument, so a span
-//! opened deep inside a turn carries the session it belongs to without every
-//! layer between threading it through. [`agent_span`] sets it; every other
-//! family reads it back.
-
 #![expect(
     deprecated,
     reason = "`opentelemetry-semantic-conventions` 0.32.1 deprecates the whole `gen_ai.*` family \
@@ -47,82 +27,39 @@ use crate::telemetry::{
     mistral_provider,
 };
 
-/// The version the tracer and the exported resource report.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod redaction;
 
-// --------------------------------------------------------------------------
-// The constants the reference declares
-// --------------------------------------------------------------------------
-
-/// Reference `VIBE_TRACER_NAME`.
 pub const TRACER_NAME: &str = "mistral_vibe";
-/// Reference `VIBE_AGENT_NAME`, which names both the agent span and the
-/// exported service.
 pub const AGENT_NAME: &str = "mistral-vibe";
-/// The path a Mistral server publishes its collector under. Reference
-/// `MISTRAL_OTEL_PATH`.
 pub const MISTRAL_OTEL_PATH: &str = "/telemetry";
-/// Reference `DEFAULT_TRACES_EXPORT_PATH`, published by the OTLP HTTP exporter
-/// and joined onto whichever endpoint is resolved.
 pub const TRACES_EXPORT_PATH: &str = "v1/traces";
-/// The server the exporter derives from when no provider supplies one.
-/// Reference `DEFAULT_MISTRAL_SERVER_URL`.
 pub const DEFAULT_MISTRAL_SERVER_URL: &str = TELEMETRY_DEFAULT_BASE_URL;
 
-/// Reference `GenAiOperationNameValues.INVOKE_AGENT`. The value vocabularies are
-/// absent from `opentelemetry-semantic-conventions` 0.32, which publishes keys
-/// only, so the three operation names are declared here and held to the corpus.
 pub const OPERATION_INVOKE_AGENT: &str = "invoke_agent";
-/// Reference `GenAiOperationNameValues.EXECUTE_TOOL`.
 pub const OPERATION_EXECUTE_TOOL: &str = "execute_tool";
-/// Reference `GenAiOperationNameValues.CHAT`.
 pub const OPERATION_CHAT: &str = "chat";
-/// Reference `GenAiProviderNameValues.MISTRAL_AI`.
 pub const MISTRAL_PROVIDER_VALUE: &str = "mistral_ai";
-/// What a provider name that normalizes to nothing resolves to.
 pub const UNKNOWN_PROVIDER_VALUE: &str = "unknown";
-/// The only tool type the reference reports.
 pub const TOOL_TYPE_FUNCTION: &str = "function";
 
-/// Reference `VIBE_PROVIDER_API_STYLE`.
 pub const PROVIDER_API_STYLE_KEY: &str = "vibe.provider.api_style";
-/// Reference `VIBE_REQUEST_CALL_TYPE`.
 pub const REQUEST_CALL_TYPE_KEY: &str = "vibe.request.call_type";
-/// Reference `VIBE_REQUEST_MESSAGE_ID`.
 pub const REQUEST_MESSAGE_ID_KEY: &str = "vibe.request.message_id";
-/// Reference `VIBE_REQUEST_STREAMING`.
 pub const REQUEST_STREAMING_KEY: &str = "vibe.request.streaming";
-/// The hook span's own attribute keys, which the semantic conventions do not
-/// publish either.
 pub const HOOK_NAME_KEY: &str = "vibe.hook.name";
-/// As above.
 pub const HOOK_TYPE_KEY: &str = "vibe.hook.type";
 
-// --------------------------------------------------------------------------
-// The exporter
-// --------------------------------------------------------------------------
-
-/// How much of a span survives export. Reference `OtelRedactionMode`, published
-/// here as the `otel_redaction` choices in `crate::config::registry`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OtelRedactionMode {
-    /// Nothing is removed.
     None,
-    /// Values are scanned for credentials and personal data. The published
-    /// default.
     #[default]
     Default,
-    /// Every content-bearing key is replaced wholesale, then what remains is
-    /// scanned.
     Strict,
 }
 
 impl OtelRedactionMode {
-    /// The mode a document names. An unreadable value resolves to the published
-    /// default rather than to no redaction, so a typo never widens what leaves
-    /// the process.
     #[must_use]
     pub fn parse(value: &str) -> Self {
         match value {
@@ -133,30 +70,19 @@ impl OtelRedactionMode {
     }
 }
 
-/// Where spans are exported and what the request carries. Reference
-/// `OtelSpanExporterConfig`.
 #[derive(Debug, Clone)]
 pub struct OtelExporterConfig {
     pub endpoint: String,
-    /// Held as secrets: the header set is named on the wire and in the corpus,
-    /// never its values.
     pub headers: BTreeMap<String, SecretString>,
 }
 
 impl OtelExporterConfig {
-    /// The header names the request carries, which is what a capture records.
     #[must_use]
     pub fn header_names(&self) -> Vec<String> {
         self.headers.keys().cloned().collect()
     }
 }
 
-/// Reference `build_otel_span_exporter_config`: an explicit endpoint is the
-/// user's own collector and authenticates itself, and everything else is derived
-/// from the Mistral provider the configuration names.
-///
-/// [`None`] means the derived branch found no credential, which is the one case
-/// the reference warns about before declining to install a provider.
 #[must_use]
 pub fn build_span_exporter_config(
     otel_endpoint: &str,
@@ -190,9 +116,6 @@ pub fn build_span_exporter_config(
     })
 }
 
-/// The public regional API hosts, which serve no collector, so a provider
-/// on one exports to the default server instead. Reference
-/// `_PUBLIC_REGIONAL_MISTRAL_API_HOSTS`.
 const PUBLIC_REGIONAL_MISTRAL_API_HOSTS: [&str; 2] = ["api.eu.mistral.ai", "api.us.mistral.ai"];
 
 fn serves_no_telemetry(server: &str) -> bool {
@@ -202,9 +125,6 @@ fn serves_no_telemetry(server: &str) -> bool {
     })
 }
 
-/// The variable the derived exporter reads its credential from. Reference
-/// `mistral_provider.api_key_env_var or DEFAULT_MISTRAL_API_ENV_KEY`, which is
-/// also the variable the missing-credential warning names.
 #[must_use]
 pub fn otel_credential_variable(effective: &Table) -> String {
     mistral_provider(effective)
@@ -216,8 +136,6 @@ pub fn otel_credential_variable(effective: &Table) -> String {
         .to_owned()
 }
 
-/// The reference's `urljoin(f"{base.rstrip('/')}/", traces_export_path)`: the
-/// export path lands under the base rather than replacing its last segment.
 fn join_traces_path(base: &str) -> Option<String> {
     let base = format!("{}/", base.trim_end_matches('/'));
     Some(
@@ -229,35 +147,20 @@ fn join_traces_path(base: &str) -> Option<String> {
     )
 }
 
-/// What [`setup_tracing`] did, so the caller can report a degradation instead of
-/// discovering it as silence.
 pub enum TracingSetup {
-    /// `enable_telemetry` or `enable_otel` is off, so nothing was constructed.
     Disabled,
-    /// The derived exporter found no credential under the named variable.
-    /// Reference logs a warning naming it and returns; startup continues either
-    /// way.
     MissingCredential { variable: String },
-    /// `otel_endpoint` names something no request can be sent to. The reference
-    /// has no counterpart because Python's `urljoin` accepts anything; here a
-    /// collector that cannot be parsed is reported as itself rather than as a
-    /// missing credential it has nothing to do with.
     UnusableEndpoint { endpoint: String },
-    /// A provider is installed and exports until the guard is dropped.
     Installed(TracingGuard),
 }
 
 impl TracingSetup {
-    /// Whether a tracer provider is installed, which is what a capture records.
     #[must_use]
     pub const fn is_installed(&self) -> bool {
         matches!(self, Self::Installed(_))
     }
 }
 
-/// The installed provider, shut down when dropped. Reference registers
-/// `provider.shutdown` with `atexit`; a guard held by the binary is this port's
-/// equivalent, and it flushes what a batch is still holding.
 pub struct TracingGuard {
     provider: SdkTracerProvider,
 }
@@ -269,8 +172,6 @@ impl fmt::Debug for TracingGuard {
 }
 
 impl TracingGuard {
-    /// Flushes and shuts the provider down ahead of the drop, for a caller that
-    /// wants the failure rather than the silence.
     pub fn shutdown(&self) -> Result<(), String> {
         self.provider.shutdown().map_err(|error| error.to_string())
     }
@@ -282,11 +183,6 @@ impl Drop for TracingGuard {
     }
 }
 
-/// Reference `setup_tracing`: the two-key gate, the resolved exporter, the
-/// redaction wrap and the installed provider.
-///
-/// The exporter is only constructed once both keys are on, which is what keeps a
-/// build with tracing off from allocating one.
 pub fn setup_tracing(
     effective: &Table,
     credentials: &dyn Fn(&str) -> Option<String>,
@@ -369,30 +265,15 @@ fn build_otlp_exporter(config: &OtelExporterConfig) -> Option<opentelemetry_otlp
     builder.build().ok()
 }
 
-// --------------------------------------------------------------------------
-// What a failing body tells its span
-// --------------------------------------------------------------------------
-
-/// A backend failure carried by an error, which is what decides whether a span
-/// reports a provider status or an exception. Reference `BackendError`, reached
-/// through the cause walk of `_backend_error_from`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackendFailure {
-    /// The provider the failure came from. Absent when the error names none, in
-    /// which case the span supplies its own.
     pub provider: Option<String>,
     pub status: Option<i64>,
 }
 
-/// What a failing body tells its span. Reference `_exception_status` reads three
-/// things off an exception: its class, its message and whether its cause chain
-/// carries a `BackendError`.
 pub trait TracedError: fmt::Display {
-    /// Reference `type(exc).__name__`.
     fn error_type(&self) -> &'static str;
 
-    /// Reference `_backend_error_from`: the backend failure this error carries,
-    /// including through whatever wraps it.
     fn backend_failure(&self) -> Option<BackendFailure> {
         None
     }
@@ -404,18 +285,12 @@ impl TracedError for String {
     }
 }
 
-/// A body that cannot fail, such as a hook run, which reports its failures in
-/// what it answers rather than as an error.
 impl TracedError for std::convert::Infallible {
     fn error_type(&self) -> &'static str {
         match *self {}
     }
 }
 
-/// Reference `_exception_status`: a backend failure reports the provider and
-/// the status and never the raw message, a model call that declines to record
-/// reports the class alone, and everything else reports the message and records
-/// an exception.
 fn exception_status<E: TracedError + ?Sized>(
     error: &E,
     span_provider: Option<&str>,
@@ -445,22 +320,12 @@ fn exception_status<E: TracedError + ?Sized>(
     (error.to_string(), true)
 }
 
-// --------------------------------------------------------------------------
-// The spans
-// --------------------------------------------------------------------------
-
 fn scope() -> InstrumentationScope {
     InstrumentationScope::builder(TRACER_NAME)
         .with_version(VERSION)
         .build()
 }
 
-/// Reference `_safe_span`: the body runs whatever the tracer answers, the status
-/// is decided by the outcome, and no tracing failure reaches the caller.
-///
-/// Span creation is infallible in Rust and export failures surface only on
-/// flush, so the reference's `INVALID_SPAN` fallback is what a non-recording
-/// span already is here.
 async fn safe_span<T, E, F>(
     parent: Context,
     name: String,
@@ -502,8 +367,6 @@ where
     outcome
 }
 
-/// The conversation id a parent span left in baggage. Reference
-/// `baggage.get_baggage(GEN_AI_CONVERSATION_ID)`.
 fn conversation_from_baggage(context: &Context) -> Option<String> {
     context
         .baggage()
@@ -511,15 +374,12 @@ fn conversation_from_baggage(context: &Context) -> Option<String> {
         .map(ToString::to_string)
 }
 
-/// What a turn reports about itself. Reference `agent_span`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AgentSpan<'a> {
     pub model: Option<&'a str>,
     pub session_id: Option<&'a str>,
 }
 
-/// Reference `agent_span`: one span per turn, and the conversation id it
-/// publishes in baggage for every descendant.
 pub async fn agent_span<T, E, F>(span: AgentSpan<'_>, body: F) -> Result<T, E>
 where
     E: TracedError,
@@ -558,7 +418,6 @@ where
     .await
 }
 
-/// What a tool call reports. Reference `tool_span`.
 #[derive(Debug, Clone, Copy)]
 pub struct ToolSpan<'a> {
     pub tool_name: &'a str,
@@ -566,7 +425,6 @@ pub struct ToolSpan<'a> {
     pub arguments: &'a str,
 }
 
-/// Reference `tool_span`.
 pub async fn tool_span<T, E, F>(span: ToolSpan<'_>, body: F) -> Result<T, E>
 where
     E: TracedError,
@@ -597,9 +455,6 @@ where
     .await
 }
 
-/// What one backend request reports. Reference `model_call_span`, whose
-/// `metadata` mapping is spelled out here as the three fields it is ever read
-/// for.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ModelCallSpan<'a> {
     pub provider_name: &'a str,
@@ -608,18 +463,13 @@ pub struct ModelCallSpan<'a> {
     pub streaming: bool,
     pub temperature: Option<f64>,
     pub max_tokens: Option<i64>,
-    /// The conversation id to fall back on when no parent published one.
     pub session_id: Option<&'a str>,
     pub call_type: Option<&'a str>,
     pub message_id: Option<&'a str>,
-    /// Absent means `POST`, which is the reference's default.
     pub http_method: Option<&'a str>,
     pub http_url: Option<&'a str>,
 }
 
-/// Reference `model_call_span`. A failing model call reports the backend status
-/// rather than the exception, which is the one family that declines to record
-/// an unhandled one.
 pub async fn model_call_span<T, E, F>(span: ModelCallSpan<'_>, body: F) -> Result<T, E>
 where
     E: TracedError,
@@ -676,7 +526,6 @@ where
     .await
 }
 
-/// What one hook run reports. Reference `hook_span`.
 #[derive(Debug, Clone, Copy)]
 pub struct HookSpan<'a> {
     pub hook_name: &'a str,
@@ -685,7 +534,6 @@ pub struct HookSpan<'a> {
     pub tool_call_id: Option<&'a str>,
 }
 
-/// Reference `hook_span`.
 pub async fn hook_span<T, E, F>(span: HookSpan<'_>, body: F) -> Result<T, E>
 where
     E: TracedError,
@@ -716,11 +564,6 @@ where
     .await
 }
 
-// --------------------------------------------------------------------------
-// What a returning call attaches to the span it ran under
-// --------------------------------------------------------------------------
-
-/// Reference `set_model_call_http_status`.
 pub fn set_model_call_http_status(status: u16) {
     with_active_span(|span| {
         span.set_attribute(KeyValue::new(
@@ -730,7 +573,6 @@ pub fn set_model_call_http_status(status: u16) {
     });
 }
 
-/// Reference `set_model_call_usage`.
 pub fn set_model_call_usage(prompt_tokens: u64, completion_tokens: u64) {
     let prompt = i64::try_from(prompt_tokens).unwrap_or(i64::MAX);
     let completion = i64::try_from(completion_tokens).unwrap_or(i64::MAX);
@@ -743,7 +585,6 @@ pub fn set_model_call_usage(prompt_tokens: u64, completion_tokens: u64) {
     });
 }
 
-/// Reference `set_tool_result`.
 pub fn set_tool_result(result: &str) {
     with_active_span(|span| {
         span.set_attribute(KeyValue::new(
@@ -753,8 +594,6 @@ pub fn set_tool_result(result: &str) {
     });
 }
 
-/// Reference `set_model_call_response_metadata`: the model, the id and the
-/// finish reasons, each taken from the first source that supplies it.
 pub fn set_model_call_response_metadata(response: &Value) {
     let sources = response_metadata_sources(response);
     let model = sources
@@ -786,9 +625,6 @@ pub fn set_model_call_response_metadata(response: &Value) {
     });
 }
 
-/// The span the current context carries, if it is recording. A body running
-/// without a provider installed reaches a non-recording span, where every setter
-/// is a no-op.
 fn with_active_span(apply: impl FnOnce(&opentelemetry::trace::SpanRef<'_>)) {
     let context = Context::current();
     let span = context.span();
@@ -797,7 +633,6 @@ fn with_active_span(apply: impl FnOnce(&opentelemetry::trace::SpanRef<'_>)) {
     }
 }
 
-/// Reference `_string_attribute`: a non-empty string, and nothing else.
 fn string_attribute(source: &Value, key: &str) -> Option<String> {
     source
         .get(key)
@@ -806,8 +641,6 @@ fn string_attribute(source: &Value, key: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-/// Reference `_response_metadata_sources`: the body, then its `message` and
-/// `response` members.
 fn response_metadata_sources(response: &Value) -> Vec<&Value> {
     let mut sources = vec![response];
     for key in ["message", "response"] {
@@ -818,8 +651,6 @@ fn response_metadata_sources(response: &Value) -> Vec<&Value> {
     sources
 }
 
-/// Reference `_response_finish_reasons`: every choice's reason, then the body's
-/// own, its `delta`'s and its `response`'s.
 fn response_finish_reasons(response: &Value) -> Vec<String> {
     let mut reasons = Vec::new();
     if let Some(choices) = response.get("choices").and_then(Value::as_array) {
@@ -846,13 +677,6 @@ fn response_finish_reasons(response: &Value) -> Vec<String> {
     reasons
 }
 
-// --------------------------------------------------------------------------
-// The provider vocabulary
-// --------------------------------------------------------------------------
-
-/// The seven names the reference folds onto a semantic-convention value. Every
-/// other name travels normalized, which is why an unrecognized provider is still
-/// reported rather than hidden behind `unknown`.
 const PROVIDER_ALIASES: &[(&str, &str)] = &[
     ("mistral", MISTRAL_PROVIDER_VALUE),
     ("mistral_ai", MISTRAL_PROVIDER_VALUE),
@@ -864,9 +688,6 @@ const PROVIDER_ALIASES: &[(&str, &str)] = &[
     ("xai", "x_ai"),
 ];
 
-/// Reference `_provider_attribute_value`: trimmed, lowercased, hyphens folded to
-/// underscores, the aliases applied, and `unknown` for a name that normalizes to
-/// nothing.
 #[must_use]
 pub fn provider_attribute_value(provider_name: Option<&str>) -> String {
     let normalized = provider_name

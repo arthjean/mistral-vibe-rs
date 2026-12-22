@@ -1,11 +1,3 @@
-//! The variant-to-field mapping, and the seat the mapped document composes at.
-//!
-//! The `configMapping` and `layerPrecedence` families of
-//! [`experiments_parity_tests`](crate::experiments_parity_tests) hold both
-//! against the reference's own answers. This module covers what a corpus case
-//! cannot: the refusal a write through the layer meets, and the provenance a
-//! snapshot reports for an assigned value.
-
 use std::fs;
 
 use serde_json::{Map, Value as Variant};
@@ -13,8 +5,6 @@ use serde_json::{Map, Value as Variant};
 use super::registry::default_document;
 use super::*;
 
-/// A prompt resolution that accepts the identifiers this fixture declares and
-/// refuses everything else, standing where a session hands its own resolver.
 fn resolves(known: &'static [&'static str]) -> impl Fn(&str) -> bool {
     move |prompt_id: &str| known.contains(&prompt_id)
 }
@@ -26,18 +16,15 @@ fn variants(entries: &[(&str, &str)]) -> Map<String, Variant> {
         .collect()
 }
 
-/// The layer one variant set composes, with `tests` and `lean` resolvable.
 fn layer(entries: &[(&str, &str)]) -> ExperimentsLayer {
     typed_layer(&variants(entries))
 }
 
-/// The layer a typed variant set composes, the way a JSON feature delivers one.
 fn typed_layer(variants: &Map<String, Variant>) -> ExperimentsLayer {
     let known = resolves(&["cli", "tests", "lean"]);
     ExperimentsLayer::from_variants(variants, &known)
 }
 
-/// One typed variant, read from the JSON it is written as.
 fn typed(key: &str, json: &str) -> Map<String, Variant> {
     [(
         key.to_owned(),
@@ -54,10 +41,6 @@ const EXTRA_MODELS: &str = "vibe_cli_extra_models";
 const SMART_APPROVE: &str = "vibe_cli_smart_approve";
 const SMART_APPROVE_DEFAULT: &str = "vibe_cli_smart_approve_default";
 const REGISTRY_SKILLS: &str = "vibe_cli_registry_skills";
-
-// --------------------------------------------------------------------------
-// US-009: the mapping
-// --------------------------------------------------------------------------
 
 #[test]
 fn a_resolvable_prompt_variant_is_written_and_an_unresolvable_one_is_not() {
@@ -86,9 +69,6 @@ fn a_routing_variant_writes_the_alias_and_re_encodes_the_definition() {
         mapped.values()["routed_default_model"].as_str(),
         Some("routed")
     );
-    // The definition is re-encoded the way the proxy wrote it: keys in their
-    // original order and Python's own separators, so the text the layer writes
-    // is the text the reference writes.
     assert_eq!(
         mapped.values()["routed_model_config"].as_str(),
         Some(r#"{"name": "vibe-routed", "provider": "mistral", "alias": "routed"}"#)
@@ -112,8 +92,6 @@ fn a_routing_variant_that_carries_no_usable_alias_writes_nothing() {
     }
 }
 
-/// A definition that is not an object is dropped on its own: the alias beside
-/// it is still usable and is still written.
 #[test]
 fn a_routing_definition_that_is_not_an_object_leaves_the_alias_standing() {
     let mapped = layer(&[(
@@ -173,8 +151,6 @@ fn a_rollout_flag_is_on_for_true_and_its_two_words_and_off_otherwise() {
                 "{key} {accepted}"
             );
         }
-        // `_map_on` compares by identity with `True`, so a number equal to it
-        // is not a switch, and nothing ever writes the field false.
         for refused in ["false", "1", "\"off\"", "\"yes\"", "\"\"", "{}"] {
             assert!(
                 typed_layer(&typed(key, refused)).values().is_empty(),
@@ -286,8 +262,6 @@ fn a_variant_set_that_maps_to_nothing_composes_an_empty_layer() {
     }
 }
 
-/// The fingerprint stands for the contents: two layers carrying the same
-/// document carry the same token, and a different document a different one.
 #[test]
 fn the_fingerprint_follows_the_document_it_stands_for() {
     let first = layer(&[(SYSTEM_PROMPT, "tests")]);
@@ -298,13 +272,6 @@ fn the_fingerprint_follows_the_document_it_stands_for() {
     assert_ne!(first.fingerprint(), other.fingerprint());
 }
 
-/// US-009: a write is never routed to this layer.
-///
-/// The reference refuses one by raising from `GrowthbookLayer._save_to_store`.
-/// Here the refusal is structural: every write is addressed to a
-/// [`ConfigTarget`], and none of the three names the experiments layer, so the
-/// attempt has no method to reach. The match is exhaustive, so a target added
-/// for this layer stops compiling rather than silently opening a write path.
 #[test]
 fn no_write_target_addresses_the_experiments_layer() {
     for target in [
@@ -322,12 +289,6 @@ fn no_write_target_addresses_the_experiments_layer() {
     }
 }
 
-// --------------------------------------------------------------------------
-// US-010: the seat
-// --------------------------------------------------------------------------
-
-/// A load over the shipped defaults with a user file, an optional trusted
-/// project file, environment variables, runtime overrides and an assignment.
 fn composed(
     user: &str,
     project: Option<&str>,
@@ -437,8 +398,6 @@ fn an_assignment_alone_is_effective_and_reports_the_experiments_layer() {
         .find(|layer| layer.kind == ConfigLayerKind::Experiments)
         .expect("the experiments layer composes");
     assert_eq!(assigned.values["system_prompt_id"].as_str(), Some("tests"));
-    // The settings surface reports provenance highest priority first, so the
-    // assignment is named there rather than being mistaken for a default.
     let field = introspect::describe_fields(&snapshot)
         .into_iter()
         .find(|field| field.name == "system_prompt_id")
@@ -456,9 +415,6 @@ fn an_assignment_alone_is_effective_and_reports_the_experiments_layer() {
     );
 }
 
-/// The routed alias an assignment carries reaches an unpinned installation, and
-/// loses to a pinned one, which is the same precedence read through the model
-/// resolution rather than through a field.
 #[test]
 fn a_routing_assignment_selects_the_model_only_for_an_unpinned_operator() {
     let definition = concat!(
@@ -485,13 +441,6 @@ fn a_routing_assignment_selects_the_model_only_for_an_unpinned_operator() {
     );
 }
 
-/// The operator's global compaction threshold reaches the model the assignment
-/// injects and not the definition the schema publishes beside it.
-///
-/// Measured against the pinned reference, which fills the two from different
-/// places: `_apply_global_auto_compact_threshold` rewrites the entries of
-/// `models`, while `routed_model_config` keeps the default `ModelConfig`
-/// declares.
 #[test]
 fn a_global_threshold_reaches_the_injected_model_and_not_the_routed_definition() {
     let snapshot = composed(
@@ -522,8 +471,6 @@ fn a_global_threshold_reaches_the_injected_model_and_not_the_routed_definition()
     );
 }
 
-/// A rollout payload that spells its own threshold keeps it in both places,
-/// because the reference records the field as set and skips it.
 #[test]
 fn a_threshold_the_payload_spells_survives_both_completions() {
     let snapshot = composed(

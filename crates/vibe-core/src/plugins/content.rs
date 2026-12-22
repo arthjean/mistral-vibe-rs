@@ -1,13 +1,3 @@
-//! The content digest a plugin package is pinned by.
-//!
-//! Reference `vibe/core/plugins/_content.py`. Every entry below the root is
-//! folded in path order as `<tag> NUL <relative path> NUL <sha256> NUL`: `f` for
-//! a regular file with the digest of its bytes, `l` for a symbolic link with
-//! the digest of its target text, and `o` for anything else, with no digest.
-//! Directories contribute only through the entries they hold, symbolic links to
-//! directories are not followed, paths are NFC-normalized POSIX spellings, and
-//! mode bits are left out, so one tree digests the same on every host.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read};
@@ -20,13 +10,6 @@ use super::canonical::normalize_nfc;
 use crate::pycompat::path::posix_normpath;
 use crate::text::sha256_hex;
 
-/// Digests a plugin tree, skipping every entry with a path component in
-/// `ignored_names`.
-///
-/// # Errors
-///
-/// A directory that cannot be listed, a file that cannot be read, or a link
-/// whose target cannot be read.
 pub fn digest_plugin_tree(root: &Path, ignored_names: &BTreeSet<String>) -> io::Result<String> {
     let mut entries = Vec::new();
     collect(root, &mut entries)?;
@@ -70,13 +53,6 @@ pub fn digest_plugin_tree(root: &Path, ignored_names: &BTreeSet<String>) -> io::
     Ok(crate::text::hex_encode(&digest.finalize()))
 }
 
-/// The package files the package's own root `mcp.json` launches through a
-/// `./` command of a `stdio` server, which a checkout keeps runnable. Reference
-/// `PluginPackageStore._launched_executables`
-/// (`harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/plugins/_store.py`):
-/// the command loses its `./`, is normalized as `posixpath.normpath` and then
-/// NFC, and counts only when it names a regular file of the tree. A missing or
-/// unreadable configuration launches nothing.
 #[must_use]
 pub fn launched_executables(root: &Path) -> BTreeSet<PathBuf> {
     let mut entries = Vec::new();
@@ -113,7 +89,6 @@ pub fn launched_executables(root: &Path) -> BTreeSet<PathBuf> {
         .collect()
 }
 
-/// The NFC POSIX spelling of a path relative to a plugin root.
 #[must_use]
 pub fn posix_relative(relative: &Path) -> String {
     let joined = relative
@@ -124,7 +99,6 @@ pub fn posix_relative(relative: &Path) -> String {
     normalize_nfc(&joined)
 }
 
-/// Every path below `directory`, without descending into a symbolic link.
 fn collect(directory: &Path, entries: &mut Vec<PathBuf>) -> io::Result<()> {
     for child in fs::read_dir(directory)? {
         let path = child?.path();

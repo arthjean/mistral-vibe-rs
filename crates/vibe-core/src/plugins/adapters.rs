@@ -1,14 +1,8 @@
-//! The compatibility adapters that read foreign plugin formats.
-//!
-//! Reference `_compatibility_adapter` in `vibe/core/plugins/_native.py`.
-
 use std::path::Path;
 
 use super::compatibility::{DetectedPluginFormat, PluginAdapterResult};
 use crate::skills::SkillScope;
 
-/// Adapts the plugin at `root`, which `source_format` names; a format with no
-/// adapter yields an empty result.
 #[must_use]
 pub fn adapt(
     source_format: DetectedPluginFormat,

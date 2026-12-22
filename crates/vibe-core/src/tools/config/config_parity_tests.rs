@@ -1,26 +1,3 @@
-//! Differential oracle for the per-tool configuration surface.
-//!
-//! The Python reference is the authority on what an operator may write under
-//! `tools.<name>`. `scripts/parity/tool_config.py` asks it through
-//! `discover_tool_defaults` (a function of `vibe/core/tools/manager.py` since
-//! v3, a `ToolManager` static method before), which enumerates every builtin class
-//! and returns the configuration model each one declares, and records the same
-//! table as it reaches an operator through `create_default_config`. This module
-//! replays that corpus against [`DECLARATIONS`] and against the document
-//! [`ToolConfigResolver::published_defaults`] composes.
-//!
-//! The corpus is committed: it carries tool names, key names and default
-//! values, which are observations, and no reference-authored description text,
-//! which is what `NOTICE` forbids shipping. Replay therefore runs
-//! unconditionally; only the live probe that recaptures from the pinned
-//! checkout skips when it is absent.
-//!
-//! The replay compares one unit per `(tool, key)` pair either side declares,
-//! through a [`Tally`]: a pair this port declares differently, or declares
-//! where the reference does not, is admitted only by a typed entry of
-//! [`LEDGER`] that counts it exactly. An entry whose difference stopped
-//! reproducing fails the replay until it is removed.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -37,21 +14,14 @@ use crate::parity::{is_pin_commit, pinned_interpreter};
 
 const CAPTURE_SCRIPT: &str = "scripts/parity/tool_config.py";
 const CORPUS_RELATIVE: &str = "tests/tool-config/defaults.json";
-/// The corpus as the manifest lists it.
 const LISTED: &str = "crates/vibe-core/tests/tool-config/defaults.json";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 1;
 
-/// Why the shell tools still declare their own timeout keys.
 const SHELL_TIMEOUTS_KEPT: &str = "v3 leaves `default_timeout` and `max_timeout_seconds` \
      unset by default on each shell tool, so its enumeration omits them \
      (vibe/core/tools/builtins/bash.py and vibe/core/config/shell_timeouts.py at c96a6dbb34d3), \
      and this port still publishes a default for each";
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[
     Note {
         scenarios: &["exit_plan_mode/*"],
@@ -104,7 +74,6 @@ struct Corpus {
     reference: Reference,
     #[expect(dead_code, reason = "the note documents the file for its readers")]
     note: String,
-    /// Which shell branch the capturing host composed the shell lists from.
     shell_branch: String,
     counts: Counts,
     keys: Vec<String>,
@@ -155,8 +124,6 @@ fn corpus() -> Corpus {
     corpus
 }
 
-/// A resolver reading the shell branch the corpus was captured under, so the
-/// replay compares like with like on either host.
 fn captured_resolver(corpus: &Corpus) -> ToolConfigResolver {
     ToolConfigResolver::new().with_posix_shell(corpus.shell_branch == "posix")
 }
@@ -168,7 +135,6 @@ fn as_json(table: &Table) -> Map<String, JsonValue> {
     object
 }
 
-/// One `(tool, key)` pair as one side declares it: its default, or nothing.
 fn declaration(value: Option<&JsonValue>) -> JsonValue {
     let mut declared = Map::new();
     if let Some(value) = value {
@@ -177,9 +143,6 @@ fn declaration(value: Option<&JsonValue>) -> JsonValue {
     serde_json::json!({ "declaration": declared })
 }
 
-/// US-104: every tool class the reference declares configuration for is
-/// declared here, with the same keys and the same defaults, and nothing more
-/// beyond what [`LEDGER`] names.
 #[test]
 fn the_declared_tool_configuration_matches_the_reference_enumeration() {
     let text = fs::read_to_string(corpus_path()).expect("committed corpus reads");
@@ -229,9 +192,6 @@ fn the_declared_tool_configuration_matches_the_reference_enumeration() {
     tally.conclude("tool configuration parity:");
 }
 
-/// The three host-composed shell lists are declared for both branches, so a
-/// Windows host reads the lists the reference composes there rather than the
-/// POSIX ones this corpus was captured under.
 #[test]
 fn both_shell_branches_declare_the_reference_lists() {
     let corpus = corpus();
@@ -256,9 +216,6 @@ fn both_shell_branches_declare_the_reference_lists() {
     assert_eq!(corpus.shell_lists.len(), 2, "both branches are recorded");
 }
 
-/// US-103: every reference `(tool, key)` pair has a reader, proven by writing a
-/// value under it and finding that value in the typed configuration the tool's
-/// handler reads.
 #[test]
 fn every_reference_configuration_pair_reaches_the_view_its_tool_reads() {
     let corpus = corpus();
@@ -300,8 +257,6 @@ fn every_reference_configuration_pair_reaches_the_view_its_tool_reads() {
     );
 }
 
-/// A value of the same kind as `default` and different from it, so a reader
-/// that ignores the configuration and answers with the default fails the check.
 fn distinct_value(default: &JsonValue) -> Value {
     match default {
         JsonValue::Bool(flag) => Value::Boolean(!flag),
@@ -309,26 +264,19 @@ fn distinct_value(default: &JsonValue) -> Value {
             Value::Float(number.as_f64().unwrap_or_default() + 1.0)
         }
         JsonValue::Number(number) => Value::Integer(number.as_i64().unwrap_or_default() + 7),
-        JsonValue::String(text) if parse_permission(text).is_some() => {
-            // The three permissions are a closed set, so the distinct value is
-            // another member rather than a new string.
-            Value::String(
-                permission_label(match parse_permission(text) {
-                    Some(PermissionMode::Always) => PermissionMode::Never,
-                    _ => PermissionMode::Always,
-                })
-                .to_owned(),
-            )
-        }
+        JsonValue::String(text) if parse_permission(text).is_some() => Value::String(
+            permission_label(match parse_permission(text) {
+                Some(PermissionMode::Always) => PermissionMode::Never,
+                _ => PermissionMode::Always,
+            })
+            .to_owned(),
+        ),
         JsonValue::String(text) => Value::String(format!("{text}-configured")),
         JsonValue::Array(_) => Value::Array(vec![Value::String("configured-entry".to_owned())]),
         other => panic!("the corpus carries a default no configuration can hold: {other}"),
     }
 }
 
-/// The pinned checkout and an interpreter that can drive it, or `None` when the
-/// live probe cannot run here. Every replay above still ran against the
-/// committed corpus.
 fn pinned_reference() -> Option<(PathBuf, PathBuf)> {
     let root = crate::parity::replay::pinned_reference("tool configuration oracle")?;
     let interpreter = pinned_interpreter(&root)?;

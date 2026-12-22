@@ -1,7 +1,3 @@
-//! The native manifest and its `ai.mistral.vibe` extension. Reference
-//! `_PluginManifest` and `_VibePluginExtension` in
-//! `vibe/core/plugins/_native.py`.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -23,7 +19,6 @@ static TYPESCRIPT_IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[A-Za-z_$][A-Za-z0-9_$]*$").expect("identifier pattern compiles")
 });
 
-/// The validated native manifest. Reference `_PluginManifest`.
 #[derive(Debug, Clone)]
 pub(super) struct Manifest {
     pub(super) name: String,
@@ -34,8 +29,6 @@ pub(super) struct Manifest {
     pub(super) dump: Value,
 }
 
-/// The validated `ai.mistral.vibe` extension. Reference
-/// `_VibePluginExtension`.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Extension {
     pub(super) tool_namespace: Option<String>,
@@ -49,8 +42,6 @@ impl Resolve<'_> {
         manifest_path: &Path,
     ) -> Option<Extension> {
         let raw = manifest.extensions.as_ref()?.get(VIBE_EXTENSION)?;
-        // The reference reads a missing extension as `None` with `.get`, and an
-        // explicit `null` the same way.
         if raw.is_null() {
             return None;
         }

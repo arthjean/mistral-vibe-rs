@@ -1,12 +1,3 @@
-//! The read side of the registry service: the catalog, the pins a newer
-//! version has overtaken, and the ledger of versions already announced.
-//!
-//! Reference `vibe/core/skills/registry/_service.py` (`list_catalog`,
-//! `check_updates`, `check_new_versions`, `_resolve_latest_versions`) and
-//! `_notify.py`. The endpoint is the Mistral provider's API base and the
-//! credential its variable resolves to (`_resolve_endpoint`); a caller without
-//! one never reaches the network.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -16,19 +7,15 @@ use super::client::{
 };
 use super::manifest::{ManifestVersion, SkillManifest};
 
-/// The catalog page size the reference requests.
 const PAGE_SIZE: u32 = 100;
-/// The reference client's request timeout.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Where the registry lives and the credential it is called with.
 #[derive(Debug, Clone)]
 pub struct RegistryEndpoint {
     pub api_base: String,
     pub api_key: String,
 }
 
-/// One catalog row (reference `CatalogItem`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogItem {
     pub name: String,
@@ -38,7 +25,6 @@ pub struct CatalogItem {
     pub sharing_scope: String,
 }
 
-/// A frozen pin the registry has a newer version of (reference `SkillUpdate`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillUpdate {
     pub name: String,
@@ -46,7 +32,6 @@ pub struct SkillUpdate {
     pub latest_version: i64,
 }
 
-/// The HTTP transport: a bearer credential and JSON accepted.
 pub(super) struct HttpTransport {
     client: reqwest::Client,
     api_key: String,
@@ -94,11 +79,6 @@ pub(super) fn open_client(
     Ok(client)
 }
 
-/// The registry's catalog, one row per item that resolves to a name.
-///
-/// # Errors
-///
-/// Any registry failure, which the caller reports as an unloaded catalog.
 pub async fn list_catalog(
     endpoint: &RegistryEndpoint,
 ) -> Result<Vec<CatalogItem>, RegistrySkillsError> {
@@ -119,9 +99,6 @@ pub async fn list_catalog(
         .collect())
 }
 
-/// Reference `_resolve_latest_versions`: the newest version of each id, one
-/// request per id; an id the registry no longer has is left out, and any
-/// other failure is the caller's to answer.
 pub(super) async fn latest_versions<T: RegistryTransport + Sync>(
     client: &RegistrySkillsClient<T>,
     skill_ids: &BTreeSet<String>,
@@ -139,10 +116,6 @@ pub(super) async fn latest_versions<T: RegistryTransport + Sync>(
     Ok(latest)
 }
 
-/// The frozen pins, over `manifests` in precedence order, the registry holds
-/// a newer version of. A tracking pin adopts every release and is never
-/// behind; a pin whose id is not a safe path segment is skipped. A registry
-/// failure answers no update, as the reference logs it and moves on.
 pub async fn check_updates(
     endpoint: &RegistryEndpoint,
     manifests: &[SkillManifest],
@@ -187,8 +160,6 @@ pub async fn check_updates(
     updates
 }
 
-/// The updates not announced before, which are recorded as announced so
-/// the next session does not repeat them (reference `check_new_versions`).
 pub async fn check_new_versions(
     endpoint: &RegistryEndpoint,
     manifests: &[SkillManifest],
@@ -224,7 +195,6 @@ pub async fn check_new_versions(
     fresh
 }
 
-/// The ledger of announced versions, in the global registry cache.
 fn seen_path(vibe_home: &Path) -> PathBuf {
     vibe_home
         .join("skills-registry-cache")
@@ -246,8 +216,6 @@ fn load_seen(vibe_home: &Path) -> BTreeMap<String, i64> {
         .unwrap_or_default()
 }
 
-/// Merges `updates` into the ledger, the higher version winning. A write
-/// that fails leaves the ledger as it was.
 fn mark_seen(vibe_home: &Path, updates: impl IntoIterator<Item = (String, i64)>) {
     let mut current = load_seen(vibe_home);
     let mut changed = false;

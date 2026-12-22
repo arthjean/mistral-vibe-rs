@@ -1,16 +1,3 @@
-//! The MCP SDK's OAuth client, step for step.
-//!
-//! `OAuthClientProvider.async_auth_flow` (`mcp/client/auth/oauth2.py`, SDK
-//! 1.28.1) wraps one request: it refreshes an expired grant it can refresh,
-//! sends the request with the bearer it holds, and on a `401` walks the
-//! discovery chain (protected-resource metadata, then authorization-server
-//! metadata), picks the scope, registers a client, sends the operator to the
-//! authorization endpoint, exchanges the code and sends the request again. A
-//! `403` naming `insufficient_scope` authorizes again; any `403` resends. The
-//! reference's `RefreshAwareOAuthClientProvider` changes how a refresh answer
-//! is read, which [`Provider::handle_refresh_response`] carries. What the
-//! flow discovers about the servers on its way is read in [`discovery`].
-
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use reqwest::Method;
@@ -33,11 +20,8 @@ use discovery::{
     www_authenticate,
 };
 
-/// What the flow may do when the operator has to authorize.
 pub(crate) enum Interaction {
-    /// Publish the authorization URL and wait on the loopback callback.
     Login { on_url: AuthUrlSink },
-    /// Reference `_refresh_oauth`'s handlers: refuse, which ends the flow.
     Refuse,
 }
 
@@ -48,14 +32,12 @@ pub(crate) enum Body {
     Form(Vec<(String, String)>),
 }
 
-/// One request the flow sends, `httpx.Request`.
 #[derive(Clone)]
 pub(crate) struct Outgoing {
     pub method: Method,
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Body,
-    /// What the request is for, named for diagnostics only.
     pub purpose: &'static str,
 }
 
@@ -88,26 +70,16 @@ impl Outgoing {
     }
 }
 
-/// Why the flow stopped, by the class the SDK or the reference raises.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FlowError {
-    /// `OAuthFlowError`, `OAuthTokenError` and `OAuthRegistrationError`.
     Flow(String),
-    /// `MCPOAuthInvalidGrant`, with its reason.
     InvalidGrant(String),
-    /// `MCPOAuthTransientRefreshError`, with its reason.
     TransientRefresh(String),
-    /// The loopback callback's `MCPOAuthError`, with its detail.
     Callback(String),
-    /// `MCPOAuthPortInUse`, with the port.
     PortInUse(u16),
-    /// `httpx.HTTPError`.
     Http(String),
-    /// `OSError`.
     Io(String),
-    /// `keyring.errors.KeyringError`.
     Keyring(String),
-    /// `MCPOAuthHeadlessError`.
     Headless,
 }
 
@@ -132,13 +104,11 @@ fn keyring(failure: super::KeyringFailure) -> FlowError {
     FlowError::Keyring(failure.to_string())
 }
 
-/// SDK `OAuthClientProvider` with its `OAuthContext`.
 pub(crate) struct Provider<'a> {
     http: reqwest::Client,
     store: &'a McpOAuthStore,
     config: OAuthClientConfig,
     interaction: Interaction,
-    /// `client_metadata.scope`.
     scope: Option<String>,
     protected_resource: Option<ProtectedResource>,
     oauth_metadata: Option<AuthorizationServer>,
@@ -179,8 +149,6 @@ impl<'a> Provider<'a> {
         &self.config.alias
     }
 
-    /// `_initialize`, with the reference override that reads the deadline
-    /// back from the store.
     fn initialize(&mut self) -> Result<(), FlowError> {
         let stored = self
             .store
@@ -228,7 +196,6 @@ impl<'a> Provider<'a> {
         }
     }
 
-    /// `async_auth_flow`.
     pub(crate) async fn run(
         &mut self,
         mut request: Outgoing,
@@ -278,7 +245,6 @@ impl<'a> Provider<'a> {
         }
     }
 
-    /// The `401` branch of `async_auth_flow`.
     async fn authorize_after_challenge(
         &mut self,
         challenge: Option<&str>,
@@ -340,7 +306,6 @@ impl<'a> Provider<'a> {
         self.handle_token_response(token_response).await
     }
 
-    /// `_validate_resource_match`.
     fn validate_resource_match(&self, metadata: &ProtectedResource) -> Result<(), FlowError> {
         let expected = resource_url_from_server_url(&self.config.server_url);
         if check_resource_allowed(&expected, &metadata.resource) {
@@ -358,7 +323,6 @@ impl<'a> Provider<'a> {
         format!("{}://{}", parsed.scheme, parsed.netloc)
     }
 
-    /// `get_resource_url`.
     fn resource_url(&self) -> String {
         let resource = resource_url_from_server_url(&self.config.server_url);
         match &self.protected_resource {
@@ -369,7 +333,6 @@ impl<'a> Provider<'a> {
         }
     }
 
-    /// `should_include_resource_param`.
     fn include_resource(&self) -> bool {
         self.protected_resource.is_some()
             || self
@@ -385,7 +348,6 @@ impl<'a> Provider<'a> {
         )
     }
 
-    /// `create_client_registration_request`.
     fn registration_request(&self) -> Outgoing {
         let url = self
             .oauth_metadata
@@ -411,7 +373,6 @@ impl<'a> Provider<'a> {
         }
     }
 
-    /// `prepare_token_auth`.
     fn prepare_token_auth(
         &self,
         data: &mut Vec<(String, String)>,
@@ -460,7 +421,6 @@ impl<'a> Provider<'a> {
         }
     }
 
-    /// `_refresh_token`.
     fn refresh_request(&self) -> Result<Outgoing, FlowError> {
         let refresh_token = self
             .tokens
@@ -483,7 +443,6 @@ impl<'a> Provider<'a> {
         ))
     }
 
-    /// `RefreshAwareOAuthClientProvider._handle_refresh_response`.
     async fn handle_refresh_response(
         &mut self,
         response: reqwest::Response,
@@ -539,8 +498,6 @@ impl<'a> Provider<'a> {
         Ok(())
     }
 
-    /// `_perform_authorization`: the redirect, the callback and the token
-    /// request it leads to.
     async fn perform_authorization(&mut self) -> Result<Outgoing, FlowError> {
         let endpoint = self.oauth_metadata.as_ref().map_or_else(
             || format!("{}/authorize", self.authorization_base_url()),
@@ -604,7 +561,6 @@ impl<'a> Provider<'a> {
         ))
     }
 
-    /// `_handle_token_response`.
     async fn handle_token_response(
         &mut self,
         response: reqwest::Response,
@@ -653,7 +609,6 @@ impl<'a> Provider<'a> {
     }
 }
 
-/// `handle_registration_response`.
 async fn registration_response(
     response: reqwest::Response,
 ) -> Result<ClientInformation, FlowError> {
@@ -678,8 +633,6 @@ async fn registration_response(
         })
 }
 
-/// Reference `_classify_refresh_error`: the reason, and whether the refresh
-/// token itself was refused.
 async fn classify_refresh_error(status: u16, response: reqwest::Response) -> (String, bool) {
     let fallback = format!("HTTP {status}");
     let Some(payload) = response
@@ -712,8 +665,6 @@ async fn classify_refresh_error(status: u16, response: reqwest::Response) -> (St
     )
 }
 
-/// `urllib.parse.urlencode`, which also writes httpx's form body
-/// (`urlencode(data, doseq=True)` over string values).
 fn urlencode<N: AsRef<str>, V: AsRef<str>>(pairs: &[(N, V)]) -> String {
     pairs
         .iter()
@@ -735,14 +686,11 @@ fn random_bytes(count: usize) -> Result<Vec<u8>, FlowError> {
     Ok(bytes)
 }
 
-/// `PKCEParameters.generate`'s verifier: 128 characters drawn uniformly from
-/// the unreserved set.
 fn code_verifier() -> Result<String, FlowError> {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
     let mut verifier = String::with_capacity(128);
     while verifier.len() < 128 {
         for byte in random_bytes(256)? {
-            // 256 = 3 * 66 + 58: rejecting the top 58 keeps the draw uniform.
             if usize::from(byte) < ALPHABET.len() * 3 && verifier.len() < 128 {
                 verifier.push(char::from(ALPHABET[usize::from(byte) % ALPHABET.len()]));
             }
@@ -751,7 +699,6 @@ fn code_verifier() -> Result<String, FlowError> {
     Ok(verifier)
 }
 
-/// `secrets.token_urlsafe(count)`.
 fn token_urlsafe(count: usize) -> Result<String, FlowError> {
     Ok(URL_SAFE_NO_PAD.encode(random_bytes(count)?))
 }

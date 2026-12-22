@@ -1,59 +1,21 @@
-//! The prompt files a setting names, and the chain that resolves one.
-//!
-//! A prompt identifier is a bare filename. Resolution prefers a `.md` file in a
-//! project prompt directory, then one in a user prompt directory, then the
-//! built-in of that name, which is the order `load_prompt` walks in the
-//! reference. An identifier that matches nothing is an error naming the setting,
-//! the value, the built-ins and the directories searched, because the operator
-//! typed the value and has to be told which of the four it should have been.
-//!
-//! The built-in texts are this port's own prose. `NOTICE` forbids shipping the
-//! reference's, and a prompt is functional rather than decorative here, so each
-//! one is written to cover the same directives as its counterpart and the
-//! divergence is recorded in `docs/parity.md`.
-//!
-//! Reference: `vibe/core/prompts/__init__.py` at the pinned commit.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A prompt this crate ships, addressable by the identifier a setting carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UtilityPrompt {
-    /// The wrapper the system prompt puts around the `AGENTS.md` documents,
-    /// with a `$sections` placeholder for them.
     AgentsDoc,
-    /// The compaction request, sent as a user message on the live transcript.
     Compact,
-    /// The system message the dedicated fallback summarizer runs under.
     CompactSystem,
-    /// The marker an older build wrote in front of an injected summary. It is
-    /// read as a filter and never sent to a model.
     CompactSummaryPrefix,
-    /// The project context a session opened in a dangerous directory gets
-    /// instead of a Git scan, with `$reason` and `$abs_path` placeholders.
     DangerousDirectory,
-    /// The project context block, with `$abs_path` and `$git_status`
-    /// placeholders.
     ProjectContext,
-    /// The system message the worktree naming model runs under
-    /// (`vibe/core/prompts/worktree_name.md` upstream; this text is this
-    /// repository's own).
     WorktreeName,
-    /// The system message the session title model runs under
-    /// (`vibe/core/prompts/session_title.md` upstream; this text is this
-    /// repository's own).
     SessionTitle,
-    /// The system message a turn summary runs under. Only reachable here as a
-    /// bundled file a `system_prompt_id` can name.
     TurnSummary,
-    /// The system message an image description runs under. Only reachable here
-    /// as a bundled file a `system_prompt_id` can name.
     VisionDescribe,
 }
 
 impl UtilityPrompt {
-    /// Every prompt this crate ships, in the reference's declaration order.
     pub const ALL: [Self; 10] = [
         Self::AgentsDoc,
         Self::Compact,
@@ -67,7 +29,6 @@ impl UtilityPrompt {
         Self::WorktreeName,
     ];
 
-    /// The identifier this prompt answers to, which is what a setting names.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -84,8 +45,6 @@ impl UtilityPrompt {
         }
     }
 
-    /// The shipped text, trimmed the way the reference trims every prompt it
-    /// reads.
     #[must_use]
     pub fn text(self) -> &'static str {
         match self {
@@ -105,15 +64,12 @@ impl UtilityPrompt {
     }
 }
 
-/// Why a prompt identifier resolved to nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptFileError {
-    /// The value is not a bare filename, so it can never name a prompt file.
     InvalidId {
         setting_name: String,
         prompt_id: String,
     },
-    /// No directory and no built-in carries that identifier.
     Missing {
         setting_name: String,
         prompt_id: String,
@@ -177,19 +133,6 @@ fn quoted(values: &[String]) -> String {
         .join(", ")
 }
 
-/// The text `prompt_id` resolves to, searching `directories` in order before
-/// falling back to `builtins`.
-///
-/// `directories` is the project prompt directories followed by the user ones, so
-/// a project override wins over a user one and both win over the built-in. The
-/// identifier is matched case-sensitively against a directory and lowercased
-/// against the built-ins, which is what the reference does.
-///
-/// # Errors
-///
-/// Returns [`PromptFileError::InvalidId`] when the value carries a path separator or
-/// names a directory traversal, and [`PromptFileError::Missing`] when nothing
-/// answers to it.
 pub fn load_prompt(
     prompt_id: &str,
     setting_name: &str,
@@ -203,18 +146,6 @@ pub fn load_prompt(
     resolve_prompt(prompt_id, setting_name, directories, &builtins)
 }
 
-/// Reference `load_prompt` over its `builtins` mapping, given as the lowercase
-/// identifiers it is keyed by and the texts they answer with, the first entry
-/// of an identifier winning.
-///
-/// A file in a directory wins, found under the identifier with its suffix
-/// replaced by `.md` as `Path.with_suffix` replaces it and read the way
-/// `read_safe` reads it. Then a builtin, matched case-insensitively.
-///
-/// # Errors
-///
-/// [`PromptFileError::InvalidId`] for an identifier that is not a bare file
-/// name, [`PromptFileError::Missing`] for one nothing answers to.
 pub(crate) fn resolve_prompt(
     prompt_id: &str,
     setting_name: &str,
@@ -244,19 +175,12 @@ pub(crate) fn resolve_prompt(
     })
 }
 
-/// A prompt file decoded as the reference's `read_safe` decodes it, stripped.
 fn read_prompt_file(path: &Path) -> Option<String> {
     let bytes = fs::read(path).ok()?;
     let decoded = crate::workspace::text_file::decode(&bytes);
     Some(crate::pycompat::strip(&decoded.text).to_owned())
 }
 
-/// Reference `_validate_prompt_id`: a prompt identifier is a bare file name.
-///
-/// # Errors
-///
-/// [`PromptFileError::InvalidId`] for an empty value, `.`, `..`, or a value
-/// holding a path separator.
 fn validate_prompt_id(prompt_id: &str, setting_name: &str) -> Result<(), PromptFileError> {
     if prompt_id.is_empty()
         || prompt_id == "."
@@ -272,16 +196,11 @@ fn validate_prompt_id(prompt_id: &str, setting_name: &str) -> Result<(), PromptF
     Ok(())
 }
 
-/// The file name `Path(prompt_id).with_suffix(".md")` names: the identifier's
-/// own suffix, if it has one, is replaced rather than extended, so `cli.v2`
-/// looks for `cli.md`.
 pub(crate) fn with_md_suffix(prompt_id: &str) -> String {
     let suffix = python_suffix(prompt_id);
     format!("{}.md", &prompt_id[..prompt_id.len() - suffix.len()])
 }
 
-/// `PurePath.suffix` of a single name: from its last dot, when that dot is
-/// neither the first nor the last character.
 fn python_suffix(name: &str) -> &str {
     match name.rfind('.') {
         Some(index) if index > 0 && index + 1 < name.len() => &name[index..],
@@ -289,13 +208,10 @@ fn python_suffix(name: &str) -> &str {
     }
 }
 
-/// `PurePath.stem` of a single name.
 fn python_stem(name: &str) -> &str {
     &name[..name.len() - python_suffix(name).len()]
 }
 
-/// Every identifier the searched directories do carry, sorted and deduplicated,
-/// so the error can list what the operator could have typed instead.
 fn available_ids(directories: &[PathBuf]) -> Vec<String> {
     let mut found: Vec<String> = directories
         .iter()

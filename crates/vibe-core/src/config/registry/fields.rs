@@ -1,10 +1,3 @@
-//! The declarations themselves: one [`FieldSpec`] per configuration field,
-//! with the schema fragments and JSON defaults they carry.
-//!
-//! A pure data table. Field names, merge strategies, merge keys, editor kinds,
-//! the popular set and default values are behavioral observations taken from
-//! the pinned reference; descriptions are original prose.
-
 use super::{
     FieldDefault, FieldKind, FieldSpec, MergeStrategy, UNPINNED_ACTIVE_MODEL,
     UNSET_AUTO_COMPACT_THRESHOLD,
@@ -19,7 +12,6 @@ const DEEP_MERGE: MergeStrategy = MergeStrategy::DeepMerge;
 
 const OTEL_REDACTION_VALUES: &[&str] = &["default", "none", "strict"];
 
-/// One provider entry, as `providers` and the two voice provider lists carry it.
 const PROVIDER_ITEMS: &str = r#"{
     "type": "array",
     "items": {
@@ -43,8 +35,6 @@ const PROVIDER_ITEMS: &str = r#"{
     }
 }"#;
 
-/// `models` is written as an array and read back as a map keyed by alias, so
-/// both forms are accepted here.
 const MODEL_ITEMS: &str = r#"{
     "type": ["array", "object"],
     "items": {
@@ -87,10 +77,6 @@ const COMPACTION_MODEL: &str = r#"{
     }
 }"#;
 
-/// `routed_model_config` is written by the experiments layer as the JSON text
-/// of a model definition and read back as the definition itself, so both forms
-/// validate. Reference `_coerce_routed_model_config` is the coercion, and
-/// [`crate::config`] runs it before the merged document is finalized.
 const ROUTED_MODEL_CONFIG: &str = r#"{
     "type": ["object", "string", "null"],
     "required": ["name", "provider"],
@@ -110,9 +96,6 @@ const ROUTED_MODEL_CONFIG: &str = r#"{
     }
 }"#;
 
-/// `routed_extra_models` is written by the experiments layer as the JSON text
-/// of a list of model definitions and read back as the list itself, so both
-/// forms validate. Reference `_coerce_routed_extra_models` is the coercion.
 const ROUTED_EXTRA_MODELS: &str = r#"{
     "type": ["array", "string"],
     "items": {"type": "object"}
@@ -163,9 +146,6 @@ const TTS_PROVIDER_ITEMS: &str = r#"{
     }
 }"#;
 
-/// `response_format` carries the closed vocabulary the reference declares as
-/// its `SpeechOutputFormat` literal, so a settings surface offers exactly the
-/// containers the speech endpoint answers with rather than a free string.
 const TTS_MODEL_ITEMS: &str = r#"{
     "type": "array",
     "items": {
@@ -184,8 +164,6 @@ const TTS_MODEL_ITEMS: &str = r#"{
     }
 }"#;
 
-/// `tools` is keyed by tool name and every tool declares its own options, so
-/// only the shape is published.
 const TOOL_SETTINGS: &str = r#"{
     "type": "object",
     "additionalProperties": {"type": "object"}
@@ -217,7 +195,6 @@ const UTILITY_MODELS: &str = r#"{
     }
 }"#;
 
-/// Reference `UtilityModelsConfig()`: no feature names a model.
 const DEFAULT_UTILITY_MODELS: &str = r#"{"title": "", "smart_approve": ""}"#;
 
 const EXPERIMENTS: &str = r#"{
@@ -229,7 +206,6 @@ const EXPERIMENTS: &str = r#"{
     }
 }"#;
 
-/// The two providers the reference ships.
 pub(super) const DEFAULT_PROVIDERS: &str = r#"[
     {
         "name": "mistral",
@@ -261,8 +237,6 @@ pub(super) const DEFAULT_PROVIDERS: &str = r#"[
     }
 ]"#;
 
-/// The two models the reference ships, in the persisted array form. A field
-/// the reference leaves unset is absent rather than null: TOML has no null.
 const DEFAULT_MODELS: &str = r#"[
     {
         "name": "mistral-vibe-cli-latest",
@@ -333,8 +307,6 @@ const DEFAULT_TTS_MODELS: &str = r#"[
 
 const DEFAULT_PROJECT_CONTEXT: &str = r#"{"default_commit_count": 5, "timeout_seconds": 2.0}"#;
 
-/// `save_dir` is empty in the declaration and resolved under the vibe home when
-/// the configuration loads, as the reference resolves it from `SESSION_LOG_DIR`.
 const DEFAULT_SESSION_LOGGING: &str =
     r#"{"save_dir": "", "session_prefix": "session", "enabled": true, "generate_titles": true}"#;
 
@@ -346,7 +318,6 @@ const DEFAULT_EXPERIMENTS: &str = r#"{
 
 const EMPTY_LIST: &str = "[]";
 
-/// The JSON Schema for one `mcp_servers` entry, which no field kind describes.
 const MCP_SERVER_ITEMS: &str = r#"{
     "type": "array",
     "items": {
@@ -380,7 +351,6 @@ const MCP_SERVER_ITEMS: &str = r#"{
     }
 }"#;
 
-/// The JSON Schema for one `connectors` entry.
 const CONNECTOR_ITEMS: &str = r#"{
     "type": "array",
     "items": {
@@ -395,10 +365,7 @@ const CONNECTOR_ITEMS: &str = r#"{
     }
 }"#;
 
-/// Every configuration field the reference declares, in declaration order, plus
-/// the fields only this port publishes.
 pub static FIELDS: &[FieldSpec] = &[
-    // Models
     FieldSpec::declared("active_model", FieldKind::Str, REPLACE)
         .popular()
         .published(
@@ -492,7 +459,6 @@ pub static FIELDS: &[FieldSpec] = &[
         "Speech model definitions.",
         TTS_MODEL_ITEMS,
     ),
-    // Tools
     FieldSpec::declared("tools", FieldKind::Complex, DEEP_MERGE).published(
         FieldDefault::None,
         "Per-tool settings, keyed by tool name.",
@@ -530,7 +496,6 @@ pub static FIELDS: &[FieldSpec] = &[
         "Persistent connector enablement preferences.",
         CONNECTOR_ITEMS,
     ),
-    // Agents
     FieldSpec::declared("agent_paths", FieldKind::List, CONCAT).published(
         FieldDefault::Strings(&[]),
         "Extra directories to load agent profiles from.",
@@ -568,7 +533,6 @@ pub static FIELDS: &[FieldSpec] = &[
         "Start sessions under the smart-approve agent, which also offers it.",
         "",
     ),
-    // Skills
     FieldSpec::declared("skill_paths", FieldKind::List, CONCAT).published(
         FieldDefault::Strings(&[]),
         "Extra directories to load skills from.",
@@ -594,7 +558,6 @@ pub static FIELDS: &[FieldSpec] = &[
         "Experimental: also load workspace skills published by the Mistral registry.",
         "",
     ),
-    // Internal
     FieldSpec::declared("enable_otel", FieldKind::Bool, REPLACE).published(
         FieldDefault::Bool(false),
         "Export OpenTelemetry spans.",
@@ -617,7 +580,6 @@ pub static FIELDS: &[FieldSpec] = &[
         "Console the browser sign-in flow opens.",
         "",
     ),
-    // Top-level scalars
     FieldSpec::declared("theme", FieldKind::Enum, REPLACE)
         .choices(&THEME_VALUES)
         .popular()
@@ -820,7 +782,6 @@ pub static FIELDS: &[FieldSpec] = &[
         "Lowest severity written to the session log; LOG_LEVEL and /log-level take precedence.",
         r#"{"type": ["string", "null"]}"#,
     ),
-    // Nested configs
     FieldSpec::declared("project_context", FieldKind::Complex, SHALLOW_MERGE).published(
         FieldDefault::Json(DEFAULT_PROJECT_CONTEXT),
         "How much repository context is gathered.",
@@ -836,10 +797,6 @@ pub static FIELDS: &[FieldSpec] = &[
         "Remote experiment service settings.",
         EXPERIMENTS,
     ),
-    // Fields only this port declares. Each is a recorded divergence rather than
-    // a mapping onto a reference field: `thinking` is per-model upstream, and
-    // the remaining three name no reference field at all. The reasons are written
-    // out in the divergence table of `docs/parity.md`.
     FieldSpec::declared("thinking", FieldKind::Enum, REPLACE)
         .local()
         .choices(&ThinkingLevel::NAMES)

@@ -1,27 +1,3 @@
-//! Replays the tool-directory corpus captured from the pinned reference.
-//!
-//! Up to the v2 line the reference read `<tools-dir>/prompts/<name>.md`
-//! overrides from the `tool_paths` entries and the project and user tool
-//! directories, and the corpus recorded which file won. The v3 line deleted
-//! custom tools, `tool_paths` and those overrides with them, so
-//! `scripts/parity/tool_descriptions.py` now records the successor over the
-//! same kind of scratch tree: the tool directories the session lists, the
-//! files the reference reports there as having no effect (by the branch that
-//! reported each, never its sentence), and whether every builtin tool the tree
-//! is named after still publishes its packaged description.
-//!
-//! This module rebuilds the tree, answers the same three observations from
-//! the port, and replays them through a [`Tally`]. The port still resolves
-//! `tool_paths` and the override files and reports no ignored file, so those
-//! two observations differ in every scenario; the ledger holds them as gaps
-//! of row 4 until the port follows the reference.
-//!
-//! Every file in the corpus is this repository's own text, and every path is a
-//! label relative to the scratch tree, so nothing the reference authored is
-//! committed here. The replay runs unconditionally. Only
-//! [`the_committed_corpus_still_matches_the_pinned_reference`] needs the
-//! checkout, and it skips when the checkout is absent or off-pin.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,15 +15,9 @@ use super::{SearchInputs, read_overrides, search_paths};
 
 const CORPUS_RELATIVE: &str = "crates/vibe-core/tests/tool-descriptions/corpus.json";
 const CAPTURE_SCRIPT: &str = "scripts/parity/tool_descriptions.py";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 2;
-/// The scenario floor, so a corpus regenerated against a broken capture cannot
-/// pass as a green run by recording almost nothing.
 const MINIMUM_SCENARIOS: usize = 7;
 
-/// Why the port departs from the reference here: it still reads what v3
-/// stopped reading.
 const OVERRIDES_KEPT: &str = "the port still honors `tool_paths` and the \
      `<tools-dir>/prompts/<name>.md` description overrides that v3 removed together with custom \
      tools (scripts/parity/tool_descriptions.py), so a tree file still redescribes a builtin here";
@@ -55,9 +25,6 @@ const IGNORED_UNREPORTED: &str = "the port still honors `tool_paths` and the too
      overrides that v3 removed, so it reports none of the custom tool modules or the former \
      `task` description override that v3 lists as having no effect";
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[
     Note {
         scenarios: &["*"],
@@ -78,11 +45,8 @@ struct Corpus {
     reference: Reference,
     #[expect(dead_code, reason = "the note documents the file for its readers")]
     note: String,
-    /// Where the scratch vibe home sits, and therefore where the user tool
-    /// directory hangs off.
     vibe_home: String,
     tree: Tree,
-    /// The tree's description stems that name a builtin tool of the reference.
     redescribable: Vec<String>,
     scenarios: Vec<Scenario>,
 }
@@ -96,12 +60,8 @@ struct Reference {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Tree {
-    /// Every file the capture authored, keyed by its tree-relative label.
     files: BTreeMap<String, String>,
-    /// Paths where a directory stands in for a file, which is the one spelling
-    /// of "cannot be read" every host and every privilege level agrees on.
     obstructions: Vec<String>,
-    /// Directories the tree needs beyond the ones its files imply.
     directories: Vec<String>,
 }
 
@@ -110,8 +70,6 @@ struct Tree {
 struct Scenario {
     name: String,
     scenario: Inputs,
-    /// The tool directories, the ignored files and the description verdict,
-    /// compared as one observation.
     observed: Value,
 }
 
@@ -120,7 +78,6 @@ struct Scenario {
 struct Inputs {
     sources: Vec<String>,
     trusted: bool,
-    /// Read by this port only: the reference dropped the setting at v3.
     tool_paths: Vec<String>,
 }
 
@@ -149,11 +106,6 @@ fn corpus() -> Corpus {
     corpus
 }
 
-/// The scratch tree, rebuilt from the corpus under a temporary root.
-///
-/// The root is canonicalized before anything is written, because the port keeps
-/// an entry it cannot canonicalize as written and a label comparison against a
-/// symlinked temporary directory would then diff the host rather than the port.
 struct Scratch {
     _temporary: tempfile::TempDir,
     root: PathBuf,
@@ -183,7 +135,6 @@ impl Scratch {
         }
     }
 
-    /// `path` as the tree-relative label the corpus spells it with.
     fn label(&self, path: &Path) -> String {
         path.strip_prefix(&self.root)
             .unwrap_or_else(|_| panic!("{} resolved outside the scratch tree", path.display()))
@@ -206,7 +157,6 @@ fn sources_of(inputs: &Inputs) -> BTreeSet<ConfigSource> {
         .collect()
 }
 
-/// What this port answers for one scenario, in the corpus's observation shape.
 fn port_observation(scratch: &Scratch, corpus: &Corpus, inputs: &Inputs) -> Value {
     let harness = HarnessFiles::new(
         ConfigPaths {
@@ -219,8 +169,6 @@ fn port_observation(scratch: &Scratch, corpus: &Corpus, inputs: &Inputs) -> Valu
     );
     let projects = harness.project_tools_dirs();
     let user = harness.user_tools_dirs();
-    // The project directories, then the user ones, deduplicated once resolved,
-    // as the reference's session runtime lists them.
     let mut tool_dirs: Vec<PathBuf> = Vec::new();
     for directory in projects.iter().chain(&user) {
         let resolved =
@@ -242,7 +190,6 @@ fn port_observation(scratch: &Scratch, corpus: &Corpus, inputs: &Inputs) -> Valu
         .any(|name| overrides.contains_key(name));
     json!({
         "toolDirs": tool_dirs.iter().map(|path| scratch.label(path)).collect::<Vec<_>>(),
-        // The port lists no tool-directory file as ignored: it reads them all.
         "ignored": [],
         "descriptionsUnchanged": unchanged,
     })
@@ -318,13 +265,6 @@ fn the_tool_directories_and_ignored_files_match_the_reference() {
     tally.conclude("tool descriptions parity:");
 }
 
-/// Recaptures against the local checkout and asserts the committed corpus is
-/// still what the pinned reference answers.
-///
-/// This is the only test here that needs the checkout, and it skips naming the
-/// pin and the way back when the checkout is absent or off-pin. Everything
-/// above replays regardless, which is what keeps a missing checkout from
-/// failing `cargo test`.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     let Some(root) = crate::parity::replay::pinned_reference("tool descriptions") else {

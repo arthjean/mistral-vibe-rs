@@ -1,6 +1,3 @@
-//! Where a path argument lands, and the capability handle it is reached
-//! through.
-
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,17 +8,6 @@ use super::{Workspace, WorkspaceError};
 use crate::platform::{expand_home, resolve_lenient};
 
 impl Workspace {
-    /// Where a file tool's path argument lands: relative to the root when it
-    /// resolves inside it, and absolute when it resolves anywhere else.
-    ///
-    /// Reference `resolve_tool_path` expands a leading `~`, anchors a relative
-    /// path on the working directory and resolves links, and the tool then
-    /// reaches whatever that names. Whether it may is the permission chain's
-    /// question, answered before the tool runs: a path outside every trusted
-    /// root raises an `outside_directory` requirement there, and the session
-    /// scratchpad is granted outright. This is the one place that lets a path
-    /// past the root, and only the file tools and the checkpoint log their
-    /// edits feed call it; every other surface stays on [`Self::confined`].
     pub(crate) fn located(
         &self,
         requested: &Path,
@@ -47,13 +33,6 @@ impl Workspace {
         })
     }
 
-    /// The capability handle a located path is reached through, and the path
-    /// relative to it.
-    ///
-    /// A relative path is the workspace's own. An absolute one was placed
-    /// outside the root by [`Self::located`], already resolved, and is reached
-    /// through a handle on its filesystem root, so every operation below stays
-    /// the same code whichever side of the root it lands on.
     pub(super) fn dir_for(&self, located: &Path) -> Result<(Arc<Dir>, PathBuf), WorkspaceError> {
         if !located.is_absolute() {
             return Ok((self.directory.clone(), located.to_path_buf()));
@@ -99,8 +78,6 @@ impl Workspace {
         }) {
             return Err(WorkspaceError::OutsideRoot(requested.to_path_buf()));
         }
-        // `Dir::canonicalize` answers relative to the confined root, so it
-        // never carries a verbatim prefix and needs no `platform` helper.
         let relative = if must_exist || self.directory.metadata(&lexical).is_ok() {
             self.directory
                 .canonicalize(&lexical)
@@ -109,10 +86,6 @@ impl Workspace {
                     source,
                 })?
         } else {
-            // A write may target a path whose parent directories do not exist
-            // yet, so the canonicalization anchors at the deepest ancestor
-            // that does and rejoins the components below it. The escape check
-            // below still sees every rejoined component.
             let mut remainder = Vec::new();
             let mut cursor = lexical.as_path();
             loop {

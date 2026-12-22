@@ -1,18 +1,3 @@
-//! Credential provenance, storage and lifecycle.
-//!
-//! Reference `vibe/setup/auth/` and `vibe/utils/keyring.py`: the six-state
-//! provenance assessment, the OS credential store with its service-name
-//! migration, and the persistence path whose keyring failure falls back to the
-//! global dotenv instead of discarding the key. `vibe-cli` and `vibe-acp` are
-//! adapters over this module; nothing here draws a screen or speaks a wire
-//! protocol.
-//!
-//! The reference mutates `os.environ` when it persists or removes a key. This
-//! port cannot: `std::env::set_var` is `unsafe` under edition 2024 and
-//! `unsafe_code` is forbidden workspace-wide, so every operation that would
-//! touch the process environment takes the caller's environment map and edits
-//! that instead, which is also what makes the corpus replay deterministic.
-
 pub mod env_file;
 pub mod keyring;
 pub mod mcp_oauth;

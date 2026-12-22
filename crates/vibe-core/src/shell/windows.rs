@@ -1,15 +1,3 @@
-//! The PowerShell policy: how a Windows command splits, what its lists match
-//! it under, and which paths it reaches.
-//!
-//! Reference `vibe/core/tools/builtins/windows_shell.py`. PowerShell is not
-//! bash, so the reference reads it with a grammar of its own: commands split on
-//! `;`, `|`, `&`, `&&`, `||` and newlines outside quotes and groups, a
-//! subexpression or a script block contributes the commands inside it, and a
-//! backtick escapes. A command is matched under every name it can run by: as
-//! written, by its basename, without its executable suffix, and through the
-//! PowerShell alias it spells, so `rm` on a list covers `Remove-Item` and
-//! `C:\tools\rm.exe` does not.
-
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
@@ -24,10 +12,8 @@ use super::{
 };
 use crate::policy::{PermissionMode, PermissionRequirement, PermissionScope};
 
-/// The executable suffixes a Windows command name drops.
 const EXECUTABLE_SUFFIXES: [&str; 5] = [".exe", ".cmd", ".bat", ".com", ".ps1"];
 
-/// PowerShell's built-in aliases the lists are also matched through.
 const POWERSHELL_ALIASES: [(&str, &str); 30] = [
     ("ac", "add-content"),
     ("cat", "get-content"),
@@ -61,10 +47,8 @@ const POWERSHELL_ALIASES: [(&str, &str); 30] = [
     ("type", "get-content"),
 ];
 
-/// Commands whose arguments are text rather than paths.
 const NON_PATH_COMMANDS: [&str; 3] = ["echo", "write-host", "write-output"];
 
-/// Commands that take `/x` options, so such a token is not a root path.
 const SLASH_OPTION_COMMANDS: [&str; 8] = [
     "findstr", "more", "robocopy", "tree", "ver", "where", "whoami", "xcopy",
 ];
@@ -82,10 +66,6 @@ static PROVIDER_PATH: LazyLock<Option<Regex>> =
 static ATTACHED_VALUE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^-[^:=\s]+[:=](.+)$").ok());
 
-// --------------------------------------------------------------------------
-// Splitting
-// --------------------------------------------------------------------------
-
 fn flush(parts: &mut Vec<String>, buffer: &mut String) {
     let part = buffer.trim();
     if !part.is_empty() {
@@ -100,8 +80,6 @@ fn starts_with_at(characters: &[char], index: usize, text: &str) -> bool {
         .all(|(position, expected)| characters.get(position) == Some(&expected))
 }
 
-/// Where the group opened at `opening_index` closes, quotes, escapes and
-/// nested subexpressions skipped.
 fn group_end(
     characters: &[char],
     opening_index: usize,
@@ -158,8 +136,6 @@ fn group_end(
     None
 }
 
-/// The commands a PowerShell text runs: its top-level parts, then those of
-/// every subexpression and group it holds.
 pub(crate) fn split_command_parts(command: &str) -> Vec<String> {
     let characters = command.chars().collect::<Vec<_>>();
     let mut parts = Vec::new();
@@ -204,9 +180,6 @@ pub(crate) fn split_command_parts(command: &str) -> Vec<String> {
             continue;
         }
         if quote.is_none() {
-            // A script block or a parenthesized expression is kept whole in
-            // its part and read again for the commands inside it. `${` and
-            // `@{` are a variable and a hashtable, not a block.
             if matches!(character, '{' | '(')
                 && !(character == '{' && index > 0 && matches!(characters[index - 1], '$' | '@'))
             {
@@ -224,8 +197,6 @@ pub(crate) fn split_command_parts(command: &str) -> Vec<String> {
                 index += 2;
                 continue;
             }
-            // `2>&1` and `*>&1` duplicate a stream: that `&` belongs to the
-            // redirect, not to a separator.
             if matches!(character, '&' | '|' | ';' | '\n' | '\r')
                 && !(character == '&' && buffer.ends_with('>'))
             {
@@ -244,14 +215,9 @@ pub(crate) fn split_command_parts(command: &str) -> Vec<String> {
     parts
 }
 
-/// The tokens of one PowerShell part: POSIX quoting, no escape character.
 pub(crate) fn split_command_tokens(part: &str) -> Vec<String> {
     split_tokens(part, WordSplit::LiteralBackslash)
 }
-
-// --------------------------------------------------------------------------
-// Names
-// --------------------------------------------------------------------------
 
 fn strip_quotes(value: &str) -> &str {
     value.trim_matches(['"', '\''])
@@ -269,12 +235,9 @@ fn strip_executable_suffix(value: &str) -> &str {
     value
 }
 
-/// The last component of a Windows path, as `PureWindowsPath.name` reads it:
-/// after the drive, the UNC share and every separator, skipping `.`.
 pub(crate) fn windows_basename(value: &str) -> String {
     let normalized = strip_quotes(value).replace('/', "\\");
     let rest = if let Some(unc) = normalized.strip_prefix("\\\\") {
-        // `\\server\share` is the drive; only what follows it has a name.
         let mut pieces = unc.splitn(3, '\\');
         let _server = pieces.next();
         let _share = pieces.next();
@@ -290,12 +253,10 @@ pub(crate) fn windows_basename(value: &str) -> String {
         .to_owned()
 }
 
-/// The lowercased program name a Windows command token runs.
 pub(crate) fn windows_command_name(value: &str) -> String {
     strip_executable_suffix(&windows_basename(value)).to_lowercase()
 }
 
-/// The program a part invokes and its arguments, reading past a leading `&`.
 pub(crate) fn invoked_command(tokens: &[String]) -> (String, &[String]) {
     if tokens.first().map(String::as_str) == Some("&") && tokens.len() > 1 {
         return (strip_quotes(&tokens[1]).to_owned(), &tokens[2..]);
@@ -303,8 +264,6 @@ pub(crate) fn invoked_command(tokens: &[String]) -> (String, &[String]) {
     (strip_quotes(&tokens[0]).to_owned(), &tokens[1..])
 }
 
-/// The cmdlet a bare, unsuffixed alias names; `C:\tools\rm.exe` is a program,
-/// not the alias.
 fn alias_target(executable: &str) -> Option<&'static str> {
     let value = strip_quotes(executable);
     if value != windows_basename(value) || value != strip_executable_suffix(value) {
@@ -326,7 +285,6 @@ fn join_form(first: &str, rest: &[String]) -> String {
         .to_lowercase()
 }
 
-/// Every lowercased form a part is matched under.
 pub(crate) fn command_match_forms(command: &str, include_path_basename: bool) -> Vec<String> {
     let tokens = split_command_tokens(command);
     if tokens.is_empty() {
@@ -359,8 +317,6 @@ pub(crate) fn command_match_forms(command: &str, include_path_basename: bool) ->
     forms
 }
 
-/// The forms a list entry matches under: itself, and the cmdlet its alias
-/// names.
 pub(crate) fn policy_pattern_forms(pattern: &str) -> Vec<String> {
     let normalized = pattern.to_lowercase();
     let tokens = split_command_tokens(pattern);
@@ -398,8 +354,6 @@ impl ShellCommandLists {
             .map(String::as_str)
     }
 
-    /// A part that takes no argument, matched under every form against every
-    /// form of a standalone entry.
     pub(super) fn windows_denied_standalone(&self, part: &str) -> Option<&str> {
         let tokens = split_command_tokens(part);
         if tokens.is_empty() || !invoked_command(&tokens).1.is_empty() {
@@ -430,10 +384,6 @@ impl ShellCommandLists {
     }
 }
 
-// --------------------------------------------------------------------------
-// Tokens, redirections and paths
-// --------------------------------------------------------------------------
-
 pub(crate) fn looks_like_option(token: &str) -> bool {
     if token.starts_with('-') {
         return true;
@@ -452,7 +402,6 @@ pub(crate) fn looks_like_path(token: &str) -> bool {
         || value.contains(['/', '\\'])
 }
 
-/// The value an option carries after `:` or `=`, as in `-Path:C:\x`.
 pub(crate) fn attached_parameter_value(token: &str) -> Option<String> {
     if !token.starts_with('-') {
         return None;
@@ -483,12 +432,6 @@ fn home_value(environment: &[(String, String)]) -> Option<String> {
     ))
 }
 
-/// A token with the variables PowerShell would expand replaced, and whether
-/// any part of it stays dynamic.
-///
-/// `$PWD`, `$HOME` and `$env:NAME` are known; any other variable, a leftover
-/// `$` or an array subexpression is not, and a path that holds one cannot be
-/// positioned.
 pub(crate) fn expand_powershell_path(
     token: &str,
     command_cwd: &str,
@@ -547,8 +490,6 @@ pub(crate) fn expand_powershell_path(
     (value, unresolved)
 }
 
-/// The target an output redirection at `index` names, and where reading
-/// stopped. A descriptor duplication (`>&2`) names none.
 fn read_redirection_target(characters: &[char], mut index: usize) -> (Option<String>, usize) {
     if characters.get(index) == Some(&'>') {
         index += 1;
@@ -641,7 +582,6 @@ fn redirection_targets(command: &str) -> Vec<String> {
     targets
 }
 
-/// The output redirections that can write a file: `$null` and `NUL` discard.
 pub(crate) fn file_redirection_targets(command: &str) -> Vec<String> {
     redirection_targets(command)
         .into_iter()
@@ -649,9 +589,6 @@ pub(crate) fn file_redirection_targets(command: &str) -> Vec<String> {
         .collect()
 }
 
-/// The path `token` reaches outside the workspace, and whether it is
-/// dynamic: a variable that stays unexpanded, a provider other than the file
-/// system, or a drive-relative path such as `C:notes.txt`.
 fn path_reach(
     token: &str,
     context: &ShellPolicyContext,
@@ -680,8 +617,6 @@ fn path_reach(
     if !looks_like_path(&value) {
         return (None, false);
     }
-    // A drive with no root is relative to that drive's own current directory,
-    // which nothing here can know.
     let characters = value.chars().collect::<Vec<_>>();
     if !value.starts_with("\\\\")
         && characters.get(1) == Some(&':')
@@ -695,8 +630,6 @@ fn path_reach(
     )
 }
 
-/// Reference `_analyze_windows_paths`: the paths the parts reach outside the
-/// workspace, and the tokens that cannot be positioned.
 fn analyze_paths(
     parts: &[String],
     context: &ShellPolicyContext,
@@ -761,7 +694,6 @@ fn command_requirement(pattern: String, label: String) -> PermissionRequirement 
     }
 }
 
-/// Reference `_resolve_windows_permission`.
 pub(super) fn analyze_powershell(
     command: &str,
     context: &ShellPolicyContext,
@@ -785,9 +717,6 @@ pub(super) fn analyze_powershell(
         Ok(guardrails) => guardrails,
         Err(reason) => return refusal(reason),
     };
-    // The host environment with the call's overrides merged in: an override
-    // replaces a variable spelled the same way in place, and the first entry
-    // matching a name case-insensitively is the one read.
     let mut environment = crate::platform::unicode_vars().collect::<Vec<_>>();
     for (key, value) in &context.environment {
         match environment.iter_mut().find(|(existing, _)| existing == key) {
@@ -861,8 +790,6 @@ pub(super) fn analyze_powershell(
     }
 }
 
-/// Whether a PowerShell session may be a pager: reference
-/// `BashStdin.resolve_permission` for the Windows families.
 pub(super) fn runs_pager(command: &str, pagers: &[&str]) -> bool {
     expand_guardrail_commands(&split_command_parts(command), WordSplit::LiteralBackslash)
         .iter()

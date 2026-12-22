@@ -1,12 +1,9 @@
-//! What the port promises about absence, and what applying a plan does.
-
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::files::{CheckpointFiles, FileAccessError, FileStore};
 use super::lines::FileState;
 
-/// A disk held in memory, with per-path failures a test can arm.
 #[derive(Debug, Default)]
 pub(super) struct FakeFiles {
     content: RefCell<BTreeMap<String, Vec<u8>>>,
@@ -87,8 +84,6 @@ fn plan(entries: &[(&str, Option<&str>)]) -> Vec<(String, FileState)> {
         })
         .collect()
 }
-
-// -- US-131: the port ---------------------------------------------------------
 
 #[test]
 fn a_path_with_nothing_at_it_reads_as_absent_rather_than_failing() {

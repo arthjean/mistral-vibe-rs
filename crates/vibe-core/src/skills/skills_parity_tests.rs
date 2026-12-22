@@ -1,37 +1,3 @@
-//! Differential oracle for the skills surface.
-//!
-//! `scripts/parity/skills.py` drives the reference's own parser, schema,
-//! manager, registry store and registry manifests over synthetic inputs and
-//! records what each one answers. This module replays that corpus, family by
-//! family, against what the port answers today.
-//!
-//! The corpus is committed and replayed unconditionally: it carries
-//! scenario-supplied values, field names, verdicts, counts and digests, and no
-//! reference-authored sentence, which is what `NOTICE` allows. Only the live
-//! recapture probe skips, and it names the pin and the way back when it does.
-//!
-//! Every comparison is one unit of a [`Tally`], named `<family>/<case>` with
-//! the compared field as its pointer, and a comparison that departs is
-//! admitted only by a typed entry of [`LEDGER`] that counts it exactly: a
-//! decided divergence naming its "Accepted divergences" row, or a gap of row
-//! 28 the port still owes. An entry that stops reproducing fails the replay.
-//! `frontmatter`, `metadata` and `projection` compare the parser,
-//! the schema and the wire summary. `discovery` and `filtering` compare the
-//! roots, the scope each one publishes and the two filter keys: the wiring
-//! reproduced here is `WorkspaceService::skill_discovery`, which resolves the
-//! roots through `search_paths` and hands them plus the filters to
-//! `discover_extensions`. The `builtins` block compares structure and
-//! vocabulary for equality and the two prose digests for permanent
-//! inequality, which is the `NOTICE` boundary enforced mechanically. `store`
-//! and `manifest` compare the registry store and the manifests over a scratch
-//! store root per case; the store's fallback description is this port's own
-//! prose, masked in the trees the way the capture masks the reference's and
-//! held permanently unequal by digest. The six families that measure what a
-//! session loads and the registry lifecycle behind it are replayed by
-//! `skills_registry_parity_tests`. The former `command` family is gone since
-//! schema version 2: the reference deleted the parser it measured, and the
-//! capture script's docstring names where a slash invocation resolves now.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -59,23 +25,14 @@ use crate::text::hex_encode;
 
 const CORPUS_RELATIVE: &str = "crates/vibe-core/tests/skills/corpus.json";
 const CAPTURE_SCRIPT: &str = "scripts/parity/skills.py";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 2;
-/// The scenario floor the skills-parity PRD commits to, so a regeneration that
-/// captured almost nothing fails instead of reporting a clean but empty run.
 const MINIMUM_SCENARIOS: usize = 120;
 
-/// Why most families depart at v3: the port seeds two builtins the reference
-/// no longer has.
 const BUILTINS_SEEDED: &str = "v3 ships its builtin skills as the packaged `vibe` plugin, \
      named `vibe:<skill>` (vibe/plugins/builtins/vibe/, resolved by vibe/app_server/_plugins.py), \
      and `SkillManager` seeds and reserves none, while this port still seeds `vibe` and \
      `skill-creator` under bare names into every catalog it discovers";
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[
     Note {
         scenarios: &["metadata/compatibility-501-chars"],
@@ -117,13 +74,6 @@ const DEBT_NOTES: &[Note] = &[
     },
 ];
 
-/// Every comparison this port answers otherwise, typed and counted across the
-/// replay. A scenario is named `<family>/<case>`, a pointer `/<field>`.
-///
-/// `discovery/legacy-extensions-root-unread` also differs by the deprecated
-/// root "A deprecated user skills root" decides; the builtin gap covers the
-/// whole catalog comparison until it closes, and the decided entry returns
-/// with it.
 const LEDGER: &[PatternDivergence] = &[PatternDivergence {
     scenario: "store/fallbackDescription",
     pointer: "/digest",
@@ -136,10 +86,6 @@ const LEDGER: &[PatternDivergence] = &[PatternDivergence {
                  `{fallbackDescription}` on both sides, and the two digests stay unequal",
 }];
 
-// --------------------------------------------------------------------------
-// The corpus
-// --------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Corpus {
@@ -147,8 +93,6 @@ struct Corpus {
     reference: Reference,
     #[expect(dead_code, reason = "the note documents the file for its readers")]
     note: String,
-    /// The builtin catalog by digest only: the structure is compared for
-    /// equality and the prose digests for permanent inequality.
     builtins: Builtins,
     frontmatter: Vec<FrontmatterCase>,
     metadata: Vec<MetadataCase>,
@@ -202,8 +146,6 @@ struct Digested {
 struct FrontmatterCase {
     case: String,
     content: String,
-    /// `boundary`, `yaml` or `mapping` when the reference rejected the
-    /// document; absent when it parsed.
     #[serde(default)]
     error: Option<String>,
     #[serde(default)]
@@ -226,7 +168,6 @@ struct MetadataCase {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DiscoveryScenario {
     case: String,
-    /// The scenario root the session opens in, `project` unless it says.
     #[serde(default)]
     cwd: Option<String>,
     skill_paths: Vec<String>,
@@ -235,8 +176,6 @@ struct DiscoveryScenario {
     project_trusted: bool,
     symlinks: Vec<SymlinkSpec>,
     tree: BTreeMap<String, BTreeMap<String, String>>,
-    /// The resolved search roots the reference walked, as `[label, relative]`
-    /// pairs.
     search_paths: Vec<Vec<String>>,
     published: Vec<PublishedSkill>,
     issues: Vec<RecordedIssue>,
@@ -255,9 +194,6 @@ struct SymlinkSpec {
 struct PublishedSkill {
     name: String,
     source: String,
-    /// `project` for a skill found under a project harness root and `global`
-    /// for a configured or user root, since v2.25.0
-    /// (`vibe/core/skills/manager.py:86-115`).
     scope: String,
     root: Option<String>,
     rel_path: Option<String>,
@@ -281,10 +217,6 @@ struct FilteringCase {
     disabled_skills: Vec<String>,
     kept: Vec<String>,
     custom_skills_count: usize,
-    /// Always true upstream, and structural here: the filter runs inside
-    /// `discover_extensions`, which is the same call the `skill` tool makes, so
-    /// `a_filtered_skill_is_invisible_to_the_skill_tool` proves it rather than
-    /// this replay.
     #[expect(
         dead_code,
         reason = "proven by a behavior test rather than by the replay"
@@ -303,14 +235,10 @@ struct ProjectionCase {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StoreFamily {
-    /// The store's fallback description, reference-authored prose recorded by
-    /// digest and masked as `{fallbackDescription}` in the recorded trees.
     fallback_description: Digested,
     cases: Vec<StoreCase>,
 }
 
-/// One store scenario. The record is heterogeneous by `op`, so every
-/// field beyond the two discriminants is optional.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StoreCase {
@@ -324,15 +252,12 @@ struct StoreCase {
     item: Option<Value>,
     #[serde(default)]
     name: Option<String>,
-    /// Materializations replayed before the operation, as `{item, name}`
-    /// records.
     #[serde(default)]
     prior: Option<Vec<Value>>,
     #[serde(default)]
     fail_write: Option<bool>,
     #[serde(default)]
     active: Option<Vec<(String, i64)>>,
-    /// The set a concurrent claim answers when the prune re-reads it.
     #[serde(default)]
     recheck: Option<Vec<(String, i64)>>,
     #[serde(default)]
@@ -351,8 +276,6 @@ struct StoreCase {
     surviving: Option<Vec<String>>,
 }
 
-/// One manifest scenario, heterogeneous the same way and dispatched on its
-/// case name, because each one drives a different manifest operation.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ManifestCase {
@@ -408,19 +331,11 @@ fn corpus() -> Corpus {
     corpus
 }
 
-// --------------------------------------------------------------------------
-// The ledger
-// --------------------------------------------------------------------------
-
-/// Records every comparison of one family, so a family reports a count and
-/// the replay's [`Tally`] later accounts for each one.
 #[derive(Default)]
 pub(super) struct Report {
     comparisons: Vec<Comparison>,
 }
 
-/// One comparison: the scenario `<family>/<case>`, the compared field, both
-/// sides as they serialize, and whether they agreed.
 struct Comparison {
     scenario: String,
     field: String,
@@ -430,10 +345,6 @@ struct Comparison {
 }
 
 impl Report {
-    /// Records one comparison. The two sides are compared as the values they
-    /// serialize to, which is what the replay's tally reads; a pair whose
-    /// typed comparison disagrees with that fails here, since the tally would
-    /// otherwise count what the typed comparison did not.
     pub(super) fn check<T: PartialEq + std::fmt::Debug + serde::Serialize>(
         &mut self,
         family: &str,
@@ -460,8 +371,6 @@ impl Report {
     }
 }
 
-/// Prints how much of `family` conforms, hands its comparisons to the replay's
-/// tally, and returns how many it compared.
 pub(super) fn settle(report: Report, family: &str) -> usize {
     let total = report.comparisons.len();
     let conformant = report
@@ -475,19 +384,10 @@ pub(super) fn settle(report: Report, family: &str) -> usize {
 }
 
 std::thread_local! {
-    /// The comparisons every family [`settle`]d on this thread, which the
-    /// replay's tally accounts for once every family ran.
     static COMPARISONS: std::cell::RefCell<Vec<Comparison>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-// --------------------------------------------------------------------------
-// The discovery adapter
-// --------------------------------------------------------------------------
-
-/// What one side published for one skill, on the fields both sides model:
-/// name, source, scope, root label, root-relative path, user invocability and
-/// description.
 type CatalogAnswer = (
     Vec<(String, String)>,
     Vec<(
@@ -503,8 +403,6 @@ type CatalogAnswer = (
     usize,
 );
 
-/// The wire spelling of a serialized vocabulary word, for comparing the
-/// port's enums against the strings the corpus records.
 pub(super) fn vocabulary<T: Serialize>(value: T) -> String {
     serde_json::to_value(value)
         .ok()
@@ -546,8 +444,6 @@ fn expected_catalog(scenario: &DiscoveryScenario) -> CatalogAnswer {
     )
 }
 
-/// The scenario's own spelling of a root, with `${label}` standing for the
-/// materialized directory the capture script anchored the entry on.
 pub(super) fn substitute(entry: &str, roots: &BTreeMap<String, PathBuf>) -> String {
     let mut rendered = entry.to_owned();
     for (label, root) in roots {
@@ -559,8 +455,6 @@ pub(super) fn substitute(entry: &str, roots: &BTreeMap<String, PathBuf>) -> Stri
     rendered
 }
 
-/// The label and root-relative path of `path`, against the scenario roots. The
-/// root itself is spelled `.`, which is how the capture script records it.
 pub(super) fn label_path(
     path: &Path,
     roots: &BTreeMap<String, PathBuf>,
@@ -579,14 +473,8 @@ pub(super) fn label_path(
     None
 }
 
-/// The port's answer for one discovery scenario, produced by materializing the
-/// scenario tree and running `discover_extensions` over the roots the two
-/// production call sites wire today. [`None`] when the platform cannot build
-/// the scenario, which only symlink creation can cause.
 fn discovery_answer(scenario: &DiscoveryScenario) -> Option<CatalogAnswer> {
     let scratch = tempfile::tempdir().expect("a scratch directory is available");
-    // The scratch root is canonicalized so the resolved paths `parse_skill`
-    // now records still strip against the scenario roots.
     let scratch_root =
         crate::platform::canonicalize(scratch.path()).expect("the scratch directory resolves");
     let mut roots: BTreeMap<String, PathBuf> = BTreeMap::new();
@@ -621,12 +509,6 @@ fn discovery_answer(scenario: &DiscoveryScenario) -> Option<CatalogAnswer> {
         }
     }
 
-    // The production wiring, verbatim: `WorkspaceService::skill_discovery`
-    // resolves the roots through `search_paths` over the configured entries and
-    // the project directories a trusted workspace contributes, then
-    // `discover_extensions` seeds the builtin catalog ahead of the walk and
-    // filters the result with the two keys. The scenario's `home` stands in for
-    // the operator's home and `home/.vibe` for the Vibe home.
     let cwd = roots[scenario.cwd.as_deref().unwrap_or("project")].clone();
     let projects = if scenario.project_trusted {
         vec![cwd.clone()]
@@ -672,10 +554,6 @@ fn discovery_answer(scenario: &DiscoveryScenario) -> Option<CatalogAnswer> {
                 .path
                 .as_ref()
                 .and_then(|path| label_path(path, &roots));
-            // The corpus records the winner of a duplicate name within one
-            // root without its path, because the reference's walk order there
-            // is filesystem-dependent; the port's answer is masked the same
-            // way so the comparison stays about the published set.
             let unrecorded = scenario.published.iter().any(|entry| {
                 entry.name == skill.name && entry.source == "local" && entry.root.is_none()
             });
@@ -686,9 +564,6 @@ fn discovery_answer(scenario: &DiscoveryScenario) -> Option<CatalogAnswer> {
                     (Some(root), Some(relative))
                 })
             };
-            // The corpus masks builtin descriptions to null because they are
-            // reference-authored prose (`NOTICE`); the port's own text is
-            // masked the same way so the comparison stays structural.
             let description = if skill.source == SkillSource::Builtin {
                 None
             } else {
@@ -721,13 +596,6 @@ fn discovery_answer(scenario: &DiscoveryScenario) -> Option<CatalogAnswer> {
     ))
 }
 
-// --------------------------------------------------------------------------
-// The parser, schema and projection adapters
-// --------------------------------------------------------------------------
-
-/// How many of a published catalog the operator added: everything the port did
-/// not seed, which is what the reference's `custom_skills_count` answers and
-/// what the banner reports through the wire's `source` field.
 fn custom_skills_count(skills: &BTreeMap<String, SkillDefinition>) -> usize {
     skills
         .values()
@@ -735,8 +603,6 @@ fn custom_skills_count(skills: &BTreeMap<String, SkillDefinition>) -> usize {
         .count()
 }
 
-/// The corpus form of a prose value: character length plus the SHA-256 of the
-/// UTF-8 bytes, matching the capture script's `digested`.
 fn digest_of(value: &str) -> Digested {
     let mut hasher = Sha256::new();
     hasher.update(value.as_bytes());
@@ -746,7 +612,6 @@ fn digest_of(value: &str) -> Digested {
     }
 }
 
-/// The corpus spelling of a parse rejection class.
 const fn error_label(kind: SkillParseErrorKind) -> &'static str {
     match kind {
         SkillParseErrorKind::Boundary => "boundary",
@@ -755,7 +620,6 @@ const fn error_label(kind: SkillParseErrorKind) -> &'static str {
     }
 }
 
-/// The validated fields in the shape the corpus records them.
 fn metadata_fields(metadata: &SkillMetadata) -> Value {
     json!({
         "allowed_tools": metadata.allowed_tools,
@@ -769,7 +633,6 @@ fn metadata_fields(metadata: &SkillMetadata) -> Value {
     })
 }
 
-/// A skill that carries nothing but its name, which is all the filter reads.
 fn named_definition(name: &str) -> SkillDefinition {
     SkillDefinition {
         name: name.to_owned(),
@@ -788,9 +651,6 @@ fn named_definition(name: &str) -> SkillDefinition {
     }
 }
 
-/// A [`SkillDefinition`] materialized from a projection case's model record,
-/// which spells only the fields it sets and leans on the model defaults for
-/// the rest.
 fn projection_definition(skill: &Value) -> SkillDefinition {
     let text = |field: &str| {
         skill
@@ -867,14 +727,6 @@ fn projection_definition(skill: &Value) -> SkillDefinition {
     }
 }
 
-// --------------------------------------------------------------------------
-// The store and manifest adapters
-// --------------------------------------------------------------------------
-
-/// A [`RegistrySkillItem`] materialized from a store case's compact item
-/// record, exactly as the capture script's `_item` builds one for the
-/// reference: the payload defaults stand in for every field the record does
-/// not spell.
 pub(super) fn store_item(spec: &Value) -> RegistrySkillItem {
     let text = |key: &str, default: &str| {
         spec.get(key)
@@ -926,10 +778,6 @@ pub(super) fn store_item(spec: &Value) -> RegistrySkillItem {
     serde_json::from_value(payload).expect("the store item record parses")
 }
 
-/// The recorded form of one directory tree: every file with its relative
-/// path, its content and its execute bits, sorted the way the capture sorts
-/// them. `mask` replaces this port's fallback description the way the capture
-/// replaces the reference's, so the comparison stays about structure.
 pub(super) fn tree_of(root: &Path, mask: Option<(&str, &str)>) -> Value {
     let mut files = Vec::new();
     collect_files(root, root, &mut files);
@@ -976,9 +824,6 @@ pub(super) fn collect_files(
     }
 }
 
-/// The three execute bits the capture records. Windows has no execute bit, so
-/// the recorded expectation is reproduced there rather than measured, keeping
-/// the comparison about the fields the platform can answer.
 #[cfg(unix)]
 fn exec_bits(path: &Path) -> (bool, bool, bool) {
     use std::os::unix::fs::PermissionsExt as _;
@@ -994,9 +839,6 @@ fn exec_bits(_path: &Path) -> (bool, bool, bool) {
     (false, false, false)
 }
 
-/// Strips the `exec` fields from a recorded answer on platforms that cannot
-/// measure them, so the comparison stays about the fields the platform can
-/// answer.
 pub(super) fn comparable_tree_fields(answer: &Value) -> Value {
     if cfg!(unix) {
         return answer.clone();
@@ -1023,7 +865,6 @@ fn strip_exec(value: &mut Value) {
     }
 }
 
-/// The port's answer for one store case, in the shape the corpus records it.
 fn store_answer(case: &StoreCase, fallback: &mut Option<String>) -> Value {
     use crate::skills::registry::store;
 
@@ -1163,7 +1004,6 @@ fn store_answer(case: &StoreCase, fallback: &mut Option<String>) -> Value {
     }
 }
 
-/// What the corpus recorded for one store case, in the same shape.
 fn store_expected(case: &StoreCase) -> Value {
     match case.op.as_str() {
         "skillDir" => match &case.error {
@@ -1182,8 +1022,6 @@ fn store_expected(case: &StoreCase) -> Value {
     }
 }
 
-/// The recorded form of a manifest's entries, matching the capture's
-/// `model_dump` of each one.
 pub(super) fn manifest_entries(manifest: &SkillManifest) -> Value {
     Value::Array(
         manifest
@@ -1213,9 +1051,6 @@ fn manifest_entry(name: &str, skill_id: &str, version: ManifestVersion) -> Manif
     }
 }
 
-/// The `(expected, observed)` answers for one manifest case. The cases are
-/// bespoke operations, so each one is replayed by name; a case this port does
-/// not know fails visibly rather than being skipped.
 fn manifest_answer(case: &ManifestCase) -> (Value, Value) {
     use crate::skills::registry::manifest;
 
@@ -1440,10 +1275,6 @@ fn manifest_answer(case: &ManifestCase) -> (Value, Value) {
     }
 }
 
-// --------------------------------------------------------------------------
-// The replay
-// --------------------------------------------------------------------------
-
 #[test]
 fn the_committed_corpus_replays_every_family_the_reference_answered() {
     let text = fs::read_to_string(repo_root().join(CORPUS_RELATIVE))
@@ -1504,10 +1335,6 @@ fn the_committed_corpus_replays_every_family_the_reference_answered() {
 
     let mut report = Report::default();
     for case in &corpus.filtering {
-        // The candidate set is the seeded builtins plus the scenario's own
-        // skills, which is what `discover_extensions` filters: the reference
-        // applies the same two keys after seeding, so a pattern can select or
-        // withhold a builtin.
         let mut skills = builtin_skills();
         skills.extend(
             case.skills
@@ -1566,9 +1393,6 @@ fn the_committed_corpus_replays_every_family_the_reference_answered() {
             &comparable_tree_fields(&observed),
         );
     }
-    // The fallback description is this port's own prose: the digests must
-    // never match, which the `store/fallbackDescription` ledger entry holds in
-    // place the way the builtin prose entries do.
     let fallback = fallback.expect("the fallback-description case ran");
     report.check(
         "store",
@@ -1595,9 +1419,6 @@ fn the_committed_corpus_replays_every_family_the_reference_answered() {
         &corpus.ledger,
     );
 
-    // The builtin catalog: everything structural must equal the reference,
-    // and the two prose digests must never equal it, which is `NOTICE`
-    // enforced by the stale-entry check the ledger already runs.
     let mut report = Report::default();
     let seeded = builtin_skills();
     report.check(
@@ -1684,9 +1505,6 @@ fn the_committed_corpus_replays_every_family_the_reference_answered() {
     tally.conclude("skills parity:");
 }
 
-/// The corpus is only an oracle for as long as it still describes the pinned
-/// reference. This probe recaptures it where the checkout is present and on
-/// the pin, and skips everywhere else naming the pin and the way back.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     let Some(root) = pinned_reference("skills") else {

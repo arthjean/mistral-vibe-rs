@@ -1,8 +1,3 @@
-//! The provenance assessment's edges: the corpus replay covers the full
-//! five-source matrix, so these tests hold the acceptance criteria that name
-//! behavior rather than a scenario, chiefly that an unavailable keyring never
-//! fails the assessment.
-
 use std::collections::BTreeMap;
 use std::fs;
 

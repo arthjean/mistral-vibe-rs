@@ -46,13 +46,6 @@ pub use descriptor_cache::McpDescriptorCache;
 
 pub type McpFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, McpError>> + Send + 'a>>;
 
-/// One message of a `sampling/createMessage` request, already reduced to what a
-/// completion needs.
-///
-/// Reference `_map_sampling_messages` keeps the two roles it knows and treats
-/// anything else as an assistant turn, and `_extract_text_content` joins the
-/// text blocks and drops the rest, so the handler this port hands the request to
-/// never sees a shape the engine cannot carry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SamplingMessage {
     pub role: SamplingRole,
@@ -66,30 +59,19 @@ pub enum SamplingRole {
     Assistant,
 }
 
-/// What a server asks the client to complete.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SamplingRequest {
     pub messages: Vec<SamplingMessage>,
     pub max_tokens: Option<u32>,
-    /// The temperature in thousandths, matching [`crate::provider::RequestLimits`],
-    /// so a fractional value survives a type that carries no floats.
     pub temperature_millis: Option<u16>,
 }
 
-/// What the client answers with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SamplingResponse {
     pub text: String,
     pub model: String,
 }
 
-/// Serves the completions MCP servers ask this client for.
-///
-/// Reference `MCPSamplingHandler` reaches the active backend and the active
-/// model through two getters rather than holding either, because both move
-/// between turns. The same shape holds here: the implementation lives in the
-/// layer that owns a provider, and `vibe-core` only declares what it must
-/// answer.
 pub trait SamplingHandler: Send + Sync {
     fn complete<'a>(&'a self, request: SamplingRequest) -> McpFuture<'a, SamplingResponse>;
 }
@@ -97,9 +79,6 @@ pub trait SamplingHandler: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "transport", rename_all = "kebab-case")]
 pub enum McpTransportConfig {
-    /// `transport = "http"`. The exchange is the same streamable HTTP one
-    /// [`Self::StreamableHttp`] drives, as it is upstream; the variant exists so
-    /// an entry round-trips under the transport name it was written with.
     Http {
         url: Url,
         #[serde(default)]
@@ -121,7 +100,6 @@ pub enum McpTransportConfig {
     },
 }
 
-/// `command` as an entry wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum McpDeclaredCommand {
@@ -129,10 +107,6 @@ pub enum McpDeclaredCommand {
     Argv(Vec<String>),
 }
 
-/// The parts of an entry the reference fingerprints as they were written,
-/// which the decoded transport no longer carries: the shape of `command`, the
-/// `args` apart from it, the `cwd` before it was resolved and the `url` before
-/// it was parsed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpDeclared {
@@ -159,26 +133,17 @@ pub struct McpServerConfig {
     pub startup_timeout_ms: u64,
     #[serde(default = "default_tool_timeout_ms")]
     pub tool_timeout_ms: u64,
-    /// How the HTTP transports authenticate. Declared per entry and resolved at
-    /// connect time, so no resolved token is ever held in a persisted value.
     #[serde(default)]
     pub auth: McpAuthConfig,
-    /// A usage hint appended to every tool this server publishes.
     #[serde(default)]
     pub prompt: Option<String>,
-    /// Whether the server may ask the client for model completions. An entry
-    /// that disables it advertises no sampling capability, and a server that
-    /// asks anyway is refused.
     #[serde(default = "default_sampling_enabled")]
     pub sampling_enabled: bool,
-    /// The entry as written, where the configuration it came from knew it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<McpDeclared>,
 }
 
 impl McpServerConfig {
-    /// The URL the entry was written with, which the form its transport parsed
-    /// it into may spell differently, and empty for an entry with none.
     #[must_use]
     pub(crate) fn declared_url(&self) -> String {
         self.declared
@@ -201,13 +166,10 @@ const fn default_sampling_enabled() -> bool {
     true
 }
 
-/// A tool a server published, reference `RemoteTool`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteTool {
     pub name: String,
-    /// Absent and empty differ in the descriptor cache, and both read as "no
-    /// description" when the tool is published.
     #[serde(default)]
     pub description: Option<String>,
     pub input_schema: Value,
@@ -217,13 +179,6 @@ pub struct RemoteTool {
     pub annotations: Value,
 }
 
-/// A configured MCP server this client discovers and calls.
-///
-/// Reference `mcp/tools.py` opens a session of its own for every discovery and
-/// for every HTTP call, and keeps one pooled session per stdio server for its
-/// calls. A peer is that policy for one server, so connecting one does no I/O:
-/// each operation opens what it needs. The headers are the ones the server's
-/// authorization resolved for this operation; a stdio server ignores them.
 pub trait McpPeer: Send + Sync {
     fn discover<'a>(
         &'a self,
@@ -235,7 +190,6 @@ pub trait McpPeer: Send + Sync {
         arguments: Value,
         headers: &'a BTreeMap<String, String>,
     ) -> McpFuture<'a, ToolExecutionOutput>;
-    /// Ends whatever the peer keeps open between operations.
     fn close<'a>(&'a self) -> McpFuture<'a, ()>;
 }
 
@@ -249,11 +203,6 @@ pub struct DefaultMcpPeerFactory {
 }
 
 impl DefaultMcpPeerFactory {
-    /// The same factory serving the completions its servers ask for.
-    ///
-    /// A handler is what turns `sampling_enabled` from a declaration into a
-    /// capability: without one, a server that asks is refused whatever its
-    /// entry says, because there is nothing behind the advertisement.
     #[must_use]
     pub fn with_sampling(handler: Arc<dyn SamplingHandler>) -> Self {
         Self {
@@ -272,20 +221,12 @@ impl McpPeerFactory for DefaultMcpPeerFactory {
     }
 }
 
-/// One configured server.
 struct ServerPeer {
     config: McpServerConfig,
-    /// Reference `server.url` for HTTP, `"stdio:" + " ".join(argv)` for stdio:
-    /// what a call result names as its server.
     label: String,
     startup_timeout: Duration,
     tool_timeout: Duration,
-    /// Present only when the entry enables sampling and the host installed a
-    /// handler, which is exactly when a call session advertises it.
     sampling: Option<Arc<dyn SamplingHandler>>,
-    /// Reference `MCPConnectionPool`: the stdio server's long-lived call
-    /// session, serialized by this lock as `_StdioConnection` serializes its
-    /// queue.
     pooled: Mutex<Option<Session>>,
 }
 
@@ -356,9 +297,6 @@ impl ServerPeer {
     ) -> Result<ToolExecutionOutput, McpError> {
         let answer = if self.is_stdio() {
             let mut pooled = self.pooled.lock().await;
-            // A session whose server went away is dropped and respawned once
-            // before the call, which is what `_StdioConnection._handle` does
-            // when the dead session refuses the write.
             if pooled.as_ref().is_some_and(Session::is_dead)
                 && let Some(dead) = pooled.take()
             {
@@ -435,29 +373,15 @@ impl McpPeer for ServerPeer {
     }
 }
 
-/// Why the unified harness's runtime could not discover a server: an
-/// authorization the server rejected, or the code its runtime records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeDiscoveryFailure {
     Unauthorized,
     Failed(&'static str),
 }
 
-/// The pages `tools/list` may take before the discovery gives up, and the
-/// tools it may hold. Reference `_MAX_TOOLS_LIST_PAGES` and
-/// `_MAX_DISCOVERED_TOOLS`.
 const MAX_TOOLS_LIST_PAGES: usize = 1_000;
 const MAX_DISCOVERED_TOOLS: usize = 1_000;
 
-/// Discovers `config` as the unified harness's MCP runtime does: one session,
-/// every page of `tools/list` followed through its cursors, and a failure
-/// reduced to the code the runtime records for the source. Reference
-/// `_list_all_tools` and `_translate_failure` in
-/// `harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_mcp_transport.py`.
-///
-/// # Errors
-///
-/// The reduced failure.
 pub async fn discover_every_page(
     config: &McpServerConfig,
     headers: &BTreeMap<String, String>,
@@ -497,10 +421,6 @@ pub async fn discover_every_page(
     listed.map(|()| tools)
 }
 
-/// Reference `_translate_failure`: a 401 is an authorization the server
-/// rejected, another failing status an HTTP error, a lapsed deadline a
-/// timeout, and everything else, a server that never started or went away
-/// included, a failed transport.
 fn runtime_failure(error: SessionError) -> RuntimeDiscoveryFailure {
     RuntimeDiscoveryFailure::Failed(match error {
         SessionError::Unauthorized => return RuntimeDiscoveryFailure::Unauthorized,
@@ -520,25 +440,14 @@ fn session_error(error: SessionError) -> McpError {
     }
 }
 
-/// Why a call through the connector gateway failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GatewayFailure {
-    /// The gateway answered with a failing HTTP status.
     Status(u16),
-    /// No answer arrived in time.
     Timeout,
-    /// The gateway could not be reached.
     Unreachable(String),
-    /// The exchange failed after the gateway answered.
     Failed(String),
 }
 
-/// One `tools/call` through the connector gateway at `url`, rendered as an
-/// MCP tool result naming `url` as its server.
-///
-/// Reference `ConnectorProxyTool.run` calls `call_tool_http` with a bearer
-/// header and neither timeout, so neither the session nor the call is bounded
-/// here.
 pub async fn call_connector_gateway(
     url: &Url,
     api_key: &str,
@@ -575,7 +484,6 @@ pub async fn call_connector_gateway(
     )
 }
 
-/// The JSON-RPC answer to one `sampling/createMessage` request.
 pub(crate) async fn sampling_answer(handler: &Arc<dyn SamplingHandler>, request: &Value) -> Value {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let parameters = request.get("params").cloned().unwrap_or(Value::Null);
@@ -595,10 +503,6 @@ pub(crate) async fn sampling_answer(handler: &Arc<dyn SamplingHandler>, request:
                 "stopReason": "endTurn",
             },
         }),
-        // A failure is answered as an error rather than as a partial completion,
-        // so the server never reads half an answer as a whole one. The message
-        // is the handler's, which reports the failure it saw rather than the
-        // request it made, so no credential travels with it.
         Ok(Err(error)) => sampling_error(&id, &error.to_string()),
         Err(_) => sampling_error(
             &id,
@@ -610,14 +514,6 @@ pub(crate) async fn sampling_answer(handler: &Arc<dyn SamplingHandler>, request:
     }
 }
 
-/// The request the handler is asked to complete.
-///
-/// Reference `MCPSamplingHandler.__call__` prepends the system prompt as a
-/// message rather than passing it beside them, maps an unknown role onto
-/// assistant, and joins the text blocks of a content list while skipping the
-/// rest. A malformed request therefore reduces to a poorer request rather than
-/// to a failure, which is what keeps a server's own message shapes from failing
-/// the call.
 fn sampling_request(parameters: &Value) -> SamplingRequest {
     let mut messages = Vec::new();
     if let Some(system) = parameters
@@ -654,7 +550,6 @@ fn sampling_request(parameters: &Value) -> SamplingRequest {
     }
 }
 
-/// The text of one content block, or of the text blocks of a list of them.
 fn sampling_text(content: Option<&Value>) -> String {
     let block_text = |block: &Value| {
         (block.get("type").and_then(Value::as_str) == Some("text"))
@@ -677,8 +572,6 @@ fn sampling_text(content: Option<&Value>) -> String {
     }
 }
 
-/// The structured error a failed completion answers with, reference
-/// `ErrorData(code=-1, ...)`.
 fn sampling_error(id: &Value, message: &str) -> Value {
     json!({
         "jsonrpc": "2.0",
@@ -732,11 +625,6 @@ pub fn validate_config(config: &McpServerConfig) -> Result<(), McpError> {
     match &config.transport {
         McpTransportConfig::Http { url, headers }
         | McpTransportConfig::StreamableHttp { url, headers } => {
-            // Whoever wrote the entry already chose to accept a plaintext URL
-            // on a remote host: both the CLI's `mcp add` (without
-            // `--allow-insecure-http`) and the `/mcp add` command reject it by
-            // default, and the reference connects to whatever the configuration names
-            // (`vibe/core/config/models.py:367-369`).
             require_web_url(url, "server")?;
             validate_headers(headers)?;
         }
@@ -864,7 +752,6 @@ pub(crate) fn transport_url(transport: &McpTransportConfig) -> Option<&Url> {
     }
 }
 
-/// The transport name an entry is configured with.
 #[must_use]
 pub fn transport_name(transport: &McpTransportConfig) -> &'static str {
     match transport {

@@ -1,67 +1,3 @@
-//! The clean-room guard: no tracked file shares an 8-word run of prose with
-//! the pinned reference, outside a baseline that may only shrink.
-//!
-//! `NOTICE` declares that no upstream source is copied into this repository.
-//! `python3 scripts/parity/repin.py shingles <sha>` reduces the reference's
-//! prose at the pin (comments, docstrings, string literals and Markdown) to
-//! the digests of its 8-word shingles, under `crates/vibe-core/tests/licensing/`,
-//! and `scripts/parity/shingles.py` states how. This test reads every tracked
-//! text file (and every untracked one git does not ignore, which the next
-//! commit can hold), except the Apache License text both trees ship, the same
-//! way: the escapes `\n`, `\r` and `\t` separate words, a
-//! word is a maximal run of ASCII letters and digits, lowercased, and a
-//! shingle is eight consecutive words joined by single spaces, hashed to the
-//! first eight bytes of its SHA-256. Consecutive shingles found in the set
-//! form one shared run of `shingles + 7` words.
-//!
-//! **The allowlist rule.** A shared run made of code rather than prose says
-//! nothing about copied text: identifiers, URLs, protocol method names,
-//! configuration keys and numbers are names both sides have to spell alike. A
-//! run counts only when it reads as prose. Its source text is split on
-//! whitespace after removing URLs (`scheme://...`), each token is stripped of
-//! surrounding brackets and punctuation, and a token is a *plain word* when it
-//! is made of ASCII letters alone, with at most inner apostrophes or hyphens,
-//! is not wrapped in quotes or backticks, and is lowercase, capitalized or
-//! all capitals (so not camelCase). Everything else (`snake_case`,
-//! `session/turn/start`, `config.key`, `--flag`, `"quoted"`, digits) is code.
-//! A run counts when at least half of its tokens, and at least
-//! [`PROSE_WORDS`] of them, are plain words.
-//!
-//! **The third-party layer.** The reference's tree also quotes text it did
-//! not author, such as a library's error message in a test that asserts it,
-//! or a license header. `repin.py shingles` writes beside the digest set the
-//! digests a locked third-party distribution of the attested environment
-//! also ships (`third-party-<sha12>.json`, with the distributions that ship
-//! each, the lockfile digest and the platform it was measured on), and the
-//! guard subtracts them, so a run that reproduces `pydantic`'s or `httpx2`'s
-//! own words is not the reference's to claim. The layer holds no text, is
-//! refused when it names another commit or a digest the set does not hold,
-//! and `repin.py shingles --check` recomputes it on the weekly live run. The
-//! digest set of `PREVIOUS_COMMIT` is read as committed, since the baseline
-//! was cut against it.
-//!
-//! **The baseline.** `crates/vibe-core/tests/licensing/baseline.txt` lists the
-//! runs known when the guard landed, each as its file, the digest of its first
-//! shingle and its length in words, so it holds no text. A run it does not list
-//! fails the test, which is how a new copy is kept out: rewrite the text in
-//! original words. A listed run that no longer occurs fails it too, until its
-//! line is removed, so the baseline only shrinks. Every run measures the
-//! baseline it found and writes it to `target/parity/licensing/baseline.txt`;
-//! the test never rewrites the committed one.
-//!
-//! **During a rolling re-pin** the baseline stays cut at `PREVIOUS_COMMIT`,
-//! whose digest set stays committed: a listed run is stale when it no longer
-//! occurs there, and a run the target finds is admitted when the baseline
-//! lists it (as often as the line counts) or when it re-cuts a listed run,
-//! covering some of the same words of the same file and fewer than a
-//! shingle's worth outside them (a new pin moves the boundaries of a copy the
-//! baseline already names). A run over text no listed run covers fails, as it
-//! does outside a transition. The change that clears `PREVIOUS_COMMIT` also
-//! re-cuts the baseline at the target, from the measured one, after the guard
-//! passed with the previous pin still named: every line it gains re-cuts a
-//! line it drops, so the re-cut never grows the baseline, and the previous
-//! digest set leaves with it.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -74,37 +10,26 @@ use super::live::records;
 use super::replay::repository;
 use super::{PREVIOUS_COMMIT, REFERENCE_COMMIT};
 
-/// How many words a shingle holds.
 const WIDTH: usize = 8;
 
-/// The least number of plain words a counted run holds.
 const PROSE_WORDS: usize = 4;
 
-/// Where the digest sets and the baseline are committed.
 const LICENSING: &str = "crates/vibe-core/tests/licensing";
 
-/// Files that carry a standard text both trees ship verbatim on purpose, which
-/// the reference did not author: the Apache License 2.0.
 const STANDARD_TEXTS: [&str; 1] = ["LICENSE"];
 
-/// One word of a scanned file: where it starts and ends, and its line.
 struct Word {
     start: usize,
     end: usize,
     line: usize,
 }
 
-/// One shared run of a tracked file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Run {
     file: String,
     line: usize,
-    /// The digest of its first shingle, which identifies it without its text.
     first: u64,
-    /// Its length in words.
     words: usize,
-    /// The index of its first word in the file, which tells whether two cuts
-    /// of the same text overlap.
     start: usize,
 }
 
@@ -113,7 +38,6 @@ impl Run {
         (self.file.clone(), self.first, self.words)
     }
 
-    /// Whether `other` covers some of the same words of the same file.
     fn overlaps(&self, other: &Self) -> bool {
         self.file == other.file
             && self.start < other.start + other.words
@@ -121,17 +45,6 @@ impl Run {
     }
 }
 
-/// The runs of `found` the baseline does not admit, and its stale lines.
-///
-/// Outside a transition, `found` is measured at the target and `prior` is
-/// empty: a run is admitted when the baseline lists it, and a listed run that
-/// no longer occurs is stale. During a rolling re-pin the baseline stays cut
-/// at the previous commit, whose runs are `prior`: staleness is measured
-/// there, and a run at the target is also admitted when it re-cuts a listed
-/// run of `prior` ([`recuts`]), since a new pin moves the boundaries of a copy
-/// the baseline already names. A run the target reveals over text no listed
-/// run covers is not admitted, and a listed line admits at most as many runs
-/// as it counts.
 fn judge<'r>(
     found: &'r [Run],
     prior: Option<&[Run]>,
@@ -152,8 +65,6 @@ fn judge<'r>(
         .filter(|(_, count)| **count > 0)
         .map(|((file, first, words), _)| format!("{file}\t{first:016x}\t{words}"))
         .collect();
-    // A listed line admits as many runs as it counts, at either commit, so a
-    // second paste of a listed copy is not admitted by the first one's line.
     let mut budget = listed.clone();
     let unlisted = found
         .iter()
@@ -170,11 +81,6 @@ fn judge<'r>(
     (unlisted, stale)
 }
 
-/// Whether `run`, found at the target, re-cuts the listed runs `prior` found
-/// at the previous commit: it overlaps at least one of them, and fewer than a
-/// shingle's worth of its words lie outside every one, so the new cut reveals
-/// no copy the baseline does not already name. A run that grows past a listed
-/// one by a shingle or more holds text no listed run covers.
 fn recuts(run: &Run, prior: &[&Run]) -> bool {
     let mut spans: Vec<(usize, usize)> = prior
         .iter()
@@ -198,9 +104,6 @@ fn recuts(run: &Run, prior: &[&Run]) -> bool {
     run.words.saturating_sub(covered) < WIDTH
 }
 
-/// The words of `text` under the normalization `scripts/parity/shingles.py`
-/// states: an escape `\n`, `\r` or `\t` separates, a word is a run of ASCII
-/// letters and digits.
 fn words(text: &str) -> Vec<Word> {
     let bytes = text.as_bytes();
     let mut found = Vec::new();
@@ -235,7 +138,6 @@ fn words(text: &str) -> Vec<Word> {
     found
 }
 
-/// The digest of the shingle the eight `words` of `text` form.
 fn digest(text: &str, words: &[Word], buffer: &mut String) -> u64 {
     buffer.clear();
     for (index, word) in words.iter().enumerate() {
@@ -254,8 +156,6 @@ fn digest(text: &str, words: &[Word], buffer: &mut String) -> u64 {
     u64::from_be_bytes(first)
 }
 
-/// Whether `token`, stripped of surrounding brackets and punctuation, is a
-/// plain word of prose.
 fn plain(token: &str) -> bool {
     let token = token
         .trim_start_matches(['(', '[', '{', '<', '*', '_'])
@@ -279,8 +179,6 @@ fn plain(token: &str) -> bool {
     rest_lower || all_upper
 }
 
-/// Whether the source text of a run reads as prose, under the allowlist rule
-/// this module states.
 fn is_prose(span: &str) -> bool {
     let tokens: Vec<&str> = span
         .split_whitespace()
@@ -290,7 +188,6 @@ fn is_prose(span: &str) -> bool {
     plain >= PROSE_WORDS && plain * 2 >= tokens.len()
 }
 
-/// Every shared run of `text`, the tracked file `file`, that reads as prose.
 fn runs(file: &str, text: &str, set: &[u64]) -> Vec<Run> {
     let words = words(text);
     if words.len() < WIDTH {
@@ -329,7 +226,6 @@ fn runs(file: &str, text: &str, set: &[u64]) -> Vec<Run> {
     found
 }
 
-/// The digest set committed for `commit`.
 fn digest_set(root: &Path, commit: &str) -> Vec<u64> {
     let short = &commit[..12];
     let path = root.join(LICENSING).join(format!("shingles-{short}.bin"));
@@ -360,15 +256,6 @@ fn digest_set(root: &Path, commit: &str) -> Vec<u64> {
     set
 }
 
-/// The digests of `reference` that the third-party layer of `commit` says a
-/// locked third-party distribution also ships, sorted.
-///
-/// The layer is generated with the digest set and holds no text: the
-/// lockfile digest and the environment it was measured on, the distributions
-/// it read, and for each digest the distributions that ship it. A layer that
-/// names another commit, attributes a digest to no distribution it read, or
-/// subtracts a digest the set does not hold was generated against something
-/// else, and the guard refuses it rather than subtract it.
 fn third_party_layer(root: &Path, commit: &str, reference: &[u64]) -> Vec<u64> {
     let short = &commit[..12];
     let path = root
@@ -390,7 +277,6 @@ fn third_party_layer(root: &Path, commit: &str, reference: &[u64]) -> Vec<u64> {
     third_party_digests(&layer)
 }
 
-/// The digests a third-party layer subtracts, sorted.
 fn third_party_digests(layer: &serde_json::Value) -> Vec<u64> {
     let mut values: Vec<u64> = layer["digests"]
         .as_object()
@@ -402,8 +288,6 @@ fn third_party_digests(layer: &serde_json::Value) -> Vec<u64> {
     values
 }
 
-/// What makes `layer` something other than the third-party layer of `commit`
-/// over the digest set `reference`.
 fn layer_problems(layer: &serde_json::Value, commit: &str, reference: &[u64]) -> Vec<String> {
     let mut problems = Vec::new();
     if layer["schemaVersion"] != 1 {
@@ -458,7 +342,6 @@ fn layer_problems(layer: &serde_json::Value, commit: &str, reference: &[u64]) ->
     problems
 }
 
-/// `reference` without the digests of `layer`, both sorted.
 fn subtract(reference: &[u64], layer: &[u64]) -> Vec<u64> {
     reference
         .iter()
@@ -467,8 +350,6 @@ fn subtract(reference: &[u64], layer: &[u64]) -> Vec<u64> {
         .collect()
 }
 
-/// Every file git tracks, and every untracked file it does not ignore (what
-/// the next commit can hold), workspace-relative.
 fn tracked(root: &Path) -> Vec<String> {
     let listing = Command::new("git")
         .args([
@@ -496,7 +377,6 @@ fn tracked(root: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Every shared run of every tracked text file, scanned on every core.
 fn scan(root: &Path, files: &[String], set: &[u64]) -> Vec<Run> {
     let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let chunk = files.len().div_ceil(workers).max(1);
@@ -525,7 +405,6 @@ fn scan(root: &Path, files: &[String], set: &[u64]) -> Vec<Run> {
     found
 }
 
-/// The committed baseline, as a count per run.
 fn baseline(root: &Path) -> BTreeMap<(String, u64, usize), usize> {
     let path = root.join(LICENSING).join("baseline.txt");
     let text = std::fs::read_to_string(&path).expect("the licensing baseline is committed");
@@ -553,7 +432,6 @@ fn baseline(root: &Path) -> BTreeMap<(String, u64, usize), usize> {
     entries
 }
 
-/// The baseline `runs` would need, in the committed format.
 fn render(runs: &[Run]) -> String {
     let mut text = String::new();
     for run in runs {
@@ -619,8 +497,6 @@ fn no_tracked_file_shares_prose_with_the_reference_outside_the_baseline() {
 
 #[test]
 fn the_normalization_matches_the_one_the_digest_set_was_built_with() {
-    // `scripts/parity/shingles.py` builds the set; these are the digests its
-    // `digest(words(...))` answers for the same text.
     let text = "Hello, World!\\nA small gray heron waits beside the still pond";
     let found = words(text);
     let normalized: Vec<String> = found
@@ -665,7 +541,6 @@ fn consecutive_shared_shingles_form_one_run() {
         .map(|start| digest(text, &all[start..start + WIDTH], &mut buffer))
         .collect();
     set.sort_unstable();
-    // Digits-free plain words, so the run counts as prose.
     let found = runs("sample.md", text, &set);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].words, 10);
@@ -686,8 +561,6 @@ fn run(file: &str, first: u64, words: usize, start: usize) -> Run {
 fn a_transition_admits_a_recut_of_a_listed_run_and_nothing_else() {
     let listed = BTreeMap::from([(("a.rs".to_owned(), 1, 10), 1)]);
     let prior = [run("a.rs", 1, 10, 100)];
-    // The target cuts the same copy from a later word, and finds a run over
-    // text no listed run covers, in the same file and in another.
     let recut = run("a.rs", 7, 12, 104);
     let fresh = run("a.rs", 8, 9, 300);
     let elsewhere = run("b.rs", 9, 12, 104);
@@ -707,8 +580,6 @@ fn a_transition_admits_a_recut_of_a_listed_run_and_nothing_else() {
 fn a_transition_refuses_a_run_that_grows_past_a_listed_run_by_a_shingle() {
     let listed = BTreeMap::from([(("a.rs".to_owned(), 1, 10), 1)]);
     let prior = [run("a.rs", 1, 10, 100)];
-    // Seven words past the listed copy is a new cut of it; eight words past
-    // it is text the baseline does not name, pasted beside a listed copy.
     let recut = run("a.rs", 7, 17, 100);
     let grown = run("a.rs", 8, 18, 100);
     let (unlisted, _) = judge(std::slice::from_ref(&recut), Some(&prior), &listed);
@@ -720,8 +591,6 @@ fn a_transition_refuses_a_run_that_grows_past_a_listed_run_by_a_shingle() {
 #[test]
 fn a_transition_admits_a_listed_line_only_as_often_as_it_counts() {
     let listed = BTreeMap::from([(("a.rs".to_owned(), 1, 10), 1)]);
-    // The listed copy, and a second paste of it further down the same file,
-    // which the previous commit already finds unlisted.
     let original = run("a.rs", 1, 10, 100);
     let pasted = run("a.rs", 1, 10, 500);
     let prior = [original.clone(), pasted.clone()];
@@ -761,8 +630,6 @@ fn a_run_a_locked_distribution_also_ships_is_not_the_reference_s() {
         .collect();
     let mut reference = shingles.clone();
     reference.sort_unstable();
-    // A library ships the middle shingle: the 10-word run splits into the
-    // two shingles the reference alone holds.
     let shipped = shingles[1];
     let layer = sample_layer(serde_json::json!({ format!("{shipped:016x}"): ["httpx2==2.16.0"] }));
     assert!(layer_problems(&layer, REFERENCE_COMMIT, &reference).is_empty());
@@ -775,9 +642,6 @@ fn a_run_a_locked_distribution_also_ships_is_not_the_reference_s() {
     assert!(runs("sample.md", text, &subtract(&reference, &reference)).is_empty());
 }
 
-/// The locked distributions whose messages the port reproduces on purpose
-/// (a validation error `pydantic` words, a transport error `httpx2` words),
-/// which the hand-kept exemption list admitted before the layer replaced it.
 const LIBRARY_MESSAGES: [&str; 2] = ["pydantic==", "httpx2=="];
 
 #[test]

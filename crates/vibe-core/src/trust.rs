@@ -1,19 +1,3 @@
-//! Workspace trust: which directories may contribute agent configuration.
-//!
-//! Reference `vibe/core/trusted_folders.py`. A directory is trusted, declined or
-//! undecided, and the closest decision on the way up from a path answers for
-//! it. Decisions persist in `trusted_folders.toml` under the vibe home, while a
-//! session grant (`--trust`, `trustWorkspace`) lives only as long as the
-//! process. Both are held by one store per trust file for the whole process,
-//! as the reference's module-level manager is, so a grant one session made is
-//! seen by every later question the process asks about that path.
-//!
-//! What the store decides reaches three places: the prompt a client shows
-//! about an undecided workspace ([`build_trust_prompt`]), the project roots a
-//! session opens, and the project configuration file, which is gated on the
-//! trust of the `.vibe` directory holding it rather than on the working
-//! directory ([`project_config_trusted`]).
-
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
@@ -24,14 +8,12 @@ use crate::atomic_file;
 use crate::platform::{resolve_lenient, strip_verbatim_prefix};
 use crate::sync::lock;
 
-/// The trust file's name under the vibe home.
 pub const TRUST_FILE: &str = "trusted_folders.toml";
 
 const AGENTS_MD: &str = "AGENTS.md";
 const VIBE_DIRECTORY: &str = ".vibe";
 const AGENTS_DIRECTORY: &str = ".agents";
 
-/// What a path resolves to. Reference `WorkspaceTrustStatus`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrustStatus {
     Trusted,
@@ -50,10 +32,6 @@ impl TrustStatus {
     }
 }
 
-/// A choice a trust prompt offers. Reference `WorkspaceTrustDecision`.
-///
-/// `trust_session` exists in the core vocabulary only: no prompt at the pin
-/// offers it and the wire model does not accept it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspaceTrustDecision {
     TrustRepository,
@@ -63,7 +41,6 @@ pub enum WorkspaceTrustDecision {
 }
 
 impl WorkspaceTrustDecision {
-    /// The wire name of a decision.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -87,8 +64,6 @@ impl WorkspaceTrustDecision {
     }
 }
 
-/// What a client is asked about an undecided workspace. Reference
-/// `WorkspaceTrustPrompt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceTrustPrompt {
     pub cwd: PathBuf,
@@ -99,7 +74,6 @@ pub struct WorkspaceTrustPrompt {
     pub repo_explicitly_untrusted: bool,
 }
 
-/// Why a decision could not be applied.
 #[derive(Debug, thiserror::Error)]
 pub enum TrustError {
     #[error("`{0}` is not a decision this prompt offers")]
@@ -108,20 +82,15 @@ pub enum TrustError {
     Io(#[from] io::Error),
 }
 
-/// The decisions a trust file holds, and the grants this process made.
 #[derive(Debug)]
 struct Folders {
     path: PathBuf,
     trusted: Vec<String>,
     untrusted: Vec<String>,
-    /// Counted rather than deduplicated, so revoking one grant leaves any other
-    /// in place.
     session: Vec<String>,
 }
 
 impl Folders {
-    /// Reference `TrustedFoldersManager._load`: a missing or unreadable file is
-    /// written back empty, and keys other than the two lists are ignored.
     fn load(path: PathBuf) -> Self {
         let mut folders = Self {
             path,
@@ -146,7 +115,6 @@ impl Folders {
         folders
     }
 
-    /// A save at load time has no caller to report to.
     fn save_quietly(&self) {
         if let Err(error) = self.save() {
             crate::observability::log(
@@ -159,13 +127,6 @@ impl Folders {
         }
     }
 
-    /// Reference `TrustedFoldersManager._save`.
-    ///
-    /// The file is a record of security decisions, so it is created owner-only,
-    /// while a file that already exists keeps the mode its owner gave it: the
-    /// content is rewritten in place rather than replaced. Creating the
-    /// directory or the file can fail the call; the write itself cannot, and
-    /// the decision then holds for this process only, as upstream.
     fn save(&self) -> io::Result<()> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
@@ -191,8 +152,6 @@ impl Folders {
         Ok(())
     }
 
-    /// Reference `_closest_decision`: `(trusted, ancestor)` for the closest
-    /// decision on the way up, a grant counting as trust.
     fn closest_decision(&self, path: &Path) -> Option<(bool, PathBuf)> {
         let resolved = resolve(path);
         resolved.ancestors().find_map(|candidate| {
@@ -248,7 +207,6 @@ impl Folders {
     }
 }
 
-/// The string items of a list the trust file holds.
 fn strings(value: Option<&toml::Value>) -> Vec<String> {
     value
         .and_then(toml::Value::as_array)
@@ -261,7 +219,6 @@ fn strings(value: Option<&toml::Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The two lists as `tomli_w` writes them.
 fn render(trusted: &[String], untrusted: &[String]) -> String {
     let list = |items: &[String]| {
         toml::Value::Array(items.iter().cloned().map(toml::Value::String).collect())
@@ -275,19 +232,12 @@ fn render(trusted: &[String], untrusted: &[String]) -> String {
 static STORES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<Folders>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// The process-wide trust store for one vibe home.
-///
-/// The first handle for a trust file loads it, creating it when it is missing,
-/// and every later handle shares that state, which is what lets a session
-/// grant or a decision a client made be seen by every other question the
-/// process asks. Another process's writes are not re-read, as upstream.
 #[derive(Debug, Clone)]
 pub struct TrustStore {
     folders: Arc<Mutex<Folders>>,
 }
 
 impl TrustStore {
-    /// The store for `vibe_home`, loaded on first use.
     #[must_use]
     pub fn for_vibe_home(vibe_home: &Path) -> Self {
         let path = vibe_home.join(TRUST_FILE);
@@ -303,43 +253,33 @@ impl TrustStore {
         read(&mut lock(&self.folders))
     }
 
-    /// Where the decisions persist.
     #[must_use]
     pub fn settings_path(&self) -> PathBuf {
         self.with(|folders| folders.path.clone())
     }
 
-    /// The closest decision on the way up from `path`, a session grant
-    /// counting as trust; `None` when nothing decides. Reference `is_trusted`.
     #[must_use]
     pub fn is_trusted(&self, path: &Path) -> Option<bool> {
         self.with(|folders| folders.closest_decision(path).map(|(trusted, _)| trusted))
     }
 
-    /// Reference `trust_status`: a grant outranks a stored decision at the
-    /// same level, and an undecided path is untrusted.
     #[must_use]
     pub fn trust_status(&self, path: &Path) -> TrustStatus {
         self.with(|folders| folders.trust_status(path))
     }
 
-    /// Whether `path` itself is declined, without walking up. Reference
-    /// `is_explicitly_untrusted`.
     #[must_use]
     pub fn is_explicitly_untrusted(&self, path: &Path) -> bool {
         let normalized = normalize(path);
         self.with(|folders| folders.untrusted.contains(&normalized))
     }
 
-    /// The decision recorded for `path` itself, without walking up.
     #[must_use]
     pub fn decision_at(&self, path: &Path) -> Option<bool> {
         let normalized = normalize(path);
         self.with(|folders| folders.decision_at_normalized(&normalized))
     }
 
-    /// The closest trusted ancestor, unless a closer decline blocks it.
-    /// Reference `find_trust_root`.
     #[must_use]
     pub fn find_trust_root(&self, path: &Path) -> Option<PathBuf> {
         self.with(|folders| match folders.closest_decision(path) {
@@ -348,31 +288,19 @@ impl TrustStore {
         })
     }
 
-    /// Records trust in `path`, replacing a decline of it.
-    ///
-    /// # Errors
-    ///
-    /// When the trust file's directory or the file itself cannot be created.
     pub fn add_trusted(&self, path: &Path) -> io::Result<()> {
         self.with(|folders| folders.add(path, true))
     }
 
-    /// Records a decline of `path`, replacing trust in it.
-    ///
-    /// # Errors
-    ///
-    /// When the trust file's directory or the file itself cannot be created.
     pub fn add_untrusted(&self, path: &Path) -> io::Result<()> {
         self.with(|folders| folders.add(path, false))
     }
 
-    /// Trusts `path` and every directory below it until the process exits.
     pub fn trust_for_session(&self, path: &Path) {
         let normalized = normalize(path);
         self.with(|folders| folders.session.push(normalized));
     }
 
-    /// Undoes one [`Self::trust_for_session`] grant, leaving any other.
     pub fn revoke_session_trust(&self, path: &Path) {
         let normalized = normalize(path);
         self.with(|folders| {
@@ -387,11 +315,6 @@ impl TrustStore {
     }
 }
 
-/// `path` as the reference's `Path.expanduser().resolve()` answers it: a
-/// leading `~` is the home directory, a relative path is anchored on the
-/// process working directory, symlinks are followed as far as the path exists
-/// and the rest is folded lexically. Windows' verbatim prefix is dropped, so
-/// what is stored matches what the reference stores.
 #[must_use]
 pub fn resolve(path: &Path) -> PathBuf {
     let expanded = crate::platform::expand_home(path);
@@ -414,18 +337,11 @@ fn is_strict_ancestor(ancestor: &Path, path: &Path) -> bool {
         .any(|candidate| candidate == ancestor)
 }
 
-/// Reference `has_agents_md_file`.
 #[must_use]
 pub fn has_agents_md_file(path: &Path) -> bool {
     path.join(AGENTS_MD).is_file()
 }
 
-/// The configuration directories at `root` itself, `.vibe` then `.agents`.
-///
-/// Reference `find_local_config_dirs(...).config_dirs`: `.vibe` counts once it
-/// holds a `tools`, `skills`, `plugins`, `agents` or `prompts` directory or a
-/// `config.toml`, and `.agents` once it holds `skills`. No subdirectory of
-/// `root` is searched.
 #[must_use]
 pub fn local_config_dirs(root: &Path) -> Vec<PathBuf> {
     let resolved = resolve(root);
@@ -446,10 +362,6 @@ pub fn local_config_dirs(root: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The closest ancestor of `path`, or `path` itself, holding a real
-/// `.git/HEAD`, never the home directory or the filesystem root. Reference
-/// `find_git_repo_ancestor`: a `.git` file, as a linked worktree has, is not a
-/// repository root.
 #[must_use]
 pub fn find_git_repo_ancestor(path: &Path) -> Option<PathBuf> {
     let resolved = resolve(path);
@@ -464,8 +376,6 @@ pub fn find_git_repo_ancestor(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// What under `path` would change how the agent behaves, relative and sorted.
-/// Reference `find_trustable_files`.
 #[must_use]
 pub fn find_trustable_files(path: &Path) -> Vec<String> {
     let resolved = resolve(path);
@@ -485,9 +395,6 @@ pub fn find_trustable_files(path: &Path) -> Vec<String> {
     found
 }
 
-/// The repository files that reach `cwd` from above it: everything trustable
-/// at the repository root, and every `AGENTS.md` between the two. Reference
-/// `find_repo_trustable_files_for_cwd`.
 #[must_use]
 pub fn find_repo_trustable_files_for_cwd(cwd: &Path, repo_root: Option<&Path>) -> Vec<String> {
     let Some(repo_root) = repo_root else {
@@ -514,10 +421,6 @@ pub fn find_repo_trustable_files_for_cwd(cwd: &Path, repo_root: Option<&Path>) -
     found.into_iter().collect()
 }
 
-/// The configuration directories of a trusted `cwd` that are declined on
-/// their own, sorted. Reference `find_untrusted_config_dirs`: a decline left
-/// on a `.vibe` or `.agents` keeps the project file out even when the folder
-/// holding it is trusted, which is what a client warns about.
 #[must_use]
 pub fn find_untrusted_config_dirs(cwd: &Path, store: &TrustStore) -> Vec<PathBuf> {
     let cwd = resolve(cwd);
@@ -532,10 +435,6 @@ pub fn find_untrusted_config_dirs(cwd: &Path, store: &TrustStore) -> Vec<PathBuf
     found
 }
 
-/// The prompt to show about `cwd`, or `None` when there is nothing to ask:
-/// the home directory, a trusted directory, a declined one unless
-/// `include_explicitly_untrusted`, or a directory nothing trustable reaches.
-/// Reference `maybe_build_workspace_trust_prompt`.
 #[must_use]
 pub fn build_trust_prompt(
     cwd: &Path,
@@ -576,8 +475,6 @@ pub fn build_trust_prompt(
     })
 }
 
-/// What `prompt` lets the user choose, in the order a dialog lists it.
-/// Reference `available_workspace_trust_decisions`.
 #[must_use]
 pub fn available_decisions(
     prompt: &WorkspaceTrustPrompt,
@@ -595,13 +492,6 @@ pub fn available_decisions(
     decisions
 }
 
-/// Records `decision` about `prompt`. Reference
-/// `apply_workspace_trust_decision`.
-///
-/// # Errors
-///
-/// [`TrustError::Unsupported`] for repository trust the prompt did not offer,
-/// and [`TrustError::Io`] when the trust file cannot be created.
 pub fn apply_decision(
     prompt: &WorkspaceTrustPrompt,
     decision: WorkspaceTrustDecision,
@@ -619,17 +509,6 @@ pub fn apply_decision(
     Ok(())
 }
 
-/// Whether the project configuration file at `config_file` may be read.
-///
-/// Reference `ProjectConfigLayer._check_trust` asks about the `.vibe`
-/// directory holding the file, and trust resolves upward from there: a
-/// decline left on that `.vibe` keeps the file out even in a trusted
-/// directory, and a file found above the working directory needs trust at
-/// that level, which a grant on the working directory never reaches.
-///
-/// `working_directory_trusted` answers for the working directory when the file
-/// sits there and nothing is recorded about its `.vibe`, which is where a
-/// caller's own resolution of the session's trust stands in for the store's.
 #[must_use]
 pub fn project_config_trusted(
     store: &TrustStore,

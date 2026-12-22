@@ -1,12 +1,3 @@
-//! What the review projection publishes, and what the seven targets decide.
-//!
-//! The engine's own answers are measured against the pinned reference by
-//! `checkpoint_parity_tests`. What is left to prove here is the narrowing on top
-//! of them: which files reach a panel, what each region carries once its lines
-//! are dropped, which slot each owner keeps, and which regions each of the seven
-//! granularities reaches. Every scenario is built through the log's own
-//! lifecycle rather than by planting events.
-
 use super::checkpointer::Checkpointer;
 use super::lines::FileState;
 use super::models::{Decision, OpaqueReason, Owner, RegionId};
@@ -24,7 +15,6 @@ fn agent(turn_id: u64) -> Owner {
     Owner::Agent { turn_id }
 }
 
-/// One turn rewriting `path` from what the log projects to `after`.
 fn turn_on(log: &mut Checkpointer, turn_id: u64, path: &str, after: FileState) {
     let before = log.history().content(path);
     log.begin_turn(turn_id).unwrap();
@@ -37,8 +27,6 @@ fn turn(log: &mut Checkpointer, turn_id: u64, after: FileState) {
     turn_on(log, turn_id, PATH, after);
 }
 
-/// The states a caller would have read from disk for every tracked path,
-/// assuming disk holds what the log projects.
 fn on_disk(log: &Checkpointer) -> Vec<(String, FileState)> {
     log.history()
         .tracked_paths()
@@ -223,8 +211,6 @@ fn a_scope_diff_reports_deletion_and_opacity_rather_than_rendering_them() {
     );
 }
 
-/// Each of the seven granularities, against the same three-turn log, checking
-/// only that it reached what it names and left the rest pending.
 #[test]
 fn the_seven_targets_reach_exactly_what_they_name() {
     let build = || {
@@ -413,9 +399,6 @@ fn a_decision_is_refused_while_a_turn_is_open() {
     assert!(error.to_string().contains("turn is open"), "{error}");
 }
 
-/// The wire spelling is the contract a client sends back, so the target
-/// vocabulary is deserialized from the exact shapes the app-server census
-/// records rather than from whatever serde would accept.
 #[test]
 fn the_seven_targets_deserialize_from_the_wire_shapes_the_census_records() {
     let cases = [
@@ -472,8 +455,6 @@ fn the_seven_targets_deserialize_from_the_wire_shapes_the_census_records() {
     }
 }
 
-/// The region projection is what a client addresses a decision with, so its
-/// field names travel exactly as the census records them.
 #[test]
 fn a_projected_region_serializes_under_the_names_the_census_records() {
     let mut log = Checkpointer::new();
@@ -505,8 +486,6 @@ fn a_projected_region_serializes_under_the_names_the_census_records() {
     assert_eq!(encoded["scopes"][0]["files"][0]["regionCount"], 1);
 }
 
-/// A hand edit is a first-class owner on the wire too, and an opaque change
-/// publishes its reason where a text one publishes its spans.
 #[test]
 fn a_manual_owner_and_an_opaque_region_serialize_as_the_census_declares_them() {
     let mut log = Checkpointer::new();

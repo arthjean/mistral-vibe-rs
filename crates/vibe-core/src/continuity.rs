@@ -33,12 +33,6 @@ pub struct ContinuitySnapshot {
     pub statistics: BTreeMap<String, Value>,
 }
 
-/// The part of a snapshot a session's metadata carries under
-/// [`CONTINUITY_KEY`]; the rest is the session's own metadata and log.
-///
-/// Every field defaults, so a session saved before anything was attached to it
-/// reads as fresh state. A value that does not read as this shape reads the
-/// same way rather than failing the session it belongs to.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct PersistedContinuity {
@@ -51,7 +45,6 @@ struct PersistedContinuity {
 }
 
 impl PersistedContinuity {
-    /// The value `snapshot` persists under [`CONTINUITY_KEY`].
     fn value(snapshot: &ContinuitySnapshot) -> Result<Value, ContinuityError> {
         Ok(serde_json::to_value(Self {
             watermark: snapshot.watermark,
@@ -118,8 +111,6 @@ impl SessionContinuity {
         if let Some(snapshot) = self.find_snapshot(selector) {
             return Ok(snapshot);
         }
-        // A saved session answers any selector; one held before its first
-        // save answers only its exact identifier.
         let hydrated = match self.store.load(selector) {
             Err(StorageError::SessionNotFound(_)) => self.store.open(selector)?,
             loaded => loaded?,
@@ -177,9 +168,6 @@ impl SessionContinuity {
         let (source_key, source) = snapshot_key(&sessions, selector)
             .and_then(|key| sessions.remove_entry(&key))
             .ok_or_else(|| ContinuityError::SessionNotAttached(selector.to_owned()))?;
-        // The new session carries everything the old one held and answers
-        // every name it did, plus the old identifier and the selector it was
-        // reached by.
         let mut handed_off = source.clone();
         handed_off.session_id = new_session_id.to_owned();
         handed_off.aliases.insert(source.session_id.clone());
@@ -204,8 +192,6 @@ impl SessionContinuity {
                 return Err(error);
             }
         };
-        // The fork opened the new log with the current system prompt, so the
-        // log and the statistics are read back from what it wrote.
         handed_off.messages = hydrated.messages;
         handed_off.statistics = hydrated.metadata.statistics;
         sessions.insert(new_session_id.to_owned(), handed_off.clone());
@@ -262,12 +248,6 @@ impl SessionContinuity {
         self.rewind(selector, 0, BTreeMap::new(), now_ms)
     }
 
-    /// Applies `change` to a copy of the attached session `selector` names,
-    /// persists the copy, and only then holds it.
-    ///
-    /// A refused change or a write that does not land therefore leaves both
-    /// the held state and the saved one as they were, and a change that left
-    /// the session as it stood writes nothing.
     fn update<T>(
         &self,
         selector: &str,
@@ -284,7 +264,6 @@ impl SessionContinuity {
         Ok(answer)
     }
 
-    /// Writes `snapshot`'s continuity into its session's saved metadata.
     fn persist(&self, snapshot: &ContinuitySnapshot) -> Result<(), ContinuityError> {
         let mut hydrated = self.store.open(&snapshot.session_id)?;
         hydrated.metadata.config.insert(
@@ -324,8 +303,6 @@ fn snapshot_from_hydrated(hydrated: HydratedSession) -> ContinuitySnapshot {
     }
 }
 
-/// The key a selector resolves under: the session's own identifier, or any
-/// alias it answers to.
 fn snapshot_key(sessions: &BTreeMap<String, ContinuitySnapshot>, selector: &str) -> Option<String> {
     if sessions.contains_key(selector) {
         return Some(selector.to_owned());
@@ -336,7 +313,6 @@ fn snapshot_key(sessions: &BTreeMap<String, ContinuitySnapshot>, selector: &str)
         .map(|(key, _)| key.clone())
 }
 
-/// The attached session `selector` names, or the error saying it is not.
 fn attached_mut<'a>(
     sessions: &'a mut BTreeMap<String, ContinuitySnapshot>,
     selector: &str,

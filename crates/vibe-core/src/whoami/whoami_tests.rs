@@ -136,7 +136,6 @@ async fn the_cache_reads_memory_then_disk_then_the_network_and_keeps_successes_o
     assert_eq!(first, second);
     assert_eq!(answering.calls.load(Ordering::SeqCst), 1);
 
-    // A later process reads the disk entry without a request.
     let later = Arc::new(Counting {
         calls: AtomicUsize::new(0),
         answer: Err(WhoAmIFailure::Unavailable),

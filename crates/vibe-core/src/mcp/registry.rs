@@ -1,18 +1,3 @@
-//! The MCP servers of one session and the tools they publish.
-//!
-//! Reference `MCPRegistry` (`vibe/core/tools/mcp/registry.py`) resolves each
-//! server's authorization, serves its descriptors from memory or from the
-//! persistent cache while they are fresh, and otherwise discovers them over a
-//! session of their own, rejecting and retrying once when an HTTP server
-//! refuses the credential it was given. What a discovery cannot authorize is
-//! published to the host as an authorization requirement; what fails for any
-//! other reason is kept for the host to read once.
-//!
-//! The reference keeps that state in one map per concern, each keyed by the
-//! server's alias. Here it is one [`ServerState`] per alias, so retiring,
-//! disabling or signing a server out touches one record instead of keeping
-//! eight maps in step.
-
 use super::authorization::authorization_kind;
 use super::*;
 use crate::time::UtcTimestamp;
@@ -41,13 +26,10 @@ pub struct McpServerView {
     #[serde(default)]
     pub disabled_tools: BTreeSet<String>,
     pub diagnostic: Option<String>,
-    /// The name each published tool has on its server, keyed by the name it
-    /// publishes under, which is what reference `MCPToolSummary` lists.
     #[serde(default)]
     pub remote_names: BTreeMap<String, String>,
 }
 
-/// Reference `AuthStatus`: how a server's credential stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpAuthStatus {
     Ok,
@@ -68,8 +50,6 @@ impl McpAuthStatus {
     }
 }
 
-/// Where the registry publishes what a server needs before it can connect,
-/// reference `MCPAuthorizationRequiredSink`.
 pub type McpAuthorizationSink = Arc<dyn Fn(&str, &McpAuthorizationRequired) + Send + Sync>;
 
 #[derive(Clone)]
@@ -79,38 +59,23 @@ struct AuthorizationSetup {
     sink: Option<McpAuthorizationSink>,
 }
 
-/// Reference `_MemoryDescriptorRecord`.
 struct MemoryRecord {
     discovered_at: UtcTimestamp,
     descriptors: Vec<RemoteTool>,
 }
 
-/// What the last discovery published for one server.
 struct Published {
-    /// The entry it ran with, which the next discovery compares against.
     config: McpServerConfig,
-    /// What the host reads of the server.
     view: McpServerView,
 }
 
-/// Everything the registry holds about one server.
 struct ServerState {
-    /// Absent until a discovery publishes the server, and again once its entry
-    /// is retired.
     published: Option<Published>,
-    /// Kept across rediscoveries while the entry does not change, which keeps
-    /// a pooled stdio session alive.
     peer: Option<Arc<dyn McpPeer>>,
-    /// Advanced whenever the server changes under a running call, which ends
-    /// the call.
     epoch: watch::Sender<u64>,
-    /// Reference `_memory_records`, by descriptor cache key.
     memory: BTreeMap<String, MemoryRecord>,
-    /// Reference `_needs_auth`.
     needs_auth: bool,
-    /// Reference `_descriptor_revisions`.
     descriptor_revision: Option<String>,
-    /// Reference `_force_refresh`: the next discovery bypasses every cache.
     force_refresh: bool,
 }
 
@@ -129,7 +94,6 @@ impl Default for ServerState {
 }
 
 impl ServerState {
-    /// Ends every call running against the server.
     fn end_running_calls(&self) {
         self.epoch
             .send_modify(|value| *value = value.saturating_add(1));
@@ -142,10 +106,7 @@ struct McpRegistryState {
     runtime: Option<McpRuntime>,
     authorization: Option<AuthorizationSetup>,
     cache: Option<Arc<McpDescriptorCache>>,
-    /// Reference `_failed`: the discovery failures the host has not read yet,
-    /// which outlive the entry that failed.
     failed: BTreeMap<String, String>,
-    /// The tools the last discovery published, in the order it published them.
     published_tools: Vec<String>,
 }
 
@@ -162,14 +123,12 @@ impl McpRegistryState {
         self.servers.get_mut(alias)?.published.as_mut()
     }
 
-    /// Every published server, in alias order.
     fn configured(&self) -> impl Iterator<Item = &Published> {
         self.servers
             .values()
             .filter_map(|server| server.published.as_ref())
     }
 
-    /// Reference `_drop_alias_cache`.
     fn drop_memory(&mut self, alias: &str) {
         if let Some(server) = self.servers.get_mut(alias) {
             server.memory.clear();
@@ -196,9 +155,6 @@ pub struct McpRegistry {
 }
 
 impl McpRegistry {
-    /// Reference `configure_authorization`: the service a discovery resolves
-    /// credentials through, the reference each server was resolved to by the
-    /// catalog, and where authorization requirements are published.
     pub async fn configure_authorization(
         &self,
         service: Arc<McpAuthenticationService>,
@@ -212,7 +168,6 @@ impl McpRegistry {
         });
     }
 
-    /// The persistent descriptor cache discoveries read and write.
     pub async fn configure_descriptor_cache(&self, cache: Option<Arc<McpDescriptorCache>>) {
         self.state.lock().await.cache = cache;
     }
@@ -266,12 +221,10 @@ impl McpRegistry {
             .collect()
     }
 
-    /// The tools the last discovery published, in the order it published them.
     pub async fn published(&self) -> Vec<String> {
         self.state.lock().await.published_tools.clone()
     }
 
-    /// Reference `needs_auth`.
     pub async fn needs_auth(&self) -> BTreeSet<String> {
         self.state
             .lock()
@@ -283,7 +236,6 @@ impl McpRegistry {
             .collect()
     }
 
-    /// Reference `descriptor_revision`.
     pub async fn descriptor_revision(&self, alias: &str) -> String {
         self.state
             .lock()
@@ -294,12 +246,10 @@ impl McpRegistry {
             .unwrap_or_default()
     }
 
-    /// Reference `pop_failed`: the discovery failures since the last read.
     pub async fn pop_failed(&self) -> BTreeMap<String, String> {
         std::mem::take(&mut self.state.lock().await.failed)
     }
 
-    /// Reference `status`.
     pub async fn auth_status(&self) -> BTreeMap<String, McpAuthStatus> {
         let state = self.state.lock().await;
         state
@@ -318,7 +268,6 @@ impl McpRegistry {
             .collect()
     }
 
-    /// Reference `invalidate`: the next discovery reaches the server.
     pub async fn invalidate(&self, alias: &str) {
         let mut state = self.state.lock().await;
         let server = state.server(alias);
@@ -358,7 +307,6 @@ impl McpRegistry {
             .ok_or_else(|| McpError::UnknownServer(alias.to_owned()))
     }
 
-    /// Every configured server, in alias order.
     pub async fn configs(&self) -> Vec<McpServerConfig> {
         self.state
             .lock()
@@ -443,8 +391,6 @@ impl McpRegistry {
         } else {
             view.disabled_tools.insert(tool_name.to_owned());
         }
-        // The entry carries the preference too, so a rediscovery of this
-        // server republishes the tool as the operator left it.
         published
             .config
             .disabled_tools
@@ -492,7 +438,6 @@ impl McpRegistry {
         self.view(alias).await
     }
 
-    /// Reaches one server again, bypassing every cache of its descriptors.
     pub async fn refresh(&self, alias: &str) -> Result<McpServerView, McpError> {
         let _mutation = self.mutation.lock().await;
         let enabled = self
@@ -508,8 +453,6 @@ impl McpRegistry {
         self.rediscover_locked(alias, false).await
     }
 
-    /// Forces one server's discovery and republishes the whole configuration
-    /// around it, the others answering from memory.
     async fn rediscover_locked(
         &self,
         alias: &str,
@@ -547,7 +490,6 @@ impl McpRegistry {
         }
     }
 
-    /// What the host reads of one published server.
     async fn view(&self, alias: &str) -> Result<McpServerView, McpError> {
         self.state
             .lock()
@@ -606,7 +548,6 @@ impl McpRegistry {
     }
 }
 
-/// `future`, failed as a timed out transport when it outlasts `timeout`.
 async fn within<T>(future: McpFuture<'_, T>, timeout: Duration) -> Result<T, McpError> {
     tokio::time::timeout(timeout, future)
         .await

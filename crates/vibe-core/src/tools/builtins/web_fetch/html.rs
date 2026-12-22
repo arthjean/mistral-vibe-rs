@@ -1,34 +1,13 @@
-//! The document tree `web_fetch` converts, built the way the reference builds
-//! it.
-//!
-//! Reference `_html_to_markdown` hands the page to `markdownify`, which parses
-//! it with Beautiful Soup over the standard library's `html.parser`. Neither is
-//! an HTML5 tree builder: there are no implied end tags and no foster
-//! parenting, an end tag closes the most recent open element of its name and
-//! everything opened after it, and an end tag nothing opened is dropped. What
-//! reaches the converter is therefore a shape of its own, and reproducing that
-//! shape is what makes the converted text agree. This module is written from
-//! the behavior of CPython 3.12 `html.parser.HTMLParser` (tokenization, with
-//! `convert_charrefs` off as Beautiful Soup sets it) and Beautiful Soup 4.14's
-//! `HTMLParserTreeBuilder` (tree construction and string merging).
-
 use super::entities::{INVALID_CHARREFS, INVALID_CODEPOINTS, NAMED, WINDOWS_1252};
 
-/// One node of the parsed document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum NodeKind {
-    /// The Beautiful Soup object itself, named `[document]`.
     Document,
     Element {
         name: String,
         attributes: Vec<(String, String)>,
     },
-    /// A string the converter reads: text, and the CDATA sections, other
-    /// declarations and processing instructions Beautiful Soup keeps as
-    /// strings.
     Text(String),
-    /// A comment or a doctype, which the converter always skips but whose
-    /// emptiness still decides whether a neighbor counts as having a sibling.
     Skipped(String),
 }
 
@@ -37,11 +16,9 @@ pub(super) struct Node {
     pub(super) kind: NodeKind,
     pub(super) parent: Option<usize>,
     pub(super) children: Vec<usize>,
-    /// The position among the parent's children.
     pub(super) position: usize,
 }
 
-/// A parsed document: node 0 is the document.
 #[derive(Debug, Clone)]
 pub(super) struct Document {
     pub(super) nodes: Vec<Node>,
@@ -97,7 +74,6 @@ impl Document {
         self.children(parent).get(position + 1).copied()
     }
 
-    /// Every descendant in document order, the node itself excluded.
     pub(super) fn descendants(&self, node: usize) -> Vec<usize> {
         let mut found = Vec::new();
         let mut pending = self
@@ -113,52 +89,37 @@ impl Document {
         found
     }
 
-    /// The node and its ancestors, innermost first.
     pub(super) fn lineage(&self, node: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(Some(node), |current| self.parent(*current))
     }
 }
 
-/// Beautiful Soup `HTMLTreeBuilder.DEFAULT_EMPTY_ELEMENT_TAGS`.
 const VOID_ELEMENTS: [&str; 24] = [
     "area", "base", "basefont", "bgsound", "br", "col", "command", "embed", "frame", "hr", "image",
     "img", "input", "isindex", "keygen", "link", "menuitem", "meta", "nextid", "param", "source",
     "spacer", "track", "wbr",
 ];
 
-/// Beautiful Soup `HTMLTreeBuilder.DEFAULT_PRESERVE_WHITESPACE_TAGS`.
 const PRESERVE_WHITESPACE: [&str; 2] = ["pre", "textarea"];
 
-/// `html.parser.HTMLParser.CDATA_CONTENT_ELEMENTS`, read as raw text.
 const RAW_TEXT_ELEMENTS: [&str; 6] = ["script", "style", "xmp", "iframe", "noembed", "noframes"];
 
-/// `html.parser.HTMLParser.RCDATA_CONTENT_ELEMENTS`, read as text whose only
-/// markup is character references.
 const ESCAPABLE_TEXT_ELEMENTS: [&str; 2] = ["textarea", "title"];
 
-/// `BeautifulSoup.ASCII_SPACES`.
 fn is_ascii_space(character: char) -> bool {
     matches!(character, ' ' | '\n' | '\t' | '\u{c}' | '\r')
 }
 
-/// The whitespace the HTML tokenizer separates on, `[\t\n\r\f ]`.
 fn is_tag_space(character: char) -> bool {
     matches!(character, '\t' | '\n' | '\r' | '\u{c}' | ' ')
 }
 
-/// Parses `markup` into the tree Beautiful Soup's `html.parser` builder
-/// produces.
 pub(super) fn parse(markup: &str) -> Document {
     let mut builder = TreeBuilder::new();
     Tokenizer::new(markup).run(&mut builder);
     builder.finish()
 }
 
-// ---------------------------------------------------------------------------
-// Tree construction (Beautiful Soup)
-// ---------------------------------------------------------------------------
-
-/// How a finished run of data enters the tree.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StringKind {
     Text,
@@ -169,8 +130,6 @@ struct TreeBuilder {
     nodes: Vec<Node>,
     stack: Vec<usize>,
     data: Vec<String>,
-    /// `already_closed_empty_element`: void elements the builder closed itself,
-    /// whose explicit end tag is then struck off rather than applied.
     closed_void: Vec<String>,
 }
 
@@ -214,9 +173,6 @@ impl TreeBuilder {
         })
     }
 
-    /// `BeautifulSoup.endData`: the pending data becomes one string, and a
-    /// string of ASCII spaces alone collapses to one newline or one space
-    /// unless a `pre` or `textarea` is open.
     fn end_data(&mut self, kind: StringKind) {
         if self.data.is_empty() {
             return;
@@ -253,8 +209,6 @@ impl TreeBuilder {
             .count()
     }
 
-    /// `BeautifulSoup._popToTag`: pops up to and including the most recent
-    /// open element named `name`, and nothing when none is open.
     fn pop_to(&mut self, name: &str) {
         if self.open_count(name) == 0 {
             return;
@@ -272,7 +226,6 @@ impl TreeBuilder {
 
     fn start_tag(&mut self, name: &str, attributes: Vec<(String, Option<String>)>, closes: bool) {
         self.end_data(StringKind::Text);
-        // A repeated attribute keeps its first position and its last value.
         let mut kept: Vec<(String, String)> = Vec::new();
         for (key, value) in attributes {
             let value = value.unwrap_or_default();
@@ -310,13 +263,8 @@ impl TreeBuilder {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tokenization (html.parser)
-// ---------------------------------------------------------------------------
-
 struct Tokenizer<'a> {
     raw: &'a str,
-    /// The element whose content is read as raw or escapable text.
     text_element: Option<(String, bool)>,
 }
 
@@ -351,9 +299,6 @@ impl<'a> Tokenizer<'a> {
             .map(|offset| from + offset)
     }
 
-    /// The next position `goahead` stops at: `&` or `<` in ordinary content,
-    /// and the matching end tag (plus `&` for escapable text) inside a raw
-    /// text element. [`None`] inside a text element that is never closed.
     fn next_interesting(&self, from: usize) -> Option<usize> {
         let Some((element, escapable)) = &self.text_element else {
             return Some(
@@ -362,7 +307,6 @@ impl<'a> Tokenizer<'a> {
                     .map_or(self.raw.len(), |offset| from + offset),
             );
         };
-        // `plaintext` is never closed: everything after it is its text.
         if element == "plaintext" {
             return Some(self.raw.len());
         }
@@ -430,8 +374,6 @@ impl<'a> Tokenizer<'a> {
                         index = next;
                     }
                     None => {
-                        // A malformed numeric reference stops the scan, and
-                        // everything after it is data, markup included.
                         if raw[index..].contains(';') {
                             tree.data("&#");
                             index += 2;
@@ -470,12 +412,9 @@ impl<'a> Tokenizer<'a> {
         }
     }
 
-    /// What `goahead` does at end of input with a construct that never
-    /// closed.
     fn unterminated(&self, index: usize, tree: &mut TreeBuilder) {
         let raw = self.raw;
         if self.at(index + 1).is_some_and(|c| c.is_ascii_alphabetic()) {
-            // An unterminated start tag swallows the rest of the document.
         } else if self.starts(index, "</") {
             if index + 2 == raw.len() {
                 tree.data("</");
@@ -501,7 +440,6 @@ impl<'a> Tokenizer<'a> {
         }
     }
 
-    /// Where `locatetagend` stops, from the first letter of a tag name.
     fn tag_end(&self, from: usize) -> usize {
         let raw = self.raw;
         let mut index = from;
@@ -541,8 +479,6 @@ impl<'a> Tokenizer<'a> {
         index
     }
 
-    /// The optional `= value` after an attribute name: the value as written
-    /// and where it ends, or [`None`] when no value follows.
     fn attribute_value(&self, from: usize) -> Option<(String, usize)> {
         let raw = self.raw;
         let skip_space = |mut index: usize| {
@@ -570,7 +506,6 @@ impl<'a> Tokenizer<'a> {
         }
     }
 
-    /// `tagfind_tolerant`: the tag name and where the attributes start.
     fn tag_name(&self, from: usize) -> (String, usize) {
         let raw = self.raw;
         let end = raw[from..]
@@ -580,7 +515,6 @@ impl<'a> Tokenizer<'a> {
         (name, self.skip_attribute_separators(end))
     }
 
-    /// `(?:[\t\n\r\f ]|/(?!>))*`.
     fn skip_attribute_separators(&self, mut index: usize) -> usize {
         loop {
             match self.at(index) {
@@ -723,8 +657,6 @@ impl<'a> Tokenizer<'a> {
         if self.starts(index, "<![") {
             let close = self.find(index + 3, ">")?;
             if raw[..close].ends_with(']') {
-                // `unknown_decl`: a CDATA section and any other declaration
-                // both become strings the converter reads.
                 let data = &raw[index + 3..close - 1];
                 let text = if data.to_uppercase().starts_with("CDATA[") {
                     &data[6..]
@@ -740,8 +672,6 @@ impl<'a> Tokenizer<'a> {
         self.bogus_comment(index, tree)
     }
 
-    /// `&#…`: the character Beautiful Soup substitutes and where scanning
-    /// resumes, or [`None`] when the reference is malformed.
     fn character_reference(&self, index: usize) -> Option<(String, usize)> {
         let raw = self.raw;
         let body = index + 2;
@@ -756,8 +686,6 @@ impl<'a> Tokenizer<'a> {
                 }
             })
             .map_or(raw.len(), |offset| digits_start + offset);
-        // The terminator must be a character that is not a hexadecimal digit,
-        // so a decimal run followed by `a` to `f` is no reference at all.
         let terminator = self.at(digits_end)?;
         if digits_end == digits_start || terminator.is_ascii_hexdigit() {
             return None;
@@ -773,8 +701,6 @@ impl<'a> Tokenizer<'a> {
         Some((numeric_reference(number), next))
     }
 
-    /// `&name`: what Beautiful Soup substitutes and where scanning resumes, or
-    /// [`None`] when `entityref` does not match.
     fn entity_reference(&self, index: usize) -> Option<(String, usize)> {
         let raw = self.raw;
         let start = index + 1;
@@ -787,8 +713,6 @@ impl<'a> Tokenizer<'a> {
         let (name_end, terminator) = match self.at(run_end) {
             Some(terminator) => (run_end, terminator),
             None => {
-                // At the very end the pattern backs off to a `-` or `.` inside
-                // the run, which is then the terminator.
                 let split = raw[start + 1..run_end].rfind(['-', '.'])? + start + 1;
                 (split, raw[split..].chars().next()?)
             }
@@ -814,7 +738,6 @@ fn lookup_named(name: &str) -> Option<&'static str> {
         .map(|index| NAMED[index].1)
 }
 
-/// `UnicodeDammit.numeric_character_reference`.
 fn numeric_reference(number: u32) -> String {
     if number == 0 || number > 0x10_ffff || (0xd800..=0xdfff).contains(&number) {
         return "\u{fffd}".to_owned();
@@ -827,7 +750,6 @@ fn numeric_reference(number: u32) -> String {
     char::from_u32(number).map_or_else(|| "\u{fffd}".to_owned(), String::from)
 }
 
-/// Python `html.unescape`, which the tokenizer applies to attribute values.
 pub(super) fn unescape(text: &str) -> String {
     if !text.contains('&') {
         return text.to_owned();
@@ -852,8 +774,6 @@ pub(super) fn unescape(text: &str) -> String {
     output
 }
 
-/// One reference after `&`: `#[0-9]+;?`, `#[xX][0-9a-fA-F]+;?` or
-/// `[^\t\n\f <&#;]{1,32};?`, with what it becomes and how much it consumed.
 fn unescape_one(after: &str) -> Option<(String, usize)> {
     if let Some(numeric) = after.strip_prefix('#') {
         let (hexadecimal, digits_from) = match numeric.chars().next() {
@@ -915,7 +835,6 @@ fn unescape_one(after: &str) -> Option<(String, usize)> {
     if let Some(value) = lookup_named(reference) {
         return Some((value.to_owned(), reference.len()));
     }
-    // The longest legacy name the reference starts with, the rest kept.
     let mut cut = reference.len();
     while let Some((boundary, _)) = reference[..cut].char_indices().next_back() {
         cut = boundary;

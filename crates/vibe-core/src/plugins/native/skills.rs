@@ -1,6 +1,3 @@
-//! The skills a native plugin ships under `skills/`. Reference
-//! `PluginResolver._load_skills_from_roots`.
-
 use std::path::{Path, PathBuf};
 
 use super::super::compatibility::{openai_policy, read_text};

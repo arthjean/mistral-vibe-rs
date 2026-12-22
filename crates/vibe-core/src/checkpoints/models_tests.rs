@@ -1,5 +1,3 @@
-//! The domain vocabulary, including the spellings that reach a client.
-
 use std::collections::BTreeMap;
 
 use super::lines::FileState;

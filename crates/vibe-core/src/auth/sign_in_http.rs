@@ -1,16 +1,3 @@
-//! The HTTP half of the browser sign-in.
-//!
-//! Reference `vibe/setup/auth/http_browser_sign_in_gateway.py`: three
-//! endpoints under the configured API base, and an origin plus path-prefix
-//! validation applied to every server-supplied URL before any request is
-//! issued to it or any browser opened at it, on every use and not only on
-//! first receipt.
-//!
-//! No function here writes a credential, an exchange token, a code verifier
-//! or a full server-supplied URL into an error or a diagnostic; the only
-//! strings a failure carries are this port's own sentences and, for a
-//! provider error, the sentence the server chose to send.
-
 use serde_json::{Map, Value, json};
 use toml::Table;
 
@@ -22,29 +9,13 @@ use super::sign_in::{
 };
 use crate::time::UtcTimestamp;
 
-/// The creation endpoint under the API base.
 pub const SIGN_IN_PATH: &str = "/vibe/sign-in";
-/// The exchange endpoint under the API base.
 pub const EXCHANGE_PATH_TEMPLATE: &str = "/vibe/sign-in/{process_id}/exchange";
-/// The poll status the reference maps to an expired attempt rather than a
-/// transport failure.
 pub const HTTP_GONE: u16 = 410;
 
-/// The browser-auth defaults the mistral provider resolves to when its entry
-/// carries no explicit URL, matching the registry's published defaults.
 pub const DEFAULT_BROWSER_AUTH_BASE_URL: &str = "https://console.mistral.ai";
 pub const DEFAULT_BROWSER_AUTH_API_BASE_URL: &str = "https://console.mistral.ai/api";
 
-/// The `(browser_base_url, api_base_url)` pair a provider entry resolves to.
-///
-/// Mirrors the reference provider model: an explicit value wins, and only the
-/// mistral provider (backend `mistral`, or no backend recorded on a provider
-/// named `mistral`) falls back to the shipped defaults. `None` when either
-/// base is absent or empty, meaning this entry offers no browser sign-in.
-///
-/// The availability gate is the reference's own `supports_browser_sign_in`:
-/// an entry that is neither the mistral backend nor named `mistral` has no
-/// browser sign-in even when it carries both URLs explicitly.
 pub fn browser_sign_in_bases(provider: &Table) -> Option<(String, String)> {
     let name = provider.get("name").and_then(toml::Value::as_str);
     let backend = provider.get("backend").and_then(toml::Value::as_str);
@@ -59,11 +30,6 @@ pub fn browser_sign_in_bases(provider: &Table) -> Option<(String, String)> {
     ))
 }
 
-/// One browser-auth URL field as the reference provider model holds it after
-/// validation: the explicit value, empty or not, and for the mistral provider
-/// (backend `mistral`, or no backend recorded on a provider named `mistral`)
-/// the shipped default when the entry carries none. Reference
-/// `ProviderConfig._apply_legacy_mistral_browser_auth_defaults`.
 #[must_use]
 pub fn effective_browser_auth_url(provider: &Table, key: &str) -> Option<String> {
     if let Some(value) = provider.get(key).and_then(toml::Value::as_str) {
@@ -81,35 +47,13 @@ pub fn effective_browser_auth_url(provider: &Table, key: &str) -> Option<String>
     uses_mistral_defaults.then(|| default.to_owned())
 }
 
-// --------------------------------------------------------------------------
-// URL validation
-// --------------------------------------------------------------------------
-
-/// A URL the configured console did not vouch for. Deliberately opaque: the
-/// rejected URL is server-supplied and must not travel into diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UrlRejection;
 
-/// Accepts `value` only when its origin equals the base's origin, with
-/// omitted and explicit default ports treated as equal, and its decoded,
-/// dot-segment-normalized path sits at or under the base's path on a segment
-/// boundary. Everything else, including a URL whose port or bracketed host
-/// does not parse, is rejected.
 pub fn validate_url_against_base(value: &str, base_url: &str) -> Result<(), UrlRejection> {
     rehome_url_against_base(value, base_url, false).map(|_| ())
 }
 
-/// [`validate_url_against_base`], answering the URL to use.
-///
-/// With `allow_origin_rewrite`, the provider's `browser_auth_allow_origin_rewrite`,
-/// a URL on another origin is not rejected but re-homed onto the base's scheme
-/// and network location, its path still held under the base path. That is what
-/// a split-horizon deployment needs, where the server only knows its own public
-/// host and the client reaches the console under another one. Both URLs are
-/// split as `urlsplit` splits them, so a URL on the base's origin comes back
-/// verbatim and a re-homed one keeps its own path, query and fragment exactly
-/// as written, with the base's network location spliced in whole, credentials
-/// and explicit port included. Reference `_validate_url_against_base_url`.
 pub fn rehome_url_against_base(
     value: &str,
     base_url: &str,
@@ -142,14 +86,6 @@ pub fn rehome_url_against_base(
     Ok(returned)
 }
 
-/// Whether the HTTP client, which parses URLs as WHATWG does rather than as
-/// `urlsplit` does, would also send `url` to the base's origin and under its
-/// path. The two parsers disagree on inputs such as a backslash before an
-/// `@`, which `urlsplit` reads as credentials and WHATWG as a path delimiter,
-/// so a URL vouched for by the first could still reach another host through
-/// the second. The reference sends through a parser of its own and never
-/// meets this difference; refusing it here keeps the check about the request
-/// that is actually made.
 fn sends_under_base(url: &str, base_url: &str) -> bool {
     let (Ok(url), Ok(base)) = (url::Url::parse(url), url::Url::parse(base_url)) else {
         return false;
@@ -171,9 +107,6 @@ fn is_path_under_base_path(path: &str, base_path: &str) -> bool {
         || normalized_path.starts_with(&format!("{normalized_base}/"))
 }
 
-/// Percent-decodes once, then collapses `.` and `..` segments the way POSIX
-/// path normalization does, so an encoded escape cannot slip past the prefix
-/// comparison.
 fn normalize_url_path(path: &str) -> String {
     if path.is_empty() {
         return "/".to_owned();
@@ -203,12 +136,6 @@ fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
-// --------------------------------------------------------------------------
-// The HTTP client contract
-// --------------------------------------------------------------------------
-
-/// A transport-level failure. Carries no detail on purpose: transport error
-/// text embeds the full request URL, which no diagnostic may repeat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignInTransportError;
 
@@ -224,8 +151,6 @@ impl SignInHttpResponse {
     }
 }
 
-/// The two verbs the gateway issues. Production is [`ReqwestSignInClient`];
-/// the parity replay records and scripts one.
 pub trait SignInHttpClient {
     fn post(
         &mut self,
@@ -241,7 +166,6 @@ pub trait SignInHttpClient {
     fn close(&mut self) -> impl std::future::Future<Output = ()> + Send;
 }
 
-/// The production client over the shared HTTP stack.
 #[derive(Debug, Default, Clone)]
 pub struct ReqwestSignInClient {
     client: reqwest::Client,
@@ -278,17 +202,9 @@ impl SignInHttpClient for ReqwestSignInClient {
     async fn close(&mut self) {}
 }
 
-// --------------------------------------------------------------------------
-// The gateway
-// --------------------------------------------------------------------------
-
-/// The production [`SignInGateway`]: three endpoints under the configured
-/// bases, every server-supplied URL validated before use.
 pub struct HttpSignInGateway<C> {
     browser_base_url: String,
     api_base_url: String,
-    /// Reference `browser_auth_allow_origin_rewrite`: a server-supplied URL on
-    /// another origin is re-homed onto the configured base instead of refused.
     allow_origin_rewrite: bool,
     client: C,
 }
@@ -303,25 +219,18 @@ impl<C: SignInHttpClient> HttpSignInGateway<C> {
         }
     }
 
-    /// Re-homes server-supplied URLs onto the configured bases when they name
-    /// another origin, as `browser_auth_allow_origin_rewrite` asks.
     #[must_use]
     pub fn with_origin_rewrite(mut self, allow: bool) -> Self {
         self.allow_origin_rewrite = allow;
         self
     }
 
-    /// Gives the client back, which is how the parity replay reads a scripted
-    /// client's request journal after a drive.
     pub fn into_client(self) -> C {
         self.client
     }
 }
 
 impl HttpSignInGateway<ReqwestSignInClient> {
-    /// The gateway a provider entry configures, honoring
-    /// `browser_auth_base_url` and `browser_auth_api_base_url`. `None` when
-    /// the entry resolves no sign-in bases.
     pub fn for_provider(provider: &Table) -> Option<Self> {
         let (browser_base_url, api_base_url) = browser_sign_in_bases(provider)?;
         let allow_origin_rewrite = provider
@@ -365,7 +274,6 @@ impl<C: SignInHttpClient + Send> SignInGateway for HttpSignInGateway<C> {
         let poll_url =
             rehome_url_against_base(&poll_url, &self.api_base_url, self.allow_origin_rewrite)
                 .map_err(|UrlRejection| SignInError::new(code))?;
-        // Reference `_parse_expires_at` rewrites every `Z` before parsing.
         let expires_at = UtcTimestamp::parse_iso8601(&expires_at.replace('Z', "+00:00"))
             .ok_or_else(|| SignInError::new(code))?;
         Ok(SignInProcess {
@@ -470,8 +378,6 @@ fn string_field(
         .ok_or_else(|| SignInError::new(code))
 }
 
-/// A present, non-empty string field; the reference reads these through
-/// truthiness, so an empty string reads as absent.
 fn optional_string_field(payload: &Map<String, Value>, field: &str) -> Option<String> {
     payload
         .get(field)

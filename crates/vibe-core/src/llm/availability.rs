@@ -1,13 +1,3 @@
-//! Probing an endpoint with a one-token request to learn which models it
-//! answers for, and remembering the answer for each endpoint, model and key.
-//!
-//! Reference `vibe/core/llm/model_probe.py`. A verdict is kept in memory and
-//! in `$VIBE_HOME/utility_model_cache.json`: a model found served stays so for
-//! a week, one refused for an hour. A probe that reaches no verdict (a
-//! timeout, a rate limit, a server error) is not asked again in this process
-//! for ten minutes, and after finding no entry on disk it waits a minute
-//! before reading the file again, since another process may write it.
-
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -25,24 +15,13 @@ use crate::provider::config::{ApiSettings, ModelConfig, ProviderConfig};
 use crate::sync::lock;
 use crate::telemetry::TelemetryCallType;
 
-/// The cache file's name under the vibe home. Reference
-/// `UTILITY_MODEL_CACHE_FILE`.
 pub const CACHE_FILE: &str = "utility_model_cache.json";
-/// The budget for a whole check, which runs while a session opens.
-/// Reference `PROBE_TIMEOUT_SECONDS`.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// A served verdict holds for a week; a refused one for an hour, since a new
-/// key or a redeployment can turn it around.
 const AVAILABLE_TTL_SECONDS: i64 = 7 * 24 * 60 * 60;
 const UNAVAILABLE_TTL_SECONDS: i64 = 60 * 60;
-/// How long this process waits before asking again when a check ended
-/// without an answer either way.
 const UNDECIDED_RETRY_SECONDS: f64 = 10.0 * 60.0;
-/// How long an entry missing from the file stays missing before the file is
-/// read again.
 const DISK_RECHECK_SECONDS: f64 = 60.0;
-/// What the probe asks, and how much of an answer it lets the model give.
 const PROBE_PROMPT: &str = "ping";
 const PROBE_MAX_TOKENS: u64 = 1;
 
@@ -62,8 +41,6 @@ impl Entry {
         self.stored_at > now - ttl
     }
 
-    /// An entry as the file holds one: `available` a boolean and
-    /// `stored_at_timestamp` an integer, which in Python a boolean also is.
     fn read(value: &Value) -> Option<Self> {
         let Value::Object(fields) = value else {
             return None;
@@ -86,21 +63,15 @@ impl Entry {
 #[derive(Default)]
 struct State {
     memory: HashMap<String, Entry>,
-    /// Deadlines on the monotonic clock, kept in this process alone.
     absent_until: HashMap<String, f64>,
     retry_after: HashMap<String, f64>,
 }
 
-/// Where the verdicts persist.
 enum CacheFile {
-    /// `$VIBE_HOME/utility_model_cache.json`, resolved on every access as the
-    /// reference resolves its global paths.
     Ambient,
     At(PathBuf),
 }
 
-/// Availability verdicts: reads are synchronous, asking is not. Reference
-/// `ModelAvailabilityCache`.
 pub struct ModelAvailability {
     file: CacheFile,
     clock: Arc<dyn Clock>,
@@ -109,7 +80,6 @@ pub struct ModelAvailability {
 }
 
 impl ModelAvailability {
-    /// A cache persisting at `path`, reading time from `clock`.
     #[must_use]
     pub fn new(path: PathBuf, clock: Arc<dyn Clock>) -> Self {
         Self::with_file(CacheFile::At(path), clock)
@@ -124,15 +94,12 @@ impl ModelAvailability {
         }
     }
 
-    /// The process-wide cache under the ambient vibe home. Reference
-    /// `MODEL_AVAILABILITY`.
     #[must_use]
     pub fn global() -> &'static Self {
         static GLOBAL: OnceLock<ModelAvailability> = OnceLock::new();
         GLOBAL.get_or_init(|| Self::with_file(CacheFile::Ambient, Arc::new(SystemClock::default())))
     }
 
-    /// The file the verdicts persist in.
     #[must_use]
     pub fn cache_path(&self) -> PathBuf {
         match &self.file {
@@ -141,8 +108,6 @@ impl ModelAvailability {
         }
     }
 
-    /// What the cache holds for `model`: served, refused, or nothing yet.
-    /// Reference `peek`.
     pub fn peek(
         &self,
         provider: &ProviderConfig,
@@ -166,7 +131,6 @@ impl ModelAvailability {
         Some(entry.available)
     }
 
-    /// Records a verdict in memory and on disk. Reference `remember`.
     pub fn remember(
         &self,
         provider: &ProviderConfig,
@@ -188,15 +152,10 @@ impl ModelAvailability {
         self.write_entry(&key, entry);
     }
 
-    /// Clears what this process holds; the file is untouched. Reference
-    /// `reset`.
     pub fn reset(&self) {
         *self.lock() = State::default();
     }
 
-    /// Probes, in the order given, every model with no verdict that comes
-    /// before the first one already known served. Reference
-    /// `ensure_first_available`.
     pub async fn ensure_first_available(
         &self,
         provider: &ProviderConfig,
@@ -278,8 +237,6 @@ impl ModelAvailability {
         entry
     }
 
-    /// Rewrites the file with `entry` under `key`, dropping every other entry
-    /// that is malformed or expired. Reference `_write_entry`.
     fn write_entry(&self, key: &str, entry: Entry) {
         let now = self.unix_now();
         let path = self.cache_path();
@@ -321,14 +278,11 @@ impl ModelAvailability {
     }
 }
 
-/// `$VIBE_HOME`, else `~/.vibe`. Reference `get_vibe_home`, resolved through
-/// the one resolver every entry point uses.
 fn ambient_vibe_home() -> PathBuf {
     let working_directory = std::env::current_dir().unwrap_or_default();
     crate::platform::vibe_home_or_local(&working_directory)
 }
 
-/// The key a provider's credential resolves to, or the empty string.
 fn credential(provider: &ProviderConfig, credentials: &dyn Credentials) -> String {
     credentials
         .resolve(&provider.api_key_env_var)
@@ -336,8 +290,6 @@ fn credential(provider: &ProviderConfig, credentials: &dyn Credentials) -> Strin
         .unwrap_or_default()
 }
 
-/// The key a verdict is stored under, a digest that tells credentials apart
-/// because two keys may see different models. Reference `_cache_key`.
 #[must_use]
 pub fn cache_key(provider: &ProviderConfig, model: &ModelConfig, credential: &str) -> String {
     let material = [
@@ -352,8 +304,6 @@ pub fn cache_key(provider: &ProviderConfig, model: &ModelConfig, credential: &st
     key
 }
 
-/// Probes the models in turn and stops at the first served one or when the
-/// budget is spent. Reference `CompletionProbeSource.check`.
 async fn check(
     provider: &ProviderConfig,
     models: &[ModelConfig],
@@ -378,8 +328,6 @@ async fn check(
     verdicts
 }
 
-/// A single one-token request: served, refused by a client error, or no
-/// verdict at all. Reference `_probe`.
 async fn probe(
     provider: &ProviderConfig,
     model: &ModelConfig,
@@ -399,7 +347,6 @@ async fn probe(
         "user-agent".to_owned(),
         super::call::user_agent(provider.backend),
     )];
-    // The `secondary_call` label keeps the probe out of model-turn counts.
     let metadata = probe_metadata();
     let attempt = async {
         let backend = Backend::new(provider.clone(), context).map_err(BackendFailure::Local)?;
@@ -441,14 +388,10 @@ async fn probe(
     Some(false)
 }
 
-/// Whether a status settles the question as "not served": any client error
-/// except 408 and 429, which only say "not now".
 fn is_refusal(status: Option<u16>) -> bool {
     status.is_some_and(|status| (400..500).contains(&status) && status != 408 && status != 429)
 }
 
-/// Reference `build_request_metadata(launch_context=None, session_id=None,
-/// call_type="secondary_call")`.
 fn probe_metadata() -> Map<String, Value> {
     super::utility::request_metadata(None, None, TelemetryCallType::SecondaryCall)
 }

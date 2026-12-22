@@ -1,15 +1,3 @@
-//! The access token a Vertex AI request carries.
-//!
-//! Reference `VertexCredentials` (`vibe/core/llm/backend/vertex.py`), which
-//! asks `google.auth.default` for Application Default Credentials scoped to
-//! the cloud platform once per process, and refreshes them whenever they are
-//! no longer valid. The lookup order is the one that library documents: the
-//! file `GOOGLE_APPLICATION_CREDENTIALS` names, then the file `gcloud auth
-//! application-default login` writes, then the metadata server of a Google
-//! Compute Engine host. A credentials file may hold a user's refresh token, a
-//! service account key, or an impersonation of a service account by either;
-//! workload identity federation (`external_account`) is refused.
-
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
@@ -21,19 +9,14 @@ use serde_json::{Value, json};
 use super::error::{LocalFailure, LocalKind};
 use super::{TokenFuture, VertexAccess};
 
-/// The scope every Vertex token is minted for.
 pub const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 const IAM_SCOPE: &str = "https://www.googleapis.com/auth/iam";
 const DEFAULT_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
 const JWT_GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
-/// How long a minted assertion and an impersonated token live.
 const TOKEN_LIFETIME: Duration = Duration::from_secs(3_600);
-/// A token this close to its expiry is refreshed, as `google.auth` does.
 const REFRESH_THRESHOLD: Duration = Duration::from_secs(225);
 const METADATA_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// The regional address a Vertex request goes to. Reference
-/// `build_vertex_base_url`.
 #[must_use]
 pub fn base_url(region: &str) -> String {
     if region == "global" {
@@ -43,7 +26,6 @@ pub fn base_url(region: &str) -> String {
     }
 }
 
-/// The path of one model call. Reference `build_vertex_endpoint`.
 #[must_use]
 pub fn endpoint(region: &str, project_id: &str, model: &str, streaming: bool) -> String {
     let action = if streaming {
@@ -56,8 +38,6 @@ pub fn endpoint(region: &str, project_id: &str, model: &str, streaming: bool) ->
     )
 }
 
-/// The process-wide credentials every Vertex backend shares, so a refresh
-/// happens once per process rather than once per call.
 #[must_use]
 pub fn shared_credentials() -> Arc<dyn VertexAccess> {
     static SHARED: OnceLock<Arc<ApplicationDefault>> = OnceLock::new();
@@ -66,7 +46,6 @@ pub fn shared_credentials() -> Arc<dyn VertexAccess> {
         .clone()
 }
 
-/// Application Default Credentials, found on first use.
 #[derive(Default)]
 pub struct ApplicationDefault {
     state: tokio::sync::Mutex<Option<Minted>>,
@@ -226,7 +205,6 @@ impl ServiceAccount {
         })
     }
 
-    /// The signed JWT the token endpoint exchanges for an access token.
     fn assertion(&self) -> Result<String, LocalFailure> {
         use aws_lc_rs::{rand, signature};
 

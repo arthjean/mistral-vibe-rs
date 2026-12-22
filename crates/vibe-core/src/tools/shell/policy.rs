@@ -1,16 +1,3 @@
-//! What a shell call is allowed to do, and how the call's arguments are read.
-//!
-//! Two invariants live here. Every command is analyzed before it runs, and a
-//! command the analysis does not permit outright reaches the operator as an
-//! approval request rather than a process. And an override the analysis of the
-//! command text cannot see (`cwd`, `shell`, `env`) lowers that mode itself,
-//! because it decides where the command runs, what interprets it and what it
-//! inherits.
-//!
-//! [`ShellCallPolicy`] is the single answer both readings come from: the guard
-//! routes on it and the permission resolver derives its requirements from it,
-//! so the two can never disagree about what a call is asking for.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,47 +22,18 @@ use super::host::ShellFamily;
 use super::session::SessionShell;
 use super::session_info::SessionInfo;
 
-// --------------------------------------------------------------------------
-// Policy
-// --------------------------------------------------------------------------
-
-/// Everything one command variant reads to decide what a call may do.
-///
-/// The routing guard and the permission resolver both need the same answer:
-/// the analysis of the command text, the overrides the text cannot see, and the
-/// requirements those compose into. Holding it once means the two readings are
-/// the same function rather than two copies to keep in step.
 struct ShellCallPolicy {
     flavor: ShellFlavor,
     platform: Platform,
-    /// The directory a call runs in unless it overrides one.
     root: PathBuf,
-    /// The session's own scratchpad, whose paths raise no requirement.
     scratchpad: Option<PathBuf>,
-    /// The `tools.<family>` settings, re-read per call so a raised limit or an
-    /// edited list applies to the next command.
     config: ToolConfigResolver,
     tool: String,
-    /// Whether this variant publishes `cwd`, `shell` and `env`. Reference
-    /// `GitBashArgs` and `WindowsShellArgs` carry them on the legacy variant
-    /// too, so the Windows families answer for them whichever variant is
-    /// selected.
     overrides: bool,
-    /// The store whose authorized roots the command's operands and its `cwd`
-    /// override are positioned against, read per call.
     policy: PermissionStore,
 }
 
 impl ShellCallPolicy {
-    /// What the command runs under, with the overrides the command text cannot
-    /// see already folded in.
-    ///
-    /// An override decides where the command runs, what interprets it and what
-    /// it inherits, none of which an analysis of the text can see. The
-    /// reference resolver for these variants reads all three: the `cwd` is
-    /// where operands resolve and is itself an outside directory when it leaves
-    /// the workspace, and a custom shell or environment carries a requirement
-    /// of its own that keeps an allowlisted command from running unasked.
     fn analysis(&self, arguments: &Value) -> Result<ShellAnalysis, ToolError> {
         let call = ShellCallArguments::read(arguments)?;
         let settings: ShellCommandConfig = self.config.view(&self.tool);
@@ -92,12 +50,8 @@ impl ShellCallPolicy {
         ))
     }
 
-    /// What the operator is asked to approve, derived from the same analysis
-    /// the routing read.
     fn context(&self, arguments: &Value) -> Result<PermissionContext, ToolError> {
         let analysis = self.analysis(arguments)?;
-        // An analysis that composed nothing is the reference resolving `None`:
-        // the configured permission decides and nothing is asked about.
         if analysis.requirements.is_empty() {
             return Ok(PermissionContext::deferred());
         }
@@ -105,12 +59,6 @@ impl ShellCallPolicy {
     }
 }
 
-/// Runs the call's [`ShellCallPolicy`] and routes by what it decides.
-///
-/// The reference resolves a command to `ALWAYS`, `ASK` or `NEVER` before it
-/// runs; this reproduces that split on top of the workspace's own analyzer. An
-/// `Always` command executes directly, an `Ask` command goes through the
-/// permission store, and a `Never` command is refused before a process exists.
 struct ShellPolicyGuard {
     policy: Arc<ShellCallPolicy>,
     guarded: Arc<PolicyGuardedTool>,
@@ -164,8 +112,6 @@ impl ToolHandler for ShellPolicyGuard {
                     }
                 }
                 PermissionMode::Ask => self.guarded.invoke(invocation, output).await,
-                // The rationale travels with the refusal: a model that learns
-                // why can propose something else instead of retrying.
                 PermissionMode::Never => Err(ToolError::Execution(format!(
                     "the command is refused by the shell policy: {}",
                     analysis.rationale.join("; ")
@@ -175,13 +121,10 @@ impl ToolHandler for ShellPolicyGuard {
     }
 }
 
-/// What one command variant needs to reach a process under policy.
 pub(super) struct CommandWiring {
     pub(super) family: ShellFamily,
     pub(super) shell: Arc<SessionShell>,
-    /// The interpreter this family drives.
     pub(super) shell_config: ShellConfig,
-    /// The `tools.<family>` settings the call reads its limits and lists from.
     pub(super) tool_config: ToolConfigResolver,
     pub(super) working_directory: PathBuf,
     pub(super) platform: Platform,
@@ -189,7 +132,6 @@ pub(super) struct CommandWiring {
     pub(super) approval: Arc<dyn ApprovalAgent>,
     pub(super) managed: bool,
     pub(super) client_io: Option<ClientToolIo>,
-    /// The session's own scratchpad, whose paths raise no requirement.
     pub(super) scratchpad: Option<PathBuf>,
 }
 
@@ -241,13 +183,9 @@ pub(super) fn guarded_command(wiring: CommandWiring) -> Arc<dyn ToolHandler> {
     })
 }
 
-/// The overrides a call carries beside its command.
 pub(super) struct CallOverrides {
-    /// The `cwd` argument as the call wrote it.
     pub(super) cwd: Option<String>,
-    /// What the custom shell and environment require.
     pub(super) requirements: Vec<PermissionRequirement>,
-    /// The environment overrides themselves, which a PowerShell path expands.
     pub(super) environment: Vec<(String, String)>,
 }
 
@@ -263,8 +201,6 @@ pub(super) fn analyze(
     overrides: Option<CallOverrides>,
 ) -> ShellAnalysis {
     let Ok(root) = parse_policy_path(platform, &working_directory.to_string_lossy()) else {
-        // A working directory the policy cannot parse is not a reason to run
-        // unanalyzed: the call falls back to asking.
         return ShellAnalysis {
             mode: PermissionMode::Ask,
             rationale: vec!["the working directory is not a policy path".to_owned()],
@@ -273,8 +209,6 @@ pub(super) fn analyze(
             requirements: vec![PermissionRequirement::exact_command(command)],
         };
     };
-    // A listed root the policy cannot parse is left out, which positions its
-    // operands outside and asks about them rather than granting them.
     let listed = listed_roots
         .iter()
         .filter_map(|root| parse_policy_path(platform, &root.to_string_lossy()).ok());
@@ -289,11 +223,6 @@ pub(super) fn analyze(
     analyze_shell(flavor, command, &context, lists)
 }
 
-/// What a `*_log_file` call needs.
-///
-/// Reference `BashLogFile.resolve_permission`: a read is always granted, and a
-/// write or an append falls to the configured permission. Neither raises a
-/// requirement, so where the log sits is not asked about.
 pub(super) fn log_file_requirements(arguments: &Value) -> PermissionContext {
     if arguments["action"].as_str() == Some("read") {
         return PermissionContext::settled(PermissionMode::Always);
@@ -301,12 +230,6 @@ pub(super) fn log_file_requirements(arguments: &Value) -> PermissionContext {
     PermissionContext::deferred()
 }
 
-/// What a `*_stdin` call needs.
-///
-/// Reference `BashStdin.resolve_permission`: input to a session whose command
-/// runs `git`, `less` or `more` can reach a pager's own command prompt, so it is
-/// asked about under the session's own pattern, as is input to a session this
-/// family does not know. Anything else falls to the configured permission.
 pub(super) fn stdin_requirements(
     shell: &SessionShell,
     flavor: ShellFlavor,
@@ -319,8 +242,6 @@ pub(super) fn stdin_requirements(
             .map(|session| session.command.clone())
     });
     let command = live.or_else(|| {
-        // A manifest that does not validate refuses the call itself, so it
-        // contributes no command to the decision made before it.
         shell.orphan(session_id).and_then(|manifest| {
             SessionInfo::from_manifest(session_id, &manifest)
                 .ok()
@@ -330,29 +251,11 @@ pub(super) fn stdin_requirements(
     pager_input_permission(flavor, session_id, command.as_deref())
 }
 
-// --------------------------------------------------------------------------
-// Arguments
-// --------------------------------------------------------------------------
-
-/// One command call's arguments, read once.
-///
-/// Every argument reads leniently, as the schema-validated call carries it: a
-/// value of another type than the one an argument expects reads as absent.
 pub(super) struct ShellCallArguments {
-    /// The command exactly as the call spelled it: reference
-    /// `TerminalSessionManager.start` refuses one that is blank once stripped,
-    /// but runs and reports the text it was handed.
     pub(super) command: String,
-    /// The `cwd` override as the call wrote it.
     pub(super) cwd: Option<String>,
-    /// The `shell` override as the call wrote it.
     pub(super) shell: Option<String>,
-    /// Every name the `env` override carries, whatever its value: each one is
-    /// a requirement of its own.
     env_names: Vec<String>,
-    /// The variables the `env` override sets: every one it names with a string
-    /// value, in the order it names them. A value of any other type sets
-    /// nothing.
     pub(super) environment: Vec<(String, String)>,
     timeout: Option<i64>,
     timeout_seconds: Option<f64>,
@@ -392,7 +295,6 @@ impl ShellCallArguments {
         })
     }
 
-    /// The overrides the analysis of the command text cannot see.
     fn overrides(&self) -> CallOverrides {
         CallOverrides {
             cwd: self.cwd.clone(),
@@ -401,13 +303,6 @@ impl ShellCallArguments {
         }
     }
 
-    /// The foreground wait of a managed command, bounded by the configured
-    /// maximum.
-    ///
-    /// Reference `ExperimentalBash.run` reads the legacy `timeout` first, even
-    /// at zero, then `timeout_seconds`, then the configured default, and caps
-    /// the result at `max_timeout_seconds`. A wait of zero checks the session
-    /// once and hands it to the background.
     pub(super) fn wait(&self, settings: &ShellCommandConfig) -> Duration {
         let requested = self
             .timeout
@@ -418,8 +313,6 @@ impl ShellCallArguments {
         Duration::try_from_secs_f64(bounded).unwrap_or_default()
     }
 
-    /// Reference `Bash.run`'s wait: `args.timeout or default_timeout`, so a
-    /// zero means the default, and no ceiling applies to the legacy variant.
     pub(super) fn legacy_wait(&self, settings: &ShellCommandConfig) -> u64 {
         self.timeout
             .filter(|seconds| *seconds != 0)
@@ -428,8 +321,6 @@ impl ShellCallArguments {
             })
     }
 
-    /// Whether a managed wait that expires kills the session: reference
-    /// `hard_timeout or timeout is not None`.
     pub(super) fn is_hard_timeout(&self) -> bool {
         self.hard_timeout || self.timeout.is_some()
     }
@@ -439,7 +330,6 @@ pub(super) fn string_argument<'a>(arguments: &'a Value, name: &str) -> Option<&'
     arguments.get(name).and_then(Value::as_str)
 }
 
-/// Renders a wait the way Python's `{timeout:g}` renders a float.
 pub(super) fn render_seconds(timeout: Duration) -> String {
     let seconds = timeout.as_secs_f64();
     if seconds.fract() == 0.0 {
@@ -449,17 +339,11 @@ pub(super) fn render_seconds(timeout: Duration) -> String {
     }
 }
 
-/// The read window one inline answer may carry: what the call asked for,
-/// bounded by the configured window and by what the turn's budget has left.
 pub(super) fn byte_limit(
     arguments: &Value,
     sink: &ToolOutputSink,
     max_inline_bytes: usize,
 ) -> usize {
-    // Reference `args.max_bytes or config.max_inline_bytes`, read through the
-    // `max_chars` alias when the canonical name is absent. A request larger
-    // than the configured window is honored, as it is upstream; only the
-    // turn's remaining budget bounds it further.
     let requested = arguments["max_bytes"]
         .as_u64()
         .or_else(|| arguments["max_chars"].as_u64())

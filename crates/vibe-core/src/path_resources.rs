@@ -45,7 +45,6 @@ pub struct PathPromptPayload {
 }
 
 impl PathPromptPayload {
-    /// Every resolved mention in message order, repeats included.
     #[must_use]
     pub fn all_resources(&self) -> &[PathResource] {
         &self.all_resources

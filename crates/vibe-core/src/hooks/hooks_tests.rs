@@ -1,8 +1,3 @@
-//! What a hook file loads, how a hook's answer is read, and what a chain
-//! yields. The messages asserted here are the ones the pinned reference
-//! printed for the same inputs (`scripts/parity/hooks.py` records them end to
-//! end); these tests pin them at the unit where each one is made.
-
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -56,7 +51,6 @@ fn post_agent() -> HookInvocation {
     }
 }
 
-/// Everything a chain yields, in order.
 async fn run(hooks: Vec<HookConfig>, invocation: HookInvocation) -> Vec<HookYield> {
     let manager = HooksManager::new(hooks, std::env::temp_dir());
     run_with(&manager, invocation).await
@@ -73,7 +67,6 @@ async fn run_with(manager: &HooksManager, invocation: HookInvocation) -> Vec<Hoo
     yielded
 }
 
-/// The `(status, content)` of every hook that completed.
 fn completions(yielded: &[HookYield]) -> Vec<(HookSeverity, Option<String>)> {
     yielded
         .iter()
@@ -90,8 +83,6 @@ fn answering(stdout: &Value) -> String {
     format!("printf '%s' '{stdout}'")
 }
 
-/// A hook command in the dialect of the shell hooks run under: `/bin/sh` on
-/// Unix and `COMSPEC` on Windows, as the reference's `create_subprocess_shell`.
 fn dialect(posix: &'static str, windows: &'static str) -> &'static str {
     if cfg!(windows) { windows } else { posix }
 }
@@ -286,7 +277,6 @@ async fn a_pre_tool_denial_ends_the_chain_with_the_reason() {
         hook_name: "guard".to_owned(),
         content: "not today".to_owned(),
     }));
-    // The chain stops at the denial: the next hook never starts.
     assert!(!yielded.iter().any(|item| matches!(
         item,
         HookYield::Event(HookEvent::Started { hook_name, .. }) if hook_name == "after"
@@ -370,10 +360,6 @@ async fn a_hook_past_its_timeout_is_stopped_and_reported() {
     );
 }
 
-/// A turn canceled while its hook runs takes the hook's whole process group
-/// down, as reference `HookExecutor.run` kills the process on cancellation:
-/// `/bin/sh` forks the background command, so stopping the shell alone would
-/// leave it running and holding the hook's output open.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_canceled_hook_takes_its_whole_process_group_down() {

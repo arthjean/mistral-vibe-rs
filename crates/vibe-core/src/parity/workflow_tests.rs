@@ -1,12 +1,3 @@
-//! The CI contract of live measurement, read from the files that carry it.
-//!
-//! The scheduled workflows execute upstream code or read upstream trees, so
-//! what keeps them safe is written in their YAML: their triggers, their token,
-//! their secrets, their action pins and their cache keys. The parity gate of
-//! the ordinary CI jobs and the nextest retry policy are written the same way.
-//! These tests fail when any of it drifts (US-006 to US-008 of
-//! `tasks/prd-trustworthy-parity-v3.md`).
-
 use std::fs;
 
 use super::replay::repository;
@@ -16,17 +7,11 @@ const SENTINEL: &str = ".github/workflows/upstream-sentinel.yml";
 const CI: &str = ".github/workflows/ci.yml";
 const NEXTEST: &str = ".config/nextest.toml";
 
-/// The nextest filter every profile exempts from retries.
 const PARITY_FILTER: &str =
     "test(/parity|pinned_reference|each_other_s_secrets/) | binary(/parity/)";
 
-/// The files outside a parity-named path that run a live probe, each with the
-/// test name term of [`PARITY_FILTER`] or the override that keeps it from
-/// being retried.
 const PROBES_OUTSIDE_PARITY_PATHS: [(&str, &str); 3] = [
-    // Every e2e trial is exempt through its own `binary(e2e)` override.
     ("crates/vibe-cli/tests/e2e/reference.rs", "binary(e2e)"),
-    // A helper both `telemetry_session_parity_tests` binaries include.
     (
         "crates/vibe-cli/tests/support/telemetry_session.rs",
         "binary(/parity/)",
@@ -41,7 +26,6 @@ fn read(path: &str) -> String {
     fs::read_to_string(repository().join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
 }
 
-/// The keys of the top-level `on:` block.
 fn triggers(workflow: &str) -> Vec<String> {
     let mut inside = false;
     let mut found = Vec::new();
@@ -66,7 +50,6 @@ fn triggers(workflow: &str) -> Vec<String> {
     found
 }
 
-/// Asserts what every workflow that runs or reads upstream code declares.
 fn assert_isolated(path: &str) {
     let workflow = read(path);
     assert_eq!(
@@ -144,9 +127,6 @@ fn the_live_workflow_runs_on_a_schedule_with_a_read_only_token_and_pinned_action
         !workflow.contains("restore-keys"),
         "{LIVE} restores by exact key only"
     );
-    // The suite's own timeout ends inside the job's, however long the
-    // materialization took, so the summary still runs and names the last
-    // completed probe instead of the job timeout cutting both.
     assert!(
         workflow.contains("PARITY_LIVE_DEADLINE=$(( $(date +%s) + 85 * 60 ))")
             && workflow.contains("budget=$(( PARITY_LIVE_DEADLINE - $(date +%s) ))")
@@ -211,7 +191,6 @@ fn the_linux_and_windows_gates_run_the_agents_sequence_and_count_parity() {
     );
 }
 
-/// The version `text` pins right after `prefix` (`ruff==`, `mypy==`).
 fn pinned_version<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let rest = text.split_once(prefix)?.1;
     let end = rest
@@ -220,11 +199,6 @@ fn pinned_version<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     Some(&rest[..end]).filter(|version| !version.is_empty())
 }
 
-/// US-027 of `tasks/prd-trustworthy-parity-v3.md`: the Linux gate lints and
-/// type-checks `scripts/parity/` at the versions its requirements file pins,
-/// which are the ones AGENTS.md runs locally, and ruff's is the one the
-/// committed configuration requires. The workflow itself carries no version
-/// literal (`release_parity_tests` in `vibe-cli`).
 #[test]
 fn the_parity_scripts_are_linted_and_type_checked_at_one_version_of_each_tool() {
     let workflow = read(CI);
@@ -288,7 +262,6 @@ fn no_nextest_profile_retries_a_parity_test_and_the_ci_report_lists_skips() {
     );
 }
 
-/// Every Rust source file under `directory`, recursively.
 fn rust_sources(directory: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
     let Ok(entries) = fs::read_dir(directory) else {
         return;
@@ -358,13 +331,9 @@ fn every_live_probe_outside_a_parity_path_is_exempt_from_retries() {
     }
 }
 
-/// The pattern the `Count windows ignore tags` step of [`CI`] counts a tagged
-/// test by, line by line: one string literal naming its cause and stories.
 const COUNTED_TAG: &str = r#""windows: [^"]*\(US-[0-9]+(, US-[0-9]+)*\)""#;
-/// The opening the same step counts a test ignored by design with.
 const BY_DESIGN: &str = r#""windows by design: "#;
 
-/// The string literal opening at `start` of `text`, quotes included.
 fn literal_at(text: &str, start: usize) -> &str {
     let mut escaped = false;
     for (offset, character) in text[start + 1..].char_indices() {
@@ -377,11 +346,6 @@ fn literal_at(text: &str, start: usize) -> &str {
     &text[start..]
 }
 
-/// Every reason a test is skipped on Windows with, under AGENTS.md: a tag
-/// `"windows: <cause> (US-NNN)"` the CI summary counts, or a reason opening
-/// `"windows by design: "`. A reason the step's line-by-line `grep` cannot
-/// see (one spread over lines, one missing its story, a constant or no reason
-/// at all on an `ignore` attribute) leaves a Windows-only failure uncounted.
 #[test]
 fn every_windows_ignore_reason_is_one_the_ci_summary_counts() {
     use regex::Regex;
@@ -426,8 +390,6 @@ fn every_windows_ignore_reason_is_one_the_ci_summary_counts() {
         for found in attribute.captures_iter(&text) {
             let whole = found.get(0).expect("a match");
             let rest = &text[whole.end()..];
-            // An attribute quoted inside a string literal is a fixture's text,
-            // whose reason opens with an escaped quote.
             if rest.starts_with("\\\"") {
                 continue;
             }

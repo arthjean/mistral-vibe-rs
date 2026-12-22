@@ -1,7 +1,3 @@
-//! The compact stamp a session directory is named by, which is what makes a
-//! listing sort by age without reading any metadata. The ISO instants metadata
-//! and leases record, and the calendar arithmetic, are [`crate::time`]'s.
-
 use crate::time::{CivilTime, UtcTimestamp};
 
 pub(super) fn format_compact_timestamp(milliseconds: u64) -> String {

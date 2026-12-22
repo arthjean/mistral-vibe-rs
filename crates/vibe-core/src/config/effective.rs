@@ -1,16 +1,3 @@
-//! Turning a merged document into the one a session runs on.
-//!
-//! Layering answers what an operator wrote; it does not answer what the session
-//! needs. A model named by an experiment has to exist as an entry, an alias no
-//! layer pinned has to fall back to one that does, a routed model has to be
-//! injected under the alias the router publishes, a compaction model has to
-//! name a provider the document declares, and a relative log directory has to
-//! be resolved against a home. All of that runs once, after the merge, from
-//! [`finalize_effective`].
-//!
-//! It is separable from the merge because it reads and rewrites one table and
-//! knows nothing about where the layers came from or how they are persisted.
-
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -30,46 +17,18 @@ use crate::provider::config::{
 };
 use crate::pycompat::pydantic;
 
-/// The models an experiment adds to the picker without changing the default.
 const ROUTED_EXTRA_MODELS_FIELD: &str = "routed_extra_models";
-/// The image-capable model that describes images for a blind active model.
 const VISION_MODEL_FIELD: &str = "vision_model";
-/// The model conversations are compacted with.
 const COMPACTION_MODEL_FIELD: &str = "compaction_model";
-/// The per-feature model aliases for secondary completions.
 const UTILITY_MODELS_FIELD: &str = "utility_models";
-/// The compaction threshold, global and per model.
 const AUTO_COMPACT_THRESHOLD_FIELD: &str = "auto_compact_threshold";
 
-/// The rules the reference applies once the merged document is validated, in
-/// the order its validators run: the routed definitions are coerced and
-/// injected, the session log directory is resolved, an emptied model set is
-/// rejected, every entry of `models` resolves its compaction threshold, an
-/// `active_model` naming nothing configured is unpinned, an `allowed_models`
-/// pattern matching nothing, a pinned model the allowlist excludes and a
-/// `[utility_models]` alias that names no selectable model are reported, so is
-/// a compaction model whose provider differs from the active model's, and
-/// the vision model is checked.
-///
-/// `admin` is what the organization's managed layer sets, which reference
-/// `validate_merged` reads once the validators ran: an allowlist it enforces
-/// that admits no model refuses the configuration, and a global compaction
-/// threshold it sets is imposed on every model, a threshold the model declares
-/// itself included.
-///
-/// Every rule is skipped when the key it governs is absent. A stack composed
-/// without the shipped defaults, which is what a fixture builds, therefore
-/// loads unchanged instead of failing on a document the reference could never
-/// produce.
 pub(super) fn finalize_effective(
     effective: &mut Table,
     vibe_home: &Path,
     admin: &Table,
 ) -> Result<Vec<String>, ConfigError> {
     resolve_session_log_dir(effective, vibe_home, crate::platform::user_home())?;
-    // The reference coerces both routed fields in a `BeforeValidator`, so the
-    // definitions are already typed by the time the injections read them, and
-    // both run before the model entries are completed.
     let mut warnings: Vec<String> = coerce_routed_model_config(effective).into_iter().collect();
     let extra_models = coerce_routed_extra_models(effective);
     require_configured_model(effective)?;
@@ -84,9 +43,6 @@ pub(super) fn finalize_effective(
     warnings.extend(unmatched_allowed_models(effective));
     warnings.extend(disallowed_active_model(effective));
     warnings.extend(unknown_utility_models(effective));
-    // The active-model fallback runs first so the provider comparison reads the
-    // model the session will actually use, which is the order the reference's
-    // validators run in.
     warnings.extend(cross_provider_compaction_model(effective)?);
     check_vision_model(effective)?;
     if admin.contains_key(ALLOWED_MODELS_FIELD) {
@@ -98,15 +54,6 @@ pub(super) fn finalize_effective(
     Ok(warnings)
 }
 
-/// Reference `_coerce_routed_extra_models`: the experiments layer carries the
-/// extra models as the JSON text of a list, a file carries them as a list, and
-/// an entry that is not a model is dropped rather than failing the load, so a
-/// malformed rollout payload never stops a session from starting.
-///
-/// The entries come back as written, without the per-entry defaults: they are
-/// injected into `models` first, where the completion every entry goes through
-/// fills them, and published on the field afterwards by
-/// [`publish_routed_extra_models`]. `None` where no layer set the field.
 fn coerce_routed_extra_models(effective: &mut Table) -> Option<Vec<Table>> {
     let raw = effective.remove(ROUTED_EXTRA_MODELS_FIELD)?;
     let items = match raw {
@@ -123,10 +70,6 @@ fn coerce_routed_extra_models(effective: &mut Table) -> Option<Vec<Table>> {
     Some(items.iter().filter_map(validate_model_definition).collect())
 }
 
-/// Publishes the coerced extra models on their own field, each completed as the
-/// reference `ModelConfig` completes it, the unset compaction threshold
-/// included: the field is not an entry of `models`, so the threshold is never
-/// resolved on it. A field no layer set stays absent.
 fn publish_routed_extra_models(effective: &mut Table, models: Option<Vec<Table>>) {
     let Some(models) = models else {
         return;
@@ -144,11 +87,6 @@ fn publish_routed_extra_models(effective: &mut Table, models: Option<Vec<Table>>
     );
 }
 
-/// Reference `_inject_routed_extra_models`: each extra model joins `models`
-/// under its alias without touching the resolved default. An entry without an
-/// alias is skipped, since the empty alias is the unpinned sentinel and would
-/// otherwise hijack the default, and an entry the operator already defines
-/// keeps every key the operator wrote.
 fn inject_routed_extra_models(effective: &mut Table, extra: &[Table]) {
     let Some(models) = effective
         .get_mut(merge::MODELS_FIELD)
@@ -170,9 +108,6 @@ fn inject_routed_extra_models(effective: &mut Table, extra: &[Table]) {
     }
 }
 
-/// A routed definition with the keys an operator wrote for the same alias laid
-/// over it, which is how the reference copies a `ModelConfig` with the fields
-/// the operator's entry set.
 fn overridden_by(routed: &Table, existing: Option<&Table>) -> Table {
     let mut injected = routed.clone();
     if let Some(existing) = existing {
@@ -183,14 +118,6 @@ fn overridden_by(routed: &Table, existing: Option<&Table>) -> Table {
     injected
 }
 
-/// Reference `_coerce_routed_model_config`: the experiments layer carries the
-/// routed definition as the JSON text of a model, which is read back as the
-/// model itself.
-///
-/// The reference returns `None` for text that does not validate, dropping the
-/// value silently. This port drops it too and records why: an operator reading
-/// `validationWarnings` is the only way an unusable rollout payload is visible
-/// from here, where upstream the rollout owner reads it from the service.
 fn coerce_routed_model_config(effective: &mut Table) -> Option<String> {
     let raw = effective
         .get(ROUTED_MODEL_CONFIG_FIELD)?
@@ -215,17 +142,6 @@ fn coerce_routed_model_config(effective: &mut Table) -> Option<String> {
     }
 }
 
-/// Fills a routed definition with the per-entry defaults, the same completion
-/// an entry of `models` goes through.
-///
-/// The reference reads `routed_model_config` as a `ModelConfig`, so the field
-/// it publishes carries every default the model declares rather than only the
-/// keys the rollout payload spelled. `cached_input_price` is the one exception
-/// and it is a representation gap rather than a value gap: it defaults to null
-/// upstream and TOML carries no null, so an entry that sets none stays without
-/// the key, exactly as `registry::MODEL_DEFAULTS` documents for every other
-/// model. Its compaction threshold stays unset: the copy injected into
-/// `models` resolves one, and the field itself keeps the `ModelConfig` default.
 fn complete_model_definition(entry: &mut Table) {
     for (key, value) in model_defaults() {
         entry.entry(key.clone()).or_insert_with(|| value.clone());
@@ -233,8 +149,6 @@ fn complete_model_definition(entry: &mut Table) {
     settle_thinking(entry);
 }
 
-/// [`registry::MODEL_DEFAULTS`] as a table, parsed once per process. Empty
-/// only for a literal that does not parse, which `registry_tests` rules out.
 fn model_defaults() -> &'static Table {
     static DEFAULTS: LazyLock<Table> = LazyLock::new(|| {
         serde_json::from_str::<JsonValue>(registry::MODEL_DEFAULTS)
@@ -249,22 +163,10 @@ fn model_defaults() -> &'static Table {
     &DEFAULTS
 }
 
-/// One JSON object read as reference `ModelConfig`, or `None` where the model
-/// would refuse it.
-///
-/// The definition arrives as service-supplied JSON rather than as an operator's
-/// TOML, so it is the one model this port reads through the reference's own
-/// field types instead of through TOML's: the rollout payload the oracle
-/// records writes its prices as JSON strings, which the model reads as the
-/// numbers they spell. A key the model does not declare is dropped, as
-/// `extra="ignore"` drops it, and the field defaults are left to the completion
-/// every other model entry goes through.
 pub(super) fn validate_model_definition(value: &JsonValue) -> Option<Table> {
     let object = value.as_object()?;
     let mut entry = Table::new();
     for (key, value) in object {
-        // Reference `_default_alias_to_name` replaces a null alias with the
-        // name before the field is read, so a null alias is an absent one.
         if key == "alias" && value.is_null() {
             continue;
         }
@@ -272,12 +174,9 @@ pub(super) fn validate_model_definition(value: &JsonValue) -> Option<Table> {
             entry.insert(key.clone(), value);
         }
     }
-    // The two fields the model requires without a default.
     if !entry.contains_key("name") || !entry.contains_key("provider") {
         return None;
     }
-    // Reference `_default_alias_to_name`, which every `ModelConfig` carries: a
-    // definition naming no alias is addressed by its name.
     if let Some(name) = entry.get("name").cloned()
         && !entry.contains_key("alias")
     {
@@ -286,14 +185,8 @@ pub(super) fn validate_model_definition(value: &JsonValue) -> Option<Table> {
     Some(entry)
 }
 
-/// One `ModelConfig` field read as the model types it, reference
-/// `vibe/core/config/models.py:415` under pydantic's lax mode: `None` where the
-/// value does not read, and `Some(None)` where it carries nothing, which is an
-/// undeclared key or the null an optional field accepts and TOML cannot hold.
 fn coerce_model_field(key: &str, value: &JsonValue) -> Option<Option<Value>> {
     let coerced = match key {
-        // A string field reads a string and nothing else, which is the one
-        // coercion lax mode refuses.
         "name" | "provider" | "alias" => value.as_str().map(|text| Value::String(text.to_owned())),
         "temperature" | "input_price" | "output_price" => as_number(value).map(Value::Float),
         "cached_input_price" => {
@@ -303,8 +196,6 @@ fn coerce_model_field(key: &str, value: &JsonValue) -> Option<Option<Value>> {
             as_number(value).map(Value::Float)
         }
         "auto_compact_threshold" => as_integer(value).map(Value::Integer),
-        // `Field(default=None, ge=1)`: null is the unknown window, and a
-        // window below one is refused.
         "max_context_length" => {
             if value.is_null() {
                 return Some(None);
@@ -334,8 +225,6 @@ fn coerce_model_field(key: &str, value: &JsonValue) -> Option<Option<Value>> {
     coerced.map(Some)
 }
 
-/// A number as lax mode reads one: the JSON number itself, the boolean read as
-/// one or zero, or a string spelling one, surrounding space included.
 fn as_number(value: &JsonValue) -> Option<f64> {
     match value {
         JsonValue::Number(number) => number.as_f64(),
@@ -345,9 +234,6 @@ fn as_number(value: &JsonValue) -> Option<f64> {
     }
 }
 
-/// An integer as lax mode reads one: a number carrying no fraction, in the
-/// range the field holds. A string spells a decimal or it is not one, which is
-/// why `"12.0"` reads as twelve where `"12e0"` reads as nothing.
 fn as_integer(value: &JsonValue) -> Option<i64> {
     match value {
         JsonValue::Number(number) if number.is_i64() => number.as_i64(),
@@ -365,11 +251,6 @@ fn as_integer(value: &JsonValue) -> Option<i64> {
     }
 }
 
-/// Reference `_inject_routed_model`: the alias an experiment routed the
-/// installation onto joins `models` with the definition the same experiment
-/// supplied, and an entry the operator already defines for that alias keeps
-/// every key the operator wrote. A pinned installation gets the entry too: it
-/// stays selectable from the picker even though it is not the default.
 fn inject_routed_model(effective: &mut Table) {
     let Some(alias) = effective
         .get(ROUTED_DEFAULT_MODEL_FIELD)
@@ -397,16 +278,6 @@ fn inject_routed_model(effective: &mut Table) {
     models.insert(alias, Value::Table(injected));
 }
 
-/// Reference `_warn_cross_provider_compaction_model`: a configured compaction
-/// model must name a provider the configuration declares, and one served from
-/// another provider than the active model is reported, since compaction rides
-/// the active model's connection and [`usable_compaction_model`] compacts with
-/// the active model instead.
-///
-/// The refusal and the warning name the alias, because that is what an
-/// operator wrote in the file. A configuration that names no compaction model
-/// is left alone, and so is one whose active model has no resolvable provider:
-/// the reference counts the two as sharing one there.
 fn cross_provider_compaction_model(effective: &Table) -> Result<Option<String>, ConfigError> {
     let Some(compaction) = effective
         .get(COMPACTION_MODEL_FIELD)
@@ -449,9 +320,6 @@ fn cross_provider_compaction_model(effective: &Table) -> Result<Option<String>, 
     )))
 }
 
-/// Reference `_shares_active_provider`: whether `provider` is the one the active
-/// model is served from. An active model whose provider does not resolve shares
-/// it with anything, which is the reference's answer when looking it up raises.
 fn shares_active_provider(effective: &Table, provider: &str) -> bool {
     active_model_entry(effective)
         .and_then(|entry| entry.get("provider"))
@@ -460,10 +328,6 @@ fn shares_active_provider(effective: &Table, provider: &str) -> bool {
         .is_none_or(|active| active == provider)
 }
 
-/// The configured compaction model a compaction may run on: reference
-/// `get_compaction_model` takes it while it shares the active model's provider
-/// and compacts with the active model otherwise, so `None` means "the active
-/// model".
 pub(super) fn usable_compaction_model(effective: &Table) -> Option<&Table> {
     effective
         .get(COMPACTION_MODEL_FIELD)
@@ -477,7 +341,6 @@ pub(super) fn usable_compaction_model(effective: &Table) -> Option<&Table> {
         })
 }
 
-/// Whether `providers` holds an entry named `name`.
 fn declares_provider(effective: &Table, name: &str) -> bool {
     effective
         .get("providers")
@@ -490,8 +353,6 @@ fn declares_provider(effective: &Table, name: &str) -> bool {
         })
 }
 
-/// Fills each merged model entry with the per-entry defaults the reference
-/// `ModelConfig` supplies, so a sparse entry reaches a consumer complete.
 fn complete_model_entries(effective: &mut Table) {
     let Some(models) = effective.get_mut("models").and_then(Value::as_table_mut) else {
         return;
@@ -503,13 +364,6 @@ fn complete_model_entries(effective: &mut Table) {
     }
 }
 
-/// Reference `ModelConfig`'s thinking validators
-/// (`vibe/core/config/models.py:495-523`): the offered levels lose their
-/// duplicates in first-seen order, an emptied set offers `off` alone, and a
-/// stored level the set does not offer is read as the set's default one, `high`
-/// when offered and the last level otherwise. Re-derived on every load, so the
-/// stored level stays in the operator's file and applies again once the set
-/// widens.
 fn settle_thinking(model: &mut Table) {
     let Some(Value::Array(levels)) = model.get_mut("thinking_levels") else {
         return;
@@ -540,15 +394,6 @@ fn settle_thinking(model: &mut Table) {
     }
 }
 
-/// Fills a model field the same way, and borrows its alias from its name where
-/// it declares none.
-///
-/// Reference `_default_alias_to_name`, bound to `ModelConfig`, which is what
-/// `compaction_model` and `vision_model` are typed as: a table carrying a name
-/// and a provider is published with an alias and the `ModelConfig` field
-/// defaults. Its compaction threshold stays unset: the reference resolves the
-/// threshold on the entries of `models` only, so a model field keeps the
-/// `ModelConfig` default it was declared with.
 fn complete_model_field(effective: &mut Table, field: &str) {
     let Some(compaction) = effective.get_mut(field).and_then(Value::as_table_mut) else {
         return;
@@ -562,12 +407,6 @@ fn complete_model_field(effective: &mut Table, field: &str) {
     complete_model_definition(compaction);
 }
 
-/// Reference `SessionLoggingConfig`: an unset directory falls back to the vibe
-/// home's session log directory, and the result is expanded and absolutized.
-///
-/// `home` is passed in rather than read here so the branch that cannot resolve
-/// one is reachable from a test without mutating the process environment, which
-/// `unsafe_code` being forbidden rules out.
 pub(super) fn resolve_session_log_dir(
     effective: &mut Table,
     vibe_home: &Path,
@@ -598,8 +437,6 @@ pub(super) fn resolve_session_log_dir(
     Ok(())
 }
 
-/// Anchors a relative path on the working directory without touching the
-/// filesystem, so a directory that does not exist yet still resolves.
 fn absolutize(path: PathBuf) -> Option<PathBuf> {
     if path.is_absolute() {
         return Some(path);
@@ -607,8 +444,6 @@ fn absolutize(path: PathBuf) -> Option<PathBuf> {
     Some(std::env::current_dir().ok()?.join(path))
 }
 
-/// Reference `_non_empty`: a layer that empties the model set leaves a
-/// configuration no turn can run under.
 pub(super) fn require_configured_model(effective: &Table) -> Result<(), ConfigError> {
     match effective.get("models") {
         Some(Value::Table(models)) if models.is_empty() => Err(ConfigError::NoConfiguredModel),
@@ -617,16 +452,6 @@ pub(super) fn require_configured_model(effective: &Table) -> Result<(), ConfigEr
     }
 }
 
-/// Reference `_apply_auto_compact_threshold`: every entry of `models` resolves
-/// the threshold it compacts at.
-///
-/// A threshold some layer set is a cap, honored while the model can reach it:
-/// at or above a declared context window the provider refuses the request
-/// before compaction ever runs, so such a cap is ignored, and `0` stays a cap
-/// meaning "never compact". A model without a usable cap of its own takes the
-/// global one under the same condition, then 80% of its window, then the
-/// shipped threshold. [`registry::UNSET_AUTO_COMPACT_THRESHOLD`] is how "no layer
-/// set one" survives the merge, on the global key and on every entry.
 fn apply_auto_compact_threshold(effective: &mut Table) {
     let global_cap = effective
         .get(AUTO_COMPACT_THRESHOLD_FIELD)
@@ -669,8 +494,6 @@ fn apply_auto_compact_threshold(effective: &mut Table) {
     }
 }
 
-/// The share of a context window a model compacts at, truncated as the
-/// reference's `int(window * AUTO_COMPACT_WINDOW_RATIO)` truncates it.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
@@ -681,14 +504,6 @@ fn window_threshold(window: i64) -> i64 {
     (window as f64 * registry::AUTO_COMPACT_WINDOW_RATIO) as i64
 }
 
-/// Reference `_apply_active_model_fallback`: an `active_model` naming nothing
-/// configured is unpinned and a warning names the model the installation now
-/// resolves to, instead of failing the load.
-///
-/// The document is rewritten to the unpinned sentinel rather than to that
-/// model, so a routed default still selects the model on read and the view
-/// reports the installation as unpinned. The sentinel itself names nothing on
-/// purpose and is left alone.
 fn apply_active_model_fallback(effective: &mut Table) -> Option<String> {
     let models = effective
         .get(merge::MODELS_FIELD)
@@ -713,8 +528,6 @@ fn apply_active_model_fallback(effective: &mut Table) -> Option<String> {
     ))
 }
 
-/// Reference `_warn_unmatched_allowed_models`: one warning per non-blank
-/// `allowed_models` pattern that admits no configured model, in list order.
 fn unmatched_allowed_models(effective: &Table) -> Vec<String> {
     let Some(models) = effective.get(merge::MODELS_FIELD).and_then(Value::as_table) else {
         return Vec::new();
@@ -727,8 +540,6 @@ fn unmatched_allowed_models(effective: &Table) -> Vec<String> {
         .collect()
 }
 
-/// Reference `_warn_disallowed_active_model`: a pinned model `allowed_models`
-/// excludes never runs, and the load says which model runs instead.
 fn disallowed_active_model(effective: &Table) -> Option<String> {
     effective
         .get(merge::MODELS_FIELD)
@@ -747,10 +558,6 @@ fn disallowed_active_model(effective: &Table) -> Option<String> {
     ))
 }
 
-/// Reference `_warn_unknown_utility_models`: a `[utility_models]` alias that
-/// names no selectable model leaves its feature on automatic selection, which
-/// the load reports, feature by feature in the order the reference declares
-/// them. `active` selects the active model unless a model carries that alias.
 fn unknown_utility_models(effective: &Table) -> Vec<String> {
     let utility = UtilityModels::from_table(
         effective
@@ -784,10 +591,6 @@ fn unknown_utility_models(effective: &Table) -> Vec<String> {
         .collect()
 }
 
-/// Reference `VibeConfigSchema.validate_merged`: an allowlist the
-/// organization's managed layer enforces must fail closed, so one that admits
-/// none of the configured models refuses the configuration rather than letting
-/// a model the operator configured run.
 fn require_admin_allowlist_match(effective: &Table) -> Result<(), ConfigError> {
     let patterns = allowed_model_patterns(effective);
     let Some(models) = effective.get(merge::MODELS_FIELD).and_then(Value::as_table) else {
@@ -799,10 +602,6 @@ fn require_admin_allowlist_match(effective: &Table) -> Result<(), ConfigError> {
     Err(ConfigError::AdminAllowlistMatchesNothing)
 }
 
-/// Reference `_check_vision_model`: a configured vision model must be able to
-/// see images and must name a provider the configuration declares. Unlike the
-/// compaction model it may cross providers, since describing an image is a
-/// completion of its own.
 fn check_vision_model(effective: &Table) -> Result<(), ConfigError> {
     let Some(vision) = effective.get(VISION_MODEL_FIELD).and_then(Value::as_table) else {
         return Ok(());
@@ -827,9 +626,6 @@ fn check_vision_model(effective: &Table) -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// Reference `VibeConfigSchema.validate_merged`: a compaction threshold the
-/// organization's managed layer sets is imposed on every model, overriding the
-/// threshold a model declares for itself.
 fn impose_global_threshold(effective: &mut Table) {
     let Some(global) = effective
         .get("auto_compact_threshold")

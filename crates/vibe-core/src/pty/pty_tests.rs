@@ -1,11 +1,3 @@
-//! What a session reports for the terminal behind it.
-//!
-//! The backend name travels to the model in every session document and into
-//! every manifest on disk, so a client can branch on it. That makes the
-//! spelling a contract rather than a label, and this module holds it: the names
-//! are the reference's, the order is the reference's, and the one rung this
-//! port cannot open is recorded rather than silently missing.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -13,16 +5,10 @@ use super::{POSIX_BACKENDS, PTY_BACKENDS, PtySpec, WINDOWS_BACKENDS, spawn};
 #[cfg(windows)]
 use crate::child::TerminationError;
 
-/// The vocabulary reference `_posix.py` and `_windows.py` publish, in the order
-/// `_windows.py` tries them. A name outside this set is a name no client can
-/// branch on, and the lowercase `conpty` this port used to emit is outside it.
 const REFERENCE_NAMES: [&str; 3] = ["posix", "ConPTY", "WinPTY"];
 
 #[test]
 fn every_backend_is_named_the_way_the_reference_names_it() {
-    // Both ladders, not just the host's: the Windows spelling is what a client
-    // branches on and it would otherwise be asserted by no runner this project
-    // has.
     for backend in POSIX_BACKENDS.iter().chain(WINDOWS_BACKENDS) {
         assert!(
             REFERENCE_NAMES.contains(backend),
@@ -35,7 +21,6 @@ fn every_backend_is_named_the_way_the_reference_names_it() {
     assert_eq!(PTY_BACKENDS.first(), Some(&expected));
 }
 
-/// The ladder is tried in the reference's order, and no rung repeats.
 #[test]
 fn the_ladder_keeps_the_reference_order() {
     for ladder in [POSIX_BACKENDS, WINDOWS_BACKENDS] {
@@ -51,14 +36,8 @@ fn the_ladder_keeps_the_reference_order() {
     }
 }
 
-/// `portable-pty` publishes no WinPTY implementation, so the Windows ladder is
-/// one rung where the reference's is two. That is an accepted divergence in
-/// `docs/parity.md`, and this is what fails if a rung is added without
-/// restating the row, or if the row is deleted while the gap stands.
 #[test]
 fn the_missing_rung_is_the_one_the_scorecard_records() {
-    // The Windows ladder by name rather than the host's, so adding `WinPTY` is
-    // a failure on the POSIX runner that actually runs this suite.
     assert_eq!(
         WINDOWS_BACKENDS,
         ["ConPTY"],
@@ -76,8 +55,6 @@ fn the_missing_rung_is_the_one_the_scorecard_records() {
     );
 }
 
-/// The name a session reports is the name of the rung that actually took the
-/// child, read back through the same call the session manager uses.
 #[test]
 fn a_started_terminal_reports_the_rung_that_took_it() {
     let program = if cfg!(windows) {
@@ -104,14 +81,6 @@ fn a_started_terminal_reports_the_rung_that_took_it() {
     let _ = terminal.try_wait();
 }
 
-/// US-017: a pseudoconsole that does not close in time is reported as a
-/// failure, and the child's tree is ended all the same, since the tree kill
-/// does not wait on the console.
-///
-/// The grandchild is a native process PowerShell starts, so it is in the
-/// leader's tree by Windows parentage: a Git Bash background job is not once
-/// Cygwin's `exec` has replaced it, and only the console's close ends that one
-/// (`process::conpty_tests`).
 #[cfg(windows)]
 #[tokio::test]
 async fn a_console_that_does_not_close_is_reported_and_the_tree_still_dies() {
@@ -171,7 +140,6 @@ async fn a_console_that_does_not_close_is_reported_and_the_tree_still_dies() {
     };
     assert!(alive(descendant), "the background job never ran");
 
-    // The console takes longer to close than the session waits for it.
     let console = terminal
         .leader()
         .master
@@ -190,7 +158,6 @@ async fn a_console_that_does_not_close_is_reported_and_the_tree_still_dies() {
     assert!(!alive(descendant), "the background job survived");
 }
 
-/// A pseudoconsole whose close outlasts any grace a session gives it.
 #[cfg(windows)]
 struct SlowConsole(Option<Box<dyn Send>>);
 

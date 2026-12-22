@@ -1,25 +1,8 @@
-//! The `providers` list, read from the effective document and written back.
-//!
-//! Reference `apply_provider_to_config` writes only what differs from the
-//! provider model's defaults, so today's defaults are never pinned into an
-//! operator's file. Keeping that rule and the field table it reads beside each
-//! other is what makes "which fields does this port model" answerable in one
-//! place instead of at every write site.
-
 use toml::{Table, Value};
 
 use super::{ConfigError, ConfigMutation, ConfigPatchOp, ConfigSnapshot, JsonPointer, patch};
 
 impl super::LayeredConfig {
-    /// Upserts one provider entry into the `providers` list implicit writes
-    /// land in, keyed by `name`.
-    ///
-    /// Reference `apply_provider_to_config`: the payload is the provider model
-    /// dumped without its defaults, in model field order, so today's defaults
-    /// are never pinned into the file, and it replaces the whole entry of the
-    /// same name, any field the model does not know included. The write
-    /// happens even when the configuration already resolves the same provider.
-    /// `reason` labels the change event, as the reference's `reason=` does.
     pub fn persist_provider(
         &self,
         provider: &Table,
@@ -49,10 +32,6 @@ impl super::LayeredConfig {
         self.patch_implicit_target(mutation, reason)
     }
 
-    /// Sets one top-level field in the file implicit writes land in.
-    /// Reference `ConfigOrchestrator.set_field`, as `apply_console_base_url`
-    /// and `apply_vibe_base_url` call it: the value is written even when the
-    /// effective configuration already carries it.
     pub fn persist_field(
         &self,
         key: &str,
@@ -62,8 +41,6 @@ impl super::LayeredConfig {
         self.patch_implicit_target(ConfigMutation::set([key], value), reason)
     }
 
-    /// One mutation routed where an operation naming no layer goes, a failed
-    /// write reported as an error. Reference `ConfigOrchestrator.apply_patch`.
     fn patch_implicit_target(
         &self,
         mutation: ConfigMutation,
@@ -83,9 +60,6 @@ impl super::LayeredConfig {
     }
 }
 
-/// Reference `ProviderConfig.model_dump(exclude_none=True, exclude_defaults=True)`:
-/// the modeled fields in model order, a browser-auth URL the model fills in
-/// for the mistral provider included, and every default left out.
 fn provider_payload(provider: &Table) -> Table {
     let mut payload = Table::new();
     for field in MODELED_PROVIDER_FIELDS {
@@ -104,8 +78,6 @@ fn provider_payload(provider: &Table) -> Table {
     payload
 }
 
-/// The provider fields this port models, mirroring the reference
-/// `ProviderConfig` field set in its declaration order.
 const MODELED_PROVIDER_FIELDS: &[&str] = &[
     "name",
     "api_base",
@@ -122,9 +94,6 @@ const MODELED_PROVIDER_FIELDS: &[&str] = &[
     "extra_headers",
 ];
 
-/// Whether `value` is the reference provider model's default for `key`, which
-/// is what `model_dump(exclude_defaults=True)` leaves out of the payload. The
-/// two browser-auth URLs default to nothing, so any present value commits.
 fn is_provider_field_default(key: &str, value: &Value) -> bool {
     match key {
         "api_key_env_var" | "project_id" | "region" => value.as_str() == Some(""),

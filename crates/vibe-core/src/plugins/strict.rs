@@ -1,22 +1,11 @@
-//! Strict validation of the JSON and TOML documents a plugin ships.
-//!
-//! The reference validates every plugin document with pydantic models in
-//! strict mode that forbid unknown keys (`vibe/core/plugins/_native.py`): a
-//! value must already have the declared type, nothing is coerced, and a key
-//! the model does not declare is an error. These helpers reproduce that
-//! verdict. Their messages are this port's own words: the reference publishes
-//! pydantic's report, which the parity corpus records as prose.
-
 use serde_json::{Map, Value};
 
-/// One rejected field, located the way pydantic locates it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldError {
     pub location: String,
     pub message: String,
 }
 
-/// Every error a document produced, joined into one message.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ValidationErrors(pub Vec<FieldError>);
 
@@ -33,8 +22,6 @@ impl ValidationErrors {
         self.0.is_empty()
     }
 
-    /// The report as one line: `<count> validation error(s) for <model>`,
-    /// then each location and message.
     #[must_use]
     pub fn render(&self, model: &str) -> String {
         let count = self.0.len();
@@ -55,7 +42,6 @@ impl ValidationErrors {
     }
 }
 
-/// Joins a location under a parent.
 #[must_use]
 pub fn at(parent: &str, field: &str) -> String {
     if parent.is_empty() {
@@ -65,7 +51,6 @@ pub fn at(parent: &str, field: &str) -> String {
     }
 }
 
-/// Requires an object and reports every key outside `allowed`.
 pub fn object<'a>(
     value: &'a Value,
     location: &str,
@@ -84,7 +69,6 @@ pub fn object<'a>(
     Some(map)
 }
 
-/// A required string.
 pub fn required_string(
     map: &Map<String, Value>,
     parent: &str,
@@ -104,8 +88,6 @@ pub fn required_string(
     }
 }
 
-/// An optional string, an explicit `null` reading as absent. The outer
-/// `Option` is `None` when the value was rejected.
 pub fn optional_string(
     map: &Map<String, Value>,
     parent: &str,
@@ -122,7 +104,6 @@ pub fn optional_string(
     }
 }
 
-/// A list of strings, absent or `null` reading as `default_when_absent`.
 pub fn string_list(
     map: &Map<String, Value>,
     parent: &str,
@@ -154,7 +135,6 @@ pub fn string_list(
     }
 }
 
-/// A mapping of strings to strings.
 pub fn string_map(
     map: &Map<String, Value>,
     parent: &str,
@@ -184,7 +164,6 @@ pub fn string_map(
     }
 }
 
-/// An integer literal equal to `expected`; booleans are not integers here.
 pub fn integer_literal(
     map: &Map<String, Value>,
     parent: &str,
@@ -209,7 +188,6 @@ pub fn integer_literal(
     }
 }
 
-/// A string literal from a closed set.
 pub fn string_choice(
     map: &Map<String, Value>,
     parent: &str,
@@ -230,15 +208,11 @@ pub fn string_choice(
     }
 }
 
-/// The number of characters Python counts in a string.
 #[must_use]
 pub fn char_len(text: &str) -> usize {
     text.chars().count()
 }
 
-/// Converts a TOML value into the JSON value `tomllib` would produce for the
-/// pydantic model to read. A datetime becomes its string, which no plugin
-/// model accepts where a string is declared.
 #[must_use]
 pub fn toml_to_json(value: &toml::Value) -> Value {
     match value {

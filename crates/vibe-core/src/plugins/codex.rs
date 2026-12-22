@@ -1,10 +1,3 @@
-//! Reading a Codex plugin as a native package.
-//!
-//! Reference `CodexPluginAdapter` in `vibe/core/plugins/_codex.py`. A Codex
-//! package keeps its manifest at `.codex-plugin/plugin.json`; its skill roots
-//! and MCP servers carry over, while interface metadata, OpenAI Apps, hooks
-//! and agent metadata are kept as package data and reported as unsupported.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -30,8 +23,6 @@ use crate::skills::SkillScope;
 const FORMAT: DetectedPluginFormat = DetectedPluginFormat::Codex;
 const MANIFEST: &str = ".codex-plugin/plugin.json";
 const OPENAI_METADATA_FILENAME: &str = "openai.yaml";
-/// Only `openai.yaml` is metadata Codex executes; `openai.yml` is scanned so
-/// it can be reported as kept but unsupported.
 const AGENT_METADATA_FILENAMES: [&str; 2] = [OPENAI_METADATA_FILENAME, "openai.yml"];
 const MAX_NAME_LENGTH: usize = 256;
 
@@ -39,8 +30,6 @@ const MAX_NAME_LENGTH: usize = 256;
 static ENV_VAR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").expect("env var pattern compiles"));
 
-/// The validated manifest. Reference `_CodexPluginManifest`, which allows
-/// undeclared keys.
 struct Manifest {
     name: Option<String>,
     version: Option<String>,
@@ -53,7 +42,6 @@ struct Manifest {
     interface: Option<Value>,
 }
 
-/// Adapts the Codex plugin at `root`. Reference `CodexPluginAdapter.adapt`.
 #[must_use]
 pub fn adapt(root: &Path, data_root_base: &Path, scope: SkillScope) -> PluginAdapterResult {
     let manifest_path = root.join(".codex-plugin").join("plugin.json");
@@ -192,7 +180,6 @@ fn parse_manifest(raw: &Value) -> Result<Manifest, String> {
     })
 }
 
-/// A strict optional string: absent and `null` read as `None`.
 fn optional_string(map: &Map<String, Value>, key: &str) -> Result<Option<String>, String> {
     match map.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -201,7 +188,6 @@ fn optional_string(map: &Map<String, Value>, key: &str) -> Result<Option<String>
     }
 }
 
-/// Reference `CodexPluginAdapter._skill_roots`.
 fn skill_roots(
     root: &Path,
     manifest: &Manifest,
@@ -247,11 +233,8 @@ fn skill_roots(
     roots.into_iter().collect()
 }
 
-/// One configuration source: where it was read, its servers, and the raw
-/// value kept as package data.
 type McpSource = (PathBuf, Map<String, Value>, Value);
 
-/// Reference `CodexPluginAdapter._mcp_servers`.
 fn load_mcp_servers(
     root: &Path,
     data_root: &Path,
@@ -309,7 +292,6 @@ fn load_mcp_servers(
     (servers, metadata)
 }
 
-/// Reference `_load_mcp_config`.
 fn load_mcp_config(
     root: &Path,
     value: &str,
@@ -347,7 +329,6 @@ fn load_mcp_config(
     }
 }
 
-/// Reference `_load_mcp_server_definitions`.
 fn load_mcp_server_definitions(
     root: &Path,
     data_root: &Path,
@@ -384,8 +365,6 @@ fn load_mcp_server_definitions(
     servers
 }
 
-/// Drops every server a source id is declared for more than once. Reference
-/// `_remove_mcp_server_collisions`.
 fn remove_mcp_server_collisions(
     servers: Vec<AdaptedMcpServer>,
     diagnostics: &mut Vec<PluginAdapterDiagnostic>,
@@ -419,7 +398,6 @@ fn remove_mcp_server_collisions(
     selected
 }
 
-/// Reference `_codex_mcp_server`.
 fn codex_mcp_server(
     root: &Path,
     data_root: &Path,
@@ -498,7 +476,6 @@ fn codex_mcp_server(
             url,
             headers,
         },
-        // OAuth carries no static headers: the declared ones are dropped.
         Some(PluginMcpHttpAuth::OAuth) => PluginMcpServer::AuthenticatedHttp {
             name: source_id.to_owned(),
             url,
@@ -531,7 +508,6 @@ fn codex_mcp_server(
     ))
 }
 
-/// The keys a model allowing extras keeps outside its declared fields.
 fn extra_keys(map: &Map<String, Value>, declared: &[&str]) -> BTreeSet<String> {
     map.keys()
         .filter(|key| !declared.contains(&key.as_str()))
@@ -539,7 +515,6 @@ fn extra_keys(map: &Map<String, Value>, declared: &[&str]) -> BTreeSet<String> {
         .collect()
 }
 
-/// Reference `_unsupported_mcp_field_diagnostics`.
 fn unsupported_field_diagnostics(
     mut extras: BTreeSet<String>,
     source_id: &str,
@@ -563,7 +538,6 @@ fn unsupported_field_diagnostics(
     )]
 }
 
-/// The name check `MCPStdio` and `MCPHttp` apply to their `name`.
 fn require_server_name(source_id: &str) -> Result<(), String> {
     if normalize_mcp_server_name(source_id).is_empty() {
         return Err("the MCP server name needs a letter or a digit".to_owned());
@@ -571,8 +545,6 @@ fn require_server_name(source_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Header validation `MCPStaticAuth` applies. Reference
-/// `MCPStaticAuth._validate_headers`.
 fn validate_static_headers(headers: &BTreeMap<String, String>) -> Result<(), String> {
     let mut seen = BTreeSet::new();
     headers
@@ -608,7 +580,6 @@ fn string_map(map: &Map<String, Value>, key: &str) -> Result<Vec<(String, String
     }
 }
 
-/// Reference `_resolve_cwd`.
 fn resolve_cwd(root: &Path, value: Option<&str>) -> Result<PathBuf, String> {
     let Some(value) = value.filter(|value| !matches!(*value, "." | "./")) else {
         return Ok(root.to_path_buf());
@@ -629,7 +600,6 @@ fn resolve_cwd(root: &Path, value: Option<&str>) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
-/// Reference `CodexPluginAdapter._report_interface`.
 fn report_interface(
     manifest_path: &Path,
     manifest: &Manifest,
@@ -657,7 +627,6 @@ fn report_interface(
     ));
 }
 
-/// Reference `CodexPluginAdapter._report_apps`.
 fn report_apps(
     root: &Path,
     manifest_path: &Path,
@@ -724,7 +693,6 @@ fn report_apps(
     ));
 }
 
-/// Reference `CodexPluginAdapter._report_hooks`.
 fn report_hooks(
     root: &Path,
     manifest_path: &Path,
@@ -784,7 +752,6 @@ fn report_hooks(
     }
 }
 
-/// Reference `CodexPluginAdapter._report_agent_metadata`.
 fn report_agent_metadata(
     root: &Path,
     skill_roots: &[PathBuf],
@@ -855,9 +822,6 @@ fn report_agent_metadata(
     }
 }
 
-/// Whether an `agents/openai.yaml` holds metadata Vibe keeps without
-/// applying, or `None` when it does not parse. Reference
-/// `parse_openai_skill_metadata` and `OpenAISkillMetadata.has_unhandled_fields`.
 fn openai_metadata_has_unhandled_fields(text: &str) -> Option<bool> {
     let document = crate::skills::parser::yaml_document(text).ok()?;
     let mut mapping = match document {
@@ -895,7 +859,6 @@ fn openai_metadata_has_unhandled_fields(text: &str) -> Option<bool> {
     Some(has_extra || products)
 }
 
-/// `root / PurePosixPath(value.removeprefix("./"))`.
 fn posix_join(root: &Path, value: &str) -> PathBuf {
     let relative = value.strip_prefix("./").unwrap_or(value);
     let base = if relative.starts_with('/') {
@@ -908,7 +871,6 @@ fn posix_join(root: &Path, value: &str) -> PathBuf {
         .fold(base, |path, part| path.join(part))
 }
 
-/// The parts `PurePosixPath` keeps: empty and `.` segments fold away.
 fn posix_parts(value: &str) -> Vec<&str> {
     value
         .split('/')
@@ -916,8 +878,6 @@ fn posix_parts(value: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A declared path that resolves outside the plugin, under the resolver's own
-/// code rather than a `plugin.compatibility.codex.*` one.
 fn outside_root(
     severity: Severity,
     path: PathBuf,

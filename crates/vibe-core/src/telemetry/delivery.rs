@@ -1,8 +1,3 @@
-//! One event on the wire and the transport that posts it.
-//!
-//! Reference `vibe/core/telemetry/send.py`: `send_telemetry_event` builds the
-//! payload and posts it fire-and-forget through one shared `httpx` client.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -18,8 +13,6 @@ use super::{
     TELEMETRY_TIMEOUT_SECONDS, TelemetryError,
 };
 
-/// One event on the wire. Reference `send_telemetry_event`'s payload:
-/// `{"event", "properties"}` plus `"correlation_id"` only when one is present.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TelemetryEnvelope {
     pub event: String,
@@ -29,9 +22,6 @@ pub struct TelemetryEnvelope {
 }
 
 impl TelemetryEnvelope {
-    /// The properties are carried unmodified, which is what lets a
-    /// client-recorded event travel. An empty correlation id is dropped, as the
-    /// reference's falsy check drops it.
     #[must_use]
     pub fn new(
         event: impl Into<String>,
@@ -46,8 +36,6 @@ impl TelemetryEnvelope {
     }
 }
 
-/// Reference `build_client_event_metadata() | properties`: the census first, the
-/// event's own payload second, so a caller's key wins over the census.
 #[must_use]
 pub fn merge_properties(
     census: Map<String, Value>,
@@ -58,10 +46,6 @@ pub fn merge_properties(
     properties
 }
 
-/// The headers one delivery carries.
-///
-/// Split out of the transport so the header set is observable without issuing a
-/// request, which is what the parity replay compares.
 pub fn telemetry_headers(
     user_agent: &str,
     credential: &SecretString,
@@ -95,9 +79,6 @@ pub trait TelemetryTransport: Send + Sync {
 #[derive(Clone)]
 pub struct ReqwestTelemetryTransport {
     client: reqwest::Client,
-    /// The total-connection cap the reference sets on its client and `reqwest`
-    /// does not expose, held here so a burst of events cannot open more
-    /// sockets than the reference would.
     connections: Arc<tokio::sync::Semaphore>,
 }
 

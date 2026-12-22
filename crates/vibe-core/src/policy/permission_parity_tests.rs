@@ -1,31 +1,3 @@
-//! Differential oracle for the permission vocabulary.
-//!
-//! The Python reference is the authority on which scopes exist, which fields a
-//! requirement carries, what the arity table holds, what
-//! `build_session_pattern` and `wildcard_match` answer, which matcher reads a
-//! sensitive pattern, an allowlist entry and a denylist entry, how a path grant
-//! is encoded and matched, and what a stored rule covers.
-//! `scripts/parity/permission_surface.py` asks it every question and records
-//! the answers; this module replays them against [`PermissionScope`],
-//! [`PathGrantScope`], [`PermissionRequirement`], [`arity::ARITY`],
-//! [`arity::build_session_pattern`], [`wildcard_match`],
-//! [`path_grant_pattern`], [`path_pattern_matches`], [`PermissionRule::covers`],
-//! the file-tool chain, [`resolve_file_tool_permission`] composed with the
-//! store's working-directory check, and the path scopes an approval offers and
-//! grants, [`available_path_scopes`], [`approval_path_scope`] and
-//! [`scope_required_permissions`].
-//!
-//! The corpus is committed: it carries enum values, field names, command names,
-//! integers and the answers to cases this repository authored, all of which are
-//! observations, and no reference-authored description text, which is what
-//! `NOTICE` forbids shipping. Replay therefore runs unconditionally; only the
-//! live probe that recaptures from the pinned checkout skips when it is absent.
-//!
-//! A difference the replay observes is admitted only through [`DIVERGENCES`],
-//! one entry per corpus pointer carrying the answer this port gives instead.
-//! An entry whose divergence stopped reproducing fails the replay until it is
-//! removed.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -42,39 +14,14 @@ use crate::tools::config::{SharedToolConfig, ToolConfigResolver, permission_labe
 
 const CAPTURE_SCRIPT: &str = "scripts/parity/permission_surface.py";
 const CORPUS_RELATIVE: &str = "tests/permission-surface/vocabulary.json";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 6;
 
-/// One observed difference from the reference, scoped to the corpus pointer
-/// it contradicts.
-///
-/// This ledger keeps its own shape rather than the entry kinds of
-/// `crate::parity::replay`, because what it admits is not a difference
-/// between two observation documents: each check is one verdict a test
-/// derives by probing this port's serde model (`required`, `optional`,
-/// `declared`, `undeclared`), and an entry pins the exact verdict the port
-/// gives in place of the reference's. The `replay` entries match a difference
-/// by its pointer and none pins the value the port holds there.
 struct Divergence {
-    /// The JSON pointer into the corpus whose reference answer this port does
-    /// not give.
     pointer: &'static str,
-    /// What this port answers instead, with `<workdir>` and `<outside>`
-    /// standing for the canonical temporary directories the way the corpus
-    /// records them.
     port: &'static str,
-    /// The reference change and its evidence, and what this port does instead.
     reason: &'static str,
 }
 
-/// Every difference the replay admits, measured at the pin in
-/// `crate::parity::REFERENCE_COMMIT`.
-///
-/// The v2.26.0 re-pin opened four, the requirement's `pathScopeRoot` and the
-/// three fields of the exact-path grant of a file outside the working
-/// directory; the path grant pass closed them. The v3.1.0 re-pin opened one,
-/// a gap of row 4 until a follow-on declares the field.
 const DIVERGENCES: &[Divergence] = &[Divergence {
     pointer: "/requirement/fields/5",
     port: "undeclared",
@@ -86,9 +33,6 @@ const DIVERGENCES: &[Divergence] = &[Divergence {
              naming it",
 }];
 
-/// Whether the port's `answer` at `pointer` is the reference `expected` one or
-/// the divergence [`DIVERGENCES`] records there, failing on anything else and
-/// on a ledger entry that no longer reproduces.
 fn check_against_ledger(pointer: &str, expected: &str, answer: &str) {
     let entry = DIVERGENCES.iter().find(|entry| entry.pointer == pointer);
     match entry {
@@ -109,8 +53,6 @@ fn check_against_ledger(pointer: &str, expected: &str, answer: &str) {
     }
 }
 
-/// Python's `glob.escape` for a POSIX path: each metacharacter is wrapped in a
-/// one-character class.
 fn glob_escape(path: &str) -> String {
     path.chars()
         .map(|character| match character {
@@ -180,7 +122,6 @@ struct RequirementField {
     name: String,
     alias: String,
     required: bool,
-    /// Declared on the model and read on input, but never serialized.
     excluded: bool,
 }
 
@@ -199,24 +140,19 @@ struct WildcardCase {
     matches: bool,
 }
 
-/// What each matcher answers for one pattern and one path.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SensitiveCase {
     pattern: String,
     path: String,
-    /// `None` when the reference refused to read the pattern at all.
     sensitive_matches: Option<bool>,
     #[serde(default)]
     #[expect(dead_code, reason = "the refusal is named by the null verdict")]
     sensitive_raises: Option<String>,
-    /// What the allowlist matcher, `path_pattern_matches`, answers.
     allow_matches: bool,
-    /// What the denylist matcher, `fnmatch`, answers.
     deny_matches: bool,
 }
 
-/// What the whole file-tool chain answers for one sensitive pattern.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SensitiveChainCase {
@@ -237,8 +173,6 @@ struct FileToolChain {
     outside: Vec<OutsideCase>,
 }
 
-/// The requirement the chain raises for one target outside the working
-/// directory, with `<outside>` standing for the directory holding it.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct OutsideCase {
@@ -274,7 +208,6 @@ struct PathMatchCase {
     matches: bool,
 }
 
-/// What a stored rule covers, as `PermissionStore.covers` answers it.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CoversCase {
@@ -286,8 +219,6 @@ struct CoversCase {
     covers: bool,
 }
 
-/// What the file-tool chain answers with one list entry configured, with
-/// `{workdir}` and `{outside}` standing for the two temporary directories.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ListChainCase {
@@ -298,9 +229,6 @@ struct ListChainCase {
     scopes: Vec<String>,
 }
 
-/// Which scopes an approval of these requirements offers and what each
-/// choice grants, as `available_path_scopes`, `scope_required_permissions` and
-/// `approval_grant_permissions` answer.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PathScopeCase {
@@ -318,8 +246,6 @@ struct PathScopeRequirement {
     path_scope_root: Option<String>,
 }
 
-/// One choice an operator may send, and the session patterns it grants or the
-/// cause of its refusal.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PathScopeChoice {
@@ -328,7 +254,6 @@ struct PathScopeChoice {
     refusal: Option<String>,
 }
 
-/// The value `scope` crosses the wire as.
 fn wire_scope(scope: PermissionScope) -> String {
     serde_json::to_value(scope)
         .ok()
@@ -357,8 +282,6 @@ fn corpus() -> Corpus {
     corpus
 }
 
-/// Every ledger entry points at a corpus value that exists and cites the pin
-/// it was measured at, so an entry cannot outlive the case it admits.
 #[test]
 fn every_divergence_names_a_corpus_pointer_and_its_evidence() {
     let raw = fs::read_to_string(corpus_path()).expect("committed corpus reads");
@@ -370,9 +293,6 @@ fn every_divergence_names_a_corpus_pointer_and_its_evidence() {
             entry.pointer
         );
         assert!(
-            // The short form every corpus prints: the full hash may only be written in
-            // the two pin sources, which `the_reference_commit_is_written_in_exactly_two_places`
-            // enforces.
             crate::parity::manifest::recorded_commit(&corpus)
                 .is_some_and(|commit| entry.reason.contains(&commit[..12])),
             "`{}` does not cite the pin it was measured at",
@@ -396,8 +316,6 @@ fn every_divergence_names_a_corpus_pointer_and_its_evidence() {
     );
 }
 
-/// Asserts the figures of one family of the permission corpus: `conformant`
-/// of `total` units, each compared for equality above, so nothing is ledgered.
 fn measured(heading: &str, conformant: usize, total: usize) {
     assert_figures(
         heading,
@@ -411,15 +329,12 @@ fn measured(heading: &str, conformant: usize, total: usize) {
     );
 }
 
-/// US-105: the four scopes, and nothing else.
 #[test]
 fn the_scope_vocabulary_is_the_reference_one() {
     crate::parity::manifest::assert_corpus(
         "crates/vibe-core/tests/permission-surface/vocabulary.json",
     );
     let corpus = corpus();
-    // The comparison goes through serde rather than through a second spelling:
-    // what has to match the reference is the value that crosses the wire.
     let spoken = PermissionScope::ALL
         .into_iter()
         .map(|scope| {
@@ -444,7 +359,6 @@ fn the_scope_vocabulary_is_the_reference_one() {
     );
 }
 
-/// The two path grant scopes, each under the value the encoded grant carries.
 #[test]
 fn the_path_grant_scope_vocabulary_is_the_reference_one() {
     let corpus = corpus();
@@ -475,8 +389,6 @@ fn the_path_grant_scope_vocabulary_is_the_reference_one() {
     );
 }
 
-/// US-105: the requirement carries exactly the reference fields, under the
-/// reference aliases, and refuses a surplus one.
 #[test]
 fn the_requirement_model_is_the_reference_one() {
     let corpus = corpus();
@@ -484,10 +396,6 @@ fn the_requirement_model_is_the_reference_one() {
     let wire = serde_json::to_value(&requirement).expect("serialize");
     let object = wire.as_object().expect("a requirement is an object");
 
-    // A field the reference excludes from serialization never crosses the
-    // wire. Every other field it declares is spoken here and refused when
-    // missing exactly when the reference requires it, or the ledger admits the
-    // difference; the serialized object may carry no key the reference lacks.
     for (index, field) in corpus.requirement.fields.iter().enumerate() {
         if field.excluded {
             continue;
@@ -525,9 +433,6 @@ fn the_requirement_model_is_the_reference_one() {
         "the requirement wire field set diverged: {invented:?} is spoken only here"
     );
 
-    // An excluded field is still declared, so the reference reads it on input.
-    // A `null` value makes the refusal name the key when it is undeclared here
-    // and the type when it is declared, whatever type the field has.
     for (index, field) in corpus.requirement.fields.iter().enumerate() {
         if !field.excluded {
             continue;
@@ -560,8 +465,6 @@ fn the_requirement_model_is_the_reference_one() {
     );
 }
 
-/// US-106: the arity table holds the reference entries with the reference
-/// values, and neither side may drift.
 #[test]
 fn the_arity_table_is_the_reference_table() {
     let corpus = corpus();
@@ -613,7 +516,6 @@ fn the_arity_table_is_the_reference_table() {
     );
 }
 
-/// US-106: the session pattern a command reduces to is the reference's.
 #[test]
 fn every_session_pattern_matches_the_reference() {
     let corpus = corpus();
@@ -642,7 +544,6 @@ fn every_session_pattern_matches_the_reference() {
     );
 }
 
-/// US-107: the wildcard rule, including the optional trailing arguments.
 #[test]
 fn every_wildcard_verdict_matches_the_reference() {
     let corpus = corpus();
@@ -668,8 +569,6 @@ fn every_wildcard_verdict_matches_the_reference() {
     );
 }
 
-/// US-108: the sensitive requirement the shared file-tool chain produces
-/// carries the reference scope, patterns and label shape.
 #[test]
 fn the_file_tool_chain_produces_the_reference_requirements() {
     let corpus = corpus();
@@ -685,10 +584,6 @@ fn the_file_tool_chain_produces_the_reference_requirements() {
         .first()
         .expect("a sensitive path raises a requirement");
     assert_eq!(wire_scope(requirement.scope), chain.sensitive_scope);
-    // The corpus records the resolved working directory as `<workdir>`, raw in
-    // the invocation pattern and `glob.escape`d in the session pattern. The
-    // port's answer is folded into the same placeholder form, so the corpus
-    // value, the answer and the ledger entry are all compared alike.
     let root = crate::platform::canonicalize(workspace.path())
         .expect("canonical")
         .display()
@@ -714,11 +609,6 @@ fn the_file_tool_chain_produces_the_reference_requirements() {
     );
 }
 
-/// `answer` in the separators the corpus was captured with.
-///
-/// The corpus is captured on Linux. The reference on Windows spells the same
-/// requirement with `\` (`docs/parity.md`, "Windows observations"), so a
-/// Windows answer is compared once its separators are folded back.
 fn posix_spelling(answer: &str) -> String {
     if cfg!(windows) {
         answer.replace('\\', "/")
@@ -727,7 +617,6 @@ fn posix_spelling(answer: &str) -> String {
     }
 }
 
-/// A store trusting `root`, which is what a session opening a workspace does.
 async fn store_trusting(root: &Path) -> PermissionStore {
     let store = PermissionStore::default();
     store
@@ -737,9 +626,6 @@ async fn store_trusting(root: &Path) -> PermissionStore {
     store
 }
 
-/// What the chain answers for `context`, in the reference's terms: the
-/// permission a list settled, or `ask` with the scopes of what the working
-/// directory check still raises, or nothing when neither decided.
 async fn chain_answer(
     store: &PermissionStore,
     context: &PermissionContext,
@@ -766,9 +652,6 @@ async fn chain_answer(
     )
 }
 
-/// Since v2.25.8 a path outside the working directory is asked about by its
-/// resolved path, granted by its exact encoded path, and offers a recursive
-/// grant root only when it is a directory.
 #[tokio::test]
 async fn an_outside_target_raises_the_reference_requirement() {
     let corpus = corpus();
@@ -814,8 +697,6 @@ async fn an_outside_target_raises_the_reference_requirement() {
                 case.target, resolution.required_permissions
             );
         };
-        // On Windows an encoded grant is also case folded, as the reference
-        // folds it there (`docs/parity.md`, "Windows observations").
         let placeholder = |value: &str| {
             posix_spelling(
                 &value
@@ -856,8 +737,6 @@ async fn an_outside_target_raises_the_reference_requirement() {
     );
 }
 
-/// The settings a sensitive-pattern case is measured under: one pattern, no
-/// list beside it, and the permission the capture ran with.
 fn sensitive_settings(pattern: &str) -> SharedToolConfig {
     SharedToolConfig {
         permission: PermissionMode::Always,
@@ -867,8 +746,6 @@ fn sensitive_settings(pattern: &str) -> SharedToolConfig {
     }
 }
 
-/// US-263: a sensitive pattern is read the way the reference reads it, which is
-/// component by component and anchored on the right.
 #[test]
 fn every_sensitive_pattern_verdict_matches_the_reference() {
     let corpus = corpus();
@@ -878,8 +755,6 @@ fn every_sensitive_pattern_verdict_matches_the_reference() {
     );
     let mut refused = 0_usize;
     for case in &corpus.sensitive_matches {
-        // A pattern the reference refuses to read raises there and names
-        // nothing here, so both sides end up naming no path through it.
         let expected = case.sensitive_matches.unwrap_or(false);
         refused = refused.saturating_add(usize::from(case.sensitive_matches.is_none()));
         assert_eq!(
@@ -902,10 +777,6 @@ fn every_sensitive_pattern_verdict_matches_the_reference() {
     );
 }
 
-/// The allowlist reads an entry under `path_pattern_matches` since v2.25.8
-/// and the denylist keeps `fnmatch`, beside the sensitive matcher, so the
-/// three path matchers answer differently and the corpus proves the
-/// differences are measured.
 #[test]
 fn the_three_path_matchers_stay_distinct() {
     let corpus = corpus();
@@ -949,8 +820,6 @@ fn the_three_path_matchers_stay_distinct() {
     );
 }
 
-/// A path grant encodes the normalized path under its scope, as the reference
-/// writes it for a POSIX and for a Windows path.
 #[test]
 fn every_path_grant_encoding_matches_the_reference() {
     let corpus = corpus();
@@ -977,8 +846,6 @@ fn every_path_grant_encoding_matches_the_reference() {
     );
 }
 
-/// An encoded grant, an absolute glob and a relative glob each cover what
-/// they cover upstream.
 #[test]
 fn every_path_grant_verdict_matches_the_reference() {
     let corpus = corpus();
@@ -1005,8 +872,6 @@ fn every_path_grant_verdict_matches_the_reference() {
     );
 }
 
-/// The requirement a tool raises for one case: an outside path under its
-/// exact encoded grant, anything else under its own text.
 fn path_scope_requirement(case: &PathScopeRequirement) -> PermissionRequirement {
     let outside = case.scope == PermissionScope::OutsideDirectory;
     PermissionRequirement {
@@ -1023,9 +888,6 @@ fn path_scope_requirement(case: &PathScopeRequirement) -> PermissionRequirement 
     }
 }
 
-/// An approval offers the scopes the reference offers, rewrites its outside
-/// paths under each scope as the reference does, and grants or refuses each
-/// choice an operator can send as `approval_grant_permissions` does.
 #[test]
 fn every_path_scope_offer_and_grant_matches_the_reference() {
     let corpus = corpus();
@@ -1088,9 +950,6 @@ fn every_path_scope_offer_and_grant_matches_the_reference() {
     );
 }
 
-/// A stored approval covers a requirement as `PermissionStore.covers` does:
-/// by path for an outside-directory requirement, by wildcard or by its literal
-/// text for every other scope.
 #[test]
 fn every_covers_verdict_matches_the_reference() {
     let corpus = corpus();
@@ -1134,10 +993,6 @@ fn every_covers_verdict_matches_the_reference() {
     );
 }
 
-/// The whole chain, with one allowlist or denylist entry: the allowlist reads
-/// an encoded grant and anchors an absolute glob, the denylist keeps
-/// `fnmatch`, and a path outside the working directory that no entry grants
-/// is still asked about.
 #[tokio::test]
 async fn the_list_chain_answers_like_the_reference() {
     let corpus = corpus();
@@ -1202,8 +1057,6 @@ async fn the_list_chain_answers_like_the_reference() {
     );
 }
 
-/// US-263: the whole chain, not just the matcher, raises what the reference
-/// raises for a sensitive pattern.
 #[test]
 fn the_sensitive_chain_answers_like_the_reference() {
     let corpus = corpus();
@@ -1254,8 +1107,6 @@ fn the_sensitive_chain_answers_like_the_reference() {
     );
 }
 
-/// US-263: the shipped defaults keep naming a dotenv file at any depth, the
-/// root included, which is the reach the new matcher had to preserve.
 #[test]
 fn the_shipped_sensitive_defaults_still_name_a_dotenv_file() {
     let settings = ToolConfigResolver::new().view::<SharedToolConfig>("read_file");
@@ -1287,8 +1138,6 @@ fn the_shipped_sensitive_defaults_still_name_a_dotenv_file() {
     }
 }
 
-/// US-263: a pattern nothing can read raises nothing and never panics, and the
-/// scan still stops on the first pattern that does name the path.
 #[test]
 fn an_unreadable_sensitive_pattern_raises_nothing_and_stops_nothing() {
     let workspace = tempfile::tempdir().expect("workspace");
@@ -1305,8 +1154,6 @@ fn an_unreadable_sensitive_pattern_raises_nothing_and_stops_nothing() {
         assert_eq!(context.permission, None, "`{pattern}` settled the call");
     }
 
-    // Two patterns naming the same file raise one requirement, not two: the
-    // reference breaks out of the scan on the first match.
     let settings = SharedToolConfig {
         permission: PermissionMode::Always,
         allowlist: Vec::new(),
@@ -1331,8 +1178,6 @@ fn an_unreadable_sensitive_pattern_raises_nothing_and_stops_nothing() {
     );
 }
 
-/// The live probe: recaptures from the pinned checkout and compares, so a
-/// reference that moves is reported rather than silently replayed.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     let Some(root) = pinned_reference("permission surface") else {

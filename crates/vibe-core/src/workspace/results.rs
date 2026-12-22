@@ -1,6 +1,3 @@
-//! What the file surface answers: a read, a listing entry, a mutation, and
-//! the three results the file tools publish.
-
 use serde::{Deserialize, Serialize};
 
 use super::EditOccurrence;
@@ -14,20 +11,11 @@ pub struct FileRead {
     pub numbered_content: String,
     pub start_line: usize,
     pub end_line: usize,
-    /// Byte length of `content`, which is the selected line range rather than
-    /// the whole file.
     pub content_bytes: usize,
-    /// Lines the file holds, which is what tells an empty selection caused by
-    /// an out-of-range offset apart from an empty file.
     pub total_lines: usize,
     pub truncated: bool,
 }
 
-/// What `read_file` publishes, matching reference `ReadFileResult`.
-///
-/// The field names and their order are the contract: the reference agent loop
-/// renders the result one `field: value` line at a time, so a renamed or
-/// reordered field changes what the model reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadFileResult {
     pub file_path: String,
@@ -36,14 +24,11 @@ pub struct ReadFileResult {
     pub start_line: usize,
     pub requested_offset: Option<usize>,
     pub requested_limit: usize,
-    /// [`None`] when the read stopped at a budget, because the file's real
-    /// length is unknown without reading the rest of it.
     pub total_lines: Option<usize>,
     pub was_truncated: bool,
 }
 
 impl ReadFileResult {
-    /// The text the model reads back.
     #[must_use]
     pub fn model_text(&self) -> String {
         Document::new()
@@ -59,7 +44,6 @@ impl ReadFileResult {
     }
 }
 
-/// What `write_file` publishes, matching reference `WriteFileResult`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriteFileResult {
     pub file_path: String,
@@ -78,7 +62,6 @@ impl WriteFileResult {
     }
 }
 
-/// What `edit` publishes, matching reference `EditResult`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EditResult {
     pub file: String,
@@ -99,11 +82,6 @@ impl EditResult {
     }
 }
 
-/// One bounded read, the way reference `read_lines_safe` bounds one.
-///
-/// The line budget and the byte budget both stop the read, and either one
-/// leaves `total_lines` unknown: the reference only reports a total when it
-/// reached the end of the file, because anything else would be a guess.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundedRead {
     pub lines: Vec<String>,
@@ -126,9 +104,6 @@ pub struct MutationResult {
     pub bytes_written: usize,
     pub files_changed: usize,
     pub diff: String,
-    /// The replacements one edit performed, in the order they appear in the
-    /// file as it stood before the edit. A mutation that replaced nothing,
-    /// like a fresh write, carries none.
     #[serde(default)]
     pub occurrences: Vec<EditOccurrence>,
 }

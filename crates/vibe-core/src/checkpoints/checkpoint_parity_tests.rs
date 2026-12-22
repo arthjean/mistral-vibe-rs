@@ -1,33 +1,3 @@
-//! Differential oracle for the checkpoint engine.
-//!
-//! A region identity is a producing edit's sequence number paired with that
-//! region's position in the edit's opcode list, and a client sends the pair
-//! back across turns. So the opcode list is a contract: a diff of equal quality
-//! but different shape would resolve a client's target to a different change,
-//! silently. This module replays what the pinned reference answered for a set
-//! of fixtures, so a divergence is a test failure naming the fixture rather
-//! than a client bug reported months later.
-//!
-//! Two families are replayed, both captured by
-//! `scripts/parity/checkpoint_opcodes.py` into
-//! `crates/vibe-core/tests/checkpoints/opcodes.json`:
-//!
-//! - `lineFixtures` records what `_decode_lines` answered for one input, which
-//!   is where the eight non-newline boundary characters and the binary and
-//!   absent states are decided.
-//! - `opcodeFixtures` records what `SequenceMatcher(autojunk=False)` answered
-//!   over two of those line sequences, with both sides' splits pinned beside
-//!   the opcodes so a divergence says which of the two moved.
-//!
-//! The replay is unconditional. The corpus carries inputs this repository
-//! authored, digests of the line sequences the reference produced from them,
-//! and the opcode tuples, so it ships no reference prose and needs no checkout
-//! to answer. Only the probe that recaptures from the pinned reference skips
-//! when the checkout is absent or off-pin.
-//!
-//! There is no ledger here, and there is not meant to be one: an opcode
-//! divergence is not a tolerable gap, it is a different protocol.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -46,15 +16,8 @@ use crate::parity::{is_pin_commit, pinned_interpreter};
 
 const CAPTURE_SCRIPT: &str = "scripts/parity/checkpoint_opcodes.py";
 const CORPUS_RELATIVE: &str = "tests/checkpoints/opcodes.json";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 1;
-/// The opcode-fixture floor this epic commits to, mirroring
-/// `MINIMUM_OPCODE_FIXTURES` in the capture script, so a regeneration that
-/// captured almost nothing fails instead of reporting a clean but empty run.
 const MINIMUM_OPCODE_FIXTURES: usize = 30;
-/// The line-fixture floor: one per boundary character on both positions, plus
-/// the absent, empty, binary and line-ending cases.
 const MINIMUM_LINE_FIXTURES: usize = 24;
 
 #[derive(Debug, Deserialize)]
@@ -68,31 +31,23 @@ struct Corpus {
     opcode_fixtures: Vec<OpcodeFixture>,
 }
 
-/// One input and the lines the reference split it into.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LineFixture {
     name: String,
-    /// The input, or [`None`] for a file that does not exist.
     text: Option<String>,
-    /// Whether the reference refused to split it into lines.
     binary: bool,
-    /// The split, or [`None`] when `binary` is true.
     lines: Option<LineSummary>,
 }
 
-/// A line sequence recorded without a second copy of its text.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LineSummary {
     count: usize,
-    /// Each line's length in characters, which locates a divergent boundary.
     lengths: Vec<usize>,
-    /// The sequence's identity, boundaries included.
     digest: String,
 }
 
-/// Two inputs and the opcodes the reference produced between them.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OpcodeFixture {
@@ -109,8 +64,6 @@ struct Side {
     lines: LineSummary,
 }
 
-/// One captured `(tag, i1, i2, j1, j2)` tuple, in the shape the reference
-/// emits it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct RecordedOpcode(String, usize, usize, usize, usize);
 
@@ -160,11 +113,6 @@ fn corpus() -> Corpus {
     corpus
 }
 
-/// A line sequence's identity, mirroring `digest` in the capture script.
-///
-/// Digesting the concatenation would not do: joining keepends lines rebuilds
-/// the input exactly, so two different splits of the same text would digest
-/// alike. Prefixing each line with its length puts the boundaries in the hash.
 fn digest(lines: &[String]) -> String {
     let mut hasher = Sha256::new();
     for line in lines {
@@ -189,14 +137,11 @@ fn summarize(lines: &[String]) -> LineSummary {
     }
 }
 
-/// This port's answer for one recorded input, or [`None`] when it calls the
-/// input binary.
 fn observed_lines(text: Option<&str>) -> Option<Vec<String>> {
     let state = text.map_or_else(FileState::absent, FileState::from_text);
     decode_lines(&state)
 }
 
-/// Every way this port's split differs from the recorded one, named.
 fn line_divergences(fixture: &LineFixture) -> Vec<String> {
     let name = &fixture.name;
     let observed = observed_lines(fixture.text.as_deref());
@@ -238,10 +183,6 @@ fn line_divergences(fixture: &LineFixture) -> Vec<String> {
     }
 }
 
-/// Every way this port's opcodes differ from the recorded ones, named.
-///
-/// The two sides' splits are checked first, because an opcode divergence
-/// downstream of a split divergence would report the wrong cause.
 fn opcode_divergences(fixture: &OpcodeFixture) -> Vec<String> {
     let name = &fixture.name;
     let mut found = Vec::new();
@@ -314,7 +255,6 @@ fn line_splitting_matches_the_reference() {
         "line divergences:\n  {}",
         divergent.join("\n  ")
     );
-    // No ledger: every fixture has to match, so the figures are whole.
     assert_figures(
         "checkpoint lines parity:",
         "crates/vibe-core/tests/checkpoints/opcodes.json",
@@ -383,8 +323,6 @@ fn the_corpus_covers_the_cases_the_algorithm_turns_on() {
         );
     }
 
-    // The heuristic case has to be a real one: a sequence CPython would have
-    // filtered, whose only match is the element it would have dropped.
     let heuristic = corpus
         .opcode_fixtures
         .iter()
@@ -439,7 +377,6 @@ fn a_divergent_fixture_is_reported_by_name_with_both_opcode_lists() {
         .clone();
     assert!(opcode_divergences(&fixture).is_empty());
 
-    // What a real divergence looks like: the same inputs, one opcode moved.
     fixture.opcodes = vec![RecordedOpcode("replace".to_owned(), 0, 3, 0, 3)];
     let found = opcode_divergences(&fixture);
     assert_eq!(found.len(), 1, "{found:?}");
@@ -478,7 +415,6 @@ fn a_divergent_line_fixture_is_reported_by_name() {
         .clone();
     assert!(line_divergences(&fixture).is_empty());
 
-    // What a lost boundary character looks like: one line instead of two.
     fixture.lines = Some(LineSummary {
         count: 1,
         lengths: vec![9],
@@ -530,18 +466,6 @@ fn the_committed_corpus_still_matches_the_pinned_reference() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// The engine corpus
-// ---------------------------------------------------------------------------
-//
-// The opcode families above pin the diff a region identity is numbered by. The
-// families below pin everything built on it: which regions an edit produces,
-// what each was built on, what decision is in force after dragging, what the
-// file looks like with those decisions applied, where a pending change sits in
-// a rendered diff, and what a truncation would restore. Each scenario is a list
-// of steps `scripts/parity/checkpoints.py` drove through the reference; this
-// module drives the same steps through this port and compares family by family.
-
 use std::collections::BTreeMap;
 
 use super::checkpointer::Checkpointer;
@@ -551,22 +475,9 @@ use super::models::{
 
 const ENGINE_CAPTURE_SCRIPT: &str = "scripts/parity/checkpoints.py";
 const ENGINE_CORPUS_RELATIVE: &str = "tests/checkpoints/engine.json";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const ENGINE_SCHEMA_VERSION: u32 = 1;
-/// The scenario floor this epic commits to, mirroring `MINIMUM_SCENARIOS` in
-/// the capture script.
 const MINIMUM_SCENARIOS: usize = 40;
 
-/// The divergences this port accepts, each naming its scenarios, the pointer
-/// into their observation ([`EngineObservation`]) and the row that answers
-/// for it.
-///
-/// A [`Tally`] fails an entry that no longer matches a real divergence,
-/// because a ledger nobody prunes is a list of things that used to be true.
-/// Nothing is listed today: every family below is expected to match exactly,
-/// and a divergence in any of them is a different protocol rather than a
-/// tolerable gap.
 const LEDGER: &[ReplayDivergence] = &[];
 
 #[derive(Debug, Deserialize)]
@@ -576,8 +487,6 @@ struct EngineCorpus {
     reference_commit: String,
     #[expect(dead_code, reason = "the note documents the file for its readers")]
     note: String,
-    /// The turn identifier no scenario opens, which pins what a restore plan
-    /// answers for a turn the log does not carry.
     absent_turn: u64,
     scenarios: Vec<Scenario>,
 }
@@ -586,11 +495,8 @@ struct EngineCorpus {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Scenario {
     name: String,
-    /// The behavior the scenario was authored for, which the coverage test
-    /// reads.
     covers: String,
     steps: Vec<Step>,
-    /// What the reference did with each step, in order.
     outcomes: Vec<String>,
     has_open_turn: bool,
     tracked_paths: Vec<String>,
@@ -677,7 +583,6 @@ struct RegionObservation {
     deny_unknown_fields
 )]
 enum ChangeObservation {
-    /// One non-equal opcode, with both sides' spans and the lines they hold.
     Text {
         baseline_start: usize,
         baseline_line_count: usize,
@@ -686,7 +591,6 @@ enum ChangeObservation {
         current_line_count: usize,
         current_lines: String,
     },
-    /// One whole-file unit, with both sides' states.
     Opaque {
         reason: OpaqueReason,
         baseline: String,
@@ -706,7 +610,6 @@ struct AnchorObservation {
 #[serde(deny_unknown_fields)]
 struct ScopeObservation {
     owner: Owner,
-    /// The scope's own pending diff, or nothing when it has none left.
     diff: Option<DiffObservation>,
     anchors: Vec<AnchorObservation>,
 }
@@ -756,7 +659,6 @@ fn engine_corpus() -> EngineCorpus {
     corpus
 }
 
-/// A file state's identity, with absence answering apart from emptiness.
 fn state_digest(state: &FileState) -> String {
     match state.data() {
         None => "absent".to_owned(),
@@ -778,7 +680,6 @@ fn state_of(text: Option<&str>) -> FileState {
     text.map_or_else(FileState::absent, FileState::from_text)
 }
 
-/// The family the reference would have refused this step with.
 fn outcome_of(result: Result<(), CheckpointError>) -> &'static str {
     match result {
         Ok(()) => "ok",
@@ -790,13 +691,10 @@ fn outcome_of(result: Result<(), CheckpointError>) -> &'static str {
         Err(CheckpointError::UnknownRegion { .. } | CheckpointError::PendingDecision) => {
             "fileState"
         }
-        // No scenario reaches the retention ceiling, which the reference does
-        // not have; a corpus step that did would be a divergence, not a family.
         Err(CheckpointError::RetentionExhausted { .. }) => "retention",
     }
 }
 
-/// One step against the log, answering what this port did with it.
 fn apply_step(log: &mut Checkpointer, step: &Step) -> &'static str {
     match step {
         Step::BeginTurn { turn_id } => outcome_of(log.begin_turn(*turn_id)),
@@ -854,7 +752,6 @@ fn anchor_observations(anchors: &[HunkAnchor]) -> Vec<AnchorObservation> {
         .collect()
 }
 
-/// Everything this port answers about one file, in the corpus's shape.
 fn observe_file(log: &Checkpointer, path: &str) -> FileObservation {
     let history = log.history();
     let regions = history.regions(path);
@@ -932,10 +829,6 @@ fn observe_restore_plan(log: &Checkpointer, turn_id: u64) -> RestorePlanObservat
     }
 }
 
-/// What one scenario leaves behind, on either side: what each step did, the
-/// shape of the log, every file it observed and every restore plan it asked
-/// for. The reference's is the corpus's own record; this port's is what
-/// [`port_observation`] reads off a replayed log.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct EngineObservation {
@@ -954,7 +847,6 @@ impl EngineObservation {
     }
 }
 
-/// What the reference recorded for `scenario`.
 fn reference_observation(scenario: &Scenario) -> EngineObservation {
     EngineObservation {
         outcomes: scenario.outcomes.clone(),
@@ -967,8 +859,6 @@ fn reference_observation(scenario: &Scenario) -> EngineObservation {
     }
 }
 
-/// Replays `scenario` through this port and observes what the reference's
-/// record observes: the same files and the same restore plans.
 fn port_observation(scenario: &Scenario) -> EngineObservation {
     let mut log = Checkpointer::new();
     let outcomes: Vec<String> = scenario
@@ -1002,8 +892,6 @@ fn port_observation(scenario: &Scenario) -> EngineObservation {
     }
 }
 
-/// Every pointer at which this port's replay of `scenario` departs from the
-/// reference's record.
 fn scenario_differences(scenario: &Scenario) -> Vec<String> {
     differences(
         &reference_observation(scenario).value(),
@@ -1078,8 +966,6 @@ fn the_engine_corpus_covers_the_behaviors_the_epic_names() {
         );
     }
 
-    // The opaque family has to carry all three of its causes, or the reason
-    // field would be pinned by one case.
     let reasons: Vec<OpaqueReason> = corpus
         .scenarios
         .iter()
@@ -1093,8 +979,6 @@ fn the_engine_corpus_covers_the_behaviors_the_epic_names() {
     assert!(reasons.contains(&OpaqueReason::Missing));
     assert!(reasons.contains(&OpaqueReason::BinaryOrUndecodable));
 
-    // A turn refusal and a target refusal are different families, and both have
-    // to be exercised or the outcome comparison would be a formality.
     let outcomes: Vec<&str> = corpus
         .scenarios
         .iter()
@@ -1104,8 +988,6 @@ fn the_engine_corpus_covers_the_behaviors_the_epic_names() {
     assert!(outcomes.contains(&"turnState"));
     assert!(outcomes.contains(&"fileState"));
 
-    // A hand edit has to appear as an owner somewhere, and a dependency edge
-    // has to be non-empty somewhere.
     assert!(
         corpus
             .scenarios
@@ -1143,7 +1025,6 @@ fn a_divergent_scenario_is_reported_at_the_pointer_that_moved() {
         .clone();
     assert!(scenario_differences(&scenario).is_empty());
 
-    // What a real divergence looks like: the same steps, one decision moved.
     scenario.files[0].regions[0].decision = Decision::Keep;
     let found = scenario_differences(&scenario);
 

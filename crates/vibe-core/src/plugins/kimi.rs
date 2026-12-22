@@ -1,10 +1,3 @@
-//! Reading a Kimi Code plugin.
-//!
-//! Reference `vibe/core/plugins/_kimi.py`. The manifest is `kimi.plugin.json`
-//! at the root, or `.kimi-plugin/plugin.json` when the root one is absent. It
-//! names skills, static commands, MCP servers and a flat list of command
-//! hooks, which run under the `kimi_code` protocol.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -31,7 +24,6 @@ use crate::skills::SkillScope;
 
 const FORMAT: DetectedPluginFormat = DetectedPluginFormat::KimiCode;
 const MAX_HOOK_TIMEOUT_SECONDS: i64 = 600;
-/// The default timeout of a Kimi command hook, in seconds.
 const DEFAULT_HOOK_TIMEOUT: f64 = 30.0;
 
 #[expect(clippy::expect_used, reason = "compile-time constant patterns")]
@@ -39,8 +31,6 @@ static PLUGIN_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[a-z0-9][a-z0-9_-]{0,63}$").expect("plugin name pattern compiles")
 });
 
-/// The declared fields of `_KimiManifest`: the key a document spells, and the
-/// field name `populate_by_name` also accepts when it differs.
 const FIELDS: [(&str, Option<&str>); 14] = [
     ("name", None),
     ("version", None),
@@ -58,7 +48,6 @@ const FIELDS: [(&str, Option<&str>); 14] = [
     ("interface", None),
 ];
 
-/// The manifest after validation. Reference `_KimiManifest`.
 struct Manifest {
     object: AliasedObject,
     name: String,
@@ -113,7 +102,6 @@ fn parse_manifest(raw: &Value) -> Result<Manifest, String> {
     }
 }
 
-/// Reads a Kimi Code plugin. Reference `KimiPluginAdapter.adapt`.
 #[must_use]
 pub fn adapt(root: &Path, data_root_base: &Path, scope: SkillScope) -> PluginAdapterResult {
     let root_manifest = root.join("kimi.plugin.json");

@@ -1,13 +1,3 @@
-//! The Mistral backend, which the reference drives through the Mistral Python
-//! client (`vibe/core/llm/backend/mistral.py` over `mistralai` 2.6).
-//!
-//! What reaches the wire is the client's: its request models write the body
-//! ([`request`]) and its response models read the answer back ([`answer`]).
-//! The client retries 429 and the 5xx it knows on its own schedule and
-//! retries connection failures and timeouts, but not a peer that hung up
-//! mid-answer; the backend reports every retryable status and every such
-//! failure as it happens.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -35,7 +25,6 @@ use answer::{EventReader, whole_answer};
 use request::body;
 
 const PATH: &str = "/v1/chat/completions";
-/// The variable the Mistral client reads a key from when it is handed none.
 const CLIENT_KEY_VARIABLE: &str = "MISTRAL_API_KEY";
 
 pub struct MistralBackend {
@@ -51,10 +40,6 @@ pub struct MistralBackend {
 static SERVER_URL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^(https?://.+)(/v\d+.*)").ok());
 
-/// The server URL an API base names: what precedes its last `/v<digits>`
-/// segment on its first line, or `None` without one. Reference
-/// `get_server_url_from_api_base` (`vibe/utils/http.py`), the same regex,
-/// which every client of a Mistral API base derives its server from.
 #[must_use]
 pub fn server_url(api_base: &str) -> Option<String> {
     let captures = SERVER_URL.as_ref()?.captures(api_base)?;
@@ -62,10 +47,6 @@ pub fn server_url(api_base: &str) -> Option<String> {
 }
 
 impl MistralBackend {
-    /// # Errors
-    ///
-    /// A custom reasoning field, which this client cannot honor, an API base
-    /// without a version path, and an HTTP client that fails to initialize.
     pub(super) fn new(
         provider: ProviderConfig,
         context: BackendContext,
@@ -99,10 +80,6 @@ impl MistralBackend {
         let resolved = context.credentials.resolve(&provider.api_key_env_var);
         let (api_key, api_key_origin) = match resolved {
             Some((key, origin)) => (Some(key), Some(origin)),
-            // The client handed no key reads `MISTRAL_API_KEY` from the
-            // environment (`mistralai` `get_security_from_env`), so a provider
-            // whose own variable resolves nothing still sends that one, and
-            // reports no origin for it.
             None => (
                 context
                     .credentials
@@ -129,7 +106,6 @@ impl MistralBackend {
         self.context.clock.as_ref()
     }
 
-    /// The URL every call is sent to.
     pub(super) fn endpoint(&self) -> String {
         format!("{}{PATH}", self.server_url)
     }
@@ -167,9 +143,6 @@ impl MistralBackend {
         headers
     }
 
-    /// Sends the request under the client's retry schedule, reporting each
-    /// retryable status and connection failure. What comes back is the last
-    /// answer, retryable or not, once the budget is spent.
     async fn send(
         &self,
         request: &ModelRequest<'_>,
@@ -223,7 +196,6 @@ impl MistralBackend {
         }
     }
 
-    /// Reads a refused answer the way the client raises it.
     async fn refusal(
         facts: &CallFacts,
         mut response: HttpResponse,
@@ -245,11 +217,6 @@ impl MistralBackend {
         facts.status_error(BackendErrorSource::Client, &response, &body)
     }
 
-    /// One non-streaming call.
-    ///
-    /// # Errors
-    ///
-    /// The client refusing the answer, and a request that got none.
     pub(super) async fn complete(
         &self,
         request: &ModelRequest<'_>,
@@ -279,12 +246,6 @@ impl MistralBackend {
             .map_err(|failure| BackendFailure::local(LocalKind::MistralResponse, failure.message))
     }
 
-    /// One streaming call.
-    ///
-    /// # Errors
-    ///
-    /// As [`MistralBackend::complete`], for everything before the stream
-    /// opens; later failures arrive through the stream.
     pub(super) async fn complete_streaming<'a>(
         &'a self,
         request: &ModelRequest<'_>,
@@ -319,8 +280,6 @@ fn millis(seconds: f64) -> i64 {
     millis
 }
 
-/// Reference `match_content_type`: the exact value, a wildcard, or the media
-/// type with its parameters stripped.
 fn content_type_matches(content_type: &str, pattern: &str) -> bool {
     if pattern == content_type || pattern == "*" || pattern == "*/*" {
         return true;
@@ -344,7 +303,6 @@ fn content_type_matches(content_type: &str, pattern: &str) -> bool {
     })
 }
 
-/// A 422 the client reads as a validation report, or fails to read as one.
 fn validation_report(body: &[u8]) -> BackendFailure {
     let well_formed = serde_json::from_slice::<Value>(body)
         .ok()

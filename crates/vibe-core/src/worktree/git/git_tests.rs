@@ -2,10 +2,6 @@ use std::path::Path;
 
 use super::is_untrusted_project_executable;
 
-/// A binary inside the checkout stays untrusted however its path is spelled:
-/// `platform::canonicalize` keeps the verbatim prefix below a reserved
-/// component, so the candidate and the project can come back in different
-/// forms.
 #[cfg(windows)]
 #[test]
 fn a_project_binary_spelled_verbatim_stays_untrusted() {

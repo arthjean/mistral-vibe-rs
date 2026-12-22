@@ -1,10 +1,5 @@
-//! US-108: the directory the permission chain grants before consulting a list.
-
 use super::*;
 
-/// Two runtimes of one session never share a scratchpad: each opening is a
-/// new directory named after the short session identifier and a random part,
-/// and a dropped one is gone with what it held.
 #[test]
 fn every_opening_is_a_new_private_directory_removed_when_dropped() {
     let first = Scratchpad::open("0123456789abcdef").expect("the first scratchpad opens");
@@ -56,10 +51,8 @@ fn a_path_inside_the_scratchpad_is_recognized_and_one_outside_is_not() {
         &outside.path().join("notes.txt"),
         Some(&scratchpad)
     ));
-    // A session without a scratchpad grants nothing.
     assert!(!is_scratchpad_path(&scratchpad.join("notes.txt"), None));
 
-    // Removing a scratchpad already gone is not an error.
     std::fs::remove_dir(&scratchpad).expect("removed under the runtime");
     drop(held);
     assert!(!scratchpad.exists());

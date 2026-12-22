@@ -1,5 +1,3 @@
-//! Every expectation below was printed by the pinned checkout's interpreter.
-
 use serde_json::{Value, json};
 
 use super::path::{posix_normpath, windows_normpath};
@@ -311,7 +309,6 @@ fn lax_mode_reads_strings_the_way_pydantic_does() {
         "1.0_0",
         "0x10",
         "",
-        // Pydantic reads ASCII digits only, where `int()` reads every script's.
         "\u{661}\u{662}",
     ] {
         assert_eq!(pydantic::lax_int(raw), None, "{raw:?}");
@@ -417,8 +414,6 @@ fn values_of_different_kinds_never_compare_equal() {
 #[test]
 fn lax_mode_reads_json_scalars_the_way_pydantic_does() {
     let kind = |read: Result<(), pydantic::Refusal>| read.map_or_else(|r| r.kind, |()| "ok");
-    // Each row: the JSON input, then what an ACP model's `int`, `float` and
-    // `bool` field answered it under the pinned checkout's pydantic.
     let rows = [
         ("5.5", "int_from_float", "ok", "bool_type"),
         ("2.0", "ok", "ok", "bool_parsing"),

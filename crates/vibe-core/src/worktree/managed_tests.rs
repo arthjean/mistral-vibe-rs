@@ -1,7 +1,3 @@
-//! The claim store as one process sees it: holders, the attachment hold, and
-//! what forgetting a claim leaves behind. The corpus drives the outcomes; these
-//! cases hold the bookkeeping underneath them.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,7 +18,6 @@ fn git(directory: &Path, arguments: &[&str]) {
     assert!(status.success(), "git {arguments:?} failed");
 }
 
-/// A committed checkout and the managed root beside it.
 fn fixture() -> (tempfile::TempDir, PathBuf, ManagedRoot) {
     let scratch = tempfile::tempdir().expect("tempdir");
     let root = crate::platform::canonicalize(scratch.path()).expect("the root resolves");

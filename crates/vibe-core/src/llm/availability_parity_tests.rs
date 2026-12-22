@@ -1,18 +1,3 @@
-//! Replays the utility model families of the LLM backend corpus.
-//!
-//! `scripts/parity/llm_backends.py` recorded four of them from the pinned
-//! reference: which model a background nicety runs on once the availability
-//! cache holds a given set of verdicts (`utilitySelections`), the key a
-//! verdict is cached under (`availabilityKeys`), the fast-model probe a
-//! titled session runs as it opens (`availabilityProbes`), round after round
-//! against the scripted stand-in on a hand-moved clock: every request the
-//! probe sent, the selection it left and the cache file byte for byte, and
-//! one utility completion per case (`utilityCompletions`): the request with
-//! the label and attribution its metadata carries, the `vibe.request_sent`
-//! it reported and the content it answered. This module runs the same cases
-//! through [`super::utility`] and [`super::availability`] and compares every
-//! field.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -38,21 +23,15 @@ use crate::provider::config::{
 };
 use crate::telemetry::{ClientTelemetry, LaunchContext, TelemetryCallType, TelemetryRecord};
 
-/// The departures between two observations, through the comparison the corpus
-/// family shares.
 fn departures(reference: &Value, port: &Value) -> Vec<String> {
     let mut found = Vec::new();
     differences(reference, port, "", &mut found);
     found
 }
 
-/// The key every case's key variable holds. The oracle's `KEY`.
 const KEY: &str = "oracle-key";
-/// The wall clock the oracle froze the cache at. The oracle's `PROBE_NOW`.
 const PROBE_NOW: u64 = 1_800_000_000;
 
-/// The wall and monotonic clocks the cache reads, moved by hand as the
-/// oracle's `ProbeClock` is.
 struct HandClock(Mutex<(u64, f64)>);
 
 impl HandClock {
@@ -96,8 +75,6 @@ fn provider(entry: &Value) -> ProviderConfig {
     ProviderConfig::from_table(&toml_table(entry)).expect("a case provider reads")
 }
 
-/// The routing a case describes: its providers, its active model (if any)
-/// and its allowlist.
 fn routing(case: &Value, providers: Vec<ProviderConfig>) -> ModelRouting {
     let model = |entry: &Value| {
         ModelConfig::from_table(&toml_table(entry), None).expect("a model entry reads")
@@ -136,7 +113,6 @@ fn feature(value: &Value) -> Option<UtilityFeature> {
     }
 }
 
-/// What the oracle's `selection_record` writes.
 fn selection_record(
     routing: &ModelRouting,
     credentials: &dyn Credentials,
@@ -273,8 +249,6 @@ fn every_verdict_is_cached_under_the_recorded_key() {
     }
 }
 
-/// The cache entries a seed describes, written the way the oracle's
-/// `write_seed` writes them through the reference's own `_write_entries`.
 fn write_seed(path: &Path, seed: &Value, labels: &BTreeMap<String, String>, now: u64) {
     let mut entries = read_entries(path);
     for item in seed.as_array().expect("a seed") {
@@ -310,7 +284,6 @@ fn write_seed(path: &Path, seed: &Value, labels: &BTreeMap<String, String>, now:
     std::fs::write(path, text).expect("a seed writes");
 }
 
-/// The platform a request names is the capturing machine's.
 fn normalize_platform(mut requests: Vec<Value>) -> Vec<Value> {
     for request in &mut requests {
         if let Some(metadata) = request
@@ -430,15 +403,8 @@ async fn run_probe_case(case: &Value, home: &Path) -> Value {
     )
 }
 
-/// How many times a probe case runs when its probe sends fewer requests than
-/// the reference did.
 const PROBE_ATTEMPTS: usize = 3;
 
-/// Whether a round of the port's run sent fewer probe requests than the
-/// reference's: the budget is real seconds, and a test host busy enough
-/// stretches the first request past it, so the probe gives up before it asks.
-/// Only that shortfall earns another run; a request too many, a request that
-/// differs, or a verdict the reference does not reach fails on the first.
 fn starved(reference: &Value, port: &Value) -> bool {
     let sent = |rounds: &Value, index: usize| {
         rounds
@@ -462,8 +428,6 @@ fn the_fast_model_probe_answers_every_case_as_the_corpus_records() {
         .enable_all()
         .build()
         .expect("a runtime starts");
-    // One at a time: a slow answer has to exhaust a budget measured in real
-    // seconds, which contention could stretch.
     let results: Vec<(String, Value, Value)> = runtime.block_on(async {
         let mut results = Vec::new();
         for (index, case) in cases.iter().enumerate() {
@@ -495,8 +459,6 @@ fn the_fast_model_probe_answers_every_case_as_the_corpus_records() {
     tally.conclude("fast-model probe parity:");
 }
 
-/// What the oracle's `RecordingTelemetry` keeps of each event the client
-/// would have sent.
 #[derive(Default)]
 struct RecordingTelemetry(Mutex<Vec<Value>>);
 
@@ -534,8 +496,6 @@ fn launch(value: &Value) -> Option<LaunchContext> {
     })
 }
 
-/// The label a case asks for: its feature's, the one it names, or the
-/// reference's default.
 fn call_type(case: &Value) -> TelemetryCallType {
     if let Some(feature) = feature(&case["feature"]) {
         return utility::feature_call_type(feature);
@@ -648,12 +608,6 @@ fn every_utility_completion_is_labeled_and_attributed_as_the_corpus_records() {
     tally.conclude("utility completion parity:");
 }
 
-/// Worktree naming reaches the backend through the completion provider rather
-/// than [`utility::complete`]; what it sends is held to the request the
-/// `worktree-title` case recorded, apart from the prompt each side authors.
-/// A departure stands only where the measured debt of the completion replay
-/// holds it for that case's request, and exactly the two header gaps have to
-/// reproduce.
 #[test]
 fn a_worktree_name_request_is_labeled_and_attributed_as_the_corpus_records() {
     let corpus: Value = serde_json::from_str(CORPUS).expect("the corpus parses");
@@ -742,7 +696,6 @@ fn a_worktree_name_request_is_labeled_and_attributed_as_the_corpus_records() {
             &mut found,
         );
         for departure in found {
-            // Read under the pointer the completion replay records it at.
             let observed = format!("/requests/0{departure}");
             if debt.absorb("utilityCompletions/worktree-title", &observed) {
                 gaps.push(departure);

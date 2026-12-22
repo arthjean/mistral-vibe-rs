@@ -1,10 +1,3 @@
-//! What the shell families publish, refuse, run and clean up.
-//!
-//! Every case here drives the tools through [`ToolRegistry::invoke`], which is
-//! the path a model call takes: schema validation and default application
-//! happen there, so a test that called a handler directly would prove less than
-//! it appears to.
-
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -25,8 +18,6 @@ use crate::shell::{ShellCommandLists, ShellFlavor};
 use crate::time::UtcTimestamp;
 use crate::tools::{ToolHandlerFuture, ToolSkip};
 
-/// Answers every approval the same way and records what it was asked to
-/// approve: the tool, and the label of every requirement the call carried.
 struct ScriptedApproval {
     decision: ApprovalDecision,
     requests: Arc<StdMutex<Vec<String>>>,
@@ -67,8 +58,6 @@ struct Harness {
     tools: ShellTools,
     family: ShellFamily,
     requests: Arc<StdMutex<Vec<String>>>,
-    /// The store the family was published behind, so a case can move the trust
-    /// roots the way an operator does mid-session.
     policy: PermissionStore,
 }
 
@@ -85,16 +74,12 @@ impl Harness {
         self.requests.lock().map_or(0, |requests| requests.len())
     }
 
-    /// Everything the operator was asked to approve, tool and requirement
-    /// labels together.
     fn approvals(&self) -> String {
         self.requests
             .lock()
             .map_or_else(|_| String::new(), |requests| requests.join(" | "))
     }
 
-    /// `tool` as the harness family publishes it: the cases name the `bash`
-    /// family, and a Windows family carries its own prefix.
     fn family_tool(&self, tool: &str) -> String {
         match tool.strip_prefix("bash") {
             Some(suffix) if self.family != ShellFamily::Bash => {
@@ -127,10 +112,6 @@ impl Harness {
             .input_schema
     }
 
-    /// The priority the published `tool` carries, which is what names the
-    /// variant serving it: the reference ranks the classes publishing one name
-    /// by `selection_priority`, so the number the surface carries says which
-    /// class won.
     fn priority(&self, tool: &str) -> i32 {
         let tool = self.family_tool(tool);
         self.registry
@@ -154,9 +135,6 @@ async fn harness(rollout: ShellRollout, decision: ApprovalDecision) -> Harness {
     harness_on(test_host(), rollout, decision).await
 }
 
-/// The host the generic cases run against: a POSIX host off Windows and, on
-/// Windows, the shells production detects there, so the managed cases drive
-/// the family a Windows session publishes (Git Bash, or PowerShell without it).
 fn test_host() -> HostShells {
     if cfg!(windows) {
         HostShells::detect()
@@ -165,8 +143,6 @@ fn test_host() -> HostShells {
     }
 }
 
-/// A POSIX host, which is what every `bash` case runs against whatever machine
-/// the suite is on.
 fn posix_host() -> HostShells {
     HostShells {
         platform: Platform::Posix,
@@ -175,8 +151,6 @@ fn posix_host() -> HostShells {
     }
 }
 
-/// A Windows host carrying the named executables, which is how the two Windows
-/// families are driven from a POSIX machine.
 fn windows_host(git_bash: Option<&str>, powershell: Option<&str>) -> HostShells {
     HostShells {
         platform: Platform::Windows,
@@ -185,9 +159,6 @@ fn windows_host(git_bash: Option<&str>, powershell: Option<&str>) -> HostShells 
     }
 }
 
-/// A guard whose configuration selects `rollout`, which is where the shell
-/// family reads it from: reference `_is_enabled_for_shell_rollout` asks the
-/// session configuration rather than the family it is publishing.
 fn guard_for(
     policy: PermissionStore,
     approval: Arc<dyn ApprovalAgent>,
@@ -208,9 +179,6 @@ async fn harness_on(
     harness_configured(host, rollout, decision, "").await
 }
 
-/// A harness whose tools resolve `settings`, a TOML fragment merged into the
-/// guard's resolver before registration. The resolver is shared with every
-/// clone the handlers keep, so a `[bash]` key set here is the one a call reads.
 async fn harness_configured(
     host: HostShells,
     rollout: ShellRollout,
@@ -250,11 +218,6 @@ async fn harness_configured(
     }
 }
 
-// --------------------------------------------------------------------------
-// Published surface
-// --------------------------------------------------------------------------
-
-/// The legacy variant, property for property, as the reference emits it.
 #[tokio::test]
 async fn the_legacy_bash_schema_carries_the_two_reference_properties() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::Deny).await;
@@ -279,8 +242,6 @@ async fn the_legacy_bash_schema_carries_the_two_reference_properties() {
     );
 }
 
-/// The managed variant replaces the legacy one and publishes the eight
-/// reference properties.
 #[tokio::test]
 async fn the_managed_rollout_publishes_the_eight_property_bash_and_its_four_session_tools() {
     let legacy = harness(ShellRollout::Legacy, ApprovalDecision::Deny).await;
@@ -332,8 +293,6 @@ async fn the_managed_rollout_publishes_the_eight_property_bash_and_its_four_sess
     );
 }
 
-/// Both variants are available on a non-Windows host under the managed
-/// rollout, so the published `bash` is decided by selection priority alone.
 #[test]
 fn the_managed_variant_outranks_the_legacy_one_whatever_the_registration_order() {
     for reversed in [false, true] {
@@ -365,11 +324,6 @@ fn the_managed_variant_outranks_the_legacy_one_whatever_the_registration_order()
     }
 }
 
-/// Reference `_is_tool_available` refuses every class declaring
-/// `local_managed_shell_only` once the runtime gate is off, and the runtime
-/// computes that gate as "the client publishes no `terminal` tool". The five
-/// POSIX managed classes declare it, so a terminal-hosting client is left with
-/// the one legacy name.
 #[tokio::test]
 async fn a_terminal_hosting_client_is_offered_one_shell_name_under_the_managed_rollout() {
     let harness = terminal_client_harness_on(
@@ -394,9 +348,6 @@ async fn a_terminal_hosting_client_is_offered_one_shell_name_under_the_managed_r
     assert_eq!(properties, ["command", "timeout"]);
 }
 
-/// The other side of the gate: a client that hosts no terminal, and no client
-/// at all, both leave the managed rollout publishing its five names, because
-/// nothing hosts a terminal for the session in either case.
 #[tokio::test]
 async fn the_managed_rollout_is_untouched_when_no_client_hosts_a_terminal() {
     for client in [None, Some(TerminalClient::hosting(false))] {
@@ -417,8 +368,6 @@ async fn the_managed_rollout_is_untouched_when_no_client_hosts_a_terminal() {
     }
 }
 
-/// The two upper quadrants: with the rollout off there is no managed variant to
-/// withhold, so the gate is not what decides the surface there.
 #[tokio::test]
 async fn the_gate_changes_nothing_while_the_managed_rollout_is_off() {
     for hosts_terminal in [true, false] {
@@ -433,10 +382,6 @@ async fn the_gate_changes_nothing_while_the_managed_rollout_is_off() {
     }
 }
 
-/// Reference `GitBash` and `WindowsShell` carry the managed rollout without
-/// `local_managed_shell_only`, which their `Experimental` subclasses inherit,
-/// so the gate takes the managed variant on Windows and leaves the family name
-/// published by the class that never declared the flag.
 #[tokio::test]
 async fn a_windows_family_keeps_the_name_the_gate_does_not_reach() {
     for (host, name) in [
@@ -454,9 +399,6 @@ async fn a_windows_family_keeps_the_name_the_gate_does_not_reach() {
     }
 }
 
-/// The name disappears rather than being served by a class the host cannot
-/// run: a Windows host under the managed rollout publishes no POSIX `bash`, so
-/// withholding its managed families leaves nothing behind.
 #[tokio::test]
 async fn a_withheld_name_with_no_available_variant_is_not_published() {
     let harness = terminal_client_harness_on(
@@ -485,9 +427,6 @@ impl ToolHandler for UnreachableHandler {
     }
 }
 
-/// The four session schemas, at the points where the reference shape is easy
-/// to get wrong: a required key that is not annotated, an array without a
-/// default, and an object with no required key at all.
 #[tokio::test]
 async fn the_session_tool_schemas_match_the_reference_shape() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::Deny).await;
@@ -536,12 +475,6 @@ async fn the_session_tool_schemas_match_the_reference_shape() {
     assert_eq!(log_file["properties"]["offset"]["default"], json!(0));
 }
 
-// --------------------------------------------------------------------------
-// Policy
-// --------------------------------------------------------------------------
-
-/// A command the analyzer permits outright runs without an approval round
-/// trip, matching the reference `ALWAYS` permission context.
 #[tokio::test]
 async fn an_allowlisted_command_runs_without_asking() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::Deny).await;
@@ -553,8 +486,6 @@ async fn an_allowlisted_command_runs_without_asking() {
     assert_eq!(harness.approval_count(), 0);
 }
 
-/// A command the analyzer does not permit outright is held until the operator
-/// answers, and a refusal means no process ever started.
 #[tokio::test]
 async fn a_command_needing_approval_never_runs_when_it_is_refused() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::Deny).await;
@@ -578,8 +509,6 @@ async fn a_command_needing_approval_never_runs_when_it_is_refused() {
     );
 }
 
-/// A denylisted command is refused by the analysis itself: no approval is
-/// raised, because no answer could make it run.
 #[tokio::test]
 async fn a_denylisted_command_is_refused_before_any_approval() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::ApproveOnce).await;
@@ -591,11 +520,6 @@ async fn a_denylisted_command_is_refused_before_any_approval() {
     assert_eq!(harness.approval_count(), 0);
 }
 
-/// US-110: a command this port used to refuse outright now reaches the
-/// operator, and a refusal there still keeps it from running.
-///
-/// The approval is denied rather than granted, so the loosening is proven at
-/// the tool boundary without a destructive command ever reaching a process.
 #[tokio::test]
 async fn a_previously_denied_command_now_reaches_the_operator() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::Deny).await;
@@ -621,10 +545,6 @@ async fn a_previously_denied_command_now_reaches_the_operator() {
     assert!(marker.exists(), "a refused approval never runs the command");
 }
 
-/// The managed variant runs more than the command text: `cwd`, `shell` and
-/// `env` each decide part of what happens, and none of them is visible to an
-/// analysis of the text. An allowlisted command carrying one must therefore
-/// reach the operator, naming the override, rather than running outright.
 #[tokio::test]
 async fn a_managed_override_stops_an_allowlisted_command_from_running_outright() {
     for (arguments, named) in [
@@ -657,10 +577,6 @@ async fn a_managed_override_stops_an_allowlisted_command_from_running_outright()
     }
 }
 
-/// A `cwd` override is a directory the call reaches, positioned against the
-/// session's authorized roots. Trust never gates that reach, as in reference
-/// `Workspace.allows` (`vibe/core/workspace.py`): a root the operator revoked
-/// is asked about like any other directory outside the boundary, not refused.
 #[tokio::test]
 async fn a_working_directory_under_a_revoked_root_is_asked_like_any_outside_one() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -687,9 +603,6 @@ async fn a_working_directory_under_a_revoked_root_is_asked_like_any_outside_one(
     );
 }
 
-/// The escalation is bound to what the override actually changes: a working
-/// directory inside the session root is where the command would have run
-/// anyway, so it is not a reason to ask.
 #[tokio::test]
 async fn a_working_directory_inside_the_session_root_does_not_ask() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::Deny).await;
@@ -705,18 +618,10 @@ async fn a_working_directory_inside_the_session_root_does_not_ask() {
     assert_eq!(harness.approval_count(), 0, "{}", harness.approvals());
 }
 
-/// US-106: a chain whose segments reduce to the same session pattern is asked
-/// about once, because an approval for the session would cover all of them.
-///
-/// Reference `_build_required_permissions` deduplicates on the session pattern
-/// rather than on the segment text, so `git log` and `git diff` collapse while
-/// a third command keeps its own entry.
 #[tokio::test]
 async fn segments_sharing_a_session_pattern_are_asked_about_once() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::Deny).await;
 
-    // The call is refused, which is what keeps the assertion on the shape of
-    // the request rather than on what the commands would have done.
     let _ = harness
         .call(
             "bash",
@@ -737,9 +642,6 @@ async fn segments_sharing_a_session_pattern_are_asked_about_once() {
     );
 }
 
-/// The legacy variant publishes none of the overrides and honors none of
-/// them, so a hallucinated key changes neither where it runs nor whether it
-/// asks.
 #[tokio::test]
 async fn the_legacy_variant_ignores_the_managed_overrides() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::Deny).await;
@@ -754,8 +656,6 @@ async fn the_legacy_variant_ignores_the_managed_overrides() {
         .expect("stdout")
         .trim();
     if cfg!(windows) {
-        // Git Bash prints the root in its own `/tmp/...` spelling, so the
-        // root's unique directory name is what identifies it.
         assert_eq!(
             Path::new(printed).file_name(),
             root.file_name(),
@@ -770,11 +670,6 @@ async fn the_legacy_variant_ignores_the_managed_overrides() {
     }
 }
 
-// --------------------------------------------------------------------------
-// Legacy execution
-// --------------------------------------------------------------------------
-
-/// A non-zero exit carries the status and both streams, not an opaque failure.
 #[tokio::test]
 async fn a_failing_command_reports_its_status_and_its_output() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::ApproveOnce).await;
@@ -788,8 +683,6 @@ async fn a_failing_command_reports_its_status_and_its_output() {
     assert!(message.contains("err"), "{message}");
 }
 
-/// The base a session's plugins publish reaches every command it runs, under
-/// a call's own overrides.
 #[tokio::test]
 async fn a_session_base_environment_reaches_its_commands() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::ApproveOnce).await;
@@ -819,9 +712,6 @@ async fn a_session_base_environment_reaches_its_commands() {
     );
 }
 
-/// Output past the tool limit is cut inside the sink contract, and the cut is
-/// silent: reference `_run_command` bounds each stream and publishes no field
-/// saying it did, so the result carries the four fields it always carries.
 #[tokio::test]
 async fn a_flood_of_output_is_bounded_and_the_cut_is_silent() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::ApproveOnce).await;
@@ -850,8 +740,6 @@ async fn a_flood_of_output_is_bounded_and_the_cut_is_silent() {
     );
 }
 
-/// A command that outlives its timeout is killed with its process group, and
-/// the terminal is released rather than left in the manager.
 #[tokio::test]
 async fn a_command_past_its_timeout_is_terminated_with_its_process_group() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::ApproveOnce).await;
@@ -875,8 +763,6 @@ async fn a_command_past_its_timeout_is_terminated_with_its_process_group() {
     assert!(!marker.exists(), "the process group must be gone");
 }
 
-/// A cancelled turn drops the tool future, and the guard that owns the
-/// terminal terminates the process group on the way out.
 #[tokio::test]
 async fn a_cancelled_turn_terminates_the_process_group() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::ApproveOnce).await;
@@ -885,8 +771,6 @@ async fn a_cancelled_turn_terminates_the_process_group() {
         call_id: "bash-1".to_owned(),
         arguments: json!({"command": format!("sleep 2; touch {}", marker.display())}),
     };
-    // Dropping the future is what a cancelled turn does: the engine's tool
-    // select arm drops every pending call.
     let dropped = tokio::time::timeout(
         Duration::from_millis(400),
         harness.registry.invoke("bash", invocation),
@@ -905,10 +789,6 @@ async fn a_cancelled_turn_terminates_the_process_group() {
     );
 }
 
-// --------------------------------------------------------------------------
-// Managed sessions
-// --------------------------------------------------------------------------
-
 async fn background_session(harness: &Harness, command: &str) -> String {
     let started = harness
         .call("bash", json!({"command": command, "background": true}))
@@ -920,16 +800,11 @@ async fn background_session(harness: &Harness, command: &str) -> String {
         .to_owned()
 }
 
-/// A cursor read returns only what is new, and the reported cursor is where the
-/// next read starts.
 #[tokio::test]
 async fn a_cursor_read_returns_only_the_bytes_that_followed_it() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
     let session = background_session(&harness, "echo first; sleep 5; echo second").await;
 
-    // A poll returns early only once a full window has accumulated, which is
-    // reference `read_output`, so the first one asks for the window the first
-    // line fills: `first` plus the terminal's line ending.
     let first = harness
         .call(
             "bash_output",
@@ -946,8 +821,6 @@ async fn a_cursor_read_returns_only_the_bytes_that_followed_it() {
     );
     let cursor = first.typed_result["next_cursor"].as_u64().expect("cursor");
 
-    // The poll ends with the session, so the margin past the five-second sleep
-    // costs nothing; it only covers a slow start of `sleep` and `echo`.
     let second = harness
         .call(
             "bash_output",
@@ -961,8 +834,6 @@ async fn a_cursor_read_returns_only_the_bytes_that_followed_it() {
     assert!(second.typed_result["next_cursor"].as_u64().expect("cursor") > cursor);
 }
 
-/// A session that has exited still answers, with its last output and its exit
-/// status rather than an error.
 #[tokio::test]
 async fn an_exited_session_still_reports_its_output_and_status() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -974,7 +845,6 @@ async fn an_exited_session_still_reports_its_output_and_status() {
         )
         .await
         .expect("poll");
-    // The pump settles the status shortly after the process exits.
     for _ in 0..40 {
         if polled.typed_result["status"] != json!("running") {
             break;
@@ -996,8 +866,6 @@ async fn an_exited_session_still_reports_its_output_and_status() {
     );
 }
 
-/// An unknown session id answers with the ids that do exist, so a model that
-/// guessed can correct itself without another round trip.
 #[tokio::test]
 async fn an_unknown_session_id_lists_the_active_sessions() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -1012,7 +880,6 @@ async fn an_unknown_session_id_lists_the_active_sessions() {
     }
 }
 
-/// Text reaches the process, and the session that reads it says so.
 #[tokio::test]
 async fn text_written_to_a_session_reaches_the_process() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -1040,8 +907,6 @@ async fn text_written_to_a_session_reaches_the_process() {
     );
 }
 
-/// The reference model accepts exactly one input, so nothing is resolved by
-/// precedence and a malformed payload never reaches the process.
 #[tokio::test]
 async fn stdin_takes_exactly_one_input_and_refuses_bad_base64_before_writing() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -1079,8 +944,6 @@ async fn stdin_takes_exactly_one_input_and_refuses_bad_base64_before_writing() {
         .await
         .expect_err("invalid base64 is refused");
     assert!(malformed.to_string().contains("base64"), "{malformed}");
-    // The unknown session id proves the decode ran first: the session lookup
-    // never happened, so nothing could have been written.
     assert!(
         !malformed.to_string().contains("active sessions"),
         "{malformed}"
@@ -1096,9 +959,6 @@ async fn stdin_takes_exactly_one_input_and_refuses_bad_base64_before_writing() {
     assert!(log.exists());
 }
 
-/// Input to a session that may be a pager asks, because a pager can run a
-/// command from its own prompt; input to any other session follows the
-/// configured `always`. Reference `BashStdin.resolve_permission`.
 #[tokio::test]
 async fn input_to_a_pager_session_is_asked_about() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -1126,8 +986,6 @@ async fn input_to_a_pager_session_is_asked_about() {
     );
 }
 
-/// Reading a log is always granted; writing one falls to the configured
-/// permission and names no path. Reference `BashLogFile.resolve_permission`.
 #[tokio::test]
 async fn a_log_read_is_granted_and_a_log_write_asks() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::Deny).await;
@@ -1155,9 +1013,6 @@ async fn a_log_read_is_granted_and_a_log_write_asks() {
     assert_eq!(harness.approval_count(), 1, "a read is never asked about");
 }
 
-/// A relative log path is resolved before it is positioned: a `..` that lands
-/// back under the shell-tool directory is accepted, and a symlink aiming out
-/// of it is refused.
 #[tokio::test]
 async fn a_log_path_is_positioned_after_it_resolves() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -1194,8 +1049,6 @@ async fn a_log_path_is_positioned_after_it_resolves() {
     }
 }
 
-/// A session belongs to the Vibe session, not to the turn that started it, so
-/// a later call can list, inspect and stop it.
 #[tokio::test]
 async fn a_session_started_by_one_call_is_listed_inspected_and_killed_by_another() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -1231,8 +1084,6 @@ async fn a_session_started_by_one_call_is_listed_inspected_and_killed_by_another
         .await
         .expect("kill");
     assert_eq!(killed.typed_result["session"]["status"], json!("killed"));
-    // Reference `kill` keeps the session in its table, so it is still listed,
-    // now as killed.
     let after = harness
         .call("bash_sessions", json!({"action": "list"}))
         .await
@@ -1246,7 +1097,6 @@ async fn a_session_started_by_one_call_is_listed_inspected_and_killed_by_another
     assert_eq!(listed[0]["status"], json!("killed"));
 }
 
-/// `inspect` and `kill` name the session they need rather than guessing one.
 #[tokio::test]
 async fn inspect_and_kill_require_a_session_id() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -1259,7 +1109,6 @@ async fn inspect_and_kill_require_a_session_id() {
     }
 }
 
-/// `reset` stops every session, and `clear_logs` also removes what they wrote.
 #[tokio::test]
 async fn reset_stops_every_session_and_can_clear_their_logs() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -1286,12 +1135,6 @@ async fn reset_stops_every_session_and_can_clear_their_logs() {
     assert!(!log.exists(), "clear_logs removes the stored logs");
 }
 
-// --------------------------------------------------------------------------
-// Log files
-// --------------------------------------------------------------------------
-
-/// A session id reads that session's own log; a relative path that climbs out
-/// of the log directory is refused before the filesystem is touched.
 #[tokio::test]
 async fn a_log_path_that_escapes_the_session_directory_is_refused() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -1339,8 +1182,6 @@ async fn a_log_path_that_escapes_the_session_directory_is_refused() {
         .expect_err("another family's session log is refused");
     assert!(foreign.to_string().contains("session file"), "{foreign}");
 
-    // A session id names a file, so it is held to the same rule: it cannot
-    // carry a path of its own.
     let climbing = harness
         .call(
             "bash_log_file",
@@ -1351,8 +1192,6 @@ async fn a_log_path_that_escapes_the_session_directory_is_refused() {
     assert!(climbing.to_string().contains("session file"), "{climbing}");
 }
 
-/// A refusal names what the analyzer objected to, so the model can propose
-/// something else instead of retrying the same command.
 #[tokio::test]
 async fn a_refused_command_carries_the_analysis_rationale() {
     let harness = harness(ShellRollout::Legacy, ApprovalDecision::ApproveOnce).await;
@@ -1364,8 +1203,6 @@ async fn a_refused_command_carries_the_analysis_rationale() {
     assert!(refused.to_string().contains("gdb"), "{refused}");
 }
 
-/// A live session's log is fed by its process, so writing to it is refused;
-/// any other file under the shell-tool directory is writable.
 #[tokio::test]
 async fn a_live_session_log_cannot_be_written_but_a_scratch_file_can() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -1404,14 +1241,6 @@ async fn a_live_session_log_cannot_be_written_but_a_scratch_file_can() {
     assert_eq!(read.typed_result["content"], json!("onetwo"));
 }
 
-// --------------------------------------------------------------------------
-// Reporting and teardown
-// --------------------------------------------------------------------------
-
-/// A session whose buffer overflowed says so on its record, rather than
-/// reporting a shorter output as if it were complete. Reference `SessionInfo`
-/// carries one `reader_error` and no separate drop flag, so that is where a
-/// model reads it.
 #[tokio::test]
 async fn a_dropped_output_chunk_is_reported_to_the_model() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -1455,8 +1284,6 @@ async fn a_dropped_output_chunk_is_reported_to_the_model() {
     );
 }
 
-/// Closing the Vibe session stops what it left running: a managed session
-/// outlives its call by design, so nothing else can.
 #[tokio::test]
 async fn closing_the_session_terminates_every_session_it_left_running() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -1475,9 +1302,6 @@ async fn closing_the_session_terminates_every_session_it_left_running() {
     );
 }
 
-/// The reference clamps the managed foreground wait; a request past the
-/// ceiling lands on it rather than running unbounded, and a fractional or zero
-/// wait is honored as asked.
 #[test]
 fn the_foreground_wait_is_bounded_by_the_reference_ceiling() {
     let settings = shell_settings();
@@ -1486,13 +1310,10 @@ fn the_foreground_wait_is_bounded_by_the_reference_ceiling() {
     };
     assert_eq!(seconds(json!({}), &settings), 300.0);
     assert_eq!(seconds(json!({"timeout": 5}), &settings), 5.0);
-    // `ExperimentalBash.run` reads `timeout` whenever it is not None, so a zero
-    // checks the session once instead of waiting the default.
     assert_eq!(seconds(json!({"timeout": 0}), &settings), 0.0);
     assert_eq!(seconds(json!({"timeout": 100_000}), &settings), 600.0);
     assert_eq!(seconds(json!({"timeout_seconds": 1.2}), &settings), 1.2);
 
-    // Both bounds are the operator's to move.
     let resolver = ToolConfigResolver::new();
     resolver.update(
         "[bash]\ndefault_timeout = 12\nmax_timeout_seconds = 30.0\n"
@@ -1504,8 +1325,6 @@ fn the_foreground_wait_is_bounded_by_the_reference_ceiling() {
     assert_eq!(seconds(json!({"timeout": 100_000}), &configured), 30.0);
 }
 
-/// Reference `Bash.run` reads `args.timeout or default_timeout` and applies no
-/// ceiling to the legacy variant.
 #[test]
 fn the_legacy_wait_reads_the_default_for_zero_and_has_no_ceiling() {
     let settings = shell_settings();
@@ -1521,21 +1340,15 @@ fn the_legacy_wait_reads_the_default_for_zero_and_has_no_ceiling() {
     );
 }
 
-/// A command call carrying `arguments` beside a command.
 fn call_arguments(mut arguments: Value) -> ShellCallArguments {
     arguments["command"] = json!("true");
     ShellCallArguments::read(&arguments).expect("the call names a command")
 }
 
-/// The declared `bash` configuration, which is what a call resolves when
-/// nothing overrides it.
 fn shell_settings() -> ShellCommandConfig {
     ToolConfigResolver::new().view("bash")
 }
 
-/// US-103: the shell lists follow the interpreter the family drives, not the
-/// operating system, which is the branch `register` narrows the resolver to.
-/// The Windows host is simulated so the case runs on either one.
 #[test]
 fn the_shell_lists_follow_the_family_rather_than_the_host() {
     let windows_host = ToolConfigResolver::new().with_posix_shell(false);
@@ -1557,7 +1370,6 @@ fn the_shell_lists_follow_the_family_rather_than_the_host() {
     }
 }
 
-/// Every control key the schema advertises writes bytes, and nothing else does.
 #[test]
 fn every_advertised_control_key_resolves_to_bytes() {
     let counted = AtomicUsize::new(0);
@@ -1573,7 +1385,6 @@ fn every_advertised_control_key_resolves_to_bytes() {
         super::session_tools::stdin_bytes(ShellFamily::Bash, &json!({"control": ["ctrl_shift_q"]}))
             .is_err()
     );
-    // A PowerShell console ends a line with a carriage return.
     assert_eq!(
         super::session_tools::stdin_bytes(ShellFamily::PowerShell, &json!({"text": "a\r\nb\nc"}))
             .expect("text"),
@@ -1586,14 +1397,6 @@ fn every_advertised_control_key_resolves_to_bytes() {
     );
 }
 
-// --------------------------------------------------------------------------
-// The Windows families
-// --------------------------------------------------------------------------
-
-/// A real Git Bash on a POSIX test machine: the executable is a POSIX `bash`,
-/// which is what the argument form keys off, so a Windows-family session runs
-/// a real process here. On Windows it is the Git Bash production detects, with
-/// PowerShell left out so the host stays a Git Bash one.
 fn git_bash_host() -> HostShells {
     if cfg!(windows) {
         HostShells {
@@ -1605,10 +1408,6 @@ fn git_bash_host() -> HostShells {
     }
 }
 
-/// The family in the order [`ShellTools::register`] publishes it, which is the
-/// order the surface carries: reference `available_tool_specs` walks an
-/// insertion-ordered dict, so the four session tools follow the family name in
-/// registration order rather than by name.
 fn family_names(family: ShellFamily) -> Vec<String> {
     let mut names = vec![family.name().to_owned()];
     names
@@ -1616,9 +1415,6 @@ fn family_names(family: ShellFamily) -> Vec<String> {
     names
 }
 
-/// Reference `git_bash_shell_available` is re-read on every publication, so a
-/// family whose interpreter is uninstalled while a session runs leaves the
-/// surface at the next turn instead of failing at call time.
 #[tokio::test]
 async fn a_windows_family_leaves_the_surface_when_its_interpreter_goes_away() {
     let directory = tempdir().expect("tempdir");
@@ -1679,9 +1475,6 @@ async fn a_windows_family_leaves_the_surface_when_its_interpreter_goes_away() {
     ));
 }
 
-/// The ten Windows names are absent from a POSIX host under either rollout,
-/// which is the half of the availability rule this machine can observe
-/// directly.
 #[tokio::test]
 async fn a_posix_host_publishes_no_windows_name() {
     for rollout in [ShellRollout::Legacy, ShellRollout::Managed] {
@@ -1699,8 +1492,6 @@ async fn a_posix_host_publishes_no_windows_name() {
     }
 }
 
-/// Reference `GitBash.is_available`: Windows and a resolvable Git Bash. The
-/// five names appear, and the managed variant wins the family name.
 #[tokio::test]
 async fn a_windows_host_with_git_bash_publishes_the_git_bash_family() {
     let harness = harness_on(
@@ -1732,9 +1523,6 @@ async fn a_windows_host_with_git_bash_publishes_the_git_bash_family() {
     );
 }
 
-/// Reference `_powershell_treatment_available`: PowerShell publishes only
-/// where no Git Bash resolves, so the same host publishes one family or the
-/// other and never both.
 #[tokio::test]
 async fn git_bash_takes_the_windows_host_from_powershell() {
     let both = harness_on(
@@ -1757,9 +1545,6 @@ async fn git_bash_takes_the_windows_host_from_powershell() {
     );
 }
 
-/// A Windows host with neither shell installed publishes nothing at all: the
-/// reference availability rule fails for both families, and `bash` is withheld
-/// on Windows once the managed rollout is on.
 #[tokio::test]
 async fn a_windows_host_without_either_shell_publishes_nothing() {
     let harness = harness_on(
@@ -1771,9 +1556,6 @@ async fn a_windows_host_without_either_shell_publishes_nothing() {
     assert!(harness.names().is_empty(), "{:?}", harness.names());
 }
 
-/// Every Windows-family tool carries the reference `managed` rollout, so the
-/// legacy rollout publishes the POSIX `bash` name even on Windows and none of
-/// the ten.
 #[tokio::test]
 async fn the_windows_families_stay_absent_under_the_legacy_rollout() {
     let harness = harness_on(
@@ -1785,9 +1567,6 @@ async fn the_windows_families_stay_absent_under_the_legacy_rollout() {
     assert_eq!(harness.names(), ["bash"]);
 }
 
-/// The legacy Windows variant is registered under the same name and loses to
-/// the managed one, which is what reference `selection_priority` does. Its
-/// schema is `GitBashArgs`: the four overrides without the two session keys.
 #[test]
 fn the_legacy_windows_variant_publishes_the_reference_override_set() {
     for family in [ShellFamily::GitBash, ShellFamily::PowerShell] {
@@ -1820,9 +1599,6 @@ fn the_legacy_windows_variant_publishes_the_reference_override_set() {
     }
 }
 
-/// Reference `build_windows_shell_argv` reads the argument form from the
-/// executable, not from the family, so an override that points a family at
-/// another interpreter still gets that interpreter's flags.
 #[test]
 fn the_argument_form_follows_the_resolved_executable() {
     assert_eq!(
@@ -1843,11 +1619,6 @@ fn the_argument_form_follows_the_resolved_executable() {
     );
 }
 
-/// The rule reaches the running process, not only the specification: a `shell`
-/// override carries the argument form of the executable it names, which is
-/// what reference `build_windows_shell_argv` does with the shell it is handed,
-/// and reference `resolve_git_bash_shell_spec` refuses an override that does
-/// not name a bash.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_shell_override_carries_the_argument_form_of_the_executable_it_names() {
@@ -1859,8 +1630,6 @@ async fn a_shell_override_carries_the_argument_form_of_the_executable_it_names()
         ApprovalDecision::ApproveOnce,
     )
     .await;
-    // Stand-ins for the shells an operator would point a Windows session at,
-    // which report the argument form they were launched with.
     let stand_in = |name: &str| {
         let executable = harness.root().join(name);
         std::fs::write(&executable, "#!/bin/sh\necho \"$@\"\n")
@@ -1894,9 +1663,6 @@ async fn a_shell_override_carries_the_argument_form_of_the_executable_it_names()
     assert!(refused.to_string().contains("bash.exe"), "{refused}");
 }
 
-/// Reference `get_windows_bash_path` walks all of `PATH` instead of halting on
-/// its first match, so a genuine Git Bash that comes after the WSL launcher
-/// still wins, and `WINDOWS_POWERSHELL_DEFAULT_SHELLS` prefers PowerShell 7.
 #[test]
 fn the_windows_shell_search_skips_the_wsl_launcher_and_keeps_the_reference_order() {
     let root = tempdir().expect("tempdir");
@@ -1920,7 +1686,6 @@ fn the_windows_shell_search_skips_the_wsl_launcher_and_keeps_the_reference_order
         super::host::find_powershell(&directories),
         Some(seven.join("pwsh.exe"))
     );
-    // No install root either, so the host's own Git for Windows is never found.
     assert_eq!(
         super::host::find_git_bash_under(std::slice::from_ref(&system32), &[]),
         None,
@@ -1935,9 +1700,6 @@ fn the_windows_shell_search_skips_the_wsl_launcher_and_keeps_the_reference_order
     )));
 }
 
-/// A Git Bash session runs a real command, reports through its own tools, and
-/// mints an id under its own prefix so the two families never collide in the
-/// shared session directory.
 #[tokio::test]
 async fn a_git_bash_session_runs_and_answers_under_its_own_prefix() {
     let harness = harness_on(
@@ -1981,8 +1743,6 @@ async fn a_git_bash_session_runs_and_answers_under_its_own_prefix() {
         "{polled:?}"
     );
 
-    // The log file tool answers for this family's sessions and refuses the
-    // other's, which is what the shared session directory needs.
     harness
         .call(
             "git_bash_log_file",
@@ -2000,14 +1760,6 @@ async fn a_git_bash_session_runs_and_answers_under_its_own_prefix() {
     assert!(refused.to_string().contains("git_bash"), "{refused}");
 }
 
-/// The family's environment reaches the process.
-///
-/// A Windows family is published only under the managed rollout, so the
-/// environment its commands observe is the one reference
-/// `TerminalSessionManager._build_env` composes rather than the legacy
-/// `_get_git_bash_env_overrides` set: a managed session can be fed control
-/// keys, so the reference keeps its terminal interactive instead of declaring
-/// it absent.
 #[tokio::test]
 async fn a_windows_family_forces_its_reference_environment() {
     let harness = harness_on(
@@ -2028,10 +1780,6 @@ async fn a_windows_family_forces_its_reference_environment() {
         "{}",
         output.model_text
     );
-    // The legacy switches are read off the composed set rather than echoed from
-    // the child, which inherits whatever the host already exports: a run under
-    // an automation that states `CI` itself would otherwise read as the legacy
-    // set having been applied.
     let composed = ShellFamily::GitBash.environment(true);
     assert!(
         !composed
@@ -2041,13 +1789,6 @@ async fn a_windows_family_forces_its_reference_environment() {
     );
 }
 
-/// A turn cancelled while a Windows-family process group is running leaves no
-/// orphan behind.
-///
-/// The family publishes the managed variant, and a managed session is owned by
-/// the Vibe session rather than by the turn that started it, so the guarantee
-/// is delivered where the reference delivers it: the session teardown
-/// terminates the group whichever turn opened it.
 #[tokio::test]
 async fn a_cancelled_windows_family_turn_leaves_no_orphaned_process_group() {
     let harness = harness_on(
@@ -2084,9 +1825,6 @@ async fn a_cancelled_windows_family_turn_leaves_no_orphaned_process_group() {
     );
 }
 
-/// Reference `decode_safe` reads console output by its byte-order mark, which
-/// is what keeps PowerShell's UTF-16 from reaching the model as interleaved
-/// NULs. An unmarked UTF-16 stream is decoded too; UTF-8 is left alone.
 #[test]
 fn utf16_console_output_is_decoded_rather_than_interleaved_with_nuls() {
     let marked_le = [b"\xff\xfe".as_slice(), &encode_utf16("hi", true)].concat();
@@ -2113,7 +1851,6 @@ fn utf16_console_output_is_decoded_rather_than_interleaved_with_nuls() {
         super::decode::decode_output(b"\xef\xbb\xbfmarked utf-8"),
         "marked utf-8"
     );
-    // Binary output has NULs on both parities, so it is not mistaken for text.
     assert_eq!(super::decode::decode_output(&[0, 0, 0, 0, 1, 2]).len(), 6);
     assert!(!super::decode::decode_output(&marked_le).contains('\0'));
 }
@@ -2130,8 +1867,6 @@ fn encode_utf16(text: &str, little_endian: bool) -> Vec<u8> {
         .collect()
 }
 
-/// A UTF-16 stream survives the whole path: a real process writes it, the
-/// family captures it, and the model text carries characters rather than NULs.
 #[tokio::test]
 #[cfg_attr(
     windows,
@@ -2158,9 +1893,6 @@ async fn a_command_writing_utf16_reaches_the_model_as_text() {
     );
 }
 
-/// A Git Bash command speaks Git Bash paths while the session root is a
-/// Windows one, so the analysis translates `/c/work` onto `C:\work` and sees
-/// the file as inside the workspace rather than outside it.
 #[test]
 fn a_git_bash_path_is_translated_onto_the_windows_workspace_root() {
     let inside = super::policy::analyze(
@@ -2183,9 +1915,6 @@ fn a_git_bash_path_is_translated_onto_the_windows_workspace_root() {
         inside.rationale
     );
 
-    // Without the translation the same operand is a root-relative Windows path
-    // and lands nowhere near the workspace, which is what the family flavor
-    // exists to prevent.
     let untranslated = super::policy::analyze(
         ShellFlavor::PowerShell,
         Platform::Windows,
@@ -2225,9 +1954,6 @@ fn a_git_bash_path_is_translated_onto_the_windows_workspace_root() {
     );
 }
 
-/// US-012 (Windows support): the Git Bash family positions a drive-letter
-/// operand or `cwd` in either spelling on the Windows workspace, asks about
-/// one outside it, and never grants an operand it cannot position.
 #[test]
 fn a_git_bash_call_positions_windows_spellings_on_the_workspace() {
     let lists = ShellCommandLists::from_config(&shell_settings());
@@ -2273,10 +1999,6 @@ fn a_git_bash_call_positions_windows_spellings_on_the_workspace() {
     assert_eq!(outside_cwd.mode, crate::policy::PermissionMode::Ask);
     assert_eq!(outside_paths(&outside_cwd), [r"C:\outside"]);
 
-    // The legacy variant keeps a backslash literal on Windows, so both
-    // spellings name the file; Git Bash itself reads an unquoted `\` as an
-    // escape, which the managed variant follows, and the drive-relative word
-    // left behind cannot be positioned and is asked about as written.
     for command in [r"cat C:\outside\secret.txt", "cat C:/outside/secret.txt"] {
         for cwd in [None, Some(r"C:\work")] {
             let analysis = analyze(command, cwd);
@@ -2298,11 +2020,6 @@ fn a_git_bash_call_positions_windows_spellings_on_the_workspace() {
     }
 }
 
-// --------------------------------------------------------------------------
-// Client terminals
-// --------------------------------------------------------------------------
-
-/// A client hosting a terminal, recording the sequence it was driven through.
 #[derive(Default)]
 struct TerminalClient {
     requests: StdMutex<Vec<ClientToolRequest>>,
@@ -2356,9 +2073,6 @@ async fn terminal_client_harness(client: Arc<TerminalClient>) -> Harness {
     terminal_client_harness_on(posix_host(), ShellRollout::Legacy, Some(client)).await
 }
 
-/// The same registration against a stated host and rollout, with or without a
-/// client: the runtime gate is a property of the client, so the surface it
-/// decides can only be measured with the client in place.
 async fn terminal_client_harness_on(
     host: HostShells,
     rollout: ShellRollout,
@@ -2397,8 +2111,6 @@ async fn terminal_client_harness_on(
     }
 }
 
-/// The command runs in the user's editor rather than in a hidden process, and
-/// the terminal it opened is released once the output has been read.
 #[tokio::test]
 async fn a_client_hosting_a_terminal_runs_the_command_through_it() {
     let client = TerminalClient::hosting(true);
@@ -2441,14 +2153,9 @@ async fn a_client_hosting_a_terminal_runs_the_command_through_it() {
     assert_eq!(tool_call_id.as_deref(), Some("bash-1"));
 }
 
-/// Reference `GitBash.run` through a client terminal: the resolved Git Bash
-/// runs with its argument form, the family's variables under the call's
-/// overrides, in the call's `cwd`, and the result names that shell.
 #[tokio::test]
 async fn the_git_bash_fallback_runs_its_resolved_shell_on_the_client() {
     let client = TerminalClient::hosting(true);
-    // The client runs the shell, so the path is a literal this host never
-    // resolves, on Windows as anywhere else.
     let harness = terminal_client_harness_on(
         windows_host(Some("/bin/bash"), None),
         ShellRollout::Managed,
@@ -2486,13 +2193,9 @@ async fn the_git_bash_fallback_runs_its_resolved_shell_on_the_client() {
     assert!(cwd.ends_with("nested"), "{cwd}");
 }
 
-/// A client that declared no terminal leaves the command on this host, so a
-/// terminal-less editor is not left waiting on a delegation it cannot answer.
 #[tokio::test]
 async fn a_client_hosting_no_terminal_runs_the_command_on_this_host() {
     let client = TerminalClient::hosting(false);
-    // The command really runs here, so it runs under this host's shells: a
-    // POSIX host on Windows would spawn `$SHELL`, which a runner leaves unset.
     let harness =
         terminal_client_harness_on(test_host(), ShellRollout::Legacy, Some(client.clone())).await;
 
@@ -2514,15 +2217,6 @@ async fn a_client_hosting_no_terminal_runs_the_command_on_this_host() {
     );
 }
 
-// --------------------------------------------------------------------------
-// The terminal behind a managed session
-// --------------------------------------------------------------------------
-
-/// A managed session runs under a real terminal, so a program that probes for
-/// one behaves the way it behaves under one.
-///
-/// Reference `PosixManagedShellBackend.start_terminal` opens a PTY and gives
-/// the child a controlling terminal, which is what `[ -t 1 ]` answers to.
 #[tokio::test]
 async fn a_managed_session_runs_under_a_terminal() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -2537,8 +2231,6 @@ async fn a_managed_session_runs_under_a_terminal() {
     assert_eq!(output.typed_result["status"], "completed", "{output:?}");
 }
 
-/// The session reports which backend it got, which is reference
-/// `SessionInfo.pty_backend`.
 #[tokio::test]
 async fn a_managed_session_reports_its_terminal_backend() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -2562,8 +2254,6 @@ async fn a_managed_session_reports_its_terminal_backend() {
     assert_eq!(entry["reader_error"], Value::Null, "{entry}");
 }
 
-/// A control key reaches the foreground program, which is the whole point of a
-/// terminal: the same byte written to a pipe would be data rather than a signal.
 #[tokio::test]
 async fn a_control_key_interrupts_the_foreground_program() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -2572,10 +2262,6 @@ async fn a_control_key_interrupts_the_foreground_program() {
         "trap 'echo caught; exit 7' INT; echo ready; sleep 30",
     )
     .await;
-    // The trap must be installed before the signal, otherwise the shell's own
-    // default disposition answers it and the case proves nothing; the shell
-    // prints `ready` once it is, and the poll waits for that line (plus the
-    // terminal's line ending) rather than for a guess at how long it takes.
     let ready = harness
         .call(
             "bash_output",
@@ -2615,8 +2301,6 @@ async fn a_control_key_interrupts_the_foreground_program() {
     assert_eq!(polled.typed_result["exit_code"], json!(7), "{polled:?}");
 }
 
-/// A hard timeout terminates the whole process group, so a grandchild that
-/// outlives its parent does not outlive the session.
 #[tokio::test]
 async fn a_hard_timeout_terminates_the_whole_process_group() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -2638,9 +2322,6 @@ async fn a_hard_timeout_terminates_the_whole_process_group() {
     );
 }
 
-/// A managed session keeps everything its process printed: reference
-/// `_reader_loop` appends every byte to the log the polling tools page through,
-/// so a chatty background command loses nothing to a capture budget.
 #[tokio::test]
 async fn a_chatty_session_keeps_its_whole_output() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -2668,7 +2349,6 @@ async fn a_chatty_session_keeps_its_whole_output() {
                     .sessions_directory()
                     .join(format!("{session}.log")),
             );
-            // 4 000 lines of 40 characters, each ended by the terminal's CRLF.
             assert_eq!(size, 4_000 * 42, "the log lost output");
             return;
         }
@@ -2676,12 +2356,9 @@ async fn a_chatty_session_keeps_its_whole_output() {
     unreachable!("the session never settled");
 }
 
-/// The writing half is released once: a second close is a no-op rather than an
-/// error, so a session torn down twice does not report a failure.
 #[tokio::test]
 async fn closing_a_session_terminal_twice_is_a_no_op() {
     let manager = TerminalManager::default();
-    // Windows has no `/bin/sh`, so the host's Git Bash stands in for it.
     let program = if cfg!(windows) {
         HostShells::detect()
             .git_bash
@@ -2709,12 +2386,6 @@ async fn closing_a_session_terminal_twice_is_a_no_op() {
     manager.release(&terminal).await.expect("release");
 }
 
-/// A host where no terminal backend starts fails the session instead of
-/// running it on pipes, so a reduced capability is never published as a working
-/// one, and the failure names every backend it tried.
-///
-/// The legacy path is unaffected: it never asked for a terminal, so it still
-/// executes on pipes and reports no backend rather than a failed one.
 #[tokio::test]
 async fn a_session_whose_terminal_cannot_start_fails_instead_of_running_on_pipes() {
     let environment = BTreeMap::new();
@@ -2755,7 +2426,6 @@ async fn a_session_whose_terminal_cannot_start_fails_instead_of_running_on_pipes
         );
     }
 
-    // A terminal nobody asked for is reported as absent rather than as failed.
     let (program, flag) = if cfg!(windows) {
         ("cmd.exe", "/C")
     } else {
@@ -2769,12 +2439,6 @@ async fn a_session_whose_terminal_cannot_start_fails_instead_of_running_on_pipes
     let _ = manager.release(&terminal).await;
 }
 
-// --------------------------------------------------------------------------
-// Session manifests and the orphans they leave
-// --------------------------------------------------------------------------
-
-/// A second publication of the same family over the same Vibe home, which is
-/// what a client restart looks like from the session directory's side.
 async fn reopened(harness: &Harness) -> ToolRegistry {
     let registry = ToolRegistry::default();
     let (approval, _requests) = ScriptedApproval::new(ApprovalDecision::ApproveOnce);
@@ -2791,8 +2455,6 @@ async fn reopened(harness: &Harness) -> ToolRegistry {
     registry
 }
 
-/// Calls `tool` on a [`reopened`] registry, named as `harness` publishes it, so
-/// a case naming the `bash` family reaches the family the host published.
 async fn invoke(
     harness: &Harness,
     registry: &ToolRegistry,
@@ -2811,8 +2473,6 @@ async fn invoke(
         .await
 }
 
-/// Every started session writes a manifest beside its log, recording what a
-/// later process needs to describe it.
 #[tokio::test]
 async fn a_started_session_writes_its_manifest() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -2843,10 +2503,6 @@ async fn a_started_session_writes_its_manifest() {
             .as_ref()
     );
 
-    // Reference `SessionInfo` declares eleven fields and `_save_manifest`
-    // dumps all of them, so a session that has not exited carries `exit_code`
-    // and `reader_error` present and null rather than omitted, and the
-    // `backpressureDropped` key this port used to invent is gone.
     let fields = manifest.as_object().expect("the manifest is an object");
     assert_eq!(
         fields.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -2876,10 +2532,6 @@ async fn a_started_session_writes_its_manifest() {
     }
 }
 
-/// The manifest is rendered the way reference `_save_manifest` renders it:
-/// `json.dumps(metadata, indent=2, sort_keys=True)`, which is keys in
-/// alphabetical order, two spaces of indentation, `": "` between a key and its
-/// value, and no trailing newline.
 #[tokio::test]
 async fn the_manifest_is_written_in_the_reference_key_order_and_indentation() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -2905,9 +2557,6 @@ async fn the_manifest_is_written_in_the_reference_key_order_and_indentation() {
     assert_eq!(raw, expected);
 }
 
-/// Reference `_save_manifest` leaves `json.dumps` its default `ensure_ascii`,
-/// so a non-ASCII command is written as `\uXXXX` escapes, a character outside
-/// the BMP as a surrogate pair.
 #[tokio::test]
 async fn the_manifest_escapes_a_non_ascii_command() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -2925,8 +2574,6 @@ async fn the_manifest_escapes_a_non_ascii_command() {
     );
 }
 
-/// A session left running by a previous process is listed as orphaned, and its
-/// log is still readable.
 #[tokio::test]
 async fn a_session_left_by_a_previous_process_is_listed_as_orphaned() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -2988,8 +2635,6 @@ async fn a_session_left_by_a_previous_process_is_listed_as_orphaned() {
         "{inspected:?}"
     );
 
-    // Reference `kill` resolves a live session first, so an orphan is refused
-    // by name rather than reported as unknown.
     let refused = invoke(
         &harness,
         &restarted,
@@ -3005,21 +2650,11 @@ async fn a_session_left_by_a_previous_process_is_listed_as_orphaned() {
     assert!(refused.to_string().contains(&session), "{refused}");
 }
 
-/// A session that finished before its process died keeps the status its own
-/// manifest recorded, on every tool that describes it.
-///
-/// Reference `read_output`, `inspect_session` and `list_sessions` all answer
-/// from one `SessionInfo`, and `_info_from_manifest` validates the manifest
-/// verbatim, so nothing on the orphan path overwrites a settled status with
-/// `orphaned`. Only [`SessionShell::load_orphaned_manifests`] rewrites one, and
-/// only when the manifest still claims the process is running.
 #[tokio::test]
 async fn a_settled_orphan_keeps_the_status_its_manifest_recorded() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
     let session = background_session(&harness, "printf built").await;
     let sessions_directory = harness.shell().sessions_directory();
-    // The previous process settled the session before it died, which is what a
-    // build that finished into a client that then exited leaves behind.
     let manifest_path = sessions_directory.join(format!("{session}.json"));
     let mut manifest: Value =
         serde_json::from_slice(&std::fs::read(&manifest_path).expect("the manifest is written"))
@@ -3079,8 +2714,6 @@ async fn a_settled_orphan_keeps_the_status_its_manifest_recorded() {
     assert_eq!(entry["exit_code"], 0, "{entry}");
 }
 
-/// A manifest that cannot be read is skipped, and the sessions beside it still
-/// load.
 #[tokio::test]
 async fn a_corrupt_manifest_is_skipped_without_dropping_the_others() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3094,9 +2727,6 @@ async fn a_corrupt_manifest_is_skipped_without_dropping_the_others() {
         b"{\"session_id\": \"powershell_20260101_000000_ff\", \"status\": \"running\"}",
     )
     .expect("another family's manifest");
-    // Reference `_load_orphaned_manifests` selects on `session_id` being a
-    // `str`, so a manifest that lost the key and one that carries the wrong
-    // type are both skipped rather than read.
     std::fs::write(
         directory.join(format!("{prefix}_1_ff.json")),
         b"{\"status\": \"running\"}",
@@ -3134,8 +2764,6 @@ async fn a_corrupt_manifest_is_skipped_without_dropping_the_others() {
     );
 }
 
-/// Whether `candidate` is `<prefix>_<%Y%m%d_%H%M%S>_<eight lowercase hex>`,
-/// which is the shape reference `_new_session_id` builds.
 fn is_reference_session_id(candidate: &str, prefix: &str) -> bool {
     let Some(rest) = candidate.strip_prefix(&format!("{prefix}_")) else {
         return false;
@@ -3154,9 +2782,6 @@ fn is_reference_session_id(candidate: &str, prefix: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// A session identifier is the family prefix, a UTC `%Y%m%d_%H%M%S` stamp and
-/// eight hexadecimal characters, on the identifier a tool call actually hands
-/// back and on all three families.
 #[tokio::test]
 async fn session_identifiers_carry_the_reference_prefix_stamp_and_entropy() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3166,9 +2791,6 @@ async fn session_identifiers_carry_the_reference_prefix_stamp_and_entropy() {
         "the identifier a tool call published is not the reference's shape: {published}"
     );
 
-    // Reference `session_prefix` is `bash` on `ExperimentalBash`,
-    // `GIT_BASH_SESSION_PREFIX` on `GitBash` and `WINDOWS_SESSION_PREFIX` on
-    // `WindowsShell`.
     for (family, prefix) in [
         (ShellFamily::Bash, "bash"),
         (ShellFamily::GitBash, "git_bash"),
@@ -3183,41 +2805,29 @@ async fn session_identifiers_carry_the_reference_prefix_stamp_and_entropy() {
         assert!(is_family_session_id(family, &minted), "{minted}");
     }
 
-    // Reference `_new_session_id` separates two identifiers with
-    // `uuid4().hex[:8]`, not with the stamp, so a second is not enough time for
-    // a collision and no counter appears in the format.
     let minted = (0..64)
         .map(|_| new_session_id(ShellFamily::Bash))
         .collect::<BTreeSet<_>>();
     assert_eq!(minted.len(), 64, "an identifier repeated: {minted:?}");
 }
 
-/// The orphan scan filters on the prefix of the identifier a manifest carries,
-/// not on the name of the file that carries it, and a manifest in the format
-/// this port used before is ignored rather than crashing the scan.
 #[tokio::test]
 async fn the_orphan_filter_reads_the_identifier_rather_than_the_file_name() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
     let live = background_session(&harness, "sleep 30").await;
     let directory = harness.shell().sessions_directory();
     let prefix = harness.family.name();
-    // A file whose name says `bash` and whose identifier says another family:
-    // the reference tests the identifier, so this is not this family's.
     std::fs::write(
         directory.join(format!("{prefix}_named_but_not_ours.json")),
         b"{\"session_id\": \"powershell_20260101_000000_0a1b2c3d\", \"status\": \"running\"}",
     )
     .expect("a misleading file name");
-    // The mirror image: a file name that says nothing and an identifier that
-    // says this family.
     let adopted = format!("{prefix}_20260101_000000_deadbeef");
     std::fs::write(
         directory.join("left-behind.json"),
         serde_json::to_vec(&full_manifest(&harness, &adopted)).expect("the manifest encodes"),
     )
     .expect("an unhelpfully named manifest");
-    // What this port wrote before US-296: a camelCase key and an
-    // epoch-milliseconds identifier, which carries no `session_id` at all.
     let previous = format!("{prefix}_1767225600000");
     std::fs::write(
         directory.join(format!("{previous}.json")),
@@ -3252,9 +2862,6 @@ async fn the_orphan_filter_reads_the_identifier_rather_than_the_file_name() {
     );
 }
 
-/// Reference `list_sessions` validates every orphan it lists, so a manifest of
-/// this family that lacks a required field fails the whole listing rather than
-/// being described with stand-ins for what it did not record.
 #[tokio::test]
 async fn a_fragment_manifest_refuses_the_sessions_listing() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3284,8 +2891,6 @@ async fn a_fragment_manifest_refuses_the_sessions_listing() {
     assert!(refused.to_string().contains(&fragment), "{refused}");
 }
 
-/// A manifest carrying every field reference `SessionInfo` requires, for a
-/// session `session_id` that a previous process left running.
 fn full_manifest(harness: &Harness, session_id: &str) -> Value {
     json!({
         "session_id": session_id,
@@ -3303,8 +2908,6 @@ fn full_manifest(harness: &Harness, session_id: &str) -> Value {
     })
 }
 
-/// The eleven fields reference `SessionInfo` declares, in the order the
-/// reference declares them.
 const REFERENCE_SESSION_FIELDS: [&str; 11] = [
     "session_id",
     "command",
@@ -3319,12 +2922,6 @@ const REFERENCE_SESSION_FIELDS: [&str; 11] = [
     "reader_error",
 ];
 
-/// A manifest the reference implementation wrote is reclaimed by this port's
-/// scan, with every field it carries readable afterward.
-///
-/// The manifest here is hand-written to reference `SessionInfo`, which is what
-/// makes this an interoperability proof rather than a round trip of this port's
-/// own writer: nothing in the file came from the code under test.
 #[tokio::test]
 async fn a_reference_written_manifest_is_reclaimed_with_every_field_readable() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3370,9 +2967,6 @@ async fn a_reference_written_manifest_is_reclaimed_with_every_field_readable() {
         );
     }
     assert_eq!(record["status"], "orphaned", "{record}");
-    // Reference `_load_orphaned_manifests` rewrites `status` and `updated_at`
-    // and touches nothing else, so every other field is the one the file
-    // carried.
     for field in REFERENCE_SESSION_FIELDS {
         if field == "status" || field == "updated_at" {
             continue;
@@ -3403,14 +2997,6 @@ async fn a_reference_written_manifest_is_reclaimed_with_every_field_readable() {
     );
 }
 
-/// A manifest this port wrote is reclaimed by a loader built to the reference's
-/// shape, with every field it declares present and typed.
-///
-/// The loader below is reference `_load_orphaned_manifests` restated: glob the
-/// JSON in the sessions directory, require a `session_id` that is a string and
-/// carries the family prefix, and promote a manifest that still says `running`.
-/// It reads none of this port's code, so what it accepts is what the other
-/// implementation would accept.
 #[tokio::test]
 async fn a_manifest_this_port_wrote_is_reclaimed_by_a_reference_shaped_loader() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3470,13 +3056,6 @@ async fn a_manifest_this_port_wrote_is_reclaimed_by_a_reference_shaped_loader() 
     }
 }
 
-/// A manifest the scan cannot rewrite reports why on the record it answers
-/// with, and the orphans beside it still load.
-///
-/// Reference `_load_orphaned_manifests` swallows the write error and keeps the
-/// record, so the scan never fails on one unwritable file. This port keeps that
-/// record too and carries the reason in `reader_error`, which is the field the
-/// reference declares for a manifest whose reader had something to say.
 #[cfg(unix)]
 #[tokio::test]
 async fn an_unwritable_manifest_reports_its_failure_and_the_others_still_load() {
@@ -3528,8 +3107,6 @@ async fn an_unwritable_manifest_reports_its_failure_and_the_others_still_load() 
         .expect("the manifest is writable again");
 }
 
-/// A reset clears the logs and the manifests together only when it is asked to;
-/// without the flag both survive.
 #[tokio::test]
 async fn a_reset_clears_the_logs_and_manifests_only_when_asked() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3555,9 +3132,6 @@ async fn a_reset_clears_the_logs_and_manifests_only_when_asked() {
     assert!(!directory.join(format!("{cleared}.json")).exists());
 }
 
-/// A window that lands inside a character is adjusted rather than decoded into
-/// a replacement, in both directions: a cursor read drops the cut lead, and the
-/// tail window an inspection positions skips the continuation bytes ahead of it.
 #[tokio::test]
 async fn a_multibyte_boundary_is_adjusted_in_both_directions() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3566,8 +3140,6 @@ async fn a_multibyte_boundary_is_adjusted_in_both_directions() {
         .shell()
         .sessions_directory()
         .join(format!("{session}.log"));
-    // Four three-byte characters: every window boundary that is not a multiple
-    // of three falls inside one.
     std::fs::write(&log_path, "日本語版".as_bytes()).expect("the log is written");
 
     let leading = harness
@@ -3594,14 +3166,6 @@ async fn a_multibyte_boundary_is_adjusted_in_both_directions() {
     assert!(!tail.contains('\u{fffd}'), "{trailing:?}");
 }
 
-// --------------------------------------------------------------------------
-// Execution semantics
-// --------------------------------------------------------------------------
-
-/// The window a managed command reads is the command's own ceiling, and a poll
-/// of the same log keeps the wider one. Reference `ExperimentalBash.run` reads
-/// `max_output_bytes` where the three polling tools read `max_inline_bytes`, so
-/// the same 20 000 bytes truncate on one side of the pair and not on the other.
 #[tokio::test]
 async fn the_managed_window_is_the_command_ceiling_and_a_poll_keeps_its_own() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3612,7 +3176,6 @@ async fn the_managed_window_is_the_command_ceiling_and_a_poll_keeps_its_own() {
         "the two defaults must straddle the case: {command_window} and {poll_window}"
     );
 
-    // Roughly 22 900 bytes once the terminal turns every newline into a pair.
     let run = harness
         .call("bash", json!({"command": "seq 1 4000"}))
         .await
@@ -3648,13 +3211,8 @@ async fn the_managed_window_is_the_command_ceiling_and_a_poll_keeps_its_own() {
     );
 }
 
-/// The ceiling is the operator's to move: a `bash` section naming a small
-/// `max_output_bytes` is what bounds the managed command, which is the field
-/// reference `ExperimentalBash.run` reads rather than the polling one.
 #[tokio::test]
 async fn a_configured_output_ceiling_bounds_the_managed_window() {
-    // The section is named after the family the host publishes, which is the
-    // one whose settings the managed command reads.
     let host = test_host();
     let section = published_family(&host, ShellRollout::Managed)
         .map_or(ShellFamily::Bash, |(family, _)| family)
@@ -3679,10 +3237,6 @@ async fn a_configured_output_ceiling_bounds_the_managed_window() {
     );
 }
 
-/// A session that never reached `completed` is a failure whatever code it
-/// carries. The trap makes the kill exit zero, which is the case the code alone
-/// would report as a success: reference `_result_from_session` asks for both
-/// halves, so the status is what refuses it here.
 #[tokio::test]
 async fn a_session_that_did_not_complete_fails_even_on_a_zero_exit_code() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3702,8 +3256,6 @@ async fn a_session_that_did_not_complete_fails_even_on_a_zero_exit_code() {
         }
     });
 
-    // Bounded: a command that never became a session (a shell that failed to
-    // start) fails here with its own result instead of polling forever.
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let session = loop {
         let listed = harness
@@ -3727,10 +3279,6 @@ async fn a_session_that_did_not_complete_fails_even_on_a_zero_exit_code() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    // The trap has to be installed before the signal, otherwise the shell's
-    // default disposition answers it and the exit code is not zero. The
-    // command prints once the trap is set, so wait for that rather than for
-    // a fixed delay a loaded runner can outlast.
     loop {
         let polled = harness
             .call(
@@ -3770,14 +3318,9 @@ async fn a_session_that_did_not_complete_fails_even_on_a_zero_exit_code() {
     );
 }
 
-/// A soft timeout is a poll-style return rather than a finished command, so the
-/// success condition is never applied to it: the session is still running and
-/// the model is handed its id instead of an error.
 #[tokio::test]
 async fn a_soft_timeout_backgrounds_the_session_instead_of_failing_it() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
-    // `timeout_seconds` is the soft form: an integer `timeout` would make the
-    // deadline a hard one and kill the session at it.
     let backgrounded = harness
         .call(
             "bash",
@@ -3797,8 +3340,6 @@ async fn a_soft_timeout_backgrounds_the_session_instead_of_failing_it() {
     );
 }
 
-/// A log that is not there answers an empty window at the cursor that was
-/// asked for, rather than failing the call.
 #[tokio::test]
 async fn a_log_that_is_not_there_answers_an_empty_window() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3814,9 +3355,6 @@ async fn a_log_that_is_not_there_answers_an_empty_window() {
     assert_eq!(read.typed_result["truncated"], json!(false), "{read:?}");
 }
 
-/// The empty answer is scoped to absence: a path that is there and cannot be
-/// opened still raises, which is what keeps a permission failure from reading
-/// as an empty log.
 #[test]
 #[cfg_attr(
     not(unix),
@@ -3831,8 +3369,6 @@ fn a_log_that_exists_and_cannot_be_opened_still_raises() {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))
             .expect("the log is closed");
-        // A test running as root opens it anyway, and the case would prove the
-        // opposite of what it states.
         if std::fs::File::open(&path).is_ok() {
             return;
         }
@@ -3845,8 +3381,6 @@ fn a_log_that_exists_and_cannot_be_opened_still_raises() {
     );
 }
 
-/// A session whose log was removed under it stays pollable and keeps reporting
-/// its status, where a refusal would take the session down with the file.
 #[tokio::test]
 async fn a_poll_answers_after_the_session_log_was_deleted() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3869,8 +3403,6 @@ async fn a_poll_answers_after_the_session_log_was_deleted() {
     );
 }
 
-/// The manifest and the session record carry one spelling of the backend, so a
-/// client reading either branches the same way.
 #[tokio::test]
 async fn the_manifest_carries_the_backend_the_session_reports() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3900,12 +3432,6 @@ async fn the_manifest_carries_the_backend_the_session_reports() {
     assert_eq!(manifest["pty_backend"], reported, "{manifest}");
 }
 
-/// An orphan's manifest is a file on disk that another process wrote, and the
-/// sessions directory is shared with the reference implementation, so the
-/// `output_path` it carries is input rather than a fact. A manifest naming a
-/// path outside the sessions directory is refused before any read or write,
-/// which is the containment `<family>_log_file` is held to whichever route
-/// resolved the path.
 #[tokio::test]
 async fn an_orphan_manifest_cannot_point_the_log_tool_outside_the_sessions_directory() {
     let harness = harness(ShellRollout::Managed, ApprovalDecision::ApproveOnce).await;
@@ -3966,8 +3492,6 @@ async fn an_orphan_manifest_cannot_point_the_log_tool_outside_the_sessions_direc
     );
 }
 
-/// The `cmd.exe` fallback a Windows host without Git Bash runs the legacy
-/// `bash` tool under.
 #[cfg(windows)]
 async fn cmd_fallback() -> Harness {
     harness_on(
@@ -3978,8 +3502,6 @@ async fn cmd_fallback() -> Harness {
     .await
 }
 
-/// What `cmd.exe` itself answers for `line`, run with the command line as
-/// written.
 #[cfg(windows)]
 fn cmd_directly(line: &str, cwd: &Path) -> std::process::Output {
     use std::os::windows::process::CommandExt as _;
@@ -3990,8 +3512,6 @@ fn cmd_directly(line: &str, cwd: &Path) -> std::process::Output {
         .expect("cmd.exe runs")
 }
 
-/// US-016: quotes reach `cmd.exe` as the model wrote them, where quoting each
-/// argument for the C runtime printed `\"a b\"`.
 #[cfg(windows)]
 #[tokio::test]
 async fn the_cmd_fallback_keeps_the_quotes_it_was_given() {
@@ -4007,8 +3527,6 @@ async fn the_cmd_fallback_keeps_the_quotes_it_was_given() {
     );
 }
 
-/// US-016: a quoted argument with a space reaches the program `cmd.exe`
-/// starts as one argument.
 #[cfg(windows)]
 #[tokio::test]
 async fn the_cmd_fallback_passes_a_quoted_search_string_whole() {
@@ -4023,8 +3541,6 @@ async fn the_cmd_fallback_passes_a_quoted_search_string_whole() {
     assert_eq!(stdout.lines().collect::<Vec<_>>(), ["x y"], "{output:?}");
 }
 
-/// US-016: a command `cmd.exe` cannot parse fails the way `cmd.exe` fails it,
-/// with its own status and its own error naming what it could not run.
 #[cfg(windows)]
 #[tokio::test]
 async fn the_cmd_fallback_returns_the_error_cmd_gives_an_unbalanced_quote() {

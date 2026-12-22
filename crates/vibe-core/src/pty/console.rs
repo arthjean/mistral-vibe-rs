@@ -1,17 +1,3 @@
-//! What a pseudoconsole says to the terminal hosting it, kept apart from what
-//! its child writes.
-//!
-//! ConPTY is a terminal of its own that renders the child into VT and talks to
-//! a hosting terminal emulator. `portable-pty` creates it with
-//! `PSEUDOCONSOLE_INHERIT_CURSOR` and `PSEUDOCONSOLE_WIN32_INPUT_MODE`, so the
-//! console opens by asking that terminal for the cursor position (`ESC [ 6 n`)
-//! and holds the child's output until it is answered, then asks for win32 input
-//! and focus reports (`ESC [ ? 9001 h`, `ESC [ ? 1004 h`), resets the colors,
-//! titles the window after the program and shows the cursor, and switches both
-//! modes off again as it closes. No terminal emulator sits behind a session, so
-//! the reader answers the request and drops that exchange: what reaches the
-//! session is what the child wrote, as a POSIX terminal hands it over.
-
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
@@ -21,12 +7,9 @@ use crate::sync::lock;
 #[cfg(test)]
 mod console_tests;
 
-/// The startup request ConPTY holds the child's output behind, and the answer
-/// a fresh console expects: the top-left corner.
 const CURSOR_POSITION_REQUEST: &[u8] = b"\x1b[6n";
 const CURSOR_POSITION_REPORT: &[u8] = b"\x1b[1;1R";
 
-/// The modes the console asks its host for and releases, wherever they appear.
 const HOST_MODES: [&[u8]; 4] = [
     b"\x1b[?9001h",
     b"\x1b[?9001l",
@@ -34,29 +17,12 @@ const HOST_MODES: [&[u8]; 4] = [
     b"\x1b[?1004l",
 ];
 
-/// What the console paints before the child's first byte: a color reset and a
-/// visible cursor. The window title is the third part of that prologue.
 const PROLOGUE: [&[u8]; 2] = [b"\x1b[m", b"\x1b[?25h"];
 
-/// The longest escape sequence held back while it is incomplete; anything
-/// longer is the child's own and passes through as written.
 const MAX_SEQUENCE: usize = 4096;
 
-/// The writing half of a pseudoconsole, shared with the reader that answers
-/// the console on the terminal's behalf.
 type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
 
-/// The two halves of a pseudoconsole as a session reads and writes them.
-///
-/// Off Windows both come back unchanged, since a POSIX terminal neither asks
-/// nor paints anything of its own. On Windows the reader answers the cursor
-/// request through the writer and drops the console's exchange with its host.
-///
-/// The console's input stays open until both halves are gone, so dropping the
-/// writer handed back only stops the session writing. Closing the input pipe
-/// delivers no end of file to a ConPTY child: the console host reads it as its
-/// own end, and on Windows Server 2022 a pseudoconsole whose input closed
-/// before it did never returns from `ClosePseudoConsole`.
 #[must_use]
 pub fn pseudoconsole_streams(
     reader: Box<dyn Read + Send>,
@@ -72,15 +38,11 @@ pub fn pseudoconsole_streams(
     )
 }
 
-/// Reads the child's output out of what the console writes.
 struct ConsoleReader {
     inner: Box<dyn Read + Send>,
     writer: SharedWriter,
-    /// An escape sequence begun but not yet complete, held across reads.
     pending: Vec<u8>,
-    /// What was kept and not yet handed to a caller.
     ready: VecDeque<u8>,
-    /// Whether the child has written anything yet, which ends the prologue.
     started: bool,
 }
 
@@ -117,7 +79,6 @@ impl ConsoleReader {
         }
     }
 
-    /// Answers, drops or keeps one complete escape sequence.
     fn settle(&mut self, sequence: &[u8]) {
         if sequence == CURSOR_POSITION_REQUEST {
             self.answer();
@@ -142,8 +103,6 @@ impl ConsoleReader {
     }
 }
 
-/// Whether `sequence`, which starts with `ESC`, is complete: a CSI ends on its
-/// final byte, an OSC on `BEL` or `ESC \`, and any other escape after one byte.
 fn sequence_complete(sequence: &[u8]) -> bool {
     match sequence.get(1) {
         None => false,
@@ -166,7 +125,6 @@ impl Read for ConsoleReader {
         while self.ready.is_empty() {
             let read = self.inner.read(&mut chunk)?;
             if read == 0 {
-                // The console is gone: whatever was held back was the child's.
                 self.ready.extend(self.pending.drain(..));
                 break;
             }

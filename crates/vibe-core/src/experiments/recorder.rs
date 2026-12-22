@@ -1,10 +1,3 @@
-//! A transport that stands where the connection would be.
-//!
-//! It records the request a real client built, answers with an authored
-//! response, and opens no socket. The unit tests and the parity replay drive
-//! every branch of the client through it, which is what lets a failure scenario
-//! be measured without a service to fail.
-
 use std::sync::Mutex;
 
 use serde_json::Value;
@@ -12,17 +5,13 @@ use serde_json::Value;
 use super::client::{EvalFuture, EvalHttpResponse, EvalRequest, EvalTransport, EvalTransportError};
 use crate::sync::lock;
 
-/// What the transport does with a request.
 #[derive(Debug, Clone)]
 pub enum Outcome {
-    /// Answer with this status and this body.
     Answer { status: u16, body: String },
-    /// Never reach a response.
     Failure,
 }
 
 impl Outcome {
-    /// A 200 carrying one authored body.
     pub fn ok(body: &str) -> Self {
         Self::Answer {
             status: 200,
@@ -31,7 +20,6 @@ impl Outcome {
     }
 }
 
-/// One request, as the client handed it over.
 #[derive(Debug, Clone)]
 pub struct RecordedRequest {
     pub method: String,
@@ -40,7 +28,6 @@ pub struct RecordedRequest {
     pub payload: Value,
 }
 
-/// A transport that answers from a script and remembers what it was asked.
 #[derive(Debug)]
 pub struct RecordingTransport {
     outcome: Outcome,
@@ -57,7 +44,6 @@ impl RecordingTransport {
         }
     }
 
-    /// A transport answering 200 with one authored body.
     pub fn answering(body: &str) -> Self {
         Self::new(Outcome::ok(body))
     }
@@ -108,8 +94,6 @@ impl EvalTransport for RecordingTransport {
     }
 }
 
-/// A sink that stands where a session's own record of itself stands: it keeps
-/// what would have been persisted and counts how often.
 #[derive(Debug, Default)]
 pub struct RecordingSink {
     persisted: Mutex<Vec<super::models::EvalResponse>>,

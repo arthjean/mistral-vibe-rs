@@ -1,7 +1,3 @@
-//! The subagent profiles a native plugin declares under
-//! `ai.mistral.vibe/agents`. Reference `PluginResolver._load_agents` and
-//! `_PluginAgentDocument`.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -117,7 +113,6 @@ impl Resolve<'_> {
     }
 }
 
-/// The validated agent document. Reference `_PluginAgentDocument`.
 struct AgentDocument {
     display_name: Option<String>,
     description: String,
@@ -130,8 +125,6 @@ struct AgentDocument {
 }
 
 impl AgentDocument {
-    /// The profile overrides the document declares. Reference
-    /// `PluginResolver._load_agents`.
     fn overrides(&self) -> Map<String, Value> {
         let mut overrides = Map::new();
         if let Some(model) = &self.active_model {

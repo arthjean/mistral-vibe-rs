@@ -1,12 +1,3 @@
-//! The generic backend: one HTTP client and the dialect a provider's
-//! `api_style` names.
-//!
-//! Reference `GenericBackend` (`vibe/core/llm/backend/generic.py`). A call
-//! resolves its key, lets the dialect write the request, adds the loop's
-//! headers, and sends it under the pacer and a budget-bounded retry. A
-//! streamed call is retried only until its first chunk: once the caller has
-//! seen output, starting over would repeat it.
-
 use std::sync::Arc;
 
 use futures_util::StreamExt;
@@ -36,8 +27,6 @@ pub struct GenericBackend {
     context: BackendContext,
 }
 
-/// What a failure report says about the call that failed. Reference
-/// `ModelCall`.
 #[derive(Debug, Clone)]
 pub(super) struct CallFacts {
     pub provider: String,
@@ -98,7 +87,6 @@ impl CallFacts {
         }
     }
 
-    /// A request that never got an answer. Reference `build_request_error`.
     pub(super) fn request_error(&self, failure: &TransportFailure) -> BackendFailure {
         self.error(
             BackendErrorSource::Request(failure.kind),
@@ -111,8 +99,6 @@ impl CallFacts {
         .into()
     }
 
-    /// An error status and the body that came with it. Reference
-    /// `build_http_error`.
     pub(super) fn status_error(
         &self,
         source: BackendErrorSource,
@@ -131,7 +117,6 @@ impl CallFacts {
         .into()
     }
 
-    /// A failure a Responses stream reported. Reference `build_stream_error`.
     fn stream_error(&self, error: &super::responses::StreamError) -> BackendFailure {
         let body = serde_json::json!({
             "error": {"type": error.error_type, "message": error.message},
@@ -147,7 +132,6 @@ impl CallFacts {
         .into()
     }
 
-    /// Every failure as the caller sees it once retrying stopped.
     fn surface(&self, failure: BackendFailure) -> BackendFailure {
         match failure {
             BackendFailure::ResponsesStream(error) => self.stream_error(&error),
@@ -156,13 +140,9 @@ impl CallFacts {
     }
 }
 
-/// What a request error says the provider answered, since none did.
 const NETWORK_ERROR: &str = "network error";
 
 impl GenericBackend {
-    /// # Errors
-    ///
-    /// The HTTP client failing to initialize.
     pub(super) fn new(
         provider: ProviderConfig,
         context: BackendContext,
@@ -187,16 +167,12 @@ impl GenericBackend {
         self.context.clock.as_ref()
     }
 
-    /// The URL a streamed call to `model` is sent to. A style no dialect
-    /// speaks fails the call itself, and is described until then by the
-    /// endpoint of the default `openai` style.
     pub(super) fn endpoint(&self, model: &str) -> String {
         Dialect::for_style(&self.provider.api_style)
             .unwrap_or(Dialect::OpenAi)
             .streaming_url(&self.provider, model)
     }
 
-    /// The request, its URL and what a failure report says about it.
     async fn prepare(
         &self,
         request: &ModelRequest<'_>,
@@ -251,7 +227,6 @@ impl GenericBackend {
         Ok((prepared, url, facts, dialect))
     }
 
-    /// Waits before the next attempt, or says the failure is final.
     async fn backoff(
         &self,
         failure: &BackendFailure,
@@ -286,7 +261,6 @@ impl GenericBackend {
         true
     }
 
-    /// Sends one attempt and returns the answer when its status is a success.
     async fn send(
         &self,
         url: &str,
@@ -310,12 +284,6 @@ impl GenericBackend {
         Ok(response)
     }
 
-    /// One non-streaming call.
-    ///
-    /// # Errors
-    ///
-    /// The provider or the network refusing the call once retrying stopped,
-    /// and an answer that cannot be read.
     pub(super) async fn complete(
         &self,
         request: &ModelRequest<'_>,
@@ -359,12 +327,6 @@ impl GenericBackend {
             .map_err(|failure| facts.surface(failure))
     }
 
-    /// One streaming call.
-    ///
-    /// # Errors
-    ///
-    /// As [`GenericBackend::complete`], for everything that happens before the
-    /// first chunk; later failures arrive through the stream.
     pub(super) async fn complete_streaming<'a>(
         &'a self,
         request: &ModelRequest<'_>,
@@ -401,7 +363,6 @@ impl GenericBackend {
         }
     }
 
-    /// Sends one attempt and reads until the first chunk or the end.
     async fn open(
         &self,
         url: &str,
@@ -432,15 +393,11 @@ impl GenericBackend {
     }
 }
 
-/// The generic backend's framing: `key: value` lines, `data` events, a
-/// `[DONE]` sentinel.
 struct LineSource {
     splitter: Option<LineSplitter>,
     reader: Reader,
     provider: ProviderConfig,
     done: bool,
-    /// A failure met after chunks the same bytes completed, reported once
-    /// those chunks are read, as a generator raises after its last yield.
     deferred: Option<BackendFailure>,
 }
 

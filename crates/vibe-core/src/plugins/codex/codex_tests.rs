@@ -1,8 +1,3 @@
-//! The Codex adapter against what the reference resolver produced for the
-//! same trees, captured with `PluginResolver(user_roots=..., data_root_base=...)`
-//! at the pinned commit. Paths are spelled relative to the plugin and data
-//! roots; diagnostic prose is this port's own and is not compared.
-
 use std::fs;
 
 use serde_json::{Value, json};
@@ -10,7 +5,6 @@ use serde_json::{Value, json};
 use crate::plugins::compatibility::{PluginMcpHttpAuth, PluginMcpServer};
 use crate::plugins::native::PluginResolver;
 
-/// The fixture tree, keyed by path under the user plugin root.
 const SPEC: &str = r#"{
  "full/.codex-plugin/plugin.json": "{\"name\": \"Codex Demo\", \"version\": \" 1.2 \", \"author\": {\"name\": \" Ann \"}, \"skills\": [\"./extra-skills\", \"./missing\"], \"mcpServers\": \"./servers.json\", \"interface\": {\"displayName\": \"Demo\"}, \"apps\": \"./app.json\", \"hooks\": [{\"event\": \"start\"}], \"homepage\": \"https://example.com\"}\n",
  "full/skills/alpha/SKILL.md": "---\nname: alpha\ndescription: Alpha skill for the probe\n---\nAlpha.\n",
@@ -35,7 +29,6 @@ const SPEC: &str = r#"{
  "badname/.codex-plugin/plugin.json": "{\"name\": 7}\n"
 }"#;
 
-/// The reference's projection of the resolve.
 const EXPECTED: &str = r#"{
  "plugins": [
   {
@@ -411,7 +404,6 @@ fn codex_plugins_resolve_as_the_reference_resolves_them() {
         ..PluginResolver::default()
     }
     .resolve();
-    // Spelled with `/` on every host, as the reference capture spells them.
     let rel = |path: &std::path::Path| {
         path.to_string_lossy()
             .replace(&*plugins.to_string_lossy(), "<plugins>")
@@ -473,8 +465,6 @@ fn codex_plugins_resolve_as_the_reference_resolves_them() {
         "issues": issues,
         "unsupported": unsupported,
     });
-    // The reference sorts its lists with Python's ordering on JSON arrays; the
-    // comparison is by membership for the two sorted lists.
     let mut expected: Value = serde_json::from_str(EXPECTED).unwrap();
     for key in ["issues", "unsupported"] {
         if let Some(Value::Array(items)) = expected.get_mut(key) {

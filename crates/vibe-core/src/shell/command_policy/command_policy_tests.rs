@@ -1,9 +1,6 @@
 use super::*;
 use crate::shell::lexer::{WordSplit, split_tokens};
 
-/// `(command, requires approval, inspects positional paths, inspects the git
-/// repository, option path values, path candidates without positional
-/// inspection)`, as the pinned reference answered each.
 type Case = (
     &'static str,
     bool,

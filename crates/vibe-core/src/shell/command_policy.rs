@@ -1,27 +1,10 @@
-//! What a command's options mean for its approval, read per program.
-//!
-//! Reference `vibe/core/tools/builtins/_shell_command_policy.py`. Allowlisting a
-//! reader such as `sort` or `git log` grants what the reader does with its
-//! input, not an option that writes a file, runs a helper or sets the clock.
-//! Each table below names, for one program, the options that take the call out
-//! of the grant and the option values that name a path the operand walk must
-//! position. Option grammar is modeled per program because the programs
-//! disagree about it: which short options take a value, whether an abbreviated
-//! long option is accepted, and where a cluster stops.
-
 use super::FIND_EXECUTION_PREDICATES;
 
-/// What one command's tokens ask of the permission resolver.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct CommandPolicy {
-    /// An option withholds the grant the allowlist would give.
     pub(crate) requires_approval: bool,
-    /// The positional operands are paths even though the program is not one
-    /// of the path-inspecting commands.
     pub(crate) inspect_positional_paths: bool,
-    /// A git reader whose repository configuration can run a helper.
     pub(crate) inspect_git_repository: bool,
-    /// Option values that name a path.
     pub(crate) option_path_values: Vec<String>,
 }
 
@@ -41,10 +24,6 @@ impl CommandPolicy {
     }
 }
 
-/// The programs whose policy can withhold a grant.
-///
-/// Reference `_OPTION_GATED_COMMANDS`. Every other program merely proposes
-/// paths, each of which turns into its own outside-directory requirement.
 const OPTION_GATED_COMMANDS: [&str; 15] = [
     "date",
     "du",
@@ -65,8 +44,6 @@ const OPTION_GATED_COMMANDS: [&str; 15] = [
 
 const WINDOWS_EXECUTABLE_SUFFIXES: [&str; 4] = [".exe", ".cmd", ".bat", ".com"];
 
-/// The program a command token names: unquoted, without its directory, folded
-/// to lowercase and without a Windows executable suffix.
 pub(crate) fn command_name(token: &str) -> String {
     let unquoted = token.trim_matches(['"', '\'']).replace('\\', "/");
     let base = unquoted
@@ -80,15 +57,12 @@ pub(crate) fn command_name(token: &str) -> String {
         .map_or_else(|| base.clone(), ToOwned::to_owned)
 }
 
-/// Whether the program has option guardrails, which is what makes its grant
-/// literal: a trailing `*` would cover the option the guardrail asks about.
 pub(crate) fn has_option_guardrails<S: AsRef<str>>(tokens: &[S]) -> bool {
     tokens
         .first()
         .is_some_and(|first| OPTION_GATED_COMMANDS.contains(&command_name(first.as_ref()).as_str()))
 }
 
-/// The policy `tokens` resolve to, program first.
 pub(crate) fn analyze_command_policy(tokens: &[String]) -> CommandPolicy {
     let Some(first) = tokens.first() else {
         return CommandPolicy::default();
@@ -112,11 +86,6 @@ pub(crate) fn analyze_command_policy(tokens: &[String]) -> CommandPolicy {
     }
 }
 
-/// The operands and option values of `tokens` that may name a path.
-///
-/// Reference `path_candidates`: the option values always, and the positional
-/// operands when the caller inspects this program or its policy asks for them.
-/// A `--` ends the options, a `chmod` mode is never a path.
 pub(crate) fn path_candidates(tokens: &[String], inspect_positional_paths: bool) -> Vec<String> {
     let Some(first) = tokens.first() else {
         return Vec::new();
@@ -144,12 +113,6 @@ pub(crate) fn path_candidates(tokens: &[String], inspect_positional_paths: bool)
     candidates
 }
 
-// --------------------------------------------------------------------------
-// Option grammar
-// --------------------------------------------------------------------------
-
-/// Whether `token` spells the long `option`, whole or abbreviated, with or
-/// without an attached value.
 fn matches_long_option(token: &str, option: &str) -> bool {
     let name = token.split_once('=').map_or(token, |(name, _)| name);
     name == option || (name.starts_with("--") && name != "--" && option.starts_with(name))
@@ -161,8 +124,6 @@ fn matches_any_long(token: &str, options: &[&str]) -> bool {
         .any(|option| matches_long_option(token, option))
 }
 
-/// Whether a short cluster reaches one of `options` before an option that
-/// takes the rest of the cluster as its value.
 fn contains_short_option(token: &str, options: &[char], value_options: &[char]) -> bool {
     if !token.starts_with('-') || token.starts_with("--") {
         return false;
@@ -178,14 +139,12 @@ fn contains_short_option(token: &str, options: &[char], value_options: &[char]) 
     false
 }
 
-/// The tokens before a `--`.
 fn option_tokens(args: &[String]) -> &[String] {
     args.iter()
         .position(|token| token == "--")
         .map_or(args, |end| &args[..end])
 }
 
-/// The values the long `options` carry, attached or in the next token.
 fn long_option_values(args: &[String], options: &[&str]) -> Vec<String> {
     let tokens = option_tokens(args);
     let mut values = Vec::new();
@@ -206,8 +165,6 @@ fn long_option_values(args: &[String], options: &[&str]) -> Vec<String> {
     values
 }
 
-/// The values the short `options` carry, the rest of the cluster or the next
-/// token.
 fn short_option_values(args: &[String], options: &[char], value_options: &[char]) -> Vec<String> {
     let tokens = option_tokens(args);
     let mut values = Vec::new();
@@ -234,14 +191,9 @@ fn short_option_values(args: &[String], options: &[char], value_options: &[char]
     values
 }
 
-/// Python's `str.isdigit` on ASCII text: non-empty and digits only.
 fn is_digits(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|character| character.is_ascii_digit())
 }
-
-// --------------------------------------------------------------------------
-// Per-program policies
-// --------------------------------------------------------------------------
 
 fn sort_policy(args: &[String]) -> CommandPolicy {
     let writes = [
@@ -321,8 +273,6 @@ fn du_policy(args: &[String]) -> CommandPolicy {
     }
 }
 
-/// For one short `date` cluster: whether it holds `-j`, whether it holds
-/// `-f`, and whether its last option takes the next token as its value.
 fn date_short_option_state(token: &str) -> (bool, bool, bool) {
     let cluster = token.chars().collect::<Vec<_>>();
     let mut no_set = false;
@@ -340,7 +290,6 @@ fn date_short_option_state(token: &str) -> (bool, bool, bool) {
     (no_set, input_format, false)
 }
 
-/// BSD's positional clock setter, `[[[[[cc]yy]mm]dd]HH]MM[.ss]`.
 fn matches_bsd_date_setting_operand(value: &str) -> bool {
     let (date, seconds) = match value.split_once('.') {
         Some((date, seconds)) => (date, Some(seconds)),
@@ -351,7 +300,6 @@ fn matches_bsd_date_setting_operand(value: &str) -> bool {
         && seconds.is_none_or(|seconds| seconds.chars().count() == 2 && is_digits(seconds))
 }
 
-/// Whether a `date` call sets the clock through a BSD positional operand.
 fn date_has_setting_operand(args: &[String]) -> bool {
     let mut no_set = false;
     let mut input_format = false;
@@ -442,8 +390,6 @@ fn checksum_policy(args: &[String]) -> CommandPolicy {
 }
 
 fn tree_policy(args: &[String]) -> CommandPolicy {
-    // tree resumes scanning a cluster after an option that took a value, so
-    // any `o` in a short cluster reaches the output-file option.
     let requires_approval = option_tokens(args).iter().any(|token| {
         matches_long_option(token, "--output")
             || (token.starts_with('-') && !token.starts_with("--") && token[1..].contains('o'))
@@ -485,8 +431,6 @@ fn git_policy(args: &[String]) -> CommandPolicy {
         requires_approval,
         inspect_positional_paths: subcommand == "diff"
             && options.iter().any(|token| token == "--no-index"),
-        // A plain reader stays granted in an ordinary repository; the resolver
-        // reads the repository's own configuration before it grants.
         inspect_git_repository: true,
         option_path_values: option_paths,
     }
@@ -532,15 +476,9 @@ fn uniq_policy(args: &[String]) -> CommandPolicy {
         }
         positional += 1;
     }
-    // A second operand is the output file uniq writes.
     CommandPolicy::asking(positional >= 2)
 }
 
-// --------------------------------------------------------------------------
-// less and more
-// --------------------------------------------------------------------------
-
-/// The long options that take a value in the next token.
 const LESS_LONG_VALUE_OPTIONS: [&str; 23] = [
     "--autosave",
     "--buffers",
@@ -567,7 +505,6 @@ const LESS_LONG_VALUE_OPTIONS: [&str; 23] = [
     "--window",
 ];
 
-/// The long options that write a file, run a command or load key bindings.
 const LESS_APPROVAL_LONG_OPTIONS: [&str; 9] = [
     "--autosave",
     "--cmd",
@@ -607,7 +544,6 @@ fn is_less_long_string_value_option(option: &str) -> bool {
         .any(|candidate| matches_long_option(option, candidate))
 }
 
-/// A resumed option text, read as a short cluster when it has no sign.
 fn resumed_requires_approval(suffix: &str) -> bool {
     let suffix = if suffix.starts_with(['-', '+']) {
         suffix.to_owned()
@@ -644,7 +580,6 @@ fn less_startup_requires_approval(token: &str) -> bool {
     less_string_value_requires_approval(&command[1..])
 }
 
-/// Whether what follows a numeric value, where less resumes parsing, asks.
 fn less_numeric_value_requires_approval(value: &str) -> bool {
     let characters = value.chars().collect::<Vec<_>>();
     let mut index = 0;
@@ -663,7 +598,6 @@ fn less_numeric_value_requires_approval(value: &str) -> bool {
     !suffix.is_empty() && resumed_requires_approval(&suffix)
 }
 
-/// Whether what follows the `$` that ends an attached string value asks.
 fn less_string_value_requires_approval(value: &str) -> bool {
     match value.split_once('$') {
         Some((_, suffix)) if !suffix.is_empty() => resumed_requires_approval(suffix),
@@ -684,13 +618,9 @@ fn less_long_option_requires_approval(token: &str) -> bool {
     if is_less_long_string_value_option(option) {
         return less_string_value_requires_approval(attached);
     }
-    // A string option a newer less adds shares the `$` terminator grammar, so
-    // a risky resumed suffix asks before the option is in the table.
     attached.contains('$') && less_string_value_requires_approval(attached)
 }
 
-/// For one short cluster: whether it asks, and whether it takes the next
-/// token as its value.
 fn less_short_option_action(token: &str) -> (bool, bool) {
     let characters = token.chars().collect::<Vec<_>>();
     let mut index = 1;
@@ -767,8 +697,6 @@ fn less_policy(args: &[String]) -> CommandPolicy {
                 if less_long_option_requires_approval(&normalized) {
                     return CommandPolicy::asking(true);
                 }
-                // Only an exact spelling hides the next token: an abbreviation
-                // or an option an older less does not know leaves it exposed.
                 if !normalized.contains('=')
                     && LESS_LONG_VALUE_OPTIONS.contains(&normalized.as_str())
                 {

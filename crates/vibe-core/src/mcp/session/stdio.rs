@@ -1,6 +1,3 @@
-//! The stdio transport: a server this client launches and speaks to over its
-//! standard streams, one JSON-RPC message per line.
-
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,12 +13,8 @@ use super::{Inbound, SessionError};
 use crate::child::{ChildGroup, Rung};
 use crate::observability::{LogLevel, log};
 
-/// SDK `PROCESS_TERMINATION_TIMEOUT`: how long a stdio server has to exit once
-/// its input closes before it is terminated.
 const PROCESS_TERMINATION_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// SDK `DEFAULT_INHERITED_ENV_VARS`: the only variables a stdio server inherits
-/// from this process, beside the ones its entry declares.
 #[cfg(not(windows))]
 const INHERITED_ENVIRONMENT: &[&str] = &["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"];
 #[cfg(windows)]
@@ -77,8 +70,6 @@ impl StdioChannel {
         let reader = tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                // SDK `stdio_client` hands a line that is not JSON-RPC to the
-                // session as an exception, which the client session ignores.
                 let Ok(value) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
@@ -109,9 +100,6 @@ impl StdioChannel {
     }
 
     pub(super) async fn close(mut self) {
-        // Closing input is the protocol's shutdown signal; SDK `stdio_client`
-        // then waits for the exit and terminates the tree only after its
-        // grace period.
         self.stdin.take();
         let _ = self
             .child
@@ -138,13 +126,6 @@ impl Drop for StdioChannel {
     }
 }
 
-/// The program a stdio entry launches.
-///
-/// SDK `get_windows_executable_command` resolves a bare name through
-/// `shutil.which` on Windows, which is what starts `npx` as the `npx.cmd`
-/// shim npm installs; `CreateProcess` alone only tries `npx.exe`. A name with
-/// a directory or an extension is used as written, and off Windows the spawn
-/// searches `PATH` itself.
 pub(super) fn stdio_program(program: &str) -> Result<PathBuf, SessionError> {
     let written = Path::new(program);
     if !cfg!(windows) || written.components().count() > 1 || written.extension().is_some() {
@@ -158,12 +139,6 @@ pub(super) fn stdio_program(program: &str) -> Result<PathBuf, SessionError> {
     })
 }
 
-/// Why `program` did not start, naming the argument std refused to hand a
-/// batch script.
-///
-/// `CreateProcess` runs a `.bat` or `.cmd` file through `cmd.exe`, so std
-/// escapes its arguments for that parser and refuses, with `InvalidInput`,
-/// one it cannot escape (a line break would end the command line early).
 fn launch_failure(program: &Path, arguments: &[String], error: &io::Error) -> String {
     let batch = program.extension().is_some_and(|extension| {
         extension.eq_ignore_ascii_case("bat") || extension.eq_ignore_ascii_case("cmd")
@@ -200,9 +175,6 @@ fn inherited_environment() -> Vec<(&'static str, String)> {
         .collect()
 }
 
-/// Reference `_stderr_logger_thread`: each line the server writes to stderr
-/// goes to the debug log, decoded the console's way and trimmed, blank lines
-/// dropped.
 async fn drain(stderr: ChildStderr) {
     let mut lines = BufReader::new(stderr).split(b'\n');
     while let Ok(Some(line)) = lines.next_segment().await {

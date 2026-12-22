@@ -1,20 +1,11 @@
-//! How a discovery or a call of one server is authorized, and what the
-//! registry records when it cannot be.
-
 use super::*;
 
-/// What an authorized operation came to.
 pub(super) enum Authorized<T> {
-    /// The server's answer, and the snapshot whose credential it accepted.
     Done(T, McpAuthorizationSnapshot),
-    /// The server refused every credential it was offered.
     Refused(McpAuthorizationRequired),
-    /// The operation failed for another reason.
     Failed(McpError),
 }
 
-/// Reference `_resolve_authorization`: the headers a discovery or a call of
-/// this server uses, or why it has none.
 pub(super) async fn resolve_authorization(
     config: &McpServerConfig,
     setup: Option<&AuthorizationSetup>,
@@ -36,8 +27,6 @@ pub(super) async fn resolve_authorization(
             McpAuthorization::Snapshot(snapshot) => Ok((snapshot, reference.clone())),
         };
     }
-    // A registry nobody configured connects with what the entry declares, as
-    // the reference's does, and has nothing to sign an OAuth entry in with.
     let kind = authorization_kind(config);
     let reference = McpAuthorizationRef {
         server_name: config.alias.clone(),
@@ -62,13 +51,6 @@ pub(super) async fn resolve_authorization(
     ))
 }
 
-/// Runs `operation` with `snapshot`'s headers, and when the server refuses
-/// them, rejects the credential and retries once with its replacement:
-/// reference `_reject_and_retry_discovery` for a discovery and
-/// `_call_authorized` for a call.
-///
-/// Without a setup there is nothing to reject the credential to, so the one
-/// refused is what the requirement reports.
 pub(super) async fn authorized<'a, T>(
     setup: Option<&AuthorizationSetup>,
     reference: &McpAuthorizationRef,
@@ -108,7 +90,6 @@ pub(super) async fn authorized<'a, T>(
     Authorized::Refused(required_result(replacement, &snapshot.connection_revision))
 }
 
-/// Reference `authorization_required_result`.
 fn required_result(
     result: McpAuthorization,
     observed_connection_revision: &str,
@@ -123,7 +104,6 @@ fn required_result(
     }
 }
 
-/// Reference `_publish_authorization_required`, from a discovery or a call.
 pub(super) async fn publish_required(
     state: &Mutex<McpRegistryState>,
     setup: Option<&AuthorizationSetup>,

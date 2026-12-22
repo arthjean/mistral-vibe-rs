@@ -1,6 +1,3 @@
-//! MCP naming, addressing and decoding, exercised through the store that reads
-//! and writes the entries rather than through the helpers alone.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
@@ -17,8 +14,6 @@ use crate::mcp::{
 
 const WORKSPACE: &str = "/workspace";
 
-/// Loads `document` as the user configuration and decodes its servers, which is
-/// the path every reader of `mcp_servers` takes.
 fn servers(document: &str) -> Result<Vec<McpServerConfig>, ConfigError> {
     let (_temporary, store) = store_with(document);
     store.load()?.mcp_servers(Path::new(WORKSPACE))
@@ -69,10 +64,6 @@ fn message(error: &ConfigError) -> String {
     error.to_string()
 }
 
-// --------------------------------------------------------------------------
-// US-074: URLs
-// --------------------------------------------------------------------------
-
 #[test]
 fn normalization_lowercases_drops_the_default_port_and_keeps_ipv6_bracketed() {
     assert_eq!(
@@ -119,8 +110,6 @@ fn plaintext_http_is_refused_unless_it_cannot_leave_the_machine() {
     assert!(message(&error).contains("https"));
 }
 
-/// Every rejection names the defect, and none echoes the URL, so a credential
-/// spelled into one never reaches a log line.
 #[test]
 fn every_malformed_url_is_refused_without_echoing_it() {
     let cases = [
@@ -166,10 +155,6 @@ url = "https://docs.example.com/mcp/"
         message(&error)
     );
 }
-
-// --------------------------------------------------------------------------
-// US-075: names
-// --------------------------------------------------------------------------
 
 #[test]
 fn a_name_keeps_only_letters_digits_underscores_and_hyphens() {
@@ -231,10 +216,6 @@ fn an_explicitly_requested_name_is_refused_rather_than_renamed() {
         .expect_err("a name that normalizes to nothing is refused");
     assert!(message(&empty).contains("letter or digit"));
 }
-
-// --------------------------------------------------------------------------
-// US-076: transports and auth
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_three_reference_transports_decode_and_anything_else_is_refused() {
@@ -344,8 +325,6 @@ type = "static"
     }
 }
 
-/// A format spec is a replacement field the substring test would miss, and the
-/// reference accepts it because it still names the token.
 #[test]
 fn a_token_placeholder_carrying_a_format_spec_is_accepted() {
     let server = only_server(
@@ -456,8 +435,6 @@ type = "oauth"
     }
 }
 
-/// The token is read when the request is made, and an explicit header of the
-/// same name wins, compared the way HTTP compares header names.
 #[test]
 fn the_token_header_is_added_unless_the_entry_already_carries_one() {
     let server = only_server(
@@ -568,14 +545,10 @@ disabled_tools = ["search"]
     assert!(!declared.sampling_enabled);
 }
 
-/// What a persisted entry keeps is proved by writing one and reading it back,
-/// because a configuration shared between two clients depends on that trip.
 #[test]
 fn a_persisted_server_round_trips_through_the_file_it_was_written_to() {
     let (_temporary, store) = store_with("");
     let mut server = remote("docs", "https://docs.example/mcp");
-    // An OAuth entry declares no headers of its own: the bearer token is put on
-    // the request when the login completes, and never persisted.
     server.transport = McpTransportConfig::Http {
         url: Url::parse("https://docs.example/mcp").expect("fixture URL"),
         headers: BTreeMap::new(),
@@ -595,8 +568,6 @@ fn a_persisted_server_round_trips_through_the_file_it_was_written_to() {
         .mcp_servers(Path::new(WORKSPACE))
         .expect("the entry decodes");
 
-    // Decoding records the entry as written, which is what the reference
-    // fingerprints.
     server.declared = Some(McpDeclared {
         url: Some("https://docs.example/mcp".to_owned()),
         ..McpDeclared::default()
@@ -632,8 +603,6 @@ fn a_static_auth_entry_round_trips_without_the_defaults_it_never_set() {
         .expect("the configuration reloads")
         .mcp_servers(Path::new(WORKSPACE))
         .expect("the entry decodes");
-    // Decoding records the entry as written, which is what the reference
-    // fingerprints.
     server.declared = Some(McpDeclared {
         url: Some("https://docs.example/mcp".to_owned()),
         ..McpDeclared::default()
@@ -685,8 +654,6 @@ url = "https://issues.example/mcp"
     assert_eq!(remaining[0].alias, "issues");
 }
 
-/// A reader only ever sees the normalized alias, so a write addressed with it
-/// has to find the entry it came from, whatever spelling the file holds.
 #[test]
 fn an_entry_written_under_a_raw_name_is_addressed_by_its_normalized_alias() {
     let (_temporary, store) = store_with(

@@ -1,18 +1,9 @@
-//! The layer a runtime discovery pass composes.
-//!
-//! Reference `DiscoveredConfigLayer`, whose position `build_default_orchestrator`
-//! documents: above the schema defaults, below the selected file. What it holds
-//! is a property of the running process, so the layer is proved through the real
-//! load rather than through a fixture file.
-
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::registry::default_document;
 use super::*;
 
-/// A store over the shipped defaults whose discovery pass answers with
-/// `discovered`, with `user` written to the selected file.
 fn stack(
     discovered: Result<&str, &str>,
     user: &str,
@@ -65,8 +56,6 @@ fn the_discovered_layer_sits_above_the_defaults_and_below_the_selected_file() {
         [
             ConfigLayerKind::Defaults,
             ConfigLayerKind::Discovered,
-            // US-010: the assignment composes below the selected file, where
-            // reference `build_default_orchestrator` seats it.
             ConfigLayerKind::Experiments,
             ConfigLayerKind::UserToml,
             ConfigLayerKind::ProjectToml,
@@ -76,8 +65,6 @@ fn the_discovered_layer_sits_above_the_defaults_and_below_the_selected_file() {
             ConfigLayerKind::Admin,
         ]
     );
-    // The defaults ship `auto`; discovery overrides it because it composes on
-    // top of them.
     assert_eq!(default_document()["theme"].as_str(), Some("auto"));
     assert_eq!(snapshot.effective["theme"].as_str(), Some("nord"));
     assert_eq!(
@@ -95,8 +82,6 @@ fn a_file_the_operator_owns_wins_over_the_key_discovery_set() {
     let snapshot = snapshot.expect("the user override loads");
 
     assert_eq!(snapshot.effective["theme"].as_str(), Some("dracula"));
-    // `tools` deep-merges, so overriding one option leaves the rest of the
-    // discovered entry standing.
     let read_file = snapshot.effective["tools"]["read_file"]
         .as_table()
         .expect("the discovered tool entry survives");
@@ -157,8 +142,6 @@ fn a_failed_discovery_pass_empties_the_layer_and_is_reported_once_per_load() {
 
     assert!(layer(&first, ConfigLayerKind::Discovered).is_empty());
     assert_eq!(first.effective["theme"].as_str(), Some("nord"));
-    // One entry per snapshot, and the second load does not inherit the first
-    // one's, which is what a warning list carried across loads would do.
     assert_eq!(
         first.validation_warnings,
         ["Runtime discovery is unavailable: the tool catalog could not be enumerated"]
@@ -171,8 +154,6 @@ fn a_failed_discovery_pass_empties_the_layer_and_is_reported_once_per_load() {
     );
 }
 
-/// A client reading `config/read` renders where a value comes from, so the layer
-/// has to arrive under its own name in both lists the snapshot publishes.
 #[test]
 fn config_read_publishes_the_discovered_layer_under_its_own_name() {
     let (_temporary, snapshot) = stack(Ok("[tools.web_fetch]\ndefault_timeout = 30\n"), "");
@@ -190,8 +171,6 @@ fn config_read_publishes_the_discovered_layer_under_its_own_name() {
     );
 }
 
-/// The pass the binaries install: the settings every declared tool carries, in
-/// the shape the layer composes.
 #[test]
 fn every_declared_tool_publishes_the_settings_the_layer_carries() {
     let settings = crate::tools::config::ToolConfigResolver::new().discovered_document();
@@ -199,13 +178,7 @@ fn every_declared_tool_publishes_the_settings_the_layer_carries() {
 
     assert!(tools.contains_key("todo"), "{tools:?}");
     assert_eq!(tools["web_fetch"]["default_timeout"].as_integer(), Some(30));
-    // A tool declaring no limit still publishes the four keys every tool
-    // carries, so an operator can move its permission without reading the
-    // source.
     assert_eq!(tools["skill"]["permission"].as_str(), Some("always"));
-    // Reference `discover_tool_defaults` enumerates declarations rather than the
-    // surface a host publishes, so a tool that needs a credential and a family
-    // this platform never runs are both here.
     assert!(tools.contains_key("web_search"), "{tools:?}");
     assert!(tools.contains_key("powershell"), "{tools:?}");
 }

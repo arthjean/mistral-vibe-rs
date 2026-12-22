@@ -27,7 +27,6 @@ fn windows_reads_the_profile_and_never_home() {
         windows_home(&[("USERPROFILE", r"C:\Users\A")]),
         Ok(profile.join(".vibe"))
     );
-    // Git Bash exports `HOME`; the reference ignores it on Windows.
     assert_eq!(
         windows_home(&[("USERPROFILE", r"C:\Users\A"), ("HOME", "/c/other")]),
         Ok(profile.join(".vibe"))

@@ -1,6 +1,3 @@
-//! The session lifecycle over paths: what a request resolves to, and what a
-//! failed start takes back.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

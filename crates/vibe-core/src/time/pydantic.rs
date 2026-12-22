@@ -1,6 +1,3 @@
-//! Pydantic's `datetime` validation of a string (pydantic-core's `speedate`),
-//! the grammar a reference model field typed `datetime` reads a stamp with.
-
 use super::{Clock, FRACTION_SCALE, UtcTimestamp, byte_at, civil_instant, digits};
 
 pub(super) fn parse(value: &str) -> Option<UtcTimestamp> {

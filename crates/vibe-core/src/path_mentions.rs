@@ -5,21 +5,11 @@ use crate::images::ImageFormat;
 #[cfg(test)]
 mod path_mentions_tests;
 
-/// Whether `byte` can mark a path the composer rewrites into a mention: the
-/// reference's `/`, `~` and quotes, and on Windows the backslash every native
-/// path carries. Text without one skips the filesystem walk.
 #[must_use]
 pub const fn is_path_syntax(byte: u8) -> bool {
     matches!(byte, b'/' | b'~' | b'\'' | b'"') || (cfg!(windows) && byte == b'\\')
 }
 
-/// Normalizes a bracketed paste before it is inserted.
-///
-/// Reference `maybe_prepend_at_for_path`
-/// (`vibe/cli/textual_ui/widgets/chat_input/paste_path.py`): a paste whose
-/// non-blank lines are all existing absolute paths, of any type, becomes one
-/// mention per line joined by spaces; anything else keeps the bare image
-/// rewrite the text-changed hook applies.
 #[must_use]
 pub fn normalize_pasted_text(pasted: &str) -> String {
     let lines = pasted
@@ -39,9 +29,6 @@ pub fn normalize_pasted_text(pasted: &str) -> String {
     rewrite_bare_image_paths(pasted)
 }
 
-/// Normalizes the composer text after an edit: reference
-/// `rewrite_bare_image_paths_in_text`, the text-changed hook that recovers
-/// drag-and-drop in terminals without bracketed paste.
 #[must_use]
 pub fn normalize_typed_text(text: &str) -> String {
     rewrite_bare_image_paths(text)
@@ -59,12 +46,6 @@ fn pasted_path_mention(line: &str) -> Option<String> {
     (path.is_absolute() && path.exists()).then(|| format!("@{}", quote_path_if_needed(&candidate)))
 }
 
-/// Reference `build_path_prompt_payload`'s scan
-/// (`vibe/core/autocompletion/path_prompt.py`): every `@` that does not follow
-/// a letter, a digit or `_` opens a candidate, quoted or bare, and a candidate
-/// that `resolve` accepts is kept and skipped over. One it refuses, an empty
-/// one included, moves the scan a single character on, so an anchor inside a
-/// refused quoted candidate is still read.
 pub fn resolved_mentions<T>(
     text: &str,
     mut resolve: impl FnMut(&str) -> Option<T>,
@@ -87,7 +68,6 @@ pub fn resolved_mentions<T>(
     mentions
 }
 
-/// Reference `_is_path_anchor`.
 fn is_path_anchor(characters: &[char], position: usize) -> bool {
     if characters.get(position) != Some(&'@') {
         return false;
@@ -98,8 +78,6 @@ fn is_path_anchor(characters: &[char], position: usize) -> bool {
             .is_some_and(|previous| previous.is_alphanumeric() || *previous == '_')
 }
 
-/// Reference `_extract_candidate`: a quoted candidate, or the run of path
-/// characters, and the position after it.
 fn extract_candidate(characters: &[char], start: usize) -> Option<(String, usize)> {
     let head = *characters.get(start)?;
     if matches!(head, '\'' | '"') {
@@ -112,9 +90,6 @@ fn extract_candidate(characters: &[char], start: usize) -> Option<(String, usize
     (end > start).then(|| (characters[start..end].iter().collect(), end))
 }
 
-/// Reference `_extract_quoted_candidate`: everything up to the closing quote,
-/// with a backslash before the quote character standing for the quote itself.
-/// An unterminated quote is no candidate.
 fn extract_quoted_candidate(
     characters: &[char],
     start: usize,
@@ -164,8 +139,6 @@ fn candidate_path(workspace: &Path, candidate: &str) -> PathBuf {
     }
 }
 
-/// A path token in pasted or typed text: a quoted run, or an absolute or
-/// home-relative path whose escaped spaces are kept.
 fn scan_pasted_path(text: &str, start: usize) -> Option<(String, usize)> {
     let head = text.get(start..)?.chars().next()?;
     if matches!(head, '\'' | '"') {
@@ -209,9 +182,6 @@ fn unescaped_path_candidate(value: &str) -> String {
                 .map(|inner| (Some(quote), inner))
         })
         .unwrap_or((None, value));
-    // Reference `_unescape_spaces` leaves Windows paths as typed. A terminal
-    // that quotes a dropped path for PowerShell, as Paneflow does, doubles an
-    // apostrophe inside single quotes.
     if cfg!(windows) {
         if quote == Some('\'') {
             unquoted.replace("''", "'")
@@ -228,13 +198,6 @@ fn is_image_file(candidate: &str) -> bool {
     path.is_absolute() && ImageFormat::from_path(&path).is_some() && path.is_file()
 }
 
-/// Reference `_quote_if_needed`: a path made only of alphanumerics and the
-/// unquoted mention characters stays bare; otherwise it takes the first quote
-/// it does not contain, escaping single quotes when it contains both.
-///
-/// A Windows-rooted path is always quoted: a drive carries a colon no bare
-/// mention reads, and a UNC share is quoted alike so every native path a drop
-/// or a paste inserts reads the same way.
 fn quote_path_if_needed(path: &str) -> String {
     if path.chars().all(is_mention_path_character) && !opens_windows_root(path) {
         return path.to_owned();
@@ -273,10 +236,6 @@ fn rewrite_bare_image_paths(text: &str) -> String {
     output
 }
 
-/// Whether `text` opens with a Windows root a bare path starts from: a drive
-/// (`C:\`, `C:/`) or a UNC share (`\\server`). Reference `_extract_path_token`
-/// starts one from `/` and `~` only, which on Windows leaves a typed native
-/// path as text.
 fn opens_windows_root(text: &str) -> bool {
     cfg!(windows)
         && match text.as_bytes() {

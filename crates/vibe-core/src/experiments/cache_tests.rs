@@ -1,10 +1,3 @@
-//! What the eval cache reads, what it refuses and the file it leaves behind.
-//!
-//! The `evalCache` family of
-//! [`experiments_parity_tests`](crate::experiments_parity_tests) holds the
-//! layout against the reference's own writes; this module covers the edges a
-//! corpus case states less directly.
-
 use std::fs;
 
 use toml::Table;
@@ -219,10 +212,6 @@ fn an_entry_that_does_not_read_is_not_applied() {
     );
 }
 
-/// A file that is not UTF-8 reads as no entry and is replaced by the next
-/// store. The reference raises `UnicodeDecodeError` out of `_read_entries`
-/// here, which its session build does not catch; the ledger in
-/// `docs/parity.md` keeps this answer on purpose.
 #[test]
 fn a_file_that_is_not_utf8_reads_as_empty_and_is_replaced() {
     let home = tempfile::tempdir().expect("a vibe home");

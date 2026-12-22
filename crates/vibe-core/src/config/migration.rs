@@ -1,29 +1,11 @@
-//! Bringing a configuration file written by an older client forward.
-//!
-//! Reference `vibe/core/config/_migration.py` runs six migrations over each
-//! writable TOML layer before the first merge: the bash allowlist repair, the
-//! one-shot read-only command sync recorded in `applied_migrations`, the model
-//! renames, the removed `devstral-small` entry, the `read`/`search_replace`
-//! tool rename with its option transfer, and the agent renames. They run in
-//! that order and each reports whether it changed the document, so a file that
-//! needs nothing is never rewritten.
-//!
-//! Command names and migration identifiers are behavioral observations taken
-//! from the pinned reference, not authored prose.
-
 use toml::{Table, Value};
 
 use crate::platform::Platform;
 
-/// The one-shot identifier recorded in `applied_migrations` once the default
-/// read-only commands have been unioned into an existing allowlist.
 pub const BASH_READ_ONLY_MIGRATION: &str = "bash_read_only_defaults_v1";
 
-/// Maps a retired tool name to its successor. Each successor took over its
-/// predecessor's role, so settings stored under a retired name are carried over.
 const RENAMED_TOOLS: [(&str, &str); 2] = [("read", "read_file"), ("search_replace", "edit")];
 
-/// Options the old tool carried that the new one does not, dropped on transfer.
 const DROPPED_TOOL_OPTIONS: [(&str, &[&str]); 1] =
     [("edit", &["max_content_size", "create_backup"])];
 
@@ -74,7 +56,6 @@ const READ_ONLY_COMMANDS_POSIX: [&str; 37] = [
     "which",
 ];
 
-/// The commands the reference allowlists as read-only for `platform`.
 #[must_use]
 pub fn default_read_only_commands(platform: Platform) -> Vec<&'static str> {
     match platform {
@@ -83,7 +64,6 @@ pub fn default_read_only_commands(platform: Platform) -> Vec<&'static str> {
     }
 }
 
-/// The platform whose command set this process migrates against.
 #[must_use]
 pub const fn host_platform() -> Platform {
     if cfg!(windows) {
@@ -93,8 +73,6 @@ pub const fn host_platform() -> Platform {
     }
 }
 
-/// Applies every migration to `document` in order, and reports whether any of
-/// them changed it. Reference `migrate_config`.
 pub fn migrate_document(document: &mut Table) -> bool {
     let platform = host_platform();
     let mut changed = migrate_bash_allowlist(document);
@@ -106,8 +84,6 @@ pub fn migrate_document(document: &mut Table) -> bool {
     changed
 }
 
-/// Adds `find` to the bash allowlist and strips any trailing wildcard.
-/// Reference `_migrate_bash_allowlist`.
 fn migrate_bash_allowlist(document: &mut Table) -> bool {
     let Some(allowlist) = bash_allowlist_mut(document) else {
         return false;
@@ -117,7 +93,6 @@ fn migrate_bash_allowlist(document: &mut Table) -> bool {
         .filter_map(|entry| entry.as_str().map(str::to_owned))
         .collect();
     if entries.len() != allowlist.len() {
-        // A non-string entry is not something this migration can reason about.
         return false;
     }
     let mut changed = false;
@@ -146,9 +121,6 @@ fn migrate_bash_allowlist(document: &mut Table) -> bool {
     changed
 }
 
-/// Unions the default read-only commands into an existing allowlist once, and
-/// records the identifier so a later run leaves the list alone. Reference
-/// `_migrate_bash_read_only`.
 fn migrate_bash_read_only(document: &mut Table, platform: Platform) -> bool {
     let Some(allowlist) = bash_allowlist_mut(document) else {
         return false;
@@ -187,9 +159,6 @@ fn migrate_bash_read_only(document: &mut Table, platform: Platform) -> bool {
     true
 }
 
-/// Renames the `devstral-2` alias and brings its pricing and thinking level
-/// forward, rekeying an alias-keyed map and repointing `active_model`.
-/// Reference `_migrate_model_renames`.
 fn migrate_model_renames(document: &mut Table) -> bool {
     let mut changed = false;
     let mut rekey = false;
@@ -229,8 +198,6 @@ fn migrate_model_renames(document: &mut Table) -> bool {
     changed
 }
 
-/// Migrates one model entry, reporting whether it changed and whether the entry
-/// carried the alias a keyed map has to rename.
 fn migrate_model_entry(model: &mut Table) -> (bool, bool) {
     let named = model
         .get("name")
@@ -269,9 +236,6 @@ fn migrate_model_entry(model: &mut Table) -> (bool, bool) {
     (changed, renamed)
 }
 
-/// Moves settings from the old tool names to the new ones and rewrites the
-/// names inside the enable and disable lists. Reference
-/// `_migrate_renamed_tools`.
 fn migrate_renamed_tools(document: &mut Table) -> bool {
     let mut changed = false;
     if let Some(Value::Table(tools)) = document.get_mut("tools") {
@@ -280,8 +244,6 @@ fn migrate_renamed_tools(document: &mut Table) -> bool {
                 continue;
             };
             changed = true;
-            // An already-present new key wins: the operator configured it
-            // deliberately and the old one is dropped rather than merged.
             if tools.contains_key(new) {
                 continue;
             }
@@ -316,10 +278,6 @@ fn migrate_renamed_tools(document: &mut Table) -> bool {
     changed
 }
 
-/// Drops the incomplete `devstral-small` overrides its removal from the
-/// default models left behind: an entry without its own `name` and `provider`
-/// leaned on the default layer and no longer validates. A complete entry is
-/// kept. Reference `_migrate_removed_devstral_small`.
 fn migrate_removed_devstral_small(document: &mut Table) -> bool {
     const ALIAS: &str = "devstral-small";
     const NAME: &str = "devstral-small-latest";
@@ -366,15 +324,10 @@ fn migrate_removed_devstral_small(document: &mut Table) -> bool {
     dropped
 }
 
-/// Builtin agents published under another name since, old name first.
 const RENAMED_AGENTS: [(&str, &str); 1] = [("default", "ask")];
 
-/// The fields that name agents.
 const AGENT_LIST_FIELDS: [&str; 3] = ["enabled_agents", "disabled_agents", "installed_agents"];
 
-/// Rewrites the renamed builtin agents wherever a field names one, and keeps a
-/// configuration whose filters exclude the new default on the renamed agent
-/// it used to fall back to. Reference `_migrate_renamed_agents`.
 fn migrate_renamed_agents(document: &mut Table) -> bool {
     let renamed = |name: &str| {
         RENAMED_AGENTS
@@ -411,9 +364,6 @@ fn migrate_renamed_agents(document: &mut Table) -> bool {
     changed
 }
 
-/// Whether the agent filters leave `agent` out: a non-empty enable list that
-/// does not match it, or else a disable list that does. Reference
-/// `AgentManager._is_agent_available` reads the two lists the same way.
 #[must_use]
 pub fn agent_filters_exclude(document: &Table, agent: &str) -> bool {
     let patterns = |field: &str| -> Option<Vec<String>> {

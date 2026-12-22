@@ -1,8 +1,3 @@
-//! Differential tests for the registry payload models, mirroring the
-//! behaviors `tests/skills/registry/test_models.py` asserts upstream: the
-//! dual spellings, the sanitizer rules, the name and description resolution
-//! chains and the asset decode outcomes.
-
 use serde_json::json;
 
 use super::models::{
@@ -57,8 +52,6 @@ fn the_sanitizer_collapses_trims_lowers_and_caps() {
     assert_eq!(sanitize_skill_name("UPPER123"), Some("upper123".to_owned()));
     assert_eq!(sanitize_skill_name(""), None);
     assert_eq!(sanitize_skill_name("!!!"), None);
-    // The cap truncates to 64 characters and re-trims a hyphen the cut
-    // exposed.
     let long = format!("{}-{}", "a".repeat(63), "b".repeat(10));
     assert_eq!(sanitize_skill_name(&long), Some("a".repeat(63)));
     assert_eq!(sanitize_skill_name(&"x".repeat(80)), Some("x".repeat(64)));
@@ -93,14 +86,10 @@ fn the_name_resolves_through_the_reference_chain() {
     .expect("the item parses");
     assert_eq!(title_only.resolved_name(), Some("title-here".to_owned()));
 
-    // The id fallback strips the id's hyphens, prefixes `skill-` and runs
-    // through the same sanitizer.
     let id_only: RegistrySkillItem =
         serde_json::from_value(json!({"skillId": "AB-12"})).expect("the item parses");
     assert_eq!(id_only.resolved_name(), Some("skill-ab12".to_owned()));
 
-    // No identifier of any kind resolves to nothing rather than to a
-    // generated placeholder.
     let nameless: RegistrySkillItem = serde_json::from_value(json!({})).expect("the item parses");
     assert_eq!(nameless.resolved_name(), None);
 }

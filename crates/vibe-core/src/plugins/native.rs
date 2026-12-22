@@ -1,16 +1,3 @@
-//! Discovering and reading the plugins installed for a session.
-//!
-//! Reference `PluginResolver` in `vibe/core/plugins/_native.py`. Three scopes
-//! are scanned, project roots first, then the user root, then the builtin
-//! roots, and a plugin name resolves to the highest scope that holds it. Each
-//! directory is detected as a native Agent Plugins 1.0 package or handed to
-//! the compatibility adapter of its foreign format. A broken plugin is dropped
-//! and reported, never fatal to the resolve.
-//!
-//! This module discovers the plugin directories and selects among them; each
-//! component a native package declares is read by its own child module, and
-//! `adapted` carries over what a foreign adapter produced.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -57,19 +44,14 @@ const RESERVED_NAMESPACES: [&str; 6] = [
 pub const VIBE_EXTENSION: &str = "ai.mistral.vibe";
 const VIBE_EXTENSION_DIRECTORY: &str = "ai.mistral.vibe";
 pub const MCP_SCHEMA: &str = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
-/// Where a translated skill's runtime file is recorded in its metadata.
 pub const RUNTIME_SKILL_PATH_METADATA: &str = "unified-harness.runtime-skill-path";
-/// Where a translated skill's translation kind is recorded in its metadata.
 pub const SKILL_TRANSLATION_METADATA: &str = "unified-harness.translation";
 #[expect(clippy::expect_used, reason = "compile-time constant pattern")]
 static COMPONENT_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$").expect("component name pattern compiles")
 });
-/// The agent type of every plugin agent: the only one a plugin document may
-/// declare. Reference `_PluginAgentDocument.agent_type`.
 pub const PLUGIN_AGENT_TYPE: &str = "subagent";
 
-/// One plugin that survived resolution. Reference `PluginDescriptor`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginDescriptor {
     pub name: String,
@@ -88,7 +70,6 @@ pub struct PluginDescriptor {
     pub author: Option<String>,
 }
 
-/// An MCP server a plugin declares. Reference `PluginMCPServerDefinition`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginMcpServerDefinition {
     pub plugin_name: String,
@@ -99,8 +80,6 @@ pub struct PluginMcpServerDefinition {
     pub config_file: PathBuf,
 }
 
-/// A knowledge folder a plugin publishes. Reference
-/// `PluginKnowledgeDefinition`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginKnowledgeDefinition {
     pub plugin_name: String,
@@ -115,8 +94,6 @@ pub struct PluginKnowledgeDefinition {
     pub runtime_entrypoint: PathBuf,
 }
 
-/// A subagent type a plugin declares. Reference `PluginAgentDefinition`, with
-/// the profile fields the snapshot and the catalog read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginAgentDefinition {
     pub plugin_name: String,
@@ -130,11 +107,9 @@ pub struct PluginAgentDefinition {
     pub overrides: Map<String, Value>,
 }
 
-/// A library a plugin vendors. Reference `PluginLibraryDefinition`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginLibraryDefinition {
     pub plugin_name: String,
-    /// `node` or `python`.
     pub language: String,
     pub alias: String,
     pub source_path: PathBuf,
@@ -142,8 +117,6 @@ pub struct PluginLibraryDefinition {
     pub config_file: PathBuf,
 }
 
-/// A managed connector a plugin requires. Reference
-/// `PluginConnectorDefinition`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginConnectorDefinition {
     pub plugin_name: String,
@@ -152,9 +125,6 @@ pub struct PluginConnectorDefinition {
     pub config_file: PathBuf,
 }
 
-/// A hook a plugin declares. Reference `RuntimeHookDefinition` for a plugin
-/// source, whose visibility is always `private`: a plugin hook is never
-/// targeted by name from outside.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuntimeHookDefinition {
     pub config: HookConfig,
@@ -168,8 +138,6 @@ pub struct RuntimeHookDefinition {
     pub config_file: PathBuf,
 }
 
-/// The source a plugin hook runs under. Reference `HookSource.PROJECT_PLUGIN`
-/// and `HookSource.GLOBAL_PLUGIN`: a built-in plugin's hooks count as global.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginHookSource {
     ProjectPlugin,
@@ -193,8 +161,6 @@ impl PluginHookSource {
     }
 }
 
-/// A component a foreign adapter could not carry, attributed to its plugin.
-/// Reference `PluginUnsupportedComponent`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginUnsupportedComponent {
     pub plugin_name: String,
@@ -204,11 +170,9 @@ pub struct PluginUnsupportedComponent {
     pub reason: String,
 }
 
-/// Everything one resolve produced. Reference `ResolvedPluginSet`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ResolvedPluginSet {
     pub plugins: Vec<PluginDescriptor>,
-    /// Keyed by `namespace:name`, in plugin order then discovery order.
     pub skills: Vec<(String, SkillDefinition)>,
     pub mcp_servers: Vec<PluginMcpServerDefinition>,
     pub runtime_hooks: Vec<RuntimeHookDefinition>,
@@ -220,30 +184,21 @@ pub struct ResolvedPluginSet {
     pub unsupported_components: Vec<PluginUnsupportedComponent>,
 }
 
-/// Validates a plugin agent's overrides against the session configuration.
-/// Reference `apply_profile_overrides` on a copy of the orchestrator.
 pub type AgentOverridesCheck = Arc<dyn Fn(&Map<String, Value>) -> Result<(), String> + Send + Sync>;
 
-/// Where a resolve reads from. Reference `PluginResolver.__init__`.
 #[derive(Clone, Default)]
 pub struct PluginResolver {
     pub project_roots: Vec<PathBuf>,
     pub user_roots: Vec<PathBuf>,
-    /// Plugin directories named outright, skipping discovery, each scoped by
-    /// `plugin_scopes` on its resolved path (`project` when absent).
     pub plugin_dirs: Vec<PathBuf>,
     pub builtin_roots: Vec<PathBuf>,
     pub plugin_scopes: HashMap<PathBuf, SkillScope>,
     pub data_root_base: Option<PathBuf>,
-    /// The names configured MCP servers hold. Set when a configuration backs
-    /// the resolve, which is what lets a plugin server sharing one be dropped.
     pub configured_mcp_names: Option<BTreeSet<String>>,
     pub agent_overrides_check: Option<AgentOverridesCheck>,
-    /// The vibe home, which a Kimi Code hook reads as `KIMI_CODE_HOME`.
     pub vibe_home: PathBuf,
 }
 
-/// One plugin loaded from its directory, before cross-plugin selection.
 #[derive(Debug, Clone)]
 struct Candidate {
     descriptor: PluginDescriptor,
@@ -264,7 +219,6 @@ struct Resolve<'a> {
 }
 
 impl PluginResolver {
-    /// Resolves every installed plugin. Reference `PluginResolver.resolve`.
     #[must_use]
     pub fn resolve(&self) -> ResolvedPluginSet {
         let mut state = Resolve {

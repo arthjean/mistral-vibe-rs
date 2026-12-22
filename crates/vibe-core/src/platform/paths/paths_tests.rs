@@ -37,8 +37,6 @@ fn a_missing_tail_resolves_lexically_under_its_existing_prefix() {
 #[cfg(windows)]
 #[test]
 fn a_path_a_plain_spelling_cannot_name_keeps_its_prefix() {
-    // A UNC share and a reserved device name mean something else without the
-    // prefix, so both stay verbatim and stay usable.
     for kept in [r"\\?\UNC\server\share\file.txt", r"\\?\C:\work\con.txt"] {
         assert_eq!(simplified(Path::new(kept)), Path::new(kept));
     }
@@ -65,7 +63,6 @@ fn a_non_unicode_path_keeps_its_prefix() {
     use std::os::windows::ffi::OsStringExt;
     use std::path::PathBuf;
 
-    // An unpaired surrogate: valid on NTFS, not representable as UTF-8.
     let mut wide = r"\\?\C:\work\".encode_utf16().collect::<Vec<_>>();
     wide.push(0xD800);
     let path = PathBuf::from(OsString::from_wide(&wide));

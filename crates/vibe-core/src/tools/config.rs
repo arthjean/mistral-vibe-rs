@@ -1,26 +1,3 @@
-//! The configuration one tool resolves, composed the way the reference
-//! composes it.
-//!
-//! Reference `ToolManager.get_tool_config` (`vibe/core/tools/manager.py:620`)
-//! merges three things into the `BaseToolConfig` subclass a tool declares: the
-//! class defaults, the `tools.<name>` table an operator writes, and the session
-//! permission override `PermissionStore.get_tool_permission` answers with. A
-//! tool then reads its limits off that object at every call, which is why a
-//! handler here holds a [`ToolConfigResolver`] rather than a value: an operator
-//! who raises a budget between two turns is obeyed on the second one without
-//! the surface being registered again.
-//!
-//! [`DECLARATIONS`] is the declaration half. It carries the 26 tool classes the
-//! reference enumerates through `ToolManager.discover_tool_defaults`, the 22
-//! distinct keys they draw from and the 146 `(tool, key)` pairs that enumeration
-//! returns, all replayed against the committed corpus by
-//! `crate::tools::config_parity_tests`.
-//!
-//! Three of those defaults are host-dependent upstream: the shell allowlist,
-//! denylist and standalone denylist are composed from `uses_posix_shell()`, so
-//! they are declared here as the two branches the reference composes and
-//! selected by [`ToolConfigResolver::with_posix_shell`].
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -45,25 +22,10 @@ pub use lists::{
     shell_allowlist, shell_denylist, shell_denylist_standalone, shell_read_only_commands,
 };
 
-/// The `tools` table an operator writes settings into, and the key every
-/// resolved document is addressed under.
 pub const TOOL_SETTINGS_KEY: &str = "tools";
 
-/// The configuration field selecting the managed shell family, reference
-/// `managed_shell_tools_enabled`.
 const MANAGED_SHELL_KEY: &str = "managed_shell_tools_enabled";
 
-// --------------------------------------------------------------------------
-// A resolved configuration
-// --------------------------------------------------------------------------
-
-/// One tool's configuration, composed from its declared defaults, the
-/// `tools.<name>` table and the session permission override.
-///
-/// A key the tool does not declare is carried rather than dropped, which is the
-/// divergence [`crate::config::ConfigSnapshot::unregistered_keys`] already
-/// records for the document as a whole: a setting written by a newer client
-/// survives a round trip through this one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedToolConfig {
     values: BTreeMap<String, Value>,
@@ -72,13 +34,11 @@ pub struct ResolvedToolConfig {
 }
 
 impl ResolvedToolConfig {
-    /// The value carried under `key`, declared or not.
     #[must_use]
     pub fn value(&self, key: &str) -> Option<&Value> {
         self.values.get(key)
     }
 
-    /// The keys carried under this tool that no declaration covers.
     #[must_use]
     pub fn undeclared_keys(&self) -> Vec<&str> {
         self.values
@@ -88,7 +48,6 @@ impl ResolvedToolConfig {
             .collect()
     }
 
-    /// The document this configuration composes, in key order.
     #[must_use]
     pub fn into_table(self) -> Table {
         self.values.into_iter().collect()
@@ -135,8 +94,6 @@ impl ResolvedToolConfig {
             .unwrap_or_default()
     }
 
-    /// A whole-number key, as the count or byte budget a caller compares
-    /// against.
     #[must_use]
     pub fn count(&self, key: &str) -> usize {
         usize::try_from(self.integer(key)).unwrap_or(usize::MAX)
@@ -150,13 +107,11 @@ impl ResolvedToolConfig {
             .unwrap_or_default()
     }
 
-    /// A whole number of seconds, as the timeout a caller waits out.
     #[must_use]
     pub fn duration_seconds(&self, key: &str) -> u64 {
         u64::try_from(self.integer(key)).unwrap_or(0)
     }
 
-    /// A fractional number of seconds, which the reference types as `float`.
     #[must_use]
     pub fn seconds(&self, key: &str) -> f64 {
         self.values
@@ -186,11 +141,6 @@ impl ResolvedToolConfig {
     }
 }
 
-// --------------------------------------------------------------------------
-// Typed views
-// --------------------------------------------------------------------------
-
-/// A value a view carries, in the form the `tools.<name>` document holds it.
 trait ConfigField {
     fn to_config_value(&self) -> Value;
 }
@@ -241,18 +191,11 @@ impl ConfigField for PermissionMode {
     }
 }
 
-/// The typed configuration one tool reads at every call.
-///
-/// A view carries exactly the keys its tool declares, which is what makes the
-/// declaration table and the handlers stay in step: a key that loses its reader
-/// loses its field, and the parity replay names it.
 pub trait ToolConfigView: Sized {
     fn from_resolved(config: &ResolvedToolConfig) -> Self;
-    /// The document this view carries, under the reference key names.
     fn document(&self) -> Table;
 }
 
-/// The four keys `BaseToolConfig` gives every tool.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SharedToolConfig {
     pub permission: PermissionMode,
@@ -295,7 +238,6 @@ impl Default for SharedToolConfig {
     }
 }
 
-/// Declares a view carrying the shared keys plus the tool's own.
 macro_rules! tool_view {
     (
         $(#[$attribute:meta])*
@@ -328,23 +270,16 @@ macro_rules! tool_view {
     };
 }
 
-tool_view!(
-    /// Reference `ReadFileConfig`.
-    ReadFileConfig {
-        max_read_bytes: usize = count,
-    }
-);
+tool_view!(ReadFileConfig {
+    max_read_bytes: usize = count,
+});
+
+tool_view!(WriteFileConfig {
+    create_parent_dirs: bool = flag,
+    max_write_bytes: usize = count,
+});
 
 tool_view!(
-    /// Reference `WriteFileConfig`.
-    WriteFileConfig {
-        create_parent_dirs: bool = flag,
-        max_write_bytes: usize = count,
-    }
-);
-
-tool_view!(
-    /// Reference `GrepConfig`.
     GrepConfig {
         codeignore_file: String = text,
         default_max_matches: usize = count,
@@ -354,37 +289,22 @@ tool_view!(
     }
 );
 
-tool_view!(
-    /// Reference `TodoConfig`.
-    TodoConfig {
-        max_todos: usize = count,
-    }
-);
+tool_view!(TodoConfig {
+    max_todos: usize = count,
+});
 
-tool_view!(
-    /// Reference `WebFetchConfig`.
-    WebFetchConfig {
-        default_timeout: u64 = duration_seconds,
-        max_content_bytes: usize = count,
-        max_timeout: u64 = duration_seconds,
-        user_agent: String = text,
-    }
-);
+tool_view!(WebFetchConfig {
+    default_timeout: u64 = duration_seconds,
+    max_content_bytes: usize = count,
+    max_timeout: u64 = duration_seconds,
+    user_agent: String = text,
+});
 
-tool_view!(
-    /// Reference `WebSearchConfig`.
-    WebSearchConfig {
-        model: String = text,
-        timeout: u64 = duration_seconds,
-    }
-);
+tool_view!(WebSearchConfig {
+    model: String = text,
+    timeout: u64 = duration_seconds,
+});
 
-/// Reference `ExperimentalBashToolConfig`, published by all three shell
-/// families.
-///
-/// `shell` is the one optional key: reference `discover_tool_defaults` dumps
-/// the model with `exclude_none`, so the key publishes no default and the
-/// document carries it only once an operator set it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShellCommandConfig {
     pub shared: SharedToolConfig,
@@ -393,8 +313,6 @@ pub struct ShellCommandConfig {
     pub max_inline_bytes: usize,
     pub max_output_bytes: usize,
     pub max_timeout_seconds: f64,
-    /// Reference `ExperimentalBashToolConfig.shell`, the executable a managed
-    /// session starts when the call names none.
     pub shell: Option<String>,
 }
 
@@ -444,48 +362,22 @@ impl ToolConfigView for ShellCommandConfig {
     }
 }
 
-tool_view!(
-    /// Reference `BashOutputConfig`.
-    ShellOutputConfig {
-        max_inline_bytes: usize = count,
-        max_poll_seconds: f64 = seconds,
-    }
-);
+tool_view!(ShellOutputConfig {
+    max_inline_bytes: usize = count,
+    max_poll_seconds: f64 = seconds,
+});
 
-tool_view!(
-    /// Reference `BashSessionsConfig` and `BashLogFileConfig`, which declare the
-    /// same single limit.
-    ShellInlineConfig {
-        max_inline_bytes: usize = count,
-    }
-);
+tool_view!(ShellInlineConfig {
+    max_inline_bytes: usize = count,
+});
 
-// --------------------------------------------------------------------------
-// The resolver
-// --------------------------------------------------------------------------
-
-/// The session permission override a resolver consults, reference
-/// `PermissionStore.get_tool_permission`.
 pub type SessionPermissions = Arc<dyn Fn(&str) -> Option<PermissionMode> + Send + Sync>;
 
-/// Hands every tool the configuration it reads at each call.
-///
-/// One resolver serves the process: the settings it caches are shared by every
-/// clone, so a configuration write observed once is observed by every session.
-/// A session narrows it with [`Self::with_session_permissions`], which is the
-/// only per-session part of the composition.
-///
-/// The settings are held as one shared table that a refresh replaces whole:
-/// the lock guards only that pointer, so a turn resolving a tool while a
-/// configuration write is validated reads the settings it had before.
 #[derive(Clone)]
 pub struct ToolConfigResolver {
     settings: Arc<RwLock<Arc<Table>>>,
     diagnostics: Arc<Mutex<Vec<String>>>,
-    /// The shell rollout the merged configuration resolved, shared with every
-    /// clone so a narrowed resolver still answers what the configuration says.
     managed_shell: Arc<AtomicBool>,
-    /// The server the Mistral provider's `api_base` names, shared the same way.
     mistral_server_url: Arc<RwLock<Option<String>>>,
     session_permissions: Option<SessionPermissions>,
     posix_shell: bool,
@@ -508,8 +400,6 @@ impl Default for ToolConfigResolver {
 }
 
 impl ToolConfigResolver {
-    /// A resolver holding no operator settings: every tool resolves to its
-    /// declared defaults.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -522,35 +412,18 @@ impl ToolConfigResolver {
         }
     }
 
-    /// The same resolver reading the shell lists of the given branch.
-    ///
-    /// Reference `uses_posix_shell` answers for the interpreter a session
-    /// drives rather than for the operating system, so a Windows host driving
-    /// Git Bash reads the POSIX lists. The settings cache is shared with the
-    /// resolver this was built from, so narrowing the branch does not drop what
-    /// an operator configured.
     #[must_use]
     pub fn with_posix_shell(mut self, posix_shell: bool) -> Self {
         self.posix_shell = posix_shell;
         self
     }
 
-    /// The same resolver answering with `permissions` for the session override.
-    ///
-    /// The settings cache is shared with the resolver this was built from, so a
-    /// session narrowing the resolver still observes a configuration change.
     #[must_use]
     pub fn with_session_permissions(mut self, permissions: SessionPermissions) -> Self {
         self.session_permissions = Some(permissions);
         self
     }
 
-    /// Replaces the cached `tools` table, refusing the values no key can carry.
-    ///
-    /// A refused value leaves a diagnostic and the declared default in place:
-    /// the reference validates the merged document per tool, and a session that
-    /// cannot start because one limit was mistyped is worse than one that runs
-    /// on the shipped value and says so.
     pub fn update(&self, tools: Table) {
         let mut diagnostics = Vec::new();
         let mut accepted = Table::new();
@@ -567,8 +440,6 @@ impl ToolConfigResolver {
             for (key, value) in table {
                 let Some(default) = declaration.and_then(|declared| declared.default_for(key))
                 else {
-                    // A key no declaration covers is carried rather than
-                    // dropped, so a setting a newer client wrote survives.
                     kept.insert(key.clone(), value.clone());
                     continue;
                 };
@@ -596,8 +467,6 @@ impl ToolConfigResolver {
         *sync::lock(&self.diagnostics) = diagnostics;
     }
 
-    /// Reads the `tools` table and the shell rollout out of `snapshot` and
-    /// caches both.
     pub fn refresh(&self, snapshot: &ConfigSnapshot) {
         let tools = snapshot
             .effective
@@ -622,44 +491,20 @@ impl ToolConfigResolver {
         self.update(tools);
     }
 
-    /// The server a tool reaching the Mistral API directly addresses: the one
-    /// the configured Mistral provider's `api_base` names, or `None` for the
-    /// SDK's default. Reference `WebSearch._resolve_server_url`.
     #[must_use]
     pub fn mistral_server_url(&self) -> Option<String> {
         sync::read(&self.mistral_server_url).clone()
     }
 
-    /// Whether the managed shell family is published in place of the one-shot
-    /// command tool.
-    ///
-    /// Reference `_is_enabled_for_shell_rollout` reads
-    /// `managed_shell_tools_enabled` off the session configuration at every
-    /// availability check; here the value is cached by [`Self::refresh`] and
-    /// read at every registration, which is the same freshness through the same
-    /// bus every `tools.<name>` change already travels on.
     #[must_use]
     pub fn managed_shell_tools_enabled(&self) -> bool {
         self.managed_shell.load(Ordering::Relaxed)
     }
 
-    /// Sets the rollout directly, for a caller that composes no configuration.
-    ///
-    /// The flag is shared by every clone, as the settings cache is: a family
-    /// published against a narrowed resolver still reads the rollout the
-    /// configuration resolved.
     pub fn set_managed_shell_tools(&self, enabled: bool) {
         self.managed_shell.store(enabled, Ordering::Relaxed);
     }
 
-    /// Caches `config` now and keeps the cache current for as long as the store
-    /// lives.
-    ///
-    /// Every reader of the configuration goes through a load, and a load is
-    /// what refreshes this cache, so a `tools` change reaches the handlers
-    /// without the tool surface being registered again: a budget raised between
-    /// two turns is read by the second one, whether a client patched it or an
-    /// operator edited the file by hand.
     pub fn follow(&self, config: &LayeredConfig) {
         let resolver = self.clone();
         config.observe(Arc::new(move |snapshot| resolver.refresh(snapshot)));
@@ -668,19 +513,11 @@ impl ToolConfigResolver {
         }
     }
 
-    /// What the last [`Self::update`] refused, one line per refused value.
     #[must_use]
     pub fn diagnostics(&self) -> Vec<String> {
         sync::lock(&self.diagnostics).clone()
     }
 
-    /// The configuration `tool` reads: its declared defaults, the operator's
-    /// `tools.<name>` table over them, and the session permission override over
-    /// that.
-    ///
-    /// Reference `get_tool_config` returns the class defaults untouched when
-    /// neither an override nor a session permission exists, which is the same
-    /// document this composes for that case.
     #[must_use]
     pub fn resolve(&self, tool: &str) -> ResolvedToolConfig {
         let declaration = declaration(tool).unwrap_or(&BASE_DECLARATION);
@@ -706,14 +543,11 @@ impl ToolConfigResolver {
         }
     }
 
-    /// The typed configuration `tool` reads.
     #[must_use]
     pub fn view<V: ToolConfigView>(&self, tool: &str) -> V {
         V::from_resolved(&self.resolve(tool))
     }
 
-    /// The document the tool's own view carries, which is the resolved
-    /// configuration minus anything no handler reads.
     #[must_use]
     pub fn view_document(&self, tool: &str) -> Table {
         let resolved = self.resolve(tool);
@@ -740,8 +574,6 @@ impl ToolConfigResolver {
         }
     }
 
-    /// The document [`crate::config::ConfigLayerKind::Discovered`] composes:
-    /// every declared tool's defaults, under the `tools` key that carries them.
     #[must_use]
     pub fn discovered_document(&self) -> Table {
         Table::from_iter([(
@@ -750,14 +582,6 @@ impl ToolConfigResolver {
         )])
     }
 
-    /// The `tools` document every declared tool publishes, which is what the
-    /// discovery layer contributes and what a settings screen renders.
-    ///
-    /// Reference `create_default_config` fills the same table from
-    /// `discover_tool_defaults`, so a fresh configuration reads back the
-    /// defaults rather than an empty table. The Windows-only families are
-    /// declared here too: the reference enumerates declarations, not the
-    /// surface a host publishes.
     #[must_use]
     pub fn published_defaults(&self) -> Table {
         let defaults = Self::new().with_posix_shell(self.posix_shell);
@@ -780,9 +604,6 @@ fn merge_entry(values: &mut BTreeMap<String, Value>, settings: &Table, tool: &st
     for (key, value) in entry {
         values.insert(key.clone(), value.clone());
     }
-    // Reference `AliasChoices("max_inline_bytes", "max_inline_chars")` reads
-    // the alias only when the canonical name is absent, so an entry that sets
-    // both keeps the canonical value.
     for (alias, canonical) in CONFIG_ALIASES {
         if !entry.contains_key(*canonical)
             && values.contains_key(*canonical)
@@ -793,9 +614,6 @@ fn merge_entry(values: &mut BTreeMap<String, Value>, settings: &Table, tool: &st
     }
 }
 
-/// The `validation_alias` choices the shell configuration models accept, as
-/// `(alias, canonical)`: `max_inline_chars` is read as `max_inline_bytes` by
-/// every model declaring the latter.
 const CONFIG_ALIASES: &[(&str, &str)] = &[("max_inline_chars", "max_inline_bytes")];
 
 fn is_positive(value: &Value) -> bool {
@@ -818,8 +636,6 @@ fn kind_of(value: &Value) -> &'static str {
     }
 }
 
-/// A refused value's replacement, rendered short enough for the single line the
-/// accessibility requirement bounds a failure message to.
 fn render(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),

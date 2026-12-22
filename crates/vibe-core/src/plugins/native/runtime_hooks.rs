@@ -1,6 +1,3 @@
-//! The hooks a native plugin declares in `ai.mistral.vibe/hooks.toml`.
-//! Reference `PluginResolver._load_runtime_hooks`.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 

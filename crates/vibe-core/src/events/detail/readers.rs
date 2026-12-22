@@ -1,6 +1,3 @@
-//! Reading a call's arguments and a tool's output, the way every display of
-//! an effect reads them.
-
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
@@ -8,16 +5,8 @@ use serde_json::Value;
 use crate::platform::{expand_home, resolve_lenient};
 use crate::scratchpad::SCRATCHPAD_PREFIX;
 
-/// The spellings a call or a result names a file under.
-///
-/// Reference argument models are snake_case and the wire projection is
-/// camelCase, so a value read back from either side answers to both, and a tool
-/// that names the field `path` answers to that too. Naming the list once is
-/// what keeps two readers of the same field from accepting different spellings.
 pub(super) const FILE_PATH_KEYS: &[&str] = &["file_path", "filePath", "path"];
 
-/// The same, for a result the edit tool wrote: its `EditResult` publishes the
-/// path under `file`, which is the spelling read first.
 pub(super) const EDITED_FILE_PATH_KEYS: &[&str] = &["file", "file_path", "filePath", "path"];
 
 pub(super) fn string_argument(arguments: &Value, keys: &[&str]) -> String {
@@ -35,7 +24,6 @@ pub(super) fn number_argument(arguments: &Value, keys: &[&str]) -> Option<u64> {
         .find_map(|key| arguments.get(*key).and_then(Value::as_u64))
 }
 
-/// The vocabulary member `key` names, or the member the reference defaults to.
 pub(super) fn enum_argument<T: Default + serde::de::DeserializeOwned>(
     arguments: &Value,
     key: &str,
@@ -52,16 +40,6 @@ pub(super) fn bool_argument(arguments: &Value, keys: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
-/// A file path as a header shows it.
-///
-/// Reference `display_file_path` (`vibe/core/tools/utils.py:116-133`): the
-/// path is expanded and normalized without following links, then shown
-/// relative to the session's directory when it sits under it, as that
-/// directory's own name when it is the directory itself, and as the normalized
-/// absolute path everywhere else. An argument naming no path shows nothing,
-/// where the reference would name the directory: a call only reaches this with
-/// an empty path when its arguments never arrived, which it presents
-/// differently anyway.
 pub(super) fn display_file_path(path: &str, working_directory: Option<&Path>) -> String {
     if path.is_empty() {
         return String::new();
@@ -89,8 +67,6 @@ pub(super) fn display_file_path(path: &str, working_directory: Option<&Path>) ->
     }
 }
 
-/// `os.path.normpath`: `.` dropped, `..` folded into its parent, and a `..`
-/// above the root kept at the root, all without touching the filesystem.
 fn lexically_normalized(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
@@ -112,12 +88,6 @@ fn lexically_normalized(path: &Path) -> PathBuf {
     normalized
 }
 
-/// The mark a file header carries when its path sits in a session scratchpad.
-///
-/// Reference `is_scratchpad_display_path` (`vibe/core/scratchpad.py:50-55`)
-/// resolves the path against the process directory, following links, and asks
-/// whether any component carries the scratchpad prefix, so any session's
-/// scratchpad is marked and not only this one's.
 pub(super) fn scratchpad_suffix(path: &str) -> &'static str {
     let expanded = expand_home(Path::new(path));
     let absolute = if expanded.is_absolute() {
@@ -186,7 +156,6 @@ pub(super) fn truncated_flag(output: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// The read suffix: the flag, or a window that stops short of the file.
 pub(super) fn read_was_truncated(output: &Value, lines: u64) -> bool {
     if truncated_flag(output) {
         return true;
@@ -252,7 +221,6 @@ pub(super) fn answered_message(output: &Value) -> String {
         .join(" · ")
 }
 
-/// The tags reference `TaggedText` recognizes (`vibe/core/utils/tags.py`).
 const KNOWN_TAGS: [&str; 4] = [
     "user_cancellation",
     "tool_error",
@@ -260,9 +228,6 @@ const KNOWN_TAGS: [&str; 4] = [
     "vibe_warning",
 ];
 
-/// Reference `TaggedText.from_string`: every known tag pair, scanned left to
-/// right, is replaced by its content, and the first one found names the text.
-/// Text that carries no pair is returned whole with no tag.
 #[must_use]
 pub fn tagged_text(text: &str) -> (Option<&'static str>, String) {
     let mut found = None;

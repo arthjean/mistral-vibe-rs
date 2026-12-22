@@ -1,6 +1,3 @@
-//! The layered store end to end: precedence, transactional writes, recovery,
-//! integration persistence and the inputs it must refuse without leaking.
-
 use std::fs;
 
 use serde_json::json;
@@ -67,8 +64,6 @@ fn precedence_stacks_both_tomls_and_preserves_unknown_fields() {
     assert_eq!(snapshot.selected_target, ConfigTarget::User);
     assert_eq!(snapshot.effective["active_model"].as_str(), Some("agent"));
     assert_eq!(snapshot.effective["thinking"].as_str(), Some("low"));
-    // An undeclared name is ignored by the environment layer, as
-    // pydantic-settings ignores it, so the defaults keep the key.
     assert_eq!(
         snapshot.effective["nested"]["winner"].as_str(),
         Some("defaults")
@@ -77,8 +72,6 @@ fn precedence_stacks_both_tomls_and_preserves_unknown_fields() {
         snapshot.effective["future"]["unknown"].as_str(),
         Some("kept")
     );
-    // The trusted project composes above the user file, so the user's own
-    // keys survive beneath it.
     assert_eq!(
         snapshot.effective["user_unknown"]["future"].as_integer(),
         Some(1)

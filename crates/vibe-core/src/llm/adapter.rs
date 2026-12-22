@@ -1,10 +1,3 @@
-//! What every API dialect shares: the request it prepares, the reader that
-//! turns response events into chunks, and the lenient readers for the values a
-//! provider sends back.
-//!
-//! Reference `APIAdapter` (`vibe/core/llm/backend/base.py`) and its five
-//! implementations, picked by a provider's `api_style` in `generic.py`.
-
 use serde_json::{Map, Value, json};
 
 use super::error::{BackendFailure, LocalFailure, LocalKind};
@@ -12,7 +5,6 @@ use super::types::{Chunk, Image, Message, Role, Tool, ToolCall, ToolChoice, Usag
 use crate::provider::config::{ProviderConfig, ThinkingLevel};
 use crate::pycompat;
 
-/// Everything a dialect needs to write one request.
 #[derive(Debug, Clone, Copy)]
 pub struct RequestParts<'a> {
     pub model_name: &'a str,
@@ -28,15 +20,12 @@ pub struct RequestParts<'a> {
 }
 
 impl RequestParts<'_> {
-    /// The tools, when there is at least one.
     #[must_use]
     pub fn declared_tools(&self) -> Option<&[Tool]> {
         self.tools.filter(|tools| !tools.is_empty())
     }
 }
 
-/// A request ready to send: the path under the base, the headers the dialect
-/// sets, the JSON body, and the base itself when the dialect decides it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreparedRequest {
     pub path: String,
@@ -45,7 +34,6 @@ pub struct PreparedRequest {
     pub base_url: Option<String>,
 }
 
-/// The API styles the generic backend speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
     OpenAi,
@@ -56,7 +44,6 @@ pub enum Dialect {
 }
 
 impl Dialect {
-    /// The dialect a provider's `api_style` names.
     #[must_use]
     pub fn for_style(style: &str) -> Option<Self> {
         match style {
@@ -69,8 +56,6 @@ impl Dialect {
         }
     }
 
-    /// A fresh reader for one response: several dialects keep state while a
-    /// stream is read, so a reader never outlives the response it reads.
     #[must_use]
     pub fn reader(self) -> Reader {
         match self {
@@ -83,9 +68,6 @@ impl Dialect {
         }
     }
 
-    /// The URL a streamed call to `model` is sent to: the dialect's endpoint
-    /// under the provider's base, or the regional Vertex AI address of the
-    /// model.
     #[must_use]
     pub fn streaming_url(self, provider: &ProviderConfig, model: &str) -> String {
         let base = provider.api_base.as_str();
@@ -100,12 +82,6 @@ impl Dialect {
         }
     }
 
-    /// Writes the request for `parts`.
-    ///
-    /// # Errors
-    ///
-    /// A request the dialect cannot write, such as a Vertex provider without
-    /// its project or region.
     pub fn prepare(
         self,
         parts: &RequestParts<'_>,
@@ -121,7 +97,6 @@ impl Dialect {
     }
 }
 
-/// Reads the events or the body of one response.
 #[derive(Debug)]
 pub enum Reader {
     OpenAi,
@@ -131,11 +106,6 @@ pub enum Reader {
 }
 
 impl Reader {
-    /// The chunk one event or one whole body carries.
-    ///
-    /// # Errors
-    ///
-    /// An event the dialect refuses, or one that reports a failure.
     pub fn parse(
         &mut self,
         data: &Value,
@@ -150,12 +120,6 @@ impl Reader {
         }
     }
 
-    /// The chunks one streamed event releases. Only the Responses dialect
-    /// holds chunks back, until the stream shows output.
-    ///
-    /// # Errors
-    ///
-    /// As [`Reader::parse`].
     pub fn stream_event(
         &mut self,
         data: &Value,
@@ -168,7 +132,6 @@ impl Reader {
         self.parse(data, provider).map(|chunk| vec![chunk])
     }
 
-    /// What the reader still holds when the stream ends.
     pub fn finish(&mut self) -> Vec<Chunk> {
         match self {
             Self::Responses(reader) => reader.finish(),
@@ -184,7 +147,6 @@ fn not_an_object() -> BackendFailure {
     )
 }
 
-/// `{"Content-Type": "application/json", "Authorization": "Bearer ..."}`.
 #[must_use]
 pub fn bearer_headers(api_key: Option<&str>) -> Vec<(String, String)> {
     let mut headers = vec![("Content-Type".to_owned(), "application/json".to_owned())];
@@ -194,9 +156,6 @@ pub fn bearer_headers(api_key: Option<&str>) -> Vec<(String, String)> {
     headers
 }
 
-/// The chat-completions payload both chat dialects share. Reference
-/// `build_chat_payload`: the temperature is always sent, the effort only when
-/// thinking is on, and the tools, the choice and the budget only when set.
 #[must_use]
 pub fn chat_payload(parts: &RequestParts<'_>, messages: Vec<Value>) -> Map<String, Value> {
     let mut payload = Map::new();
@@ -230,9 +189,6 @@ pub fn chat_payload(parts: &RequestParts<'_>, messages: Vec<Value>) -> Map<Strin
     payload
 }
 
-/// The parts a user message with images is sent as: its text, when it has
-/// some, as a part of type `text_kind`, then its images as `image` writes
-/// each one.
 pub(super) fn image_parts(
     message: &Message,
     text_kind: &str,
@@ -246,13 +202,10 @@ pub(super) fn image_parts(
     parts
 }
 
-/// An image as the chat dialects embed it.
 pub(super) fn chat_image(picture: &Image) -> Value {
     json!({"type": "image_url", "image_url": {"url": picture.data_uri()}})
 }
 
-/// An assistant's content when it carries reasoning: the reasoning as a
-/// `thinking` chunk, then the text when there is some.
 pub(super) fn thinking_content(reasoning: &str, text: &str) -> Value {
     let mut chunks = vec![json!({
         "type": "thinking",
@@ -264,7 +217,6 @@ pub(super) fn thinking_content(reasoning: &str, text: &str) -> Value {
     Value::Array(chunks)
 }
 
-/// Adds the streaming switch and its options to a chat payload.
 pub fn finalize_chat(payload: &mut Map<String, Value>, streaming: bool, options: Value) {
     if streaming {
         payload.insert("stream".to_owned(), Value::Bool(true));
@@ -272,12 +224,6 @@ pub fn finalize_chat(payload: &mut Map<String, Value>, streaming: bool, options:
     }
 }
 
-/// A token count as a lenient integer field reads it: an integer, a float
-/// without a fraction, or a string of digits. Anything else is refused.
-///
-/// # Errors
-///
-/// A value no integer field would accept.
 pub fn lax_count(value: &Value) -> Result<u64, LocalFailure> {
     let refused = || LocalFailure::new(LocalKind::Validation, "a token count is not an integer");
     match value {
@@ -301,20 +247,10 @@ pub fn lax_count(value: &Value) -> Result<u64, LocalFailure> {
     }
 }
 
-/// A count read with `.get(name, 0)`: absent reads as zero.
-///
-/// # Errors
-///
-/// As [`lax_count`].
 pub fn count_field(object: &Map<String, Value>, name: &str) -> Result<u64, LocalFailure> {
     object.get(name).map_or(Ok(0), lax_count)
 }
 
-/// `data.get(name) or {}` over a value that must then be an object.
-///
-/// # Errors
-///
-/// A truthy value that is not an object.
 pub fn object_or_empty<'a>(
     object: &'a Map<String, Value>,
     name: &str,
@@ -327,12 +263,6 @@ pub fn object_or_empty<'a>(
     }
 }
 
-/// Chat-completions usage: `prompt_tokens`, `completion_tokens`, and the
-/// cached part under `prompt_tokens_details`.
-///
-/// # Errors
-///
-/// Counts that are not integers.
 pub fn chat_usage(data: &Map<String, Value>) -> Result<Usage, LocalFailure> {
     let Some(usage) = object_or_empty(data, "usage")? else {
         return Ok(Usage::default());
@@ -348,11 +278,6 @@ pub fn chat_usage(data: &Map<String, Value>) -> Result<Usage, LocalFailure> {
     })
 }
 
-/// The first choice's finish reason, as a string.
-///
-/// # Errors
-///
-/// A first choice that is not an object.
 pub fn chat_finish_reason(data: &Map<String, Value>) -> Result<Option<String>, LocalFailure> {
     let choices = match data.get("choices") {
         Some(Value::Array(choices)) if !choices.is_empty() => choices,
@@ -367,8 +292,6 @@ pub fn chat_finish_reason(data: &Map<String, Value>) -> Result<Option<String>, L
     })
 }
 
-/// A content value as the message model coerces it: a string as it is, a
-/// list of parts as their texts joined by newlines.
 #[must_use]
 pub fn coerce_content(value: &Value) -> Option<String> {
     match value {
@@ -388,11 +311,6 @@ pub fn coerce_content(value: &Value) -> Option<String> {
     }
 }
 
-/// An optional string field of the message model.
-///
-/// # Errors
-///
-/// A value of another type.
 pub fn optional_string(
     object: &Map<String, Value>,
     name: &str,
@@ -407,11 +325,6 @@ pub fn optional_string(
     }
 }
 
-/// An optional integer field of the message model.
-///
-/// # Errors
-///
-/// A value no integer field accepts.
 pub fn optional_index(value: Option<&Value>) -> Result<Option<u64>, LocalFailure> {
     match value {
         None | Some(Value::Null) => Ok(None),
@@ -423,12 +336,6 @@ pub fn optional_index(value: Option<&Value>) -> Result<Option<u64>, LocalFailure
     }
 }
 
-/// A message as the message model validates a provider's dictionary. Content
-/// that is absent reads as empty, a role that is absent as `assistant`.
-///
-/// # Errors
-///
-/// A field of the wrong type.
 pub fn validate_message(object: &Map<String, Value>) -> Result<Message, LocalFailure> {
     let refused = |what: &str| LocalFailure::new(LocalKind::Validation, what.to_owned());
     let role = match object.get("role") {
@@ -505,9 +412,6 @@ fn validate_tool_call(value: &Value) -> Result<ToolCall, LocalFailure> {
     })
 }
 
-/// What the loop keeps of a message a backend produced: the role, the text,
-/// the reasoning and its payloads, and the tool calls when there are any.
-/// Reference `APIToolFormatHandler.process_api_response_message`.
 #[must_use]
 pub fn processed(message: Message) -> Message {
     Message {

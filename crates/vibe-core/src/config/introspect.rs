@@ -1,10 +1,3 @@
-//! Describing the configuration surface for a settings screen.
-//!
-//! A client renders the settings list from this description alone: each field
-//! carries the editor kind, the prose, the effective value, the pointer a write
-//! addresses it by, the per-layer values behind it and whether the reference
-//! surfaces it first. Reference `vibe/app_server/_config_introspect.py`.
-
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -17,11 +10,6 @@ use super::registry::{self, FieldDefault};
 use super::{ConfigError, ConfigLayerKind, ConfigSnapshot, ConfigTarget, LayeredConfig, source_of};
 use crate::redaction::{REDACTED, is_sensitive_key, redact_value};
 
-/// Reference `HIDDEN_SETTINGS`: the fields a runtime fills rather than an
-/// operator, which no settings screen offers an editor for. Per-tool settings
-/// are excluded because neither side renders a per-tool editor; the other six
-/// are written by the experiments layer and would be meaningless as manual
-/// entries.
 pub const HIDDEN_FIELDS: [&str; 7] = [
     "managed_shell_tools_enabled",
     "routed_default_model",
@@ -32,13 +20,9 @@ pub const HIDDEN_FIELDS: [&str; 7] = [
     "tools",
 ];
 
-/// The compaction threshold, whose settings row is the active model's.
 const AUTO_COMPACT_THRESHOLD: &str = "auto_compact_threshold";
-/// The context window, which lives only on models and gets a row of its own.
 const MAX_CONTEXT_LENGTH: &str = "max_context_length";
 
-/// One field's value in one layer, the layer named as the reference names it
-/// ([`ConfigLayerKind::reference_name`]).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigLayerValue {
@@ -46,7 +30,6 @@ pub struct ConfigLayerValue {
     pub value: JsonValue,
 }
 
-/// Everything a settings screen needs to render one field.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigFieldView {
@@ -54,19 +37,13 @@ pub struct ConfigFieldView {
     pub kind: &'static str,
     pub description: &'static str,
     pub value: JsonValue,
-    /// The JSON Pointer `config/patch` addresses this field by.
     pub path: String,
     pub popular: bool,
     pub enum_choices: Vec<&'static str>,
-    /// Display labels for enum values. Reference `ConfigFieldWire.value_labels`
-    /// (`vibe/app_server/protocol.py:917`), which no field fills at the pin.
     pub value_labels: BTreeMap<String, String>,
-    /// Highest priority first, ending with the defaults layer.
     pub layer_values: Vec<ConfigLayerValue>,
 }
 
-/// The settings surface: every published field, and the targets a write can go
-/// to.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigFields {
@@ -74,9 +51,6 @@ pub struct ConfigFields {
     pub targets: Vec<ConfigTarget>,
 }
 
-/// Describes every published field of `snapshot`, then the active model's
-/// context window, which lives only on models and so has no field of its own
-/// to describe it. Reference `build_field_wires`.
 #[must_use]
 pub fn describe_fields(snapshot: &ConfigSnapshot) -> Vec<ConfigFieldView> {
     let active = ActiveModel::of(snapshot);
@@ -102,9 +76,6 @@ pub fn describe_fields(snapshot: &ConfigSnapshot) -> Vec<ConfigFieldView> {
                 .iter()
                 .any(|entry| entry.layer == ConfigLayerKind::Defaults.reference_name())
             {
-                // The defaults layer closes the list even when it does not
-                // carry the field: a client showing where a value comes from
-                // needs the registry default to fall back on.
                 field.layer_values.push(ConfigLayerValue {
                     layer: ConfigLayerKind::Defaults.reference_name(),
                     value: default_value(spec.name, spec.default),
@@ -118,8 +89,6 @@ pub fn describe_fields(snapshot: &ConfigSnapshot) -> Vec<ConfigFieldView> {
 }
 
 impl LayeredConfig {
-    /// The settings surface: every published field with its per-layer values,
-    /// and the targets a write can be routed to.
     pub fn describe_fields(&self) -> Result<ConfigFields, ConfigError> {
         let snapshot = self.load()?;
         let targets = self.writable_targets(&snapshot);
@@ -129,11 +98,6 @@ impl LayeredConfig {
         })
     }
 
-    /// The configuration files a write can land in, the one an unrouted
-    /// operation goes to first.
-    ///
-    /// The project file is only writable while the workspace is trusted, which
-    /// is the same rule [`Self::batch_write`] enforces.
     fn writable_targets(&self, snapshot: &ConfigSnapshot) -> Vec<ConfigTarget> {
         let mut targets = vec![snapshot.selected_target];
         for target in [ConfigTarget::User, ConfigTarget::Project] {
@@ -147,8 +111,6 @@ impl LayeredConfig {
     }
 }
 
-/// The model the settings rows scoped to a model describe: reference
-/// `get_active_model`.
 struct ActiveModel {
     alias: String,
     entry: toml::Table,
@@ -173,11 +135,6 @@ impl ActiveModel {
     }
 }
 
-/// The threshold row describes what the active model compacts at, the
-/// threshold the load resolved for it. An organization enforcing the
-/// global threshold keeps the row on the global field, so its provenance
-/// stays visible; a layer setting the model's own threshold moves the row
-/// onto that threshold, which is what an edit should change.
 fn scope_threshold(
     active: Option<&ActiveModel>,
     snapshot: &ConfigSnapshot,
@@ -208,7 +165,6 @@ fn scope_threshold(
     }
 }
 
-/// The active model's context window, as a row of its own.
 fn window_row(active: Option<&ActiveModel>, snapshot: &ConfigSnapshot) -> ConfigFieldView {
     let (value, path, mut layer_values) = match active {
         Some(active) => (
@@ -238,9 +194,6 @@ fn window_row(active: Option<&ActiveModel>, snapshot: &ConfigSnapshot) -> Config
     }
 }
 
-/// The value `name` holds in each layer that sets it, highest priority first.
-/// The unset compaction threshold the defaults compose means "no layer set
-/// one", so it is no value to show.
 fn layer_values(snapshot: &ConfigSnapshot, name: &str) -> Vec<ConfigLayerValue> {
     snapshot
         .layer_values
@@ -259,13 +212,6 @@ fn layer_values(snapshot: &ConfigSnapshot, name: &str) -> Vec<ConfigLayerValue> 
         .collect()
 }
 
-/// The value `field` holds on the model `alias` in each layer whose entry for
-/// that model sets it, highest priority first, in either persisted shape of
-/// `models`.
-///
-/// The reference's defaults layer materializes every model field, so a model
-/// the shipped document declares carries an unknown window there, and its
-/// unset threshold is no value to show.
 fn model_layer_values(
     snapshot: &ConfigSnapshot,
     alias: &str,

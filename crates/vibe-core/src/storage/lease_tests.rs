@@ -1,5 +1,3 @@
-//! Session leases: `active/<id>.lock` and its diagnostic.
-
 use super::lease::{ACTIVE_DIRECTORY, LeaseError, SessionLease};
 use super::*;
 use crate::time::parse_iso_millis;

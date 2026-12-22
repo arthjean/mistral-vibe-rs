@@ -1,5 +1,3 @@
-//! Which file a prompt identifier resolves to, and what an unresolved one says.
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -19,8 +17,6 @@ fn write(directory: &TempDir, name: &str, contents: &str) -> PathBuf {
     path
 }
 
-/// US-152: a project override wins over a user one, and both win over the
-/// built-in.
 #[test]
 fn a_project_override_wins_over_a_user_one_and_over_the_builtin() {
     let project = TempDir::new().expect("a project prompt directory");
@@ -43,8 +39,6 @@ fn a_project_override_wins_over_a_user_one_and_over_the_builtin() {
     );
 }
 
-/// US-152: an identifier that matches nothing names the setting, the value, the
-/// available built-ins and the directories searched.
 #[test]
 fn an_unmatched_identifier_names_the_setting_the_builtins_and_the_directories() {
     let project = TempDir::new().expect("a project prompt directory");
@@ -67,8 +61,6 @@ fn an_unmatched_identifier_names_the_setting_the_builtins_and_the_directories() 
     );
 }
 
-/// US-152: a value carrying a path separator is refused before any directory is
-/// touched, so a setting can never read a file outside the prompt directories.
 #[test]
 fn an_identifier_with_a_separator_is_refused() {
     for value in ["../secrets", "a/b", "a\\b", "", ".", ".."] {
@@ -82,9 +74,6 @@ fn an_identifier_with_a_separator_is_refused() {
     }
 }
 
-/// The three compaction prompts ship, are non-empty, and carry the directives
-/// their consumers depend on: the summary element the extractor reads, and the
-/// no-tool-call instruction the tool-call failure exists to catch.
 #[test]
 fn the_shipped_compaction_prompts_carry_their_load_bearing_directives() {
     let request = UtilityPrompt::Compact.text();

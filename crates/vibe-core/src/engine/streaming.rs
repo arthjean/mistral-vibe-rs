@@ -1,5 +1,3 @@
-//! One model call: the request it reports, and the completion it streams.
-
 use futures_util::StreamExt;
 use thiserror::Error;
 use tokio::sync::mpsc;
@@ -21,9 +19,6 @@ use crate::tracing::{
     set_model_call_usage,
 };
 
-/// Replaces the request's `metadata` with the census it reports, when the
-/// session builds one. Reference `_build_backend_metadata`, dumped without its
-/// absent fields; every value it carries is a string.
 pub(super) fn stamp_census(
     census: Option<&TelemetryContext>,
     input: &mut ProviderInput,
@@ -45,9 +40,6 @@ pub(super) fn stamp_census(
         .collect();
 }
 
-/// The report of the request `input` is about to make, which is what the
-/// reference's agent loop hands its telemetry client one call earlier
-/// (`send_request_sent`), a turn's own requests and a compaction's alike.
 pub(super) fn request_sent(
     input: &ProviderInput,
     model: String,
@@ -66,19 +58,12 @@ pub(super) fn request_sent(
         nb_context_messages: input.messages.len() as u64,
         nb_prompt_chars: prompt_chars(&input.messages),
         nb_images: input.images.len() as u64,
-        // Every provider this port ships accepts images on the request it
-        // builds; a backend that refuses one refuses it at the wire, which is
-        // not a telemetry decision.
         supports_images: true,
         message_id,
         call_type,
     }
 }
 
-/// The size of the operator's latest message among those a request sends,
-/// zero when it sends none, as after a compaction whose envelope replaced it.
-/// Reference `send_request_sent(nb_prompt_chars=...)` over the last user message
-/// that is not injected.
 fn prompt_chars(messages: &[ModelMessage]) -> u64 {
     messages
         .iter()
@@ -94,7 +79,6 @@ fn prompt_chars(messages: &[ModelMessage]) -> u64 {
         .unwrap_or_default()
 }
 
-/// A retry as the turn publishes it.
 fn retrying(reason: crate::llm::retry::RetryReason) -> EngineEvent {
     EngineEvent::Retrying {
         category: reason.category.as_str().to_owned(),
@@ -109,10 +93,6 @@ where
     C: Compactor,
     S: TranscriptSink,
 {
-    /// Streams one completion under the span that reports it. Reference opens
-    /// `model_call_span` inside its backend; here the turn opens it and the
-    /// backend fills in the HTTP status from inside, which is the same span
-    /// either way because the request is polled under it.
     pub(super) async fn stream_completion(
         &self,
         recorder: &mut TurnRecorder<'_>,
@@ -150,9 +130,6 @@ where
                 .stream_traced_completion(recorder, input, cancellation, &model, steering)
                 .await
             {
-                // A backend that refused is a failing span and an answered
-                // turn: the outcome the caller reads is unchanged, and the
-                // span carries the refusal it would otherwise never see.
                 Ok(StreamOutcome::Completed(Err(error))) => Err(ModelCallFailure::Provider(error)),
                 Ok(outcome) => Ok(outcome),
                 Err(error) => Err(ModelCallFailure::Engine(error)),
@@ -178,9 +155,6 @@ where
         model: &str,
         mut steering: Option<Steering<'_>>,
     ) -> Result<StreamOutcome, EngineError> {
-        // Retries are reported while the request is still waiting: a client
-        // renders the wait, so learning about it once the backend gave up would
-        // be too late to be worth anything.
         let (retry_sender, mut retry_reasons) = mpsc::unbounded_channel();
         let retries = ChannelRetrySink {
             reasons: retry_sender,
@@ -207,8 +181,6 @@ where
         loop {
             let next = tokio::select! {
                 next = stream.chunks.next() => next,
-                // Reference `inject_user_context`: a steer joins the transcript
-                // as it arrives, ahead of the reply still streaming.
                 () = steer_arrived(steering.as_ref()) => {
                     let Some(steering) = steering.as_mut() else {
                         continue;
@@ -264,9 +236,6 @@ where
         }
         let aggregated = aggregate_provider_chunks(chunks, stream.correlation_id);
         if let Ok(message) = &aggregated {
-            // Reference `set_model_call_usage` and
-            // `set_model_call_response_metadata`, both read off the answered
-            // response rather than off the request.
             set_model_call_usage(message.usage.input_tokens, message.usage.output_tokens);
             set_model_call_response_metadata(&serde_json::json!({
                 "model": model,
@@ -278,18 +247,12 @@ where
     }
 }
 
-/// One provider exchange: either it produced a response, or the turn was cancelled.
 pub(super) enum StreamOutcome {
-    /// The assistant message is boxed: it dwarfs the cancelled variant.
     Completed(Result<Box<AssistantMessage>, ProviderError>),
     Cancelled,
-    /// A steer taken while the reply streamed failed the turn reading a file
-    /// it mentioned.
     SteerFailed(String),
 }
 
-/// What one model call can fail with, so the span reads a refusal as a failure
-/// while the turn still reads it as an answer.
 #[derive(Debug, Error)]
 enum ModelCallFailure {
     #[error(transparent)]

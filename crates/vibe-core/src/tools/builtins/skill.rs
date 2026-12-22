@@ -1,10 +1,3 @@
-//! The `skill` tool: loading a named skill's instructions into the turn.
-//!
-//! A skill reaches the model two ways, and both land here: the model calls the
-//! tool, or the operator types `/name` and the engine appends the same call and
-//! result pair. [`SkillInvocationResolver`] is the second path, and it records
-//! what it loaded so a repeat is acknowledged rather than rendered again.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -20,13 +13,6 @@ use crate::tools::{
     ToolAvailability, ToolError, ToolExecutionOutput, ToolPresentationKind, ToolSource, ToolSpec,
 };
 
-/// Directive coverage for `skill`.
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | The name comes from the advertised skill list | "named in available_skills" |
-/// | Loading a skill injects its instructions into the conversation | "loads its instructions into this conversation" |
-/// | The loaded instructions are followed for the rest of the task | "Follow them for the rest of the task" |
 pub(super) fn skill_spec() -> ToolSpec {
     ToolSpec {
         name: "skill".to_owned(),
@@ -58,16 +44,11 @@ pub(super) fn run_skill(
     name: &str,
 ) -> Result<ToolExecutionOutput, ToolError> {
     let catalog = discover_extensions(roots, BTreeMap::new(), builtins.clone(), BTreeMap::new());
-    // Reference v2.25.5 `get_model_invocable_skill`: a skill that disables
-    // model invocation is unknown to the model, and the names it is offered
-    // instead are the ones it may load.
     let Some(skill) = catalog
         .skills
         .get(name)
         .filter(|skill| skill.model_invocable)
     else {
-        // An unknown name is answered with what does exist: a model that
-        // guessed the name can correct itself without another round trip.
         let available = catalog
             .skills
             .values()
@@ -81,10 +62,6 @@ pub(super) fn run_skill(
         } else {
             available.join(", ")
         };
-        // The catalog's issue list is answered with rather than discarded: a
-        // skill that is missing because its own file would not parse is
-        // otherwise indistinguishable from one that was never written, and this
-        // error is the only surface a mid-turn tool call reads.
         let unloadable = catalog
             .issues
             .iter()
@@ -106,9 +83,6 @@ pub(super) fn run_skill(
         )));
     };
     let directory = skill_directory(skill);
-    // A skill already loaded in this conversation is acknowledged rather than
-    // rendered again: the instructions are still in the transcript, and paying
-    // for them twice buys nothing.
     let already_loaded = !sync::lock(loaded)
         .entry(session_id.to_owned())
         .or_default()
@@ -116,9 +90,6 @@ pub(super) fn run_skill(
     Ok(skill_output(skill, directory.as_deref(), already_loaded))
 }
 
-/// The output a skill load answers with, shared by the `skill` tool and the
-/// synthetic pair a slash invocation appends, so both paths deliver the same
-/// bytes for the same skill.
 pub(super) fn skill_output(
     skill: &SkillDefinition,
     directory: Option<&Path>,
@@ -137,14 +108,6 @@ pub(super) fn skill_output(
         .into_output(json!({"kind": "skill", "name": skill.name}))
 }
 
-/// Resolves a slash invocation against the same catalog and loaded ledger the
-/// `skill` tool answers from.
-///
-/// Reference `parse_skill_command`: the trimmed prompt's first word past the
-/// `/` names the skill case-insensitively, and a name that is unknown or not
-/// user invocable resolves to nothing. A resolved skill is recorded in the
-/// ledger, so a later `skill` tool call is acknowledged instead of rendered
-/// again.
 pub(super) struct SkillInvocationResolver {
     pub(super) roots: DiscoveryRoots,
     pub(super) builtins: Arc<BTreeMap<String, SkillDefinition>>,
@@ -154,11 +117,6 @@ pub(super) struct SkillInvocationResolver {
 
 impl crate::skills::InvokedSkillResolver for SkillInvocationResolver {
     fn resolve(&self, prompt: &str) -> Option<crate::skills::InvokedSkill> {
-        // The engine asks this question of every user message, and discovery
-        // walks five roots parsing every `SKILL.md` it finds. A prompt that
-        // cannot name a skill is answered before that walk is paid for, which
-        // is also how the reference behaves: its catalog is built once with the
-        // session, not once per turn.
         if !prompt.trim_start().starts_with('/') {
             return None;
         }
@@ -183,8 +141,6 @@ impl crate::skills::InvokedSkillResolver for SkillInvocationResolver {
     }
 }
 
-/// What reading `skill` answers the model with, under `name`: the body the
-/// `skill` tool renders, for a backend that reads skills on its own.
 #[must_use]
 pub fn skill_payload(skill: &SkillDefinition, name: &str) -> String {
     let named = SkillDefinition {
@@ -194,21 +150,11 @@ pub fn skill_payload(skill: &SkillDefinition, name: &str) -> String {
     render_skill(&named, skill_directory(skill).as_deref())
 }
 
-/// The directory a skill's files sit in, or [`None`] when it has none on disk.
-///
-/// A skill declared without a file on disk has no base directory, and the
-/// reference then omits the two lines that would otherwise name an empty path.
 pub(super) fn skill_directory(skill: &SkillDefinition) -> Option<PathBuf> {
     let base = skill.path.as_deref()?.parent()?;
     base.is_dir().then(|| base.to_path_buf())
 }
 
-/// The block the model reads back, carrying the skill body, its base directory
-/// and a sample of the files that sit next to it.
-///
-/// The walk is recursive and the names are relative to the base, which is what
-/// makes a skill shipping `references/api.md` advertise that path rather than
-/// only its top-level directory.
 pub(super) fn render_skill(skill: &SkillDefinition, base: Option<&Path>) -> String {
     let file_lines = base
         .map(skill_files)
@@ -239,8 +185,6 @@ pub(super) fn render_skill(skill: &SkillDefinition, base: Option<&Path>) -> Stri
     lines.join("\n")
 }
 
-/// Reference `skill.py:_SKIP_DIR_NAMES`: directories a skill sample never
-/// descends into, because they hold tooling output rather than skill files.
 const SKIPPED_DIRECTORIES: [&str; 10] = [
     ".git",
     "node_modules",
@@ -254,19 +198,8 @@ const SKIPPED_DIRECTORIES: [&str; 10] = [
     "build",
 ];
 
-/// Reference `skill.py:_MAX_WALKED_ENTRIES`: the walk stops once this many
-/// files were seen, so a skill directory holding a large tree costs a bounded
-/// walk before the sample is sorted and cut.
 const MAX_WALKED_FILES: usize = 200;
 
-/// The files that ship with a skill, sorted, without any `SKILL.md`, and
-/// capped so a large bundle cannot flood the conversation.
-///
-/// Reference `sample_skill_files`: a directory with no `SKILL.md` file of its
-/// own samples nothing, the walk is top-down and never follows a symbolic
-/// link to a directory, the skipped directory names are pruned at every
-/// depth, and the walk stops after the directory that brought the count to
-/// [`MAX_WALKED_FILES`].
 pub(super) fn skill_files(base: &Path) -> Vec<String> {
     if !base.join("SKILL.md").is_file() {
         return Vec::new();
@@ -278,8 +211,6 @@ pub(super) fn skill_files(base: &Path) -> Vec<String> {
     names
 }
 
-/// One `os.walk` step: this directory's files, then each kept subdirectory in
-/// listing order. Answers whether the walk may continue.
 fn walk_skill_directory(base: &Path, directory: &Path, names: &mut Vec<String>) -> bool {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return true;
@@ -287,9 +218,6 @@ fn walk_skill_directory(base: &Path, directory: &Path, names: &mut Vec<String>) 
     let mut subdirectories = Vec::new();
     for entry in entries.filter_map(Result::ok) {
         let path = entry.path();
-        // `os.walk` classifies an entry by following links, so a link to a
-        // directory is a directory it lists and does not descend into, and a
-        // link to a file, or to nothing, is a file.
         if path.is_dir() {
             let linked = entry.file_type().is_ok_and(|kind| kind.is_symlink());
             let skipped = entry

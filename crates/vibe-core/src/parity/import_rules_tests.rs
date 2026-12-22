@@ -1,11 +1,3 @@
-//! The import rules of the parity scripts (AGENTS.md, "The behavioral
-//! oracle"), checked by `scripts/parity/import_rules.py` through Python's
-//! `ast` module: a driver never imports another driver, a `*_cases.py` or
-//! `*_scenarios.py` table imports the standard library only, and only its own
-//! driver imports a table. The script's docstring defines a driver, a table
-//! and a shared module. It reads syntax only, so it runs without a reference
-//! environment, on every host that has `python3`.
-
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -33,8 +25,6 @@ fn no_driver_imports_a_driver_and_every_table_imports_the_standard_library_only(
         String::from_utf8_lossy(&output.stderr)
     );
     let summary = String::from_utf8_lossy(&output.stdout);
-    // The manifest alone names more than thirty drivers; a count far below
-    // that means the classification stopped reading it.
     let drivers: usize = summary
         .split_whitespace()
         .next()
@@ -43,7 +33,6 @@ fn no_driver_imports_a_driver_and_every_table_imports_the_standard_library_only(
     assert!(drivers >= 30, "only {drivers} drivers found: {summary}");
 }
 
-/// A tree that breaks each rule once, beside modules that keep them.
 #[test]
 fn the_check_names_every_import_that_breaks_a_rule() {
     let directory = tempfile::tempdir().expect("a temporary tree");
@@ -63,17 +52,12 @@ fn the_check_names_every_import_that_breaks_a_rule() {
         "repin_plan.json",
         r#"{"stages": [{"drivers": ["gamma.py"]}]}"#,
     );
-    // A driver by the manifest, importing a driver by its command line, inside
-    // a function, and its own table, which is allowed.
     write(
         "alpha.py",
         "import shared\nimport alpha_cases\n\n\ndef run():\n    from beta import thing\n",
     );
     write("beta.py", &format!("import shared\n{command_line}"));
-    // A driver by the re-pin plan, importing another driver's table.
     write("gamma.py", "import alpha_cases\n");
-    // `debt.py` has a `__main__` guard but no command line: shared, so a
-    // driver may import it.
     write(
         "debt.py",
         "import sys\n\nif __name__ == \"__main__\":\n    sys.exit(1)\n",

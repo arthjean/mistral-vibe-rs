@@ -1,11 +1,3 @@
-//! What the summarizer calls, in what order, and what it makes of the answers.
-//!
-//! The scripted provider these tests drive is the port's counterpart of the
-//! `CompletionFn` protocol the reference injects, and it is what lets the
-//! compaction corpus replay the reference's own decision tree with no network
-//! and no key. It lives here so the parity replay and these unit tests observe
-//! the manager through exactly one lens.
-
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -22,7 +14,6 @@ use super::manager::{
 };
 use super::{CompactionFailure, CompactionFailureReason};
 
-/// One scripted model answer: text, a number of tool calls, or an overflow.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ScriptedAnswer {
     pub text: String,
@@ -63,8 +54,6 @@ impl ScriptedAnswer {
     }
 }
 
-/// What one call carried, recorded in the shape the compaction corpus records
-/// it so a replay compares like with like.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CallRecord {
     pub model: Option<String>,
@@ -76,7 +65,6 @@ pub(crate) struct CallRecord {
     pub overflow: bool,
 }
 
-/// A provider that answers from a script and remembers what it was asked.
 pub(crate) struct ScriptedProvider {
     answers: Mutex<VecDeque<ScriptedAnswer>>,
     calls: Mutex<Vec<CallRecord>>,
@@ -96,7 +84,6 @@ impl ScriptedProvider {
         self.calls.lock().expect("the call log is readable").clone()
     }
 
-    /// The messages each call carried, in call order.
     pub(crate) fn inputs(&self) -> Vec<Vec<ModelMessage>> {
         self.inputs
             .lock()
@@ -158,8 +145,6 @@ impl CompletionProvider for ScriptedProvider {
     }
 }
 
-/// The plan every test here runs under, with the two prompts standing in for
-/// the resolved ones.
 pub(crate) fn plan() -> CompactionPlan {
     CompactionPlan {
         prompts: CompactionPromptResolution::Resolved(CompactionPrompts {
@@ -176,7 +161,6 @@ pub(crate) fn plan() -> CompactionPlan {
     }
 }
 
-/// The conversation the reference's own manager cases are built on.
 pub(crate) fn conversation() -> Vec<ModelMessage> {
     vec![
         ModelMessage::System {
@@ -213,8 +197,6 @@ async fn run(
     compact(provider, plan, messages, "").await
 }
 
-/// US-152: the primary call rides the live transcript with the request appended,
-/// carries the tool choice, and leaves the conversation it read untouched.
 #[tokio::test]
 async fn the_primary_call_rides_the_live_transcript_and_carries_the_tool_choice() {
     let provider = ScriptedProvider::new([ScriptedAnswer::text("<summary>all good</summary>")]);
@@ -271,8 +253,6 @@ async fn the_primary_call_rides_the_live_transcript_and_carries_the_tool_choice(
     assert!(compacted.failure.is_none());
 }
 
-/// US-152: an identifier that named nothing fails the compaction when one runs,
-/// with the message the resolution produced and before any model call.
 #[tokio::test]
 async fn an_unresolved_prompt_identifier_fails_the_compaction_before_any_call() {
     let provider = ScriptedProvider::new([ScriptedAnswer::text("<summary>never asked</summary>")]);
@@ -294,7 +274,6 @@ async fn an_unresolved_prompt_identifier_fails_the_compaction_before_any_call() 
     );
 }
 
-/// US-152: extra instructions arrive under their own heading, after the request.
 #[tokio::test]
 async fn extra_instructions_are_appended_under_their_own_heading() {
     let provider = ScriptedProvider::new([ScriptedAnswer::text("<summary>noted</summary>")]);
@@ -308,8 +287,6 @@ async fn extra_instructions_are_appended_under_their_own_heading() {
     );
 }
 
-/// US-152: a tool call is a distinct, classified failure and no summary is taken
-/// from the text that came with it.
 #[tokio::test]
 async fn a_tool_call_answer_is_classified_and_falls_back() {
     let provider = ScriptedProvider::new([
@@ -334,8 +311,6 @@ async fn a_tool_call_answer_is_classified_and_falls_back() {
     );
 }
 
-/// US-153: the fallback carries its own system message, thinking off, no tools
-/// and no tool choice, and its user message ends with the rendered transcript.
 #[tokio::test]
 async fn the_fallback_is_a_dedicated_call_over_a_rendered_transcript() {
     let provider = ScriptedProvider::new([
@@ -384,7 +359,6 @@ async fn the_fallback_is_a_dedicated_call_over_a_rendered_transcript() {
     );
 }
 
-/// US-153: strict mode has no fallback and reports the primary's reason.
 #[tokio::test]
 async fn strict_mode_refuses_the_fallback_and_raises_the_primary_reason() {
     let provider = ScriptedProvider::new([ScriptedAnswer::tool_call()]);
@@ -403,8 +377,6 @@ async fn strict_mode_refuses_the_fallback_and_raises_the_primary_reason() {
     );
 }
 
-/// US-153: when both calls fail outside strict mode the conversation is still
-/// compacted, under the placeholder, and the reported reason is the primary's.
 #[tokio::test]
 async fn both_calls_failing_degrades_to_the_placeholder_with_the_primary_reason() {
     let provider = ScriptedProvider::new([
@@ -423,7 +395,6 @@ async fn both_calls_failing_degrades_to_the_placeholder_with_the_primary_reason(
     assert_eq!(compacted.messages.len(), conversation().len() + 1);
 }
 
-/// US-154: an overflow sheds the oldest round and retries, at most three times.
 #[tokio::test]
 async fn the_overflow_ladder_sheds_the_oldest_round_and_stops_after_three_retries() {
     let mut conversation = vec![ModelMessage::System {
@@ -459,7 +430,6 @@ async fn the_overflow_ladder_sheds_the_oldest_round_and_stops_after_three_retrie
     );
 }
 
-/// US-154: an overflow with nothing older to shed propagates immediately.
 #[tokio::test]
 async fn an_overflow_with_nothing_to_drop_propagates_at_once() {
     let conversation = vec![
@@ -484,8 +454,6 @@ async fn an_overflow_with_nothing_to_drop_propagates_at_once() {
     assert_eq!(provider.calls().len(), 1);
 }
 
-/// US-154: a successful retry hands the trimmed history to the fallback, not the
-/// original one.
 #[tokio::test]
 async fn the_fallback_renders_the_history_the_ladder_ended_on() {
     let mut conversation = vec![ModelMessage::System {
@@ -519,7 +487,6 @@ async fn the_fallback_renders_the_history_the_ladder_ended_on() {
     assert!(rendered.contains("turn 3"));
 }
 
-/// US-154: a provider error that is not an overflow is propagated with no retry.
 #[tokio::test]
 async fn a_non_overflow_error_is_propagated_without_a_retry() {
     struct FailingProvider;
@@ -535,7 +502,6 @@ async fn a_non_overflow_error_is_propagated_without_a_retry() {
     assert!(failure.message.contains("invalid provider request"));
 }
 
-/// US-155: every call a compaction makes is credited, on success and on failure.
 #[tokio::test]
 async fn every_call_is_accounted_on_both_paths() {
     let provider = ScriptedProvider::new([
@@ -573,8 +539,6 @@ async fn every_call_is_accounted_on_both_paths() {
     );
 }
 
-/// US-153: the transcript rendering keeps text and tool calls, drops reasoning
-/// and system messages, and omits a message with nothing to show.
 #[test]
 fn the_rendered_transcript_keeps_actions_and_drops_reasoning() {
     let messages = vec![
@@ -620,9 +584,6 @@ fn the_rendered_transcript_keeps_actions_and_drops_reasoning() {
     );
 }
 
-/// US-152: the envelope the compaction leaves is readable by the parser the
-/// next compaction uses, which is what makes a second compaction merge rather
-/// than forget.
 #[tokio::test]
 async fn the_envelope_the_compaction_writes_carries_the_preserved_turns() {
     let provider = ScriptedProvider::new([ScriptedAnswer::text("<summary>kept</summary>")]);

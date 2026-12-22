@@ -1,13 +1,3 @@
-//! The LLM backend corpus's shared replay machinery and its backoff family.
-//!
-//! `scripts/parity/llm_backends.py` drives what stays of the reference's
-//! model layer at v3.0.0 against a scripted HTTP stand-in on a fake clock.
-//! This module holds that stand-in, the fake clock and the comparison the
-//! utility-model replays in `availability_parity_tests` share, and replays
-//! the backoff arithmetic. The in-process backends the corpus once also
-//! measured left the reference with v3.0.0; the agent-loop and
-//! unified-harness oracles record the requests a model call sends.
-
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -21,7 +11,6 @@ use super::{TokenFuture, VertexAccess};
 use crate::parity::replay::{Capture, is_digest};
 use crate::pycompat::{self, Dumps, truthy};
 
-/// `json.dumps(value, ensure_ascii=False)`, how the stand-in serves a body.
 const UNICODE: Dumps = Dumps {
     ensure_ascii: false,
     ..Dumps::DEFAULT
@@ -29,12 +18,7 @@ const UNICODE: Dumps = Dumps {
 
 pub(super) const CORPUS: &str = include_str!("../../tests/llm-backends/corpus.json");
 const CAPTURE_SCRIPT: &str = "scripts/parity/llm_backends.py";
-/// Headers a transport adds on its own, which the stand-in does not record.
 const TRANSPORT_HEADERS: &[&str] = &["host", "content-length", "accept-encoding", "connection"];
-
-// --------------------------------------------------------------------------
-// The scripted stand-in
-// --------------------------------------------------------------------------
 
 pub(super) struct StandIn {
     pub(super) base: String,
@@ -230,7 +214,6 @@ async fn serve(
     }
 }
 
-/// Server-sent events as the oracle's stand-in writes them.
 fn sse_body(events: &[Value], crlf: bool) -> Vec<u8> {
     let newline = if crlf { "\r\n" } else { "\n" };
     let mut out = String::new();
@@ -271,10 +254,6 @@ pub(super) fn closed_port() -> String {
     format!("http://127.0.0.1:{port}")
 }
 
-// --------------------------------------------------------------------------
-// The fake clock, the retry recorder and the Vertex stand-in
-// --------------------------------------------------------------------------
-
 pub(super) struct FakeClock {
     state: Mutex<(f64, Vec<Value>)>,
 }
@@ -292,8 +271,6 @@ impl Clock for FakeClock {
         self.state.lock().expect("clock lock").0
     }
 
-    /// The oracle leaves the wall clock alone, so a `Retry-After` date is
-    /// measured against the real one on both sides.
     fn now(&self) -> SystemTime {
         SystemTime::now()
     }
@@ -328,10 +305,6 @@ impl VertexAccess for FakeVertex {
     }
 }
 
-// --------------------------------------------------------------------------
-// Reading a scenario
-// --------------------------------------------------------------------------
-
 pub(super) fn toml_table(value: &Value) -> toml::Table {
     let value = toml::Value::try_from(value).expect("a scenario entry converts to TOML");
     value
@@ -360,13 +333,6 @@ pub(super) fn substitute(value: &Value, from: &[(&str, &str)]) -> Value {
     }
 }
 
-// --------------------------------------------------------------------------
-// Comparing
-// --------------------------------------------------------------------------
-
-/// Every JSON pointer at which `port` departs from `reference`. A digest in
-/// the corpus is the reference's own prose: this port's value there must be a
-/// digest too, and must never equal it.
 pub(super) fn differences(reference: &Value, port: &Value, pointer: &str, found: &mut Vec<String>) {
     if is_digest(reference) {
         if !is_digest(port) {
@@ -450,12 +416,8 @@ fn the_generic_backoff_matches_every_recorded_delay() {
     }
 }
 
-/// Recaptures the pinned reference and asserts the committed corpus is still
-/// what it answers.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
-    // `--corpus` names the committed corpus, which `--check` compares anyway,
-    // so the regeneration hint a failure prints is the command that writes it.
     Capture {
         script: CAPTURE_SCRIPT,
         family: &["--corpus"],

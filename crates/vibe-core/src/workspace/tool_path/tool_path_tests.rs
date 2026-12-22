@@ -1,5 +1,3 @@
-//! How a file tool reads its path argument.
-
 use super::*;
 
 #[test]

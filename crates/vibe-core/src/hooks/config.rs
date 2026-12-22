@@ -1,18 +1,3 @@
-//! Reading `hooks.toml`.
-//!
-//! Reference `vibe/core/hooks/config.py` validates each file with Pydantic in
-//! its lax mode: a root that ignores unknown keys, then one `HookConfig` per
-//! `[[hooks]]` entry. An invalid entry is skipped with an issue that names it,
-//! a file that does not parse is skipped whole, and a name a previous file
-//! already declared is skipped as a duplicate, so the project files, which are
-//! read first, win over the user file.
-//!
-//! The issue messages are the reference's: Pydantic's messages, joined the way
-//! `_format_validation_error` joins them, behind the entry's label. The
-//! coercions are Pydantic's lax ones for the values TOML can hold: a number
-//! from a numeric string or a boolean, a boolean from `0`, `1`, `0.0`, `1.0`
-//! or one of twelve words.
-
 use std::path::{Path, PathBuf};
 
 use toml::Value;
@@ -22,17 +7,11 @@ use super::models::{
 };
 use crate::pycompat::{self, pydantic};
 
-/// Loads one hook file. A missing file is no hooks and no issue. Reference
-/// `load_hooks_file`.
 #[must_use]
 pub fn load_hooks_file(path: &Path) -> HookConfigResult {
     load_hooks_file_with(path, false)
 }
 
-/// Loads one hook file, in the reference's strict mode when `strict` is set:
-/// the root and every entry then forbid keys they do not declare, and the
-/// root's `hooks` must already be a list. A plugin's `hooks.toml` is read this
-/// way. Reference `load_hooks_file(path, strict=True)`.
 #[must_use]
 pub fn load_hooks_file_with(path: &Path, strict: bool) -> HookConfigResult {
     let mut result = HookConfigResult::default();
@@ -110,9 +89,6 @@ pub fn load_hooks_file_with(path: &Path, strict: bool) -> HookConfigResult {
     result
 }
 
-/// Loads every hook file in order, dropping a name an earlier file already
-/// declared. Reference `load_hooks_from_fs`, fed the files
-/// [`crate::config::harness::HarnessFiles::hook_files`] lists.
 #[must_use]
 pub fn load_hooks_from_fs(files: &[PathBuf]) -> HookConfigResult {
     let mut all = HookConfigResult::default();
@@ -141,7 +117,6 @@ fn issue(path: &Path, message: String) -> HookConfigIssue {
     }
 }
 
-/// The parser's message, with the position the way `tomllib` states one.
 fn toml_error_message(error: &toml::de::Error) -> String {
     let message = error.message().trim_end_matches('.');
     let mut message = message.to_owned();
@@ -152,8 +127,6 @@ fn toml_error_message(error: &toml::de::Error) -> String {
     message
 }
 
-/// One validation error: where it happened, a declared field or a key the
-/// document holds, and Pydantic's message.
 type FieldError<'a> = (&'a str, String);
 
 const FIELD_REQUIRED: &str = "Field required";
@@ -176,8 +149,6 @@ const DECLARED_FIELDS: [&str; 7] = [
     "description",
 ];
 
-/// Reference `_StrictHookConfig`: the lax entry model that also forbids keys it
-/// does not declare.
 fn validate_strict_entry(entry: &Value) -> Result<HookConfig, Vec<FieldError<'_>>> {
     let extra: Vec<FieldError<'_>> = entry
         .as_table()
@@ -199,8 +170,6 @@ fn validate_strict_entry(entry: &Value) -> Result<HookConfig, Vec<FieldError<'_>
     }
 }
 
-/// Reference `_format_validation_error`: `loc: msg` per error, joined by
-/// ` ; `, with the root label standing in for an empty location.
 fn format_errors(errors: &[FieldError<'_>], root_label: &str) -> String {
     errors
         .iter()
@@ -216,8 +185,6 @@ fn format_errors(errors: &[FieldError<'_>], root_label: &str) -> String {
         .join(" ; ")
 }
 
-/// Reference `_hook_entry_label`: the entry's name when it has a truthy one,
-/// its position otherwise.
 fn entry_label(entry: &Value, index: usize) -> String {
     match entry.as_table().and_then(|table| table.get("name")) {
         Some(name) if truthy(name) => python_str(name),
@@ -237,7 +204,6 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-/// Python's `str` of the value `tomllib` parses this TOML into.
 fn python_str(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -245,7 +211,6 @@ fn python_str(value: &Value) -> String {
     }
 }
 
-/// Python's `repr` of the value `tomllib` parses this TOML into.
 fn python_repr(value: &Value) -> String {
     match value {
         Value::String(text) => pycompat::repr_str(text),
@@ -269,7 +234,6 @@ fn python_repr(value: &Value) -> String {
     }
 }
 
-/// Reference `HookConfig.model_validate` in lax mode.
 fn validate_entry(entry: &Value) -> Result<HookConfig, Vec<FieldError<'static>>> {
     let Some(table) = entry.as_table() else {
         return Err(vec![("", VALID_ENTRY.to_owned())]);
@@ -335,8 +299,6 @@ fn validate_entry(entry: &Value) -> Result<HookConfig, Vec<FieldError<'static>>>
     if !errors.is_empty() {
         return Err(errors);
     }
-    // Reference `_apply_defaults_and_constraints`, which runs only once every
-    // field validated.
     if hook_type == HookType::PostAgent && matcher.is_some() {
         return Err(vec![(
             "",
@@ -393,8 +355,6 @@ fn optional_string(
     }
 }
 
-/// Pydantic's lax `float`: numbers, booleans, and the strings its lax mode
-/// reads as one.
 fn lax_float(value: &Value) -> Result<f64, &'static str> {
     match value {
         Value::Float(number) => Ok(*number),
@@ -409,7 +369,6 @@ fn lax_float(value: &Value) -> Result<f64, &'static str> {
     }
 }
 
-/// Pydantic's lax `bool`.
 fn lax_bool(value: &Value) -> Result<bool, &'static str> {
     match value {
         Value::Boolean(flag) => Ok(*flag),

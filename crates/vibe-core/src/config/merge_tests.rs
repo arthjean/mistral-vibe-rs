@@ -1,6 +1,3 @@
-//! Per-strategy composition, exercised through `LayeredConfig::load` so the
-//! merge is proved from the entry point that composes a real layer stack.
-
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -8,7 +5,6 @@ use toml::Value;
 
 use super::*;
 
-/// Composes `documents` as successive layers of a real load, lowest first.
 fn compose(documents: &[&str]) -> Result<Table, ConfigError> {
     compose_snapshot(documents).map(|snapshot| snapshot.effective)
 }
@@ -25,8 +21,6 @@ fn compose_snapshot(documents: &[&str]) -> Result<ConfigSnapshot, ConfigError> {
         .next()
         .map(|document| document.parse::<Table>().expect("fixture TOML"))
         .unwrap_or_default();
-    // Lowest first is the order `load` composes: the defaults, the experiments
-    // assignment, the selected file, then the runtime overrides.
     let experiments = layers.next();
     if let Some(document) = layers.next() {
         fs::write(home.join("config.toml"), document).expect("user fixture");
@@ -71,9 +65,6 @@ fn concat_appends_in_layer_order_and_keeps_duplicates() {
     );
 }
 
-/// The operator-facing shape of the concat fix. One TOML file is the selected
-/// layer, as upstream selects one too, so the denylist a lower layer carries is
-/// the one a trusted project file has to extend rather than replace.
 #[test]
 fn a_trusted_project_file_extends_the_lower_layer_denylist() {
     let temporary = tempfile::tempdir().expect("temporary root");
@@ -140,15 +131,11 @@ api_base = "https://proxy.example.test/v1"
         .iter()
         .map(|entry| entry["name"].as_str().expect("provider name"))
         .collect::<Vec<_>>();
-    // First-seen order survives even though the higher layer redeclares the
-    // first entry last.
     assert_eq!(names, ["mistral", "llamacpp", "local"]);
     assert_eq!(
         providers[0]["api_base"].as_str(),
         Some("https://proxy.example.test/v1")
     );
-    // The reference replaces the whole entry, so the lower layer's extra key is
-    // gone rather than merged.
     assert!(providers[0].as_table().expect("entry")["name"].is_str());
     assert_eq!(providers[0].as_table().expect("entry").len(), 2);
 }
@@ -253,11 +240,6 @@ fn a_scalar_where_a_list_belongs_fails_the_strategy_by_name() {
     ));
 }
 
-/// A recorded divergence, not a defect: this port merges a matching
-/// `mcp_servers` or `connectors` entry field by field where the reference
-/// replaces it whole, so an enablement preference can live in the writable file
-/// without copying a lower layer's command, URL or credentials into it.
-/// Reconciling it belongs to EP-022.
 #[test]
 fn mcp_and_connector_entries_merge_field_by_field_unlike_the_reference() {
     let effective = compose(&[
@@ -299,9 +281,6 @@ fn an_unregistered_key_survives_the_merge_and_is_reported_as_unregistered() {
     assert_eq!(snapshot.unregistered_keys(), ["future_key"]);
 }
 
-/// The reference coalesces a union field supplied by one layer alone straight
-/// through, without ever keying its entries. Failing here instead would take a
-/// whole configuration down for an entry only the MCP reader rejects.
 #[test]
 fn a_single_layer_union_entry_without_its_merge_key_reaches_the_document() {
     let effective = compose(&[

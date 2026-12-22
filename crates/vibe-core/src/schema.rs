@@ -1,24 +1,5 @@
-//! Reference-conformant argument schemas for tool specifications.
-//!
-//! The Python reference publishes `tools[].function.parameters` straight from
-//! Pydantic's `model_json_schema()`. That output has properties this crate must
-//! reproduce exactly, because a model prompted for reference behavior reads
-//! them: `required` and `additionalProperties` appear only when the reference
-//! model actually declares them, optional properties carry a `default`,
-//! nullable properties use `anyOf` with an explicit null branch rather than an
-//! array-form `type`, and nested models live under `$defs` behind a `$ref`.
-//!
-//! Building schemas through [`ObjectSchema`] and [`Property`] makes those rules
-//! a property of the construction path instead of a per-tool review item.
-
 use serde_json::{Map, Value};
 
-/// A Pydantic-shaped object schema.
-///
-/// `type` and `properties` are always emitted. `required`, `$defs` and
-/// `additionalProperties` are emitted only when the tool actually declares
-/// them, matching what `model_json_schema()` produces for a model that leaves
-/// `extra` at its default.
 #[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct ObjectSchema {
@@ -33,7 +14,6 @@ impl ObjectSchema {
         Self::default()
     }
 
-    /// Declares a property listed in `required`.
     pub fn required(mut self, name: impl Into<String>, property: impl Into<Value>) -> Self {
         let name = name.into();
         self.required.push(name.clone());
@@ -41,16 +21,11 @@ impl ObjectSchema {
         self
     }
 
-    /// Declares a property absent from `required`.
     pub fn optional(mut self, name: impl Into<String>, property: impl Into<Value>) -> Self {
         self.properties.insert(name.into(), property.into());
         self
     }
 
-    /// Registers a `$defs` entry referenced by [`Property::reference`].
-    ///
-    /// Definitions nested inside `definition` are hoisted to this schema's
-    /// `$defs`, the way Pydantic flattens every nested model to the root.
     pub fn define(mut self, name: impl Into<String>, definition: impl Into<Value>) -> Self {
         let mut definition = definition.into();
         if let Some(object) = definition.as_object_mut()
@@ -62,7 +37,6 @@ impl ObjectSchema {
         self
     }
 
-    /// Mirrors a reference model declaring `extra="forbid"`.
     pub fn forbid_extra_properties(mut self) -> Self {
         self.forbid_extra = true;
         self
@@ -95,11 +69,6 @@ impl From<ObjectSchema> for Value {
     }
 }
 
-/// One property of an [`ObjectSchema`].
-///
-/// Constraints (`minimum`, `minItems`, `enum`, ...) belong to the type they
-/// constrain, so apply [`Property::constrained`] before [`Property::nullable`]:
-/// the null branch must stay unconstrained, exactly as Pydantic emits it.
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct Property(Map<String, Value>);
@@ -121,8 +90,6 @@ impl Property {
         Self::of_type("boolean")
     }
 
-    /// An open object, as Pydantic emits for a `dict[str, T]` field: the value
-    /// schema lands under `additionalProperties` rather than in `properties`.
     pub fn map(values: impl Into<Value>) -> Self {
         let mut schema = Map::new();
         schema.insert("additionalProperties".to_owned(), values.into());
@@ -137,7 +104,6 @@ impl Property {
         Self(schema)
     }
 
-    /// A `$ref` at an [`ObjectSchema::define`] entry.
     pub fn reference(definition: &str) -> Self {
         let mut schema = Map::new();
         schema.insert(
@@ -153,23 +119,16 @@ impl Property {
         self
     }
 
-    /// Marks the property optional with the value the reference applies when
-    /// the model omits it.
     pub fn with_default(mut self, default: impl Into<Value>) -> Self {
         self.0.insert("default".to_owned(), default.into());
         self
     }
 
-    /// Adds one JSON Schema keyword (`minimum`, `minItems`, `enum`, ...).
     pub fn constrained(mut self, keyword: impl Into<String>, value: impl Into<Value>) -> Self {
         self.0.insert(keyword.into(), value.into());
         self
     }
 
-    /// Wraps the declared type in `anyOf` with an explicit null branch.
-    ///
-    /// `description` and `default` stay at the property level, where Pydantic
-    /// keeps them.
     pub fn nullable(mut self) -> Self {
         let mut outer = Map::new();
         for annotation in ["default", "description"] {

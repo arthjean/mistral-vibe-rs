@@ -1,13 +1,7 @@
-//! Numbers as Python spells and reads them.
-
 use std::fmt::Write as _;
 
 use super::numeric::decimal;
 
-/// `repr(float)`, which `str(float)` and `json.dumps` share: the shortest
-/// digits that read back as the same value, positional while the decimal
-/// exponent lies in `-4..16` and scientific with a signed exponent of at least
-/// two digits outside it.
 #[must_use]
 pub fn repr_float(value: f64) -> String {
     if value.is_nan() {
@@ -20,7 +14,6 @@ pub fn repr_float(value: f64) -> String {
     if value == 0.0 {
         return format!("{sign}0.0");
     }
-    // `{:e}` spells the shortest round-trip digits as `d.ddde<exponent>`.
     let scientific = format!("{:e}", value.abs());
     let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
     let exponent = exponent.parse::<i32>().unwrap_or_default();
@@ -57,9 +50,6 @@ pub fn repr_float(value: f64) -> String {
     rendered
 }
 
-/// `format(value, ",")`: the digits grouped by three with commas. Any
-/// integer type groups as is; a `u128` past the `i128` range saturates at its
-/// maximum.
 #[must_use]
 pub fn thousands(value: impl TryInto<i128>) -> String {
     let value = value.try_into().unwrap_or(i128::MAX);
@@ -77,17 +67,11 @@ pub fn thousands(value: impl TryInto<i128>) -> String {
     grouped
 }
 
-/// `int(text)`: surrounding `White_Space`, a sign, and decimal digits of any
-/// script that a single underscore may separate. Python's integers are
-/// unbounded; this one saturates at the `i128` range, and the caller decides
-/// what a value past its own range means.
 #[must_use]
 pub fn parse_int(text: &str) -> Option<i128> {
     ascii_int(ascii_decimals(text).trim())
 }
 
-/// A sign and ASCII digits a single underscore may separate, with nothing
-/// around them.
 pub(super) fn ascii_int(text: &str) -> Option<i128> {
     let (negative, digits) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
@@ -114,8 +98,6 @@ pub(super) fn ascii_int(text: &str) -> Option<i128> {
     Some(if negative { -magnitude } else { magnitude })
 }
 
-/// `text` with every decimal digit of another script spelled as its ASCII
-/// digit, which is how `int()` and `float()` read one.
 fn ascii_decimals(text: &str) -> String {
     text.chars()
         .map(|character| {
@@ -126,9 +108,6 @@ fn ascii_decimals(text: &str) -> String {
         .collect()
 }
 
-/// `float(text)`: surrounding `White_Space`, a sign, decimal digits of any
-/// script with an optional fraction and exponent where a single underscore may
-/// separate two digits, and `inf`, `infinity` and `nan` in any case.
 #[must_use]
 pub fn parse_float(text: &str) -> Option<f64> {
     let characters = ascii_decimals(text).trim().chars().collect::<Vec<_>>();

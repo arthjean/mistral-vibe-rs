@@ -1,9 +1,3 @@
-//! The rendering rules the corpus cannot reach.
-//!
-//! The replayed corpus proves the ordinary shapes end to end. What it never
-//! carries is a value whose Python `repr` needs an escape, so the quoting rules
-//! are pinned here instead.
-
 use serde_json::{Value, json};
 
 use super::Document;

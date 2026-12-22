@@ -1,5 +1,3 @@
-//! Registering, publishing and invoking tools through one registry.
-
 use std::collections::BTreeSet;
 
 use serde_json::json;
@@ -51,8 +49,6 @@ fn handler(content: &'static str) -> Arc<dyn ToolHandler> {
     )
 }
 
-/// Publishes the argument payload the handler actually received, so a test
-/// can assert what defaults and pass-through keys reach a tool.
 fn echo_handler() -> Arc<dyn ToolHandler> {
     Arc::new(
         move |invocation: &ToolInvocation, _output: ToolOutputSink| -> OwnedToolHandlerFuture {
@@ -62,9 +58,6 @@ fn echo_handler() -> Arc<dyn ToolHandler> {
     )
 }
 
-/// Remote providers publish `{alias}_{tool}`, a rule two providers can
-/// land on for the same string. The second claim is rejected and both
-/// sources are named, rather than one silently shadowing the other.
 #[test]
 fn a_second_source_claiming_a_published_name_is_rejected_naming_both() {
     let tools = ToolRegistry::default();
@@ -97,7 +90,6 @@ fn a_second_source_claiming_a_published_name_is_rejected_naming_both() {
     );
     assert!(message.contains("read"), "{message}");
 
-    // The same provider re-registering is a refresh, not a duplicate.
     tools
         .register_exclusive(
             spec(50),
@@ -284,13 +276,6 @@ async fn absent_defaults_reach_the_handler_and_unknown_keys_pass_through() {
     assert_eq!(defaulted.typed_result["agent"], "explore");
 }
 
-/// The rejection a model reads back names the tool and every argument.
-///
-/// The reference raises from the tool wrapper and Pydantic collects, so a
-/// call breaking three arguments is answered with three. Reporting the
-/// first alone would send the model round the loop once per broken
-/// argument, and this goes through `invoke` so what is measured is the
-/// error a real call produces rather than one a helper composed.
 #[tokio::test]
 async fn a_rejection_names_the_tool_and_every_argument_it_refused() {
     let schema = ObjectSchema::new()
@@ -443,9 +428,6 @@ fn named_spec(name: &str, source: ToolSource, priority: i32) -> ToolSpec {
     }
 }
 
-/// Registers the shape a session builds: builtins in their own order, then
-/// the MCP tools integration adds, then the connector tools. Every name is
-/// chosen so the alphabetical order and the discovery order differ.
 fn discovery_ordered_registry() -> (ToolRegistry, Vec<String>) {
     let registry = ToolRegistry::default();
     let registrations = [
@@ -476,10 +458,6 @@ fn published_names(registry: &ToolRegistry) -> Vec<String> {
         .collect()
 }
 
-/// Reference `available_tool_specs` walks `_all_tools`, an insertion-ordered
-/// dict, and both filters in `available_tools` preserve that order. The
-/// builtins come first in the order they registered, the MCP tools follow in
-/// the order they were integrated, and the connector tools follow those.
 #[test]
 fn the_published_surface_keeps_the_discovery_order() {
     let (registry, expected) = discovery_ordered_registry();
@@ -502,8 +480,6 @@ fn the_published_surface_keeps_the_discovery_order() {
     );
 }
 
-/// Two sessions built from the same configuration publish the same order,
-/// which is what makes a diff of two model requests readable.
 #[test]
 fn the_same_registrations_publish_the_same_order_twice() {
     let (first, _) = discovery_ordered_registry();
@@ -512,9 +488,6 @@ fn the_same_registrations_publish_the_same_order_twice() {
     assert_eq!(published_names(&first), published_names(&second));
 }
 
-/// A dict keeps a reassigned key at its original position, so the variant
-/// that wins the name is published where the name was first seen rather
-/// than at the end of the surface.
 #[test]
 fn a_replacing_variant_keeps_the_position_of_the_first_registration() {
     let registry = ToolRegistry::default();
@@ -541,8 +514,6 @@ fn a_replacing_variant_keeps_the_position_of_the_first_registration() {
     );
 }
 
-/// Withholding a tool removes it from the surface without resequencing what
-/// is left, so a filtered surface is a subsequence of the unfiltered one.
 #[test]
 fn a_withheld_tool_leaves_the_remaining_order_unchanged() {
     let (registry, expected) = discovery_ordered_registry();
@@ -574,9 +545,6 @@ fn a_withheld_tool_leaves_the_remaining_order_unchanged() {
     );
 }
 
-/// Reference `_select_available_variant` ranks the variants published under
-/// one name by `(selection_priority, discovery_index)`, so the highest
-/// priority owns the name whichever order the variants register in.
 #[tokio::test]
 async fn the_highest_priority_variant_owns_the_published_name() {
     for order in [[10, 50], [50, 10]] {
@@ -611,10 +579,6 @@ async fn the_highest_priority_variant_owns_the_published_name() {
     }
 }
 
-/// The second half of the same rank: reference `_select_available_variant`
-/// keeps a candidate only when `(priority, discovery_index)` is strictly
-/// greater than the one it holds, and the discovery index grows, so two
-/// variants of equal priority leave the name to the one discovered last.
 #[tokio::test]
 async fn variants_of_equal_priority_leave_the_name_to_the_last_discovered() {
     let registry = ToolRegistry::default();
@@ -644,9 +608,6 @@ async fn variants_of_equal_priority_leave_the_name_to_the_last_discovered() {
     assert_eq!(result.typed_result["content"], "second");
 }
 
-/// Reference `is_available` is asked again on every `available_tools`
-/// access, so a prerequisite that comes and goes moves the tool in and out
-/// of the published surface without a re-registration.
 #[tokio::test]
 async fn a_conditional_tool_follows_its_prerequisite_at_publication_time() {
     let present = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -666,7 +627,6 @@ async fn a_conditional_tool_follows_its_prerequisite_at_publication_time() {
             .map(|spec| spec.name)
             .collect::<Vec<_>>()
     };
-    // Registered, so it is listed, and withheld, so nothing publishes it.
     assert_eq!(registry.list().len(), 1);
     assert!(published().is_empty());
     assert_eq!(registry.withheld(), ["read".to_owned()]);

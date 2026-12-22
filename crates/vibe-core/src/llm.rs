@@ -1,17 +1,3 @@
-//! The model backends.
-//!
-//! Reference `vibe/core/llm/`. A provider entry picks a backend: the Mistral
-//! backend, which reproduces the Mistral Python client the reference drives,
-//! or the generic backend, which speaks the dialect the provider's
-//! `api_style` names (`openai`, `reasoning`, `anthropic`, `openai-responses`,
-//! `vertex-anthropic`). Both take a [`ModelRequest`] made of provider-neutral
-//! [`types`] and answer with [`types::Chunk`]s; [`call`] is the agent loop's
-//! side of a call, and [`utility`] picks the model a background completion
-//! runs on.
-//!
-//! Every wait, credential and access token comes from a [`BackendContext`],
-//! so a caller can run a backend against a scripted server on a fake clock.
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -49,13 +35,10 @@ use types::{Chunk, Message, Tool, ToolChoice};
 
 use crate::provider::config::{ApiSettings, BackendKind, ModelConfig, ProviderConfig};
 
-/// Where a backend reads a key: the variable a provider names, then the
-/// keyring under the same name.
 pub trait Credentials: Send + Sync {
     fn resolve(&self, variable: &str) -> Option<(String, KeyOrigin)>;
 }
 
-/// The process environment, the global `.env` file and the system keyring.
 pub struct AmbientCredentials {
     dotenv: crate::config::DotenvValues,
     keyring: crate::auth::KeyringStore,
@@ -101,8 +84,6 @@ impl Credentials for AmbientCredentials {
     }
 }
 
-/// Keys from a fixed map, which is what a test or an embedding caller hands a
-/// backend.
 #[derive(Debug, Clone, Default)]
 pub struct MapCredentials(pub BTreeMap<String, String>);
 
@@ -128,8 +109,6 @@ impl Credentials for MapCredentials {
 
 pub type TokenFuture<'a> = Pin<Box<dyn Future<Output = Result<String, LocalFailure>> + Send + 'a>>;
 
-/// How a Vertex AI request reaches the service: the access token it carries
-/// and the regional host it goes to.
 pub trait VertexAccess: Send + Sync {
     fn access_token(&self) -> TokenFuture<'_>;
 
@@ -138,7 +117,6 @@ pub trait VertexAccess: Send + Sync {
     }
 }
 
-/// What a backend runs with besides its provider entry.
 #[derive(Clone)]
 pub struct BackendContext {
     pub api: ApiSettings,
@@ -148,8 +126,6 @@ pub struct BackendContext {
 }
 
 impl BackendContext {
-    /// The process clock, the ambient credentials and Application Default
-    /// Credentials for Vertex AI.
     #[must_use]
     pub fn ambient(api: ApiSettings, credentials: Arc<dyn Credentials>) -> Self {
         Self {
@@ -161,7 +137,6 @@ impl BackendContext {
     }
 }
 
-/// One call's request. Reference `BackendLike.complete`'s arguments.
 #[derive(Debug, Clone, Copy)]
 pub struct ModelRequest<'a> {
     pub model: &'a ModelConfig,
@@ -172,23 +147,15 @@ pub struct ModelRequest<'a> {
     pub tool_choice: Option<&'a ToolChoice>,
     pub extra_headers: &'a [(String, String)],
     pub metadata: Option<&'a Map<String, Value>>,
-    /// Whether the Unified Harness runtime's client shapes the body
-    /// ([`crate::provider::RequestDialect::Unified`]).
     pub unified: bool,
 }
 
-/// A backend for one provider entry.
 pub enum Backend {
     Mistral(mistral::MistralBackend),
     Generic(generic::GenericBackend),
 }
 
 impl Backend {
-    /// Reference `create_backend`.
-    ///
-    /// # Errors
-    ///
-    /// A provider entry the backend cannot run with.
     pub fn new(provider: ProviderConfig, context: BackendContext) -> Result<Self, LocalFailure> {
         match provider.backend {
             BackendKind::Mistral => {
@@ -200,8 +167,6 @@ impl Backend {
         }
     }
 
-    /// The URL a streamed call to `model` is sent to, which a call
-    /// descriptor names.
     #[must_use]
     pub fn endpoint(&self, model: &str) -> String {
         match self {
@@ -210,11 +175,6 @@ impl Backend {
         }
     }
 
-    /// One non-streaming call.
-    ///
-    /// # Errors
-    ///
-    /// The provider, the network or the answer failing the call.
     pub async fn complete(
         &self,
         request: &ModelRequest<'_>,
@@ -226,12 +186,6 @@ impl Backend {
         }
     }
 
-    /// One streaming call. A failure before the first piece is returned here;
-    /// a later one arrives through the stream.
-    ///
-    /// # Errors
-    ///
-    /// As [`Backend::complete`].
     pub async fn complete_streaming<'a>(
         &'a self,
         request: &ModelRequest<'_>,

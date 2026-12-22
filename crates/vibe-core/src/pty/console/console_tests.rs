@@ -1,7 +1,3 @@
-//! The console's exchange with its host never reaches a session, and nothing
-//! the child wrote is lost to it. The byte runs are the ones ConPTY wrote on
-//! Windows 11 for `printf OK` under Git Bash.
-
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +6,6 @@ use super::{ConsoleReader, SharedWriter};
 const PROLOGUE: &[u8] = b"\x1b[6n\x1b[?9001h\x1b[?1004h\x1b[m\x1b]0;C:\\Program Files\\Git\\usr\\bin\\bash.exe\x07\x1b[?25h";
 const EPILOGUE: &[u8] = b"\x1b[?9001l\x1b[?1004l";
 
-/// Hands its chunks out one read at a time, as a pipe would.
 struct Chunks(Vec<Vec<u8>>);
 
 impl Read for Chunks {
@@ -42,8 +37,6 @@ impl Write for Sink {
     }
 }
 
-/// Reads everything `chunks` yields through a console reader, returning what
-/// the session sees and what was written back to the console.
 fn drain(chunks: &[&[u8]]) -> (Vec<u8>, Vec<u8>) {
     let sink = Sink::default();
     let writer: SharedWriter = Arc::new(Mutex::new(Box::new(sink.clone())));
@@ -71,8 +64,6 @@ fn a_request_split_across_reads_is_still_answered() {
     assert_eq!(answered, b"\x1b[1;1R");
 }
 
-/// Once the child has written, its own colors, cursor moves and titles are its
-/// output: only the host modes are still the console's.
 #[test]
 fn the_childs_own_sequences_pass_through() {
     let child = b"a\x1b[31mred\x1b[m\x1b]0;mine\x07\x1b[?25h\x1b[?1004h";
@@ -81,16 +72,12 @@ fn the_childs_own_sequences_pass_through() {
     assert_eq!(answered, b"\x1b[1;1R");
 }
 
-/// A sequence the console never finished belongs to the child, and is handed
-/// over when the console closes rather than lost.
 #[test]
 fn an_unfinished_sequence_is_kept_at_the_end() {
     let (seen, _) = drain(&[b"tail\x1b[3"]);
     assert_eq!(seen, b"tail\x1b[3");
 }
 
-/// The cap that keeps a runaway sequence from being held forever releases it
-/// as written.
 #[test]
 fn an_overlong_sequence_is_released_as_written() {
     let mut long = b"\x1b]0;".to_vec();

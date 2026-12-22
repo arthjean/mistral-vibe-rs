@@ -1,18 +1,7 @@
-//! What `scripts/parity/host_env.py` keeps out of a driver's child on
-//! Windows, checked from any host: the module decides from `os.name`, which a
-//! check can set to `"nt"`, and reaches the Credential Manager only through a
-//! vault object a check can stand in for.
-//!
-//! The Windows job runs the same checks against the real `os.name`; only it
-//! can show that the vault calls themselves (`WindowsVault`) reach the
-//! Credential Manager.
-
 use std::process::Command;
 
 use super::replay::repository;
 
-/// Runs `body` under `python3` with `scripts/parity` importable, and fails
-/// with what the interpreter printed unless it exits cleanly.
 fn python(body: &str) {
     let scripts = repository().join("scripts/parity");
     let script = format!("import sys\nsys.path.insert(0, sys.argv[1])\n{body}\nprint('checked')\n");
@@ -33,11 +22,6 @@ fn python(body: &str) {
     );
 }
 
-/// On Windows the child environment names the `keyring` library's fail
-/// backend, which the reference loads before any other and this port honors
-/// (`vibe_core::auth::StorelessBackend`), so neither reads nor writes the
-/// Credential Manager; on every other platform the environment is the one it
-/// was, so a Linux capture is unchanged.
 #[test]
 fn a_windows_child_environment_names_the_backend_that_stores_nothing() {
     python(
@@ -64,9 +48,6 @@ assert "USERPROFILE" not in linux, linux
     );
 }
 
-/// The sweep removes exactly what a capture writes for its account, in the
-/// reference's layout and in both of the port's, and leaves another holder's
-/// entries in place; off Windows, without a vault, it touches nothing.
 #[test]
 fn forgetting_a_credential_removes_only_what_a_capture_wrote() {
     python(
@@ -105,9 +86,6 @@ if host_env.os.name != "nt":
     );
 }
 
-/// The protocol driver sweeps the vault before its first capture, so a run
-/// killed inside `flows/setup` is cleaned by the next run, and again when
-/// that scenario ends.
 #[test]
 fn the_protocol_driver_sweeps_the_vault_before_it_captures() {
     python(

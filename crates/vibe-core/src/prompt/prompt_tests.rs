@@ -1,5 +1,3 @@
-//! Which user resources a prompt carries, and the policy that bounds them.
-
 use super::*;
 
 #[test]

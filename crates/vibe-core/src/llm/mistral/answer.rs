@@ -1,11 +1,3 @@
-//! How the Mistral client reads an answer back: a whole body, or a stream of
-//! events.
-//!
-//! A body or an event is validated as the client's response models validate
-//! it, content arrives as text or as a list of text and `thinking` chunks, and
-//! a stream is split on blank lines of any newline style and ends on
-//! `[DONE]`.
-
 use serde_json::{Map, Value};
 
 use crate::llm::adapter::lax_count;
@@ -14,7 +6,6 @@ use crate::llm::pump::EventSource;
 use crate::llm::types::{Chunk, Message, StopInfo, ToolCall, Usage};
 use crate::pycompat::{self, Dumps, truthy};
 
-/// The text and the reasoning of a content value.
 fn parse_content(content: &Value) -> Result<(String, Option<String>), LocalFailure> {
     let refused = |what: &str| LocalFailure::new(LocalKind::Validation, what.to_owned());
     match content {
@@ -57,8 +48,6 @@ fn parse_content(content: &Value) -> Result<(String, Option<String>), LocalFailu
     }
 }
 
-/// The tool calls of a delta or a message. Arguments given as an object are
-/// written back as `json.dumps` text, keys in the order the provider sent them.
 fn parse_tool_calls(calls: &[Value]) -> Result<Vec<ToolCall>, LocalFailure> {
     let refused = |what: &str| LocalFailure::new(LocalKind::Validation, what.to_owned());
     calls
@@ -107,8 +96,6 @@ fn parse_tool_calls(calls: &[Value]) -> Result<Vec<ToolCall>, LocalFailure> {
         .collect()
 }
 
-/// `usage.prompt_tokens_details.cached_tokens`, read leniently: anything odd
-/// counts as zero.
 fn cached_tokens(usage: &Map<String, Value>) -> u64 {
     usage
         .get("prompt_tokens_details")
@@ -140,7 +127,6 @@ fn usage_of(usage: Option<&Value>) -> Result<Usage, LocalFailure> {
     })
 }
 
-/// One streamed event's chunk.
 fn event_chunk(text: &str, correlation_id: Option<&String>) -> Result<Chunk, LocalFailure> {
     let refused = |what: &str| LocalFailure::new(LocalKind::Validation, what.to_owned());
     let data: Value = serde_json::from_str(text).map_err(|_| refused("an event is not JSON"))?;
@@ -206,7 +192,6 @@ fn event_chunk(text: &str, correlation_id: Option<&String>) -> Result<Chunk, Loc
     })
 }
 
-/// A whole answer.
 pub(super) fn whole_answer(text: &str) -> Result<Chunk, LocalFailure> {
     let refused = |what: &str| LocalFailure::new(LocalKind::MistralResponse, what.to_owned());
     let data: Value = serde_json::from_str(text).map_err(|_| refused("the answer is not JSON"))?;
@@ -261,8 +246,6 @@ pub(super) fn whole_answer(text: &str) -> Result<Chunk, LocalFailure> {
     })
 }
 
-/// The client's event framing: blocks separated by a blank line in any
-/// newline style, `data` lines joined by newlines, `[DONE]` as the sentinel.
 pub(super) struct EventReader {
     buffer: Vec<u8>,
     started: bool,
@@ -270,7 +253,6 @@ pub(super) struct EventReader {
     correlation_id: Option<String>,
 }
 
-/// The separators a block ends with, longest first where they share a prefix.
 const BOUNDARIES: &[&[u8]] = &[
     b"\r\n\r\n",
     b"\r\n\r",
@@ -289,8 +271,6 @@ enum Block {
 }
 
 impl EventReader {
-    /// A reader for one stream, whose every chunk carries the stream's
-    /// correlation identifier.
     pub(super) const fn new(correlation_id: Option<String>) -> Self {
         Self {
             buffer: Vec::new(),

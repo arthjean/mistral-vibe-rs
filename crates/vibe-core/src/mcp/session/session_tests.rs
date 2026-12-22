@@ -33,8 +33,6 @@ fn a_tool_list_with_one_malformed_tool_fails_whole() {
     assert_eq!(tools[0].description, None);
 }
 
-/// US-014 (Windows support): a program named with a directory or an
-/// extension is launched as written, never searched for.
 #[test]
 fn a_program_with_a_directory_or_an_extension_is_used_as_written() {
     for written in [
@@ -51,8 +49,6 @@ fn a_program_with_a_directory_or_an_extension_is_used_as_written() {
     }
 }
 
-/// US-014 (Windows support): a bare name that resolves to nothing fails
-/// naming every file it was looked for under.
 #[cfg(windows)]
 #[test]
 fn a_bare_program_found_nowhere_names_every_file_tried() {
@@ -70,8 +66,6 @@ fn a_bare_program_found_nowhere_names_every_file_tried() {
     }
 }
 
-/// US-014 (Windows support): an argument std refuses to escape for a
-/// batch script fails the launch naming the script and the argument.
 #[cfg(windows)]
 #[tokio::test]
 async fn a_batch_argument_std_cannot_escape_is_named() {

@@ -1,13 +1,3 @@
-//! The registry version store.
-//!
-//! Reference `vibe/core/skills/registry/_store.py`: one directory per skill id
-//! under the store root, one directory per version under it, each holding a
-//! generated `SKILL.md` plus the payload's assets. A version is built whole in
-//! a staging directory and swapped in atomically, so a failed download never
-//! leaves a partial cache; asset paths are normalized and rejected when they
-//! escape the version directory or name its entrypoint; and executable assets
-//! get the owner bit only, because registry content is external.
-
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
@@ -17,56 +7,35 @@ use std::path::{Component, Path, PathBuf};
 use super::models::RegistrySkillItem;
 use crate::skills::parser::{implicit_tag, parse_skill_markdown};
 
-/// The frontmatter `source` value every materialized skill carries.
 const REGISTRY_SOURCE: &str = "ai-registry";
 
-/// The frontmatter key a skill's own body declares its invocation policy
-/// under, which a materialized or exported copy keeps.
 const DISABLE_MODEL_INVOCATION: &str = "disable-model-invocation";
 
-/// The registry cache under a Vibe home (reference
-/// `GLOBAL_REGISTRY_SKILLS_CACHE_DIR`), shared by every repository on the
-/// machine: the store, the pin ledger and the announced versions live there.
 #[must_use]
 pub fn cache_dir(vibe_home: &Path) -> PathBuf {
     vibe_home.join("skills-registry-cache")
 }
 
-/// The version store under a Vibe home (reference `store_root`).
 #[must_use]
 pub fn store_root(vibe_home: &Path) -> PathBuf {
     cache_dir(vibe_home).join("store")
 }
 
-/// Whether a version's `SKILL.md` is on disk (reference `is_materialized`);
-/// an unsafe id never is.
 #[must_use]
 pub fn is_materialized(root: &Path, skill_id: &str, version: i64) -> bool {
     skill_dir(root, skill_id, version).is_ok_and(|directory| directory.join("SKILL.md").is_file())
 }
 
-/// Entrypoint names an asset may never take in the version root, compared
-/// after normalization and case folding so `sub/../SKILL.md` and `SKILLS.MD`
-/// are both caught.
 const RESERVED_ENTRYPOINTS: [&str; 2] = ["skill.md", "skills.md"];
 
-/// What the store can answer instead of a path.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    /// The registry-supplied skill id is not a plain single path component,
-    /// rejected before any filesystem call so distinct ids can never collide
-    /// or escape the store root.
     #[error("the registry skill id {0:?} is not a plain path component")]
     UnsafeId(String),
     #[error(transparent)]
     Io(#[from] io::Error),
 }
 
-/// A skill's cache directory under the resolved store root, guarding the id.
-///
-/// The registry supplies the id, which becomes exactly one path segment; an
-/// empty id, `.`, `..`, or one containing a separator is refused here, ahead of
-/// any filesystem call.
 fn skill_root(root: &Path, skill_id: &str) -> Result<PathBuf, StoreError> {
     if !is_plain_component(skill_id) {
         return Err(StoreError::UnsafeId(skill_id.to_owned()));
@@ -75,7 +44,6 @@ fn skill_root(root: &Path, skill_id: &str) -> Result<PathBuf, StoreError> {
     Ok(resolved.join(skill_id))
 }
 
-/// Whether `id` names exactly one normal path component, spelled as itself.
 pub(crate) fn is_plain_component(id: &str) -> bool {
     if id.is_empty() || id == "." || id == ".." {
         return false;
@@ -87,15 +55,10 @@ pub(crate) fn is_plain_component(id: &str) -> bool {
     )
 }
 
-/// One version's directory under the store.
 pub fn skill_dir(root: &Path, skill_id: &str, version: i64) -> Result<PathBuf, StoreError> {
     Ok(skill_root(root, skill_id)?.join(version.to_string()))
 }
 
-/// The highest materialized version for a skill, or [`None`] when nothing is.
-///
-/// This is how an alias pin such as `latest` maps to a version present on disk,
-/// without needing the network.
 pub fn latest_materialized(root: &Path, skill_id: &str) -> Result<Option<i64>, StoreError> {
     let id_dir = skill_root(root, skill_id)?;
     if !id_dir.is_dir() {
@@ -114,8 +77,6 @@ pub fn latest_materialized(root: &Path, skill_id: &str) -> Result<Option<i64>, S
     Ok(latest)
 }
 
-/// Writes one skill version into the store, answering its directory, or
-/// [`None`] when the body is empty and nothing was stored.
 pub fn materialize(
     root: &Path,
     item: &RegistrySkillItem,
@@ -124,8 +85,6 @@ pub fn materialize(
     materialize_with(root, item, name, &write_assets)
 }
 
-/// [`materialize`] with the asset writer injectable, which is what lets a test
-/// prove a failed write preserves the previous version.
 pub(crate) fn materialize_with(
     root: &Path,
     item: &RegistrySkillItem,
@@ -135,13 +94,10 @@ pub(crate) fn materialize_with(
     let dest = skill_dir(root, &item.skill_id, item.version)?;
     let body = strip_frontmatter(&item.skill.skill_body).trim().to_owned();
     if body.is_empty() {
-        // Drop any prior cache so a stale `SKILL.md` never stands for this version.
         let _ = fs::remove_dir_all(&dest);
         return Ok(None);
     }
 
-    // Build the whole version in a staging directory first, so a failed write
-    // never leaves a partial cache.
     let parent = dest
         .parent()
         .ok_or_else(|| io::Error::other("the version directory has a parent"))?;
@@ -161,8 +117,6 @@ pub(crate) fn materialize_with(
         return Err(error.into());
     }
 
-    // Swap in atomically: move the old version aside, move the new one in,
-    // then drop the old. If the swap fails, restore the previous cache.
     let had_previous = dest.exists();
     if had_previous {
         fs::rename(&dest, &backup)?;
@@ -180,17 +134,10 @@ pub(crate) fn materialize_with(
     Ok(Some(dest))
 }
 
-/// The fallback description a payload without one is published under. The
-/// reference's sentence is its own prose, so this one is this port's, and the
-/// replay holds the two digests permanently unequal.
 pub(crate) fn fallback_description(name: &str) -> String {
     format!("Registry skill '{name}' published without a description.")
 }
 
-/// The generated entrypoint: original frontmatter carrying the resolved name
-/// and description plus the registry provenance, then the stripped body. A
-/// body that declares `disable-model-invocation` as a boolean keeps it, so a
-/// skill published as explicit-only stays explicit-only once installed.
 fn build_skill_markdown(name: &str, item: &RegistrySkillItem, body: &str) -> String {
     let resolved = item.resolved_description();
     let description = if resolved.is_empty() {
@@ -212,8 +159,6 @@ fn build_skill_markdown(name: &str, item: &RegistrySkillItem, body: &str) -> Str
     )
 }
 
-/// The `disable-model-invocation` line a frontmatter carries over, present
-/// only when the key holds a boolean (reference `_invocation_policy_metadata`).
 fn invocation_policy(frontmatter: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
     frontmatter
         .get(DISABLE_MODEL_INVOCATION)
@@ -221,9 +166,6 @@ fn invocation_policy(frontmatter: &serde_json::Map<String, serde_json::Value>) -
         .map(|disabled| format!("{DISABLE_MODEL_INVOCATION}: {disabled}\n"))
 }
 
-/// A body that already carries frontmatter loses it, so the generated
-/// frontmatter is the only one; a body whose frontmatter does not parse is
-/// kept whole.
 fn strip_frontmatter(body: &str) -> String {
     if !body.trim_start().starts_with("---") {
         return body.to_owned();
@@ -234,8 +176,6 @@ fn strip_frontmatter(body: &str) -> String {
     }
 }
 
-/// Writes the payload's assets under the staged version directory, skipping
-/// unsafe destinations and undecodable content.
 fn write_assets(dest: &Path, item: &RegistrySkillItem) -> io::Result<()> {
     let base = crate::platform::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf());
     for (raw_path, asset) in &item.skill.skill_assets {
@@ -252,8 +192,6 @@ fn write_assets(dest: &Path, item: &RegistrySkillItem) -> io::Result<()> {
         #[cfg(unix)]
         if asset.is_executable {
             use std::os::unix::fs::PermissionsExt as _;
-            // Owner-execute only: registry content is external, so it is
-            // never made group- or world-executable.
             let mut permissions = fs::metadata(&target)?.permissions();
             permissions.set_mode(permissions.mode() | 0o100);
             fs::set_permissions(&target, permissions)?;
@@ -262,22 +200,15 @@ fn write_assets(dest: &Path, item: &RegistrySkillItem) -> io::Result<()> {
     Ok(())
 }
 
-/// The normalized destination of one asset path, or [`None`] when it must be
-/// skipped: empty, escaping the version directory, naming the directory
-/// itself, or normalizing to a reserved entrypoint name in the version root.
 fn safe_dest(base: &Path, raw_path: &str) -> Option<PathBuf> {
     let cleaned = raw_path.trim();
     if cleaned.is_empty() {
         return None;
     }
     let target = normalize(&base.join(cleaned));
-    // Must land strictly inside the version directory: the directory itself
-    // and every traversal out of it are rejected.
     if target == base || !target.starts_with(base) {
         return None;
     }
-    // Entrypoint names are rejected after normalization so `sub/../SKILL.md`
-    // cannot slip past and overwrite the generated `SKILL.md`.
     if target.parent() == Some(base)
         && target.file_name().is_some_and(|name| {
             let folded = name.to_string_lossy().to_lowercase();
@@ -289,9 +220,6 @@ fn safe_dest(base: &Path, raw_path: &str) -> Option<PathBuf> {
     Some(target)
 }
 
-/// Lexical normalization: `.` disappears, `..` pops, and popping at the root
-/// stays at the root, which is how the reference's non-strict `resolve`
-/// answers over the symlink-free staging tree.
 fn normalize(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
@@ -309,12 +237,6 @@ fn normalize(path: &Path) -> PathBuf {
     normalized
 }
 
-/// Turns a materialized version into an independent local skill at `target`.
-///
-/// It strips the registry's frontmatter keys (`source`, `skill_id`, `version`),
-/// leaving an ordinary skill the user owns, while the invocation policy is
-/// kept; a copy whose `SKILL.md` does not parse is left untouched, because it
-/// already carries valid text of its own.
 pub fn export_local(
     root: &Path,
     skill_id: &str,
@@ -364,22 +286,12 @@ fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {
         if entry.file_type()?.is_dir() {
             copy_tree(&entry.path(), &destination)?;
         } else {
-            // `fs::copy` carries the permission bits, so an exported
-            // executable asset stays executable.
             fs::copy(entry.path(), &destination)?;
         }
     }
     Ok(())
 }
 
-/// Removes the store entries the active `(skill_id, version)` set no longer
-/// holds, under the ids it names, and every id directory the removal leaves
-/// empty (reference `_prune`). An id the set does not name is left whole: it
-/// belongs to a pin this caller cannot see.
-///
-/// `recheck` reloads the active set right before anything is removed, which
-/// spares a version some other process took after `active` was built; it is
-/// called no more than once.
 pub fn prune(
     root: &Path,
     active: &BTreeSet<(String, i64)>,
@@ -426,15 +338,6 @@ pub fn prune(
     Ok(())
 }
 
-// --------------------------------------------------------------------------
-// The YAML scalar emitter
-// --------------------------------------------------------------------------
-
-/// One string as a YAML scalar, in the presentation the reference's dumper
-/// chooses for these documents: plain where the plain form reads back as the
-/// same string, single-quoted where it would resolve to another type or
-/// break the syntax, and double-quoted with escapes where it holds control
-/// characters.
 fn yaml_scalar(value: &str) -> String {
     if value.is_empty() {
         return "''".to_owned();
@@ -463,7 +366,6 @@ fn yaml_scalar(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-/// Whether the plain presentation of `value` reads back as the same string.
 fn is_plain_safe(value: &str) -> bool {
     let first = value.chars().next().unwrap_or_default();
     let last = value.chars().last().unwrap_or_default();

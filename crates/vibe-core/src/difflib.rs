@@ -1,16 +1,5 @@
-//! The unified diff CPython's `difflib.unified_diff` produces, without its two
-//! file header lines.
-//!
-//! Presentation that reproduces the reference's diffs (the edit result's
-//! occurrence diff in the terminal) has to cut hunks where the reference cuts
-//! them, so this runs the same matcher, with the same popular-element
-//! heuristic, and the same grouping.
-
 use crate::checkpoints::matcher::{SequenceMatcher, Tag};
 
-/// The hunks turning `old` into `new` with `context` lines around each change:
-/// an `@@ -a,b +c,d @@` header per hunk, then one line per element prefixed
-/// with a space, `-` or `+`. Identical inputs produce no line at all.
 #[must_use]
 pub fn unified_diff(old: &[&str], new: &[&str], context: usize) -> Vec<String> {
     let matcher = SequenceMatcher::with_autojunk(old, new);
@@ -40,8 +29,6 @@ pub fn unified_diff(old: &[&str], new: &[&str], context: usize) -> Vec<String> {
     lines
 }
 
-/// CPython `_format_range_unified`: one-based, the length omitted when it is
-/// one, and an empty range named by the line before it.
 fn unified_range(start: usize, stop: usize) -> String {
     let length = stop - start;
     match length {

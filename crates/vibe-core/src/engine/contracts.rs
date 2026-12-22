@@ -1,17 +1,3 @@
-//! What a turn needs from the outside, and the stand-in for each.
-//!
-//! The engine is generic over four collaborators: something that completes,
-//! something that runs tools, something that compacts, and something that
-//! persists. Each is a trait here, and each has a value that answers "nothing
-//! is wired for this" without the caller having to build a second engine: the
-//! turn behaves the same whether a collaborator is real or absent, which is
-//! what makes a turn testable one collaborator at a time.
-//!
-//! [`CompletionProvider::stream`] is the one contract with a substantial
-//! default. A provider that only knows how to complete gets streaming for free,
-//! synthesized from the finished message in the chunk order a real stream would
-//! have produced, so nothing downstream has to ask which kind it is holding.
-
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
@@ -34,36 +20,18 @@ use crate::sync;
 pub trait CompletionProvider: Send + Sync {
     fn complete<'a>(&'a self, input: &'a ProviderInput) -> ProviderFuture<'a>;
 
-    /// The model this provider addresses when a turn names no override.
-    ///
-    /// Reference `config.get_active_model().alias`, which the telemetry client
-    /// reads back for every request and tool event. A provider that answers
-    /// nothing leaves those events reporting the turn's own override.
     fn model(&self) -> Option<&str> {
         None
     }
 
-    /// What the model call span reports about the request this provider makes.
-    ///
-    /// Reference opens that span inside the backend, which is the only layer
-    /// that knows the provider, the API style and the URL. Here the span is
-    /// opened by the turn, so the backend publishes those three and a provider
-    /// that answers nothing leaves the span carrying what the turn knows.
     fn call_descriptor(&self) -> Option<ModelCallDescriptor> {
         None
     }
 
-    /// Whether a call to this provider is reported under a model call span.
-    /// Reference `GenericBackend` opens one and `MistralBackend` none.
     fn traces_model_calls(&self) -> bool {
         true
     }
 
-    /// Streams one completion, reporting every retry to `retries`.
-    ///
-    /// A provider that does not retry never calls the sink, which is why the
-    /// default forwards to [`CompletionProvider::stream`] instead of requiring
-    /// every implementation to know about retries.
     fn stream_observed<'a>(
         &'a self,
         input: &'a ProviderInput,
@@ -77,8 +45,6 @@ pub trait CompletionProvider: Send + Sync {
     }
 }
 
-/// A finished message as the stream a real provider would have produced, in
-/// the same chunk order.
 #[must_use]
 pub fn chunks_of(message: AssistantMessage) -> ProviderStream<'static> {
     let mut chunks = Vec::new();
@@ -152,42 +118,25 @@ where
     }
 }
 
-/// Forwards a retry to the turn that is waiting on the request.
 pub(super) struct ChannelRetrySink {
     pub(super) reasons: mpsc::UnboundedSender<RetryReason>,
 }
 
 impl RetryObserver for ChannelRetrySink {
     fn retrying(&self, reason: &RetryReason) {
-        // A closed receiver means the turn is gone; the request still finishes.
         let _ = self.reasons.send(reason.clone());
     }
 }
 
 pub trait ToolExecutor: Send + Sync {
-    /// The remote a published tool proxies, when the executor publishes one.
-    ///
-    /// The projection presents a proxied call from the name its server gave it,
-    /// which only the registration holds, so the engine asks here before it
-    /// raises the call event. An executor that publishes nothing remote keeps
-    /// the default.
     fn remote_origin(&self, _name: &str) -> Option<RemoteToolOrigin> {
         None
     }
 
-    /// Whether a call to `name` reaches a tool this executor publishes. The
-    /// reference announces a streamed call only once it resolves the name to
-    /// an available tool, so an unknown name is never announced.
     fn publishes(&self, _name: &str) -> bool {
         true
     }
 
-    /// The arguments a call to `name` runs with once validated: coerced and
-    /// completed with the schema's defaults, without running anything.
-    ///
-    /// A pre-tool hook reads this document, and a hook's rewrite is validated
-    /// through it. Reference `validated_args.model_dump(mode="json")`. An
-    /// executor that validates nothing answers the parsed arguments.
     fn prepare_arguments(&self, _name: &str, arguments: &str) -> Result<serde_json::Value, String> {
         serde_json::from_str(arguments).map_err(|error| format!("invalid tool arguments: {error}"))
     }
@@ -203,8 +152,6 @@ pub trait ToolExecutor: Send + Sync {
         self.execute(name, arguments)
     }
 
-    /// Runs the call the model identified as `call_id`, which a tool that
-    /// delegates or asks for approval names to the client.
     fn execute_call<'a>(
         &'a self,
         _call_id: &'a str,
@@ -223,9 +170,6 @@ pub trait Compactor: Send + Sync {
         messages: &'a [ModelMessage],
     ) -> CompactionFuture<'a>;
 
-    /// [`Self::compact`], with every summarization request passed through
-    /// `requests` before it is sent. A compactor that makes no request of its
-    /// own has nothing to pass through.
     fn compact_reporting<'a>(
         &'a self,
         current_session_id: &'a str,
@@ -236,11 +180,6 @@ pub trait Compactor: Send + Sync {
         self.compact(current_session_id, messages)
     }
 
-    /// Mints the identifier a cleared transcript continues under.
-    ///
-    /// Clearing borrows the compactor's naming authority without its summary:
-    /// the transcript is dropped rather than condensed, but the session still
-    /// rotates onto an identifier no other handoff has claimed.
     fn cleared_session_id(&self, current_session_id: &str) -> Result<String, String>;
 }
 
@@ -255,9 +194,6 @@ pub trait TranscriptSink: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
-    /// The session now runs `profile`, which the next write records. A switch
-    /// in the middle of a turn saves the session's record beside this writer,
-    /// whose copy would otherwise put the previous profile back.
     fn record_agent(&self, _profile: &serde_json::Value) {}
 }
 
@@ -332,12 +268,6 @@ impl TranscriptSink for NoopTranscriptSink {
     }
 }
 
-/// A sink a caller may or may not have, persisting through the one it has.
-///
-/// [`ConversationEngine::with_sink`] moves the sink into the engine's type, so a
-/// caller that persists only sometimes would otherwise have to build the whole
-/// engine twice, once per branch, and keep the two chains in step by hand. This
-/// makes "no transcript" a value rather than a second type.
 impl<S: TranscriptSink> TranscriptSink for Option<S> {
     fn persist<'a>(
         &'a self,
@@ -367,7 +297,6 @@ impl<S: TranscriptSink> TranscriptSink for Option<S> {
 pub struct SessionTranscriptSink {
     store: SessionStore,
     metadata: Mutex<SessionMetadata>,
-    /// Input, output and cached-input prices per million tokens.
     pricing: (f64, f64, Option<f64>),
 }
 
@@ -381,7 +310,6 @@ impl SessionTranscriptSink {
         }
     }
 
-    /// The prices the saved accounting records, and costs the session at.
     #[must_use]
     pub const fn with_pricing(mut self, pricing: (f64, f64, Option<f64>)) -> Self {
         self.pricing = pricing;
@@ -389,10 +317,6 @@ impl SessionTranscriptSink {
     }
 }
 
-/// Reference `session_token_cost` (`vibe/utils/pricing.py`): the session's
-/// cost in dollars at `(input, output, cached input)` prices per million
-/// tokens. Cached tokens, clamped to the prompt, bill at the cached price when
-/// the model declares one and at the input price otherwise.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn session_token_cost(
@@ -407,8 +331,6 @@ pub fn session_token_cost(
     (input_cost + completion_tokens as f64 * output_price) / 1_000_000.0
 }
 
-/// Reference `AgentStats.model_dump()`: every counter, the prices, and the
-/// three computed totals, as `meta.json` saves them.
 #[allow(clippy::cast_precision_loss)]
 fn stats_record(
     stats: &SessionStats,
@@ -465,9 +387,6 @@ impl TranscriptSink for SessionTranscriptSink {
     fn record_agent(&self, profile: &serde_json::Value) {
         let mut metadata = sync::lock(&self.metadata);
         metadata.agent_profile = Some(profile.clone());
-        // Written at once rather than at the next checkpoint: a clearing may be
-        // what comes next, and it moves on to a new record without rewriting
-        // this one.
         let _ = self.store.update_metadata(&metadata);
     }
 
@@ -482,9 +401,6 @@ impl TranscriptSink for SessionTranscriptSink {
             if snapshot.session_id != metadata.id {
                 let handoff = self
                     .store
-                    // The reference keeps the parent for a compaction and drops
-                    // it for a clearing, which is the only thing its
-                    // `keep_parent` flag decides.
                     .handoff_messages(
                         &metadata,
                         &snapshot.session_id,
@@ -499,8 +415,6 @@ impl TranscriptSink for SessionTranscriptSink {
                 *metadata = handoff;
                 return Ok(());
             }
-            // The metadata already records how much of the log is persisted, so
-            // a checkpoint never has to re-read the transcript it just wrote.
             let non_system: Vec<&ModelMessage> = messages
                 .iter()
                 .filter(|message| !matches!(message, ModelMessage::System { .. }))

@@ -1,15 +1,3 @@
-//! The OS credential store, behind the service names both implementations read.
-//!
-//! Reference `vibe/utils/keyring.py`: entries live under service
-//! `ai.mistral.vibe` with the provider's key variable as the account, a read
-//! falls back to the legacy service `vibe` and migrates what it finds, and a
-//! process-wide cache serves repeated lookups. This port adds one more legacy
-//! name to the read path: `mistral-vibe-rs`, the service every previously
-//! released build of this port wrote under, so an upgrade never asks the
-//! operator to sign in again. On Windows the native backend stores each
-//! secret in the reference's credential layout ([`win_vault`]), so the two
-//! implementations read each other's secrets there too.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -20,79 +8,36 @@ use crate::sync::lock;
 #[cfg(any(windows, test))]
 mod win_vault;
 
-/// The service both implementations write under.
 pub const KEYRING_SERVICE: &str = "ai.mistral.vibe";
-/// The legacy service the reference migrates from on read.
 pub const LEGACY_KEYRING_SERVICES: &[&str] = &["vibe"];
-/// The service prior builds of this port wrote under. Read and migrated like a
-/// legacy service, never written; the reference does not know this name.
 pub const PRIOR_BUILD_KEYRING_SERVICE: &str = "mistral-vibe-rs";
-/// Reference `_DISABLE_KEYRING_ENV_VAR`: a test hook that makes every read and
-/// write behave as if no credential store existed.
 pub const DISABLE_KEYRING_ENV_VAR: &str = "VIBE_TEST_DISABLE_KEYRING";
 
-/// Why a keyring primitive could not answer.
-///
-/// The distinction between an absent backend and an absent entry is
-/// load-bearing: removal treats both as a no-op while persistence falls back
-/// to the dotenv on either, but a diagnostic must never report one as the
-/// other.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum KeyringFailure {
-    /// The store works but holds nothing for this service and account.
-    /// Reference `PasswordDeleteError`.
     #[error("no credential entry exists under this service and account")]
     NoEntry,
-    /// No credential store is reachable at all. `keyring` 4.1.5 surfaces
-    /// `NoDefaultStore` here on a Linux host without a Secret Service, measured
-    /// against the pinned crate rather than assumed. Reference
-    /// `NoKeyringError`.
     #[error("no OS credential store is available on this host")]
     NoBackend,
-    /// The store exists and the operation failed inside it. Reference
-    /// `KeyringError`.
     #[error("the OS credential store failed: {0}")]
     Backend(String),
 }
 
-/// The three primitives a credential store answers, per service.
-///
-/// Reference `_get_password`, `_set_password` and `_delete_password`. `get`
-/// answers `Ok(None)` for an absent entry and reserves the error for a store
-/// that could not be consulted; `delete` reports an absent entry as
-/// [`KeyringFailure::NoEntry`] because removal needs to distinguish it.
 pub trait KeyringBackend: Send + Sync {
     fn get(&self, service: &str, account: &str) -> Result<Option<String>, KeyringFailure>;
     fn set(&self, service: &str, account: &str, secret: &str) -> Result<(), KeyringFailure>;
     fn delete(&self, service: &str, account: &str) -> Result<(), KeyringFailure>;
 }
 
-/// The variable the reference's `keyring` library reads first to choose its
-/// backend, ahead of its configuration file and of platform detection.
 pub const KEYRING_BACKEND_ENV_VAR: &str = "PYTHON_KEYRING_BACKEND";
 
-/// A backend of the reference's `keyring` library that holds no store, which
-/// [`KEYRING_BACKEND_ENV_VAR`] can name and this port then answers as.
-///
-/// Only these two are honored: every other value names a store the port
-/// already reaches natively or a Python class it cannot load, and keeps the
-/// native store. On macOS the reference reaches the Keychain for an API key
-/// through `/usr/bin/security`, whatever the variable says, so the port keeps
-/// the native store there too. The parity capture drivers set the variable
-/// on Windows (`scripts/parity/host_env.py`, `keyring_isolation`), where the
-/// absent session bus that keeps a Linux child off its store does nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorelessBackend {
-    /// `keyring.backends.fail.Keyring`: every primitive raises
-    /// `NoKeyringError`, what a Linux host without a Secret Service answers.
     Fail,
-    /// `keyring.backends.null.Keyring`: a read finds nothing, and a write and a
-    /// removal succeed without storing or removing anything.
     Null,
 }
 
 impl StorelessBackend {
-    /// The backend `value` names, on a host whose reference honors it there.
     #[must_use]
     pub fn named(value: Option<&str>, macos: bool) -> Option<Self> {
         if macos {
@@ -105,7 +50,6 @@ impl StorelessBackend {
         }
     }
 
-    /// The backend this process's environment names.
     fn from_env() -> Option<Self> {
         let value = std::env::var(KEYRING_BACKEND_ENV_VAR).ok();
         Self::named(value.as_deref(), cfg!(target_os = "macos"))
@@ -126,11 +70,7 @@ impl StorelessBackend {
     }
 }
 
-/// The `keyring` crate as a [`KeyringBackend`], or the storeless backend
-/// [`KEYRING_BACKEND_ENV_VAR`] names when it was built.
 pub struct NativeKeyringBackend {
-    /// The platform stores are not all safe under concurrent mutation from one
-    /// process, so the primitives serialize.
     serialization: Mutex<()>,
     storeless: Option<StorelessBackend>,
 }
@@ -147,7 +87,6 @@ impl NativeKeyringBackend {
         Self::with_storeless(StorelessBackend::from_env())
     }
 
-    /// The native store, or `storeless` in its place.
     #[must_use]
     pub fn with_storeless(storeless: Option<StorelessBackend>) -> Self {
         Self {
@@ -243,8 +182,6 @@ impl KeyringBackend for NativeKeyringBackend {
     }
 }
 
-/// A credential store held in memory: what a host without one is given for
-/// a test or a replay, and what the capture scripts install in the reference.
 #[derive(Default)]
 pub struct MemoryKeyringBackend {
     entries: Mutex<BTreeMap<(String, String), String>>,
@@ -256,7 +193,6 @@ impl MemoryKeyringBackend {
         Self::default()
     }
 
-    /// Every entry, keyed by service and account.
     #[must_use]
     pub fn entries(&self) -> BTreeMap<(String, String), String> {
         lock(&self.entries).clone()
@@ -284,9 +220,6 @@ impl KeyringBackend for MemoryKeyringBackend {
     }
 }
 
-/// The credential store the product consults: current service first, then the
-/// reference legacy name, then the prior-build name, migrating on read and
-/// caching per account.
 pub struct KeyringStore {
     backend: Arc<dyn KeyringBackend>,
     disabled: bool,
@@ -299,8 +232,6 @@ impl KeyringStore {
         Self::shared(Arc::from(backend), false)
     }
 
-    /// A store over a backend another holder keeps too, disabled as the
-    /// reference's `VIBE_TEST_DISABLE_KEYRING` hook disables it.
     pub(super) fn shared(backend: Arc<dyn KeyringBackend>, disabled: bool) -> Self {
         Self {
             backend,
@@ -309,8 +240,6 @@ impl KeyringStore {
         }
     }
 
-    /// The production store: the OS backend, disabled when the reference's
-    /// test hook asks for it.
     #[must_use]
     pub fn native() -> Self {
         Self::shared(
@@ -319,8 +248,6 @@ impl KeyringStore {
         )
     }
 
-    /// A store that answers as if no backend existed, the reference's
-    /// `VIBE_TEST_DISABLE_KEYRING` behavior.
     #[must_use]
     pub fn disabled(backend: Box<dyn KeyringBackend>) -> Self {
         Self::shared(Arc::from(backend), true)
@@ -349,23 +276,11 @@ impl KeyringStore {
         lock(&self.cache).remove(account);
     }
 
-    /// Reads the credential for `account`, consulting the current service
-    /// first and migrating what a legacy service answers.
-    ///
-    /// Reference `get_api_key_from_keyring`: an empty account and a disabled
-    /// store consult nothing, a backend error reads as absent without touching
-    /// the remaining services, and the answer is cached either way it is
-    /// found. A migration whose rewrite fails leaves the legacy entry where it
-    /// was and still returns the key; a rewrite that succeeds deletes the
-    /// legacy source, tolerating a failed delete.
     #[must_use]
     pub fn get_api_key(&self, account: &str) -> Option<String> {
         self.read(account, true).ok().flatten()
     }
 
-    /// [`KeyringStore::get_api_key`] with the store's failure surfaced, which
-    /// caches nothing. Without `search_legacy` only the current service is
-    /// consulted, the reference's `search_legacy_services=False`.
     pub(super) fn read(
         &self,
         account: &str,
@@ -396,12 +311,6 @@ impl KeyringStore {
         let _ = self.backend.delete(source_service, account);
     }
 
-    /// Writes the credential under the current service and clears every legacy
-    /// copy.
-    ///
-    /// Reference `set_api_key_in_keyring`: a failed write drops the stale
-    /// cache entry and surfaces the failure, a successful one deletes the
-    /// legacy services best-effort and caches the new value.
     pub fn set_api_key(&self, account: &str, secret: &str) -> Result<(), KeyringFailure> {
         if self.disabled {
             self.cache_forget(account);
@@ -425,12 +334,6 @@ impl KeyringStore {
         Ok(())
     }
 
-    /// Deletes the credential from every service this store reads.
-    ///
-    /// Reference `delete_api_key_from_keyring`: every service is attempted
-    /// whatever the earlier ones answered, a real backend failure wins over a
-    /// missing entry, and [`KeyringFailure::NoEntry`] is reported only when no
-    /// service deleted anything. The cache is dropped on every path.
     pub fn delete_api_key(&self, account: &str) -> Result<(), KeyringFailure> {
         if self.disabled {
             self.cache_forget(account);

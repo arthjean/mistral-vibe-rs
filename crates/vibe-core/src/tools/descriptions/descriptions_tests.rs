@@ -1,10 +1,3 @@
-//! The rules a description override is resolved and applied under.
-//!
-//! The corpus replay in `descriptions_parity_tests` measures the ordering
-//! against the reference's own answers. These tests state each rule against the
-//! port's entry points, [`search_paths`] and [`ToolRegistry::available`], so a
-//! regression names the rule it broke rather than a scenario number.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,21 +16,16 @@ use crate::tools::{
     ToolPresentationKind, ToolRegistry, ToolSource, ToolSpec,
 };
 
-/// A `<tools>/prompts/<stem>.md` holding `text`.
 fn write_description(tools: &Path, stem: &str, text: &str) {
     let prompts = tools.join("prompts");
     fs::create_dir_all(&prompts).expect("the prompts directory is writable");
     fs::write(prompts.join(format!("{stem}.md")), text).expect("the description is writable");
 }
 
-/// The canonical spelling of `path`, which is what [`search_paths`] answers for
-/// a directory that exists.
 fn resolved(path: &Path) -> PathBuf {
     crate::platform::canonicalize(path).expect("the directory exists")
 }
 
-/// The scenario roots these tests share: a project tools directory, a user
-/// tools directory, and an extra directory a `tool_paths` entry can name.
 struct Tree {
     _temporary: tempfile::TempDir,
     root: PathBuf,
@@ -62,14 +50,10 @@ impl Tree {
         self.root.join(relative)
     }
 
-    /// The search paths for `configured`, with the project and user directories
-    /// this tree carries. A relative entry is anchored on the tree root, which
-    /// stands in for the session's working directory.
     fn search(&self, configured: &[&str]) -> Vec<PathBuf> {
         self.search_from(&self.root, configured)
     }
 
-    /// The same, from an explicit session working directory.
     fn search_from(&self, working_directory: &Path, configured: &[&str]) -> Vec<PathBuf> {
         let configured: Vec<String> = configured.iter().map(|entry| (*entry).to_owned()).collect();
         search_paths(&SearchInputs {
@@ -82,10 +66,6 @@ impl Tree {
     }
 }
 
-/// US-260: the reference order is `tool_paths`, then the project directories,
-/// then the user ones. The builtin directory the reference lists first has no
-/// counterpart here, because this port compiles its builtin descriptions in;
-/// `descriptions_parity_tests` measures that the rest of the order matches.
 #[test]
 fn search_paths_follow_the_reference_order() {
     let tree = Tree::new();
@@ -100,9 +80,6 @@ fn search_paths_follow_the_reference_order() {
     );
 }
 
-/// US-260: reference `_compute_search_paths` deduplicates on the resolved path
-/// and keeps the first occurrence, so a second spelling of a directory already
-/// listed does not move it down the list.
 #[test]
 fn a_directory_named_twice_is_read_once_at_its_first_position() {
     let tree = Tree::new();
@@ -117,8 +94,6 @@ fn a_directory_named_twice_is_read_once_at_its_first_position() {
     );
 }
 
-/// US-260: the user directory is contributed by the harness files, which return
-/// none when the user source is disabled. With none contributed, none appears.
 #[test]
 fn a_disabled_user_source_contributes_no_user_directory() {
     let tree = Tree::new();
@@ -132,8 +107,6 @@ fn a_disabled_user_source_contributes_no_user_directory() {
     assert_eq!(paths, vec![resolved(&tree.path("project/.vibe/tools"))]);
 }
 
-/// US-260: an entry naming nothing on disk is kept as written rather than
-/// dropping the list, and contributes no prompts directory when it is read.
 #[test]
 fn an_entry_that_cannot_be_canonicalized_is_matched_as_written() {
     let tree = Tree::new();
@@ -155,8 +128,6 @@ fn an_entry_that_cannot_be_canonicalized_is_matched_as_written() {
     );
 }
 
-/// US-260: reference `_iter_tool_descriptions` reads the prompts directory next
-/// to a `.py` entry, so the entry is kept and its sibling is what is read.
 #[test]
 fn a_module_entry_is_read_through_its_sibling_prompts_directory() {
     let tree = Tree::new();
@@ -173,24 +144,16 @@ fn a_module_entry_is_read_through_its_sibling_prompts_directory() {
     );
 }
 
-/// US-260: a relative entry is anchored on the session's working directory. The
-/// process directory is the workspace root when `cargo test` runs, which holds
-/// no such directory, so anchoring on it would resolve to something else.
 #[test]
 fn a_relative_entry_resolves_against_the_session_working_directory() {
     let tree = Tree::new();
     fs::create_dir_all(tree.path("project/tools")).expect("the session tools directory");
     let paths = tree.search_from(&tree.path("project"), &["./tools"]);
     assert_eq!(paths.first(), Some(&resolved(&tree.path("project/tools"))));
-    // The process directory is the workspace root `cargo test` runs from, and
-    // the session directory is under a temporary tree, so anchoring on the
-    // wrong one cannot accidentally answer the same path.
     let process = std::env::current_dir().expect("a process directory");
     assert!(!tree.path("project").starts_with(&process));
 }
 
-/// US-260: a leading `~` expands to the operator's home, the spelling an
-/// operator shares between machines.
 #[test]
 fn a_home_relative_entry_expands_to_the_operator_home() {
     let tree = Tree::new();
@@ -198,7 +161,6 @@ fn a_home_relative_entry_expands_to_the_operator_home() {
     assert_eq!(paths.first(), Some(&resolved(&tree.path("extra"))));
 }
 
-/// One `fixture` tool per name, described by its own compiled description.
 fn registry(names: &[(&str, ToolSource)]) -> ToolRegistry {
     let registry = ToolRegistry::default();
     for (name, source) in names {
@@ -229,8 +191,6 @@ fn registry(names: &[(&str, ToolSource)]) -> ToolRegistry {
     registry
 }
 
-/// The descriptions the registry publishes, which is what
-/// `SessionToolExecutor::definitions` sends to the model.
 fn published(registry: &ToolRegistry) -> BTreeMap<String, String> {
     registry
         .available(None, &NameFilter::default())
@@ -239,8 +199,6 @@ fn published(registry: &ToolRegistry) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// US-261: a non-blank file replaces the description keyed by its stem, a stem
-/// naming no tool is ignored, and a later search path wins over an earlier one.
 #[test]
 fn a_written_description_replaces_the_published_one_and_the_later_path_wins() {
     let tree = Tree::new();
@@ -274,8 +232,6 @@ fn a_written_description_replaces_the_published_one_and_the_later_path_wins() {
     );
 }
 
-/// US-261 and FR-06: a file holding nothing but whitespace leaves the tool its
-/// own description rather than publishing an empty one.
 #[test]
 fn a_blank_description_file_leaves_the_tool_its_own_description() {
     let tree = Tree::new();
@@ -290,10 +246,6 @@ fn a_blank_description_file_leaves_the_tool_its_own_description() {
     );
 }
 
-/// US-261: reference `_iter_tool_descriptions` swallows `OSError`, so a path
-/// that cannot be read as a file is skipped and the surface still publishes. A
-/// directory carrying the name is the one unreadable spelling every host and
-/// every privilege level agrees on.
 #[test]
 fn an_unreadable_description_file_leaves_the_tool_its_own_description() {
     let tree = Tree::new();
@@ -318,8 +270,6 @@ fn an_unreadable_description_file_leaves_the_tool_its_own_description() {
     );
 }
 
-/// US-261: the override is keyed by the published name, which is the name an
-/// MCP or connector tool carries, so a remote tool is redescribed too.
 #[test]
 fn a_remote_tool_is_redescribed_by_its_published_name() {
     let tree = Tree::new();
@@ -340,9 +290,6 @@ fn a_remote_tool_is_redescribed_by_its_published_name() {
     );
 }
 
-/// US-261: the source is re-read per publication, so a file written while a
-/// session is open reaches the next turn rather than a cached copy of the
-/// previous one.
 #[test]
 fn a_description_written_mid_session_reaches_the_next_publication() {
     let tree = Tree::new();
@@ -362,10 +309,6 @@ fn a_description_written_mid_session_reaches_the_next_publication() {
     );
 }
 
-/// The non-functional bound: 50 description files resolve in under 5 ms.
-///
-/// The measurement is the median of nine reads, so one scheduling stall on a
-/// shared runner does not fail a bound the code meets.
 #[test]
 fn fifty_description_files_resolve_under_the_five_millisecond_bound() {
     let tree = Tree::new();

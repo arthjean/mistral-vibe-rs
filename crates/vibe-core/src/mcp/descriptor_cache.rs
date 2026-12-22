@@ -1,14 +1,3 @@
-//! The persistent cache of the tool descriptors an MCP server published.
-//!
-//! Reference `LegacyMCPDescriptorCache` (`vibe/core/tools/mcp/descriptor_cache.py`)
-//! keeps one JSON record per key under `<log root>/mcp-descriptors/legacy`,
-//! named by the SHA-256 of the key, so a session that starts within a day of
-//! the last discovery publishes the same tools without reaching the server.
-//! The key names the server's fingerprint and the descriptor revision its
-//! credential resolved to, which is what makes a rejected credential or an
-//! edited entry miss rather than serve what the old one discovered. The format
-//! is the reference's, so either implementation reads what the other wrote.
-
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -22,14 +11,12 @@ use crate::time::UtcTimestamp;
 
 pub const DESCRIPTOR_CACHE_FORMAT: &str = "mistral.vibe.legacy-mcp-descriptors/v1";
 const NAMING_VERSION: &str = "legacy-proxy/v1";
-/// Reference `descriptor_cache_ttl_s`.
 pub const DESCRIPTOR_CACHE_TTL_SECONDS: f64 = 86_400.0;
 const MAX_TOOLS: usize = 1_000;
 const MAX_RECORD_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_FILES: usize = 512;
 const MAX_DIRECTORY_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Reference `descriptor_cache_key`.
 #[must_use]
 pub fn descriptor_cache_key(server_fingerprint: &str, descriptor_revision: &str) -> String {
     pycompat::dumps(
@@ -47,7 +34,6 @@ pub fn descriptor_cache_key(server_fingerprint: &str, descriptor_revision: &str)
     )
 }
 
-/// One record, reference `LegacyDescriptorCacheRecord`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DescriptorRecord {
     pub(crate) key: String,
@@ -77,9 +63,6 @@ impl McpDescriptorCache {
         }
     }
 
-    /// Where a session rooted at `session_log_dir` keeps its records:
-    /// reference `_legacy_session_runtime.py` resolves the session save
-    /// directory and takes its parent.
     #[must_use]
     pub fn root_for(session_log_dir: &Path) -> PathBuf {
         let resolved = crate::platform::canonicalize(session_log_dir)
@@ -96,8 +79,6 @@ impl McpDescriptorCache {
         self.ttl_seconds
     }
 
-    /// Reference `_read_sync`: a fresh record for this key and server, which
-    /// the read marks as used.
     pub(crate) fn read(
         &self,
         key: &str,
@@ -120,7 +101,6 @@ impl McpDescriptorCache {
         Some(touched)
     }
 
-    /// Reference `_write_sync`.
     pub(crate) fn write(
         &self,
         key: &str,
@@ -150,7 +130,6 @@ impl McpDescriptorCache {
         true
     }
 
-    /// Reference `_touch_sync`: marks a record the memory layer served.
     pub(crate) fn touch(
         &self,
         key: &str,
@@ -193,16 +172,12 @@ impl McpDescriptorCache {
         load_path(&self.path(key))
     }
 
-    /// Reference `_replace`: an owner-only file synced and renamed into a
-    /// directory restricted to the owner.
     fn replace(&self, path: &Path, payload: &[u8]) -> std::io::Result<()> {
         ensure_private_directory(&self.root)?;
         write_atomically(path, "descriptor", payload, FileMode::Private)
             .map_err(|error| error.source)
     }
 
-    /// Reference `_evict`: drops what cannot be read, then the least recently
-    /// used records until the directory is within its bounds.
     fn evict(&self) {
         let Ok(entries) = std::fs::read_dir(&self.root) else {
             return;
@@ -240,7 +215,6 @@ impl McpDescriptorCache {
     }
 }
 
-/// Reference `_Record.model_dump_json(by_alias=True, exclude_none=False)`.
 fn encode(record: &DescriptorRecord) -> Vec<u8> {
     let descriptors = record
         .descriptors
@@ -269,15 +243,12 @@ fn encode(record: &DescriptorRecord) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Pydantic's JSON spelling of an aware UTC datetime.
 fn pydantic_timestamp(timestamp: UtcTimestamp) -> String {
     let iso = timestamp.to_iso8601();
     iso.strip_suffix("+00:00")
         .map_or(iso.clone(), |head| format!("{head}Z"))
 }
 
-/// Reference `_Record` in strict mode: exactly the declared fields, of the
-/// declared types, with timestamps that carry an offset.
 fn load_path(path: &Path) -> Option<DescriptorRecord> {
     if std::fs::metadata(path).ok()?.len() > MAX_RECORD_BYTES {
         return None;
@@ -359,8 +330,6 @@ fn descriptor(value: &Value) -> Option<RemoteTool> {
     })
 }
 
-/// A timestamp with an explicit offset; a naive one is refused, as the
-/// reference refuses to compare it.
 fn aware_timestamp(text: &str) -> Option<UtcTimestamp> {
     let has_offset = text.ends_with(['Z', 'z'])
         || text

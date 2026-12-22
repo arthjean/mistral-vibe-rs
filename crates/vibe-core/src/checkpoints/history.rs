@@ -1,30 +1,3 @@
-//! The read model: everything the log can answer, resolved without touching it.
-//!
-//! The log records what happened. This module decides what that means, and it
-//! decides it every time it is asked rather than storing an answer that could
-//! go stale. Four resolutions carry the design:
-//!
-//! - A region is one non-equal opcode of one edit, numbered by its position in
-//!   that edit's opcode list. Files with no line structure resolve to a single
-//!   whole-file unit instead, because a binary rewrite and a deletion are still
-//!   things a reviewer accepts or refuses.
-//! - A region's dependencies are the earlier regions whose lines it replaced,
-//!   read off a per-line provenance the projection carries. They are computed
-//!   once, when the edit is appended, because they describe the state that edit
-//!   was written against.
-//! - An effective decision is derived by closure: a region is reverted when it
-//!   was reverted, or when anything it was built on is. Nothing is stored for
-//!   the dragged ones, so a later edit cannot resurrect a stale answer.
-//! - A projection replays the applied regions of each edit in turn, splicing
-//!   each edit's spans through its own before state onto the running result.
-//!   Selecting only the regions whose dependencies are also applied is what
-//!   makes every splice land on the exact base it was computed against.
-//!
-//! Mirrors `vibe/core/checkpoints/history.py`. The memo caches live here rather
-//! than in the log for the reason the reference gives them a fresh `History`
-//! per read: a cache that cannot outlive the borrow of the events it summarizes
-//! cannot go stale.
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -39,25 +12,13 @@ use crate::workspace::text_file::{decode, encode};
 
 mod views;
 
-/// The changes of one edit, memoized by that edit's sequence number.
 type Changes = Arc<Vec<(usize, Change)>>;
-/// Every region of one file with the decision in force for it.
 type Effective = Arc<BTreeMap<RegionId, Decision>>;
 
-/// The keepends lines of a state, with binary and absent both answering none.
-///
-/// The distinction between the two survives in [`opaque_reason`]; here they are
-/// alike, because neither has lines to diff.
 fn lines_of(state: &FileState) -> Vec<String> {
     decode_lines(state).unwrap_or_default()
 }
 
-/// Re-encodes reconstructed `text` the way `reference` was encoded.
-///
-/// A partial revert of a CRLF file written in a single-byte codec rewrites the
-/// lines the decision touched; rewriting the rest to UTF-8 with LF at the same
-/// time would make the diff the reviewer sees unrelated to the decision they
-/// took.
 fn reencode(text: &str, reference: &FileState) -> FileState {
     let Some(bytes) = reference.data() else {
         return FileState::from_text(text);
@@ -66,7 +27,6 @@ fn reencode(text: &str, reference: &FileState) -> FileState {
     FileState::from_bytes(encode(text, decoded.encoding, decoded.newline))
 }
 
-/// The line hunks turning `base_lines` into `cur_lines`, in opcode order.
 fn regions_between(base_lines: &[String], cur_lines: &[String]) -> Vec<Region> {
     SequenceMatcher::new(base_lines, cur_lines)
         .opcodes()
@@ -81,12 +41,6 @@ fn regions_between(base_lines: &[String], cur_lines: &[String]) -> Vec<Region> {
         .collect()
 }
 
-/// Where each line boundary of `base` sits in `result`.
-///
-/// The map has one more entry than `base` has lines, because a span's end is a
-/// boundary too. A non-equal opcode pins only its two ends, which is all a
-/// rebased span needs: the lines between them were rewritten, so no boundary
-/// inside them means anything in `result`.
 fn base_to_result(base: &[String], result: &[String]) -> Vec<usize> {
     let mut mapping = vec![0_usize; base.len() + 1];
     for opcode in SequenceMatcher::new(base, result).opcodes() {
@@ -102,27 +56,11 @@ fn base_to_result(base: &[String], result: &[String]) -> Vec<usize> {
     mapping
 }
 
-/// A rebased span, as a range of a `length`-long projection that can be
-/// spliced.
-///
-/// Rebasing pins each end of a span independently and the projection is
-/// rewritten as the splices run, so a span can come back inverted or reaching
-/// past what is left of the result. Both only happen off the dependency-closed
-/// path, where a decision selected a region whose base the projection no longer
-/// carries. The reference expresses the splice as a slice assignment and Python
-/// resolves those two cases rather than refusing them: an index past the end
-/// clamps to the end, and an end before the start becomes the start, which
-/// turns the hunk into an insertion at that point. Resolving them the same way
-/// here is what keeps the answer the reference's answer instead of a panic.
 fn rebased(start: usize, end: usize, length: usize) -> std::ops::Range<usize> {
     let start = start.min(length);
     start..end.clamp(start, length)
 }
 
-/// Applies `hunks`, expressed against `base`, onto `result`.
-///
-/// Each span is rebased through `base -> result` and the splices run right to
-/// left, so an earlier one never shifts a later one's coordinates.
 fn splice(result: &mut Vec<String>, base: &[String], hunks: &[&Region]) {
     let mapping = base_to_result(base, result);
     let mut edits: Vec<(usize, usize, &[String])> = hunks
@@ -142,7 +80,6 @@ fn splice(result: &mut Vec<String>, base: &[String], hunks: &[&Region]) {
     }
 }
 
-/// [`splice`], carrying along which region wrote each line of the result.
 fn splice_with_prov(
     result: &mut Vec<String>,
     prov: &mut Vec<Option<RegionId>>,
@@ -163,15 +100,12 @@ fn splice_with_prov(
         .collect();
     items.sort_unstable();
     for (start, end, lines, region_id) in items.into_iter().rev() {
-        // The two vectors are the same length by construction, so one span
-        // splices both and the provenance stays beside its line.
         let span = rebased(start, end, result.len());
         result.splice(span.clone(), lines.iter().cloned());
         prov.splice(span, std::iter::repeat_n(Some(region_id), lines.len()));
     }
 }
 
-/// Which kind of whole-file change this is.
 fn opaque_reason(before: &FileState, after: &FileState) -> OpaqueReason {
     if before.exists() && after.exists() {
         OpaqueReason::BinaryOrUndecodable
@@ -180,7 +114,6 @@ fn opaque_reason(before: &FileState, after: &FileState) -> OpaqueReason {
     }
 }
 
-/// Whether `before -> after` has to be reviewed as one whole-file unit.
 fn is_opaque_change(before: &FileState, after: &FileState) -> bool {
     let (Some(before_lines), Some(after_lines)) = (decode_lines(before), decode_lines(after))
     else {
@@ -189,13 +122,9 @@ fn is_opaque_change(before: &FileState, after: &FileState) -> bool {
     if !after.exists() {
         return true;
     }
-    // When a file only appears or disappears without any text change (an empty
-    // file being created, say), no line hunk exists to review, so the review
-    // covers the appearance or disappearance itself.
     before.exists() != after.exists() && before_lines == after_lines
 }
 
-/// The changes of one edit: its line hunks, or one whole-file unit.
 fn compute_changes(edit: &Edit) -> Vec<(usize, Change)> {
     if is_opaque_change(&edit.before, &edit.after) {
         return vec![(
@@ -214,8 +143,6 @@ fn compute_changes(edit: &Edit) -> Vec<(usize, Change)> {
         .collect()
 }
 
-/// The state a reconstruction takes its codec and line ending from: the
-/// earliest concrete before, else the earliest concrete after.
 fn reference_state(edits: &[&Edit]) -> FileState {
     edits
         .iter()
@@ -230,11 +157,6 @@ fn reference_state(edits: &[&Edit]) -> FileState {
         .unwrap_or_else(FileState::absent)
 }
 
-/// Everything the log can be asked, over a borrowed slice of it.
-///
-/// The borrow is the guarantee: a read model cannot exist while the log it
-/// summarizes is being appended to, so its memo caches describe a log that
-/// cannot have moved under them.
 #[derive(Debug)]
 pub struct History<'a> {
     events: &'a [Event],
@@ -244,7 +166,6 @@ pub struct History<'a> {
 }
 
 impl<'a> History<'a> {
-    /// A read model over `events`.
     pub(super) fn new(events: &'a [Event]) -> Self {
         Self {
             events,
@@ -254,45 +175,31 @@ impl<'a> History<'a> {
         }
     }
 
-    /// How many edits this read model has already diffed.
-    ///
-    /// The memoization is otherwise invisible, and a cache that silently
-    /// stopped working would only show up as a latency regression, so the test
-    /// that asserts it reads the count directly.
     #[cfg(test)]
     pub(super) fn memoized_edits(&self) -> usize {
         self.changes.borrow().len()
     }
 
-    /// Whether anything ever changed `path`.
     #[must_use]
     pub fn has_edits(&self, path: &str) -> bool {
         !self.edits_for(path).is_empty()
     }
 
-    /// The file as the applied regions leave it.
-    ///
-    /// With `only_kept` the answer is the accepted baseline, holding the kept
-    /// regions and nothing else; otherwise it is what belongs on disk, holding
-    /// everything not reverted.
     #[must_use]
     pub fn project(&self, path: &str, only_kept: bool) -> FileState {
         self.reconstruct(path, &self.applied(path, only_kept))
     }
 
-    /// What belongs on disk: every region except the reverted ones.
     #[must_use]
     pub fn content(&self, path: &str) -> FileState {
         self.project(path, false)
     }
 
-    /// The baseline a reviewer has accepted: the kept regions only.
     #[must_use]
     pub fn accepted_baseline(&self, path: &str) -> FileState {
         self.project(path, true)
     }
 
-    /// Whether every region of `path` has been decided.
     #[must_use]
     pub fn is_fully_reviewed(&self, path: &str) -> bool {
         self.effective(path)
@@ -300,7 +207,6 @@ impl<'a> History<'a> {
             .all(|decision| *decision != Decision::Pending)
     }
 
-    /// The state `path` held before anything in this log touched it.
     #[must_use]
     pub fn original(&self, path: &str) -> FileState {
         for event in self.events {
@@ -317,7 +223,6 @@ impl<'a> History<'a> {
         FileState::absent()
     }
 
-    /// Every region of `path` in log order, each with the decision in force.
     #[must_use]
     pub fn regions(&self, path: &str) -> Vec<TurnRegion> {
         let effective = self.effective(path);
@@ -340,11 +245,6 @@ impl<'a> History<'a> {
         out
     }
 
-    /// Each region of `path` with the decision in force for it.
-    ///
-    /// A region is reverted when it was reverted explicitly or when anything it
-    /// depends on is; a region is kept when it was kept explicitly and nothing
-    /// it depends on is reverted; everything else is pending.
     #[must_use]
     pub fn effective(&self, path: &str) -> Effective {
         let cached = self.effective.borrow().get(path).cloned();
@@ -379,10 +279,6 @@ impl<'a> History<'a> {
         resolved
     }
 
-    /// Every region of `path` in log order with what it was built on.
-    ///
-    /// A region's dependencies always precede it here, which is what lets the
-    /// closures below run in one pass.
     #[must_use]
     pub fn hunk_order(&self, path: &str) -> Vec<(RegionId, Vec<RegionId>)> {
         let mut out = Vec::new();
@@ -397,7 +293,6 @@ impl<'a> History<'a> {
         out
     }
 
-    /// Every region of `path` with the owner that produced it.
     #[must_use]
     pub fn owned_hunks(&self, path: &str) -> Vec<(RegionId, Owner)> {
         let mut out = Vec::new();
@@ -409,13 +304,6 @@ impl<'a> History<'a> {
         out
     }
 
-    /// What a new edit `before -> after` on `path` would be built on.
-    ///
-    /// `before` is the current projection, so its lines carry the provenance
-    /// this reads. A hunk that replaces lines depends on whoever wrote them; a
-    /// hunk that only inserts depends on the line it was anchored to, which is
-    /// the line above unless it inserts at the very top. A change with no line
-    /// structure is a whole-file barrier and depends on everything applied.
     #[must_use]
     pub fn compute_deps(
         &self,
@@ -435,9 +323,6 @@ impl<'a> History<'a> {
         } else {
             vec![None; before_lines.len()]
         };
-        // Text edits made after a whole-file barrier was applied rely on it:
-        // undoing the barrier takes those edits along instead of reviving a file
-        // content that was never real.
         let barriers = self.applied_barriers(path, &applied);
 
         let mut deps = BTreeMap::new();
@@ -461,13 +346,6 @@ impl<'a> History<'a> {
         deps
     }
 
-    // -- The log's shape -----------------------------------------------------
-
-    /// Every path this log has touched, in the order it first touched it.
-    ///
-    /// A path counts as touched once a turn recorded a state for it, even when
-    /// the turn went on to change nothing, because that recording is what a
-    /// later drift is measured against.
     #[must_use]
     pub fn tracked_paths(&self) -> Vec<String> {
         let mut seen: Vec<String> = Vec::new();
@@ -490,10 +368,6 @@ impl<'a> History<'a> {
         seen
     }
 
-    /// The paths the newest turn recorded a state for.
-    ///
-    /// This is what the next turn re-reads, so a file a tool mutated without
-    /// announcing it is still captured.
     #[must_use]
     pub fn last_turn_paths(&self) -> Vec<String> {
         self.events
@@ -509,11 +383,6 @@ impl<'a> History<'a> {
             .unwrap_or_default()
     }
 
-    /// Every owner that produced a change, in log order.
-    ///
-    /// This is the review slot list, and its order is a contract: a slot keeps
-    /// its position for the life of the log, so resolving one never renumbers
-    /// another under a client that is looking at both.
     #[must_use]
     pub fn scopes(&self) -> Vec<Owner> {
         let mut seen: Vec<Owner> = Vec::new();
@@ -525,11 +394,6 @@ impl<'a> History<'a> {
         seen
     }
 
-    /// Every turn identifier the log carries, in mark order.
-    ///
-    /// A reset can leave two marks carrying the same identifier, so this is a
-    /// list rather than a set: it is the turn sequence a "last N turns" control
-    /// counts back through, and dropping a repeat would make it count too far.
     #[must_use]
     pub fn turn_ids(&self) -> Vec<u64> {
         self.events
@@ -539,13 +403,6 @@ impl<'a> History<'a> {
             .collect()
     }
 
-    /// How many leading turns have every one of their regions kept.
-    ///
-    /// This is where a bulk decision starts counting: a turn a reviewer already
-    /// accepted in full is behind the frontier, and asking for the last two
-    /// turns means the last two that still have something to decide. A turn that
-    /// produced no region at all is trivially accepted and does not stop the
-    /// scan.
     #[must_use]
     pub fn accepted_turn_frontier(&self) -> usize {
         self.turn_ids()
@@ -554,7 +411,6 @@ impl<'a> History<'a> {
             .count()
     }
 
-    /// Whether every region the turn produced is in force as a keep.
     fn turn_fully_kept(&self, turn_id: u64) -> bool {
         let target = Owner::Agent { turn_id };
         self.tracked_paths().into_iter().all(|path| {
@@ -566,7 +422,6 @@ impl<'a> History<'a> {
         })
     }
 
-    /// Whether any mark carries `turn_id`.
     #[must_use]
     pub fn has_turn(&self, turn_id: u64) -> bool {
         self.events
@@ -575,12 +430,6 @@ impl<'a> History<'a> {
             .any(|mark| mark.turn_id == turn_id)
     }
 
-    /// Where a truncation to `turn_id` cuts the log.
-    ///
-    /// The newest exact match wins, because a transcript reset can reuse an
-    /// identifier while an older mark still carries it. With no exact match the
-    /// earliest later turn is the cut, so rewinding to a turn that never opened
-    /// still drops everything after where it would have been.
     #[must_use]
     pub fn event_index_of_turn(&self, turn_id: u64) -> Option<usize> {
         let mut exact = None;
@@ -598,13 +447,6 @@ impl<'a> History<'a> {
         exact.or(later)
     }
 
-    /// What each file affected by a truncation at `index` should hold once the
-    /// cut is applied, in the order the dropped events named them.
-    ///
-    /// A file a dropped turn touched restores to that turn's own recording,
-    /// taking the earliest dropped turn's, which is its state when the cut
-    /// began. A file only a dropped manual edit touched has no such recording,
-    /// so it restores to what the kept log projects.
     #[must_use]
     pub fn restore_plan(&self, index: usize) -> Vec<(String, FileState)> {
         let index = index.min(self.events.len());
@@ -626,8 +468,6 @@ impl<'a> History<'a> {
         plan
     }
 
-    /// The restore plan for truncating at `turn_id`, empty when the log carries
-    /// no such turn.
     #[must_use]
     pub fn restore_plan_to_turn(&self, turn_id: u64) -> Vec<(String, FileState)> {
         if !self.has_turn(turn_id) {
@@ -638,9 +478,6 @@ impl<'a> History<'a> {
             .unwrap_or_default()
     }
 
-    // -- Resolution ----------------------------------------------------------
-
-    /// Every edit of `path`, in log order.
     fn edits_for(&self, path: &str) -> Arc<Vec<&'a Edit>> {
         let cached = self.edits.borrow().get(path).cloned();
         if let Some(cached) = cached {
@@ -659,7 +496,6 @@ impl<'a> History<'a> {
         computed
     }
 
-    /// The changes of `edit`, diffed at most once per read model.
     fn changes_of(&self, edit: &Edit) -> Changes {
         let cached = self.changes.borrow().get(&edit.seq).cloned();
         if let Some(cached) = cached {
@@ -672,18 +508,12 @@ impl<'a> History<'a> {
         computed
     }
 
-    /// Whether `edit` is a whole-file unit rather than a set of line hunks.
     fn is_opaque(&self, edit: &Edit) -> bool {
         self.changes_of(edit)
             .first()
             .is_some_and(|(_ordinal, change)| change.is_opaque())
     }
 
-    /// What was recorded against each region of `path`.
-    ///
-    /// Revert is a ratchet: once a region is reverted, a later keep on it is
-    /// ignored rather than resurrecting a change whose dependents may already
-    /// have been dropped.
     fn explicit_decisions(&self, path: &str) -> BTreeMap<RegionId, Decision> {
         let mut decisions: BTreeMap<RegionId, Decision> = BTreeMap::new();
         for event in self.events {
@@ -705,10 +535,6 @@ impl<'a> History<'a> {
         decisions
     }
 
-    /// The regions a projection applies, dependency-closed.
-    ///
-    /// A region whose dependencies are not all applied is left out, because its
-    /// span was computed against lines the projection does not carry.
     fn applied(&self, path: &str, only_kept: bool) -> BTreeSet<RegionId> {
         let effective = self.effective(path);
         let mut applied = BTreeSet::new();
@@ -727,11 +553,6 @@ impl<'a> History<'a> {
         applied
     }
 
-    /// The regions applied by the edits preceding `position` in log order,
-    /// which is the baseline one owner's own change sits on.
-    ///
-    /// List order rather than sequence order, because a drift captured during a
-    /// turn is sealed before that turn's mark while carrying a higher sequence.
     fn applied_before(&self, path: &str, position: usize) -> BTreeSet<RegionId> {
         let effective = self.effective(path);
         let mut applied = BTreeSet::new();
@@ -753,7 +574,6 @@ impl<'a> History<'a> {
         applied
     }
 
-    /// The applied whole-file barriers of `path`.
     fn applied_barriers(&self, path: &str, applied: &BTreeSet<RegionId>) -> BTreeSet<RegionId> {
         self.edits_for(path)
             .iter()
@@ -763,7 +583,6 @@ impl<'a> History<'a> {
             .collect()
     }
 
-    /// The file rebuilt from the regions in `applied`.
     fn reconstruct(&self, path: &str, applied: &BTreeSet<RegionId>) -> FileState {
         let edits = self.edits_for(path);
         let Some(first) = edits.first() else {
@@ -795,11 +614,6 @@ impl<'a> History<'a> {
         result
     }
 
-    /// The text projection of `path`, with the region that last wrote each
-    /// line beside it.
-    ///
-    /// An original line has no producer, which is how an insertion into an
-    /// untouched file ends up depending on nothing.
     fn reconstruct_with_prov(
         &self,
         path: &str,

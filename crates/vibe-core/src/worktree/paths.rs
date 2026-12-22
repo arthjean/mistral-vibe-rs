@@ -1,7 +1,3 @@
-//! Which paths a managed worktree may be named, live at, and be reached
-//! through: the guards the reference runs before it trusts a directory with a
-//! session (`vibe/core/git/worktree/repository.py:1127-1316`).
-
 use std::path::{Component, Path, PathBuf};
 
 use super::git::GitRepo;
@@ -9,24 +5,14 @@ use super::{ManagedRoot, WorktreeError, managed_bucket_name};
 use crate::platform::resolve_lenient;
 use crate::pycompat;
 
-/// The characters a Windows path cannot carry, which is the set the reference
-/// refuses a worktree name for (`vibe/core/git/worktree/repository.py:31`).
 const INVALID_NAME_CHARACTERS: [char; 9] = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
 
-/// The device names Windows reserves whatever the extension, upper-cased for
-/// comparison (`vibe/core/git/worktree/repository.py:39-43`).
 const RESERVED_DEVICE_NAMES: [&str; 25] = [
     "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$", "COM1", "COM2", "COM3", "COM4",
     "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7",
     "LPT8", "LPT9",
 ];
 
-/// The managed root a checkout's worktrees live under.
-///
-/// Both the managed directory and the repository directory are resolved
-/// before the second is checked against the first, so a repository directory
-/// that resolves out of the managed root is refused rather than written to
-/// (`vibe/core/git/worktree/repository.py:1159-1167`).
 #[cfg(test)]
 pub(super) fn managed_worktree_root(
     vibe_home: &Path,
@@ -57,16 +43,6 @@ pub(super) fn managed_worktree_root_in(
     }
 }
 
-/// The directory a session runs in once the worktree exists.
-///
-/// Five questions, in the reference's order
-/// (`vibe/core/git/worktree/repository.py:1283-1316`): the path resolves, it is
-/// a directory, it lies inside the worktree once resolved, resolving it moved
-/// nothing, and nothing between it and the worktree root carries a `.git`
-/// entry. The fourth refuses a link below the root even when it lands inside
-/// it: that directory turns into where the session sits, where it may write and
-/// what it trusts, so no committed link may pick it. The fifth keeps a
-/// session out of a nested repository the worktree merely contains.
 pub(super) fn target_cwd(
     root: &Path,
     relative_base: &Path,
@@ -129,19 +105,12 @@ pub(super) fn target_cwd(
     Ok(resolved)
 }
 
-/// `path` with its `.` components dropped, which is how `Path` joins compare
-/// in the reference: `root / "."` is `root` there.
 fn normalized(path: &Path) -> PathBuf {
     path.components()
         .filter(|component| !matches!(component, Component::CurDir))
         .collect()
 }
 
-/// Whether any component of `path` below the first one is a symbolic link.
-///
-/// The first component under the anchor is skipped: a root-level alias such as
-/// macOS's `/tmp` belongs to the operating system rather than to the worktree
-/// hierarchy (`vibe/core/git/worktree/repository.py:1268-1280`).
 pub(super) fn has_linked_path_component(path: &Path) -> bool {
     let mut current = PathBuf::new();
     let mut anchored = false;
@@ -164,9 +133,6 @@ pub(super) fn has_linked_path_component(path: &Path) -> bool {
     false
 }
 
-/// What adopting an existing directory has to prove: it is a stable path, a
-/// worktree of this repository, on the expected branch
-/// (`vibe/core/git/worktree/repository.py:1190-1235`).
 pub(super) fn validate_existing_worktree(
     target: &Path,
     expected_branch: &str,
@@ -218,10 +184,6 @@ pub(super) fn validate_existing_worktree(
     Ok(())
 }
 
-/// The part of [`validate_existing_worktree`] a listing still needs: git
-/// already answered which repository and branch each record belongs to, and
-/// what it cannot know is a path removed or swapped for a link since it wrote
-/// the record (`vibe/core/git/worktree/repository.py:1238-1265`).
 pub(super) fn validate_listed_worktree(target: &Path) -> Result<(), WorktreeError> {
     let name = target
         .file_name()
@@ -248,8 +210,6 @@ pub(super) fn validate_listed_worktree(target: &Path) -> Result<(), WorktreeErro
     Ok(())
 }
 
-/// Refuses a name no filesystem this port runs on can carry as one directory
-/// (`vibe/core/git/worktree/repository.py:1127-1150`).
 pub(super) fn validate_worktree_name(name: &str) -> Result<(), WorktreeError> {
     if is_portable_worktree_name(name) {
         Ok(())
@@ -258,9 +218,6 @@ pub(super) fn validate_worktree_name(name: &str) -> Result<(), WorktreeError> {
     }
 }
 
-/// Not empty and not a relative alias, no trailing space or dot, printable,
-/// none of the characters a Windows path forbids, no reserved device name
-/// whatever follows the first dot, and one path segment.
 #[must_use]
 pub fn is_portable_worktree_name(name: &str) -> bool {
     if name.is_empty() || matches!(name, "." | "..") {
@@ -279,10 +236,6 @@ pub fn is_portable_worktree_name(name: &str) -> bool {
     Path::new(name).components().count() == 1
 }
 
-/// Asks git whether `branch` is a name it would accept for a ref.
-///
-/// `check-ref-format` reads no repository, so the directory only decides where
-/// the process starts.
 #[cfg(test)]
 pub(super) fn validate_branch_name(directory: &Path, branch: &str) -> Result<(), WorktreeError> {
     GitRepo::at(directory)?.validate_branch(branch)

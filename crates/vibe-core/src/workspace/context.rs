@@ -1,6 +1,3 @@
-//! What a session learns about a workspace before it acts on it: the
-//! instruction files along a path, and the state of its git checkout.
-
 use std::future::Future;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
@@ -10,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use super::{FileRead, Workspace, WorkspaceError};
 use crate::sync::lock;
 
-/// The per-directory instruction file both implementations read.
 pub(super) const INSTRUCTION_FILE: &str = "AGENTS.md";
 
 pub type GitInspectorFuture<'a> =
@@ -29,10 +25,6 @@ pub struct GitState {
 }
 
 impl GitState {
-    /// Parses `git status --porcelain=v1 --branch` output.
-    ///
-    /// The first line carries the branch header; every other line is a status
-    /// code followed by a path at a fixed offset.
     #[must_use]
     pub fn from_porcelain(output: &str) -> Self {
         let mut lines = output.lines();
@@ -110,23 +102,12 @@ impl Workspace {
         })
     }
 
-    /// The `AGENTS.md` files between a read file and the workspace root that
-    /// this session has not injected yet, outermost first.
-    ///
-    /// Mirrors reference `find_subdirectory_agents_md`
-    /// (`vibe/core/config/harness_files/_harness_manager.py:215`): the walk
-    /// starts at the file's own directory and stops *before* the root, whose
-    /// own instructions the session prompt already carries. Recording each
-    /// directory as it is returned is what makes the injection happen once per
-    /// directory per session.
     pub fn undiscovered_instructions(
         &self,
         file_path: &str,
     ) -> Result<Vec<(String, String)>, WorkspaceError> {
         let relative = match self.confined(Path::new(file_path), false) {
             Ok(relative) => relative,
-            // A path this workspace cannot resolve carries no instructions,
-            // which is the answer the reference gives for the same case.
             Err(_) => return Ok(Vec::new()),
         };
         let start = if self.is_directory(&relative) {

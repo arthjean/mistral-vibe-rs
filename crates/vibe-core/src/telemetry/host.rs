@@ -1,20 +1,8 @@
-//! What the machine reports about itself.
-//!
-//! Every telemetry envelope carries the operating system, its version and the
-//! terminal the session runs in. None of that is a telemetry decision: it is a
-//! property of the host, discovered per platform and cached where discovery
-//! costs a process. It sits beside the telemetry surface rather than inside it
-//! so a case can assert what a given environment resolves to without building
-//! an envelope.
-
 use std::sync::OnceLock;
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::platform::BackgroundCommand as _;
 
-/// Reference `get_platform_id`: the canonical lowercase platform identifier.
-/// Rust names macOS `macos` where the reference names it `darwin`, and agrees
-/// everywhere else.
 #[must_use]
 pub fn platform_id() -> String {
     match std::env::consts::OS {
@@ -23,9 +11,6 @@ pub fn platform_id() -> String {
     }
 }
 
-/// Reference `platform.machine().lower()`, which `build_base_metadata` stamps
-/// as `arch`: the kernel's machine name, which Rust's target architecture
-/// matches except where the operating system names it otherwise.
 #[must_use]
 pub fn platform_arch() -> String {
     match (std::env::consts::OS, std::env::consts::ARCH) {
@@ -35,11 +20,6 @@ pub fn platform_arch() -> String {
     }
 }
 
-/// Reference `get_platform_version`: the distribution version on Linux, the
-/// product version on macOS and the system version on Windows.
-///
-/// Resolved once per process: the macOS and Windows branches read a system
-/// tool, which a per-event census must not do.
 #[must_use]
 pub fn platform_version() -> Option<String> {
     static VERSION: OnceLock<Option<String>> = OnceLock::new();
@@ -67,8 +47,6 @@ fn resolve_platform_version() -> Option<String> {
 
 #[cfg(target_os = "windows")]
 fn resolve_platform_version() -> Option<String> {
-    // `cmd /C ver` prints `Microsoft Windows [Version 10.0.19045.1234]`, and
-    // the reference reports the bracketed number alone.
     let printed = command_output("cmd", &["/C", "ver"])?;
     let version = printed.split_once('[')?.1.rsplit_once(']')?.0;
     version
@@ -97,17 +75,11 @@ fn command_output(program: &str, arguments: &[&str]) -> Option<String> {
     (!printed.is_empty()).then_some(printed)
 }
 
-/// Reference `detect_terminal`: the terminal the process is attached to, named
-/// from the vocabulary `vibe_protocol::TerminalEmulator` publishes, and
-/// `unknown` when nothing identifies one.
 #[must_use]
 pub fn detect_terminal_emulator() -> &'static str {
     terminal_emulator_from(&|name| std::env::var(name).ok())
 }
 
-/// The environment markers, in the order the reference consults them:
-/// `TERM_PROGRAM` first, with the Cursor and Insiders splits under `vscode`,
-/// then the per-terminal variables, then JetBrains.
 pub(crate) fn terminal_emulator_from(lookup: &dyn Fn(&str) -> Option<String>) -> &'static str {
     let value = |name: &str| lookup(name).unwrap_or_default().to_ascii_lowercase();
     let program = value("TERM_PROGRAM");
@@ -159,7 +131,3 @@ pub(crate) fn terminal_emulator_from(lookup: &dyn Fn(&str) -> Option<String>) ->
     }
     "unknown"
 }
-
-// --------------------------------------------------------------------------
-// The events this port authors
-// --------------------------------------------------------------------------

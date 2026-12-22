@@ -1,6 +1,3 @@
-//! The session store: lazy persistence, directory naming, metadata rewrites,
-//! lookup, lifecycle, handoff, and migration.
-
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::time::{Duration, UNIX_EPOCH};
@@ -12,7 +9,6 @@ use super::*;
 use crate::time::format_iso_millis;
 
 const WORKSPACE: &str = "/workspace";
-/// 2024-01-02T03:04:05.678Z.
 const STAMP_MS: u64 = 1_704_164_645_678;
 
 fn user(content: &str) -> ModelMessage {
@@ -37,13 +33,10 @@ fn assistant(content: &str) -> ModelMessage {
     }
 }
 
-/// A store with a fixed pointer key, so no test depends on the terminal it
-/// runs in.
 fn store_in(root: &Path) -> SessionStore {
     SessionStore::new(root).with_pointer_key("test-tty")
 }
 
-/// Names `id` and writes one user message, which is what puts it on disk.
 fn persisted(store: &SessionStore, id: &str, cwd: &str, now_ms: u64) -> SessionMetadata {
     let mut metadata = store
         .create(id, cwd, None, now_ms)
@@ -92,8 +85,6 @@ fn root_entries(root: &Path) -> Vec<String> {
     names
 }
 
-/// US-172: the synthetic pair a slash invocation appends is made of the
-/// message shapes the store already persists, so it round-trips unchanged.
 #[test]
 fn the_invoked_skill_pair_round_trips_through_the_store() {
     let temporary = tempfile::tempdir().expect("temporary session root");
@@ -373,7 +364,6 @@ fn archive_and_seen_marks_another_writer_set_survive_a_rewrite_in_place() {
     for key in ["archived_at", "unseen_at", "seen_at"] {
         assert_eq!(fresh[key], Value::Null, "{key} is written null");
     }
-    // The reference's Unified Harness archives and marks a session in place.
     let mut meta = fresh;
     meta["archived_at"] = json!("2026-10-10T08:00:00+00:00");
     meta["unseen_at"] = json!("2026-10-10T07:00:00+00:00");
@@ -409,7 +399,6 @@ fn unknown_metadata_keys_survive_a_rewrite() {
     meta["format_version"] = json!(1);
     write_meta(&store, &metadata, &meta);
 
-    // The in-memory record never saw the key; the rewrite keeps it anyway.
     store
         .append_message(&mut metadata, &user("second"), 20)
         .expect("append rewrites metadata");
@@ -479,7 +468,6 @@ fn refresh_auto_title_never_overrides_a_manual_title() {
             .expect("empty title")
     );
 
-    // A rename on disk wins over the stale in-memory record.
     store
         .update_title("auto-session", "Mine")
         .expect("manual rename");
@@ -554,7 +542,6 @@ fn relocate_keeps_the_origin_directory() {
         Some("/moved")
     );
 
-    // A record that predates the field promotes the environment entry.
     let mut meta = read_meta(&store, &metadata);
     meta["origin_directory"] = Value::Null;
     write_meta(&store, &metadata, &meta);
@@ -642,7 +629,6 @@ fn session_logging_reads_overrides_from_the_effective_configuration() {
         }
     );
 
-    // Empty strings and mistyped values fall back to the defaults.
     let blank: toml::Table = toml::from_str(
         "[session_logging]\nenabled = \"no\"\nsave_dir = \"\"\nsession_prefix = \"\"\n",
     )
@@ -1012,7 +998,6 @@ fn legacy_migration_isolates_bad_entries_and_is_retryable() {
     assert!(temporary.path().join("valid.json.legacy.bak").is_file());
     assert!(!temporary.path().join("valid.json").exists());
 
-    // The same record again is skipped, not duplicated.
     fs::write(temporary.path().join("valid.json"), &legacy).expect("legacy fixture again");
     let retry = store.migrate_legacy().expect("migration retry completes");
     assert_eq!(retry.migrated, 0);
@@ -1183,7 +1168,6 @@ fn handoff_publishes_complete_hydration_before_the_pointer_switch() {
             .all(|name| !name.starts_with(HANDOFF_JOURNAL_PREFIX))
     );
 
-    // A clearing records no parent: what it continues was discarded.
     let cleared = store
         .handoff_messages(&parent, "cleared", &[user("fresh")], 3_000, false)
         .expect("clearing handoff");
@@ -1191,8 +1175,6 @@ fn handoff_publishes_complete_hydration_before_the_pointer_switch() {
     assert_eq!(store.pointer().as_deref(), Some("cleared"));
 }
 
-/// Writes a complete session into a handoff staging directory and the
-/// journal naming it: where a crash after the journal leaves a handoff.
 fn stage_handoff(
     store: &SessionStore,
     id: &str,

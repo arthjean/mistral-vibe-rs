@@ -1,48 +1,3 @@
-//! The measured debt of a corpus: the gaps of the row it measures that a
-//! recapture revealed, kept as a generated file rather than as ledger entries.
-//!
-//! A ledger entry is a decision someone wrote: a divergence the scorecard
-//! accepts, a text this port words its own way, or a gap of another row. A gap
-//! of the row a corpus measures is not a decision but a measurement, so no
-//! ledger may keep one ([`super::replay::assert_ledger`]). When a recapture
-//! reveals such gaps, as a re-pin does, `python3 scripts/parity/repin.py debt
-//! <corpus>` measures them and writes the corpus's debt under
-//! [`DIRECTORY`]: for every replay heading, every exact scenario and every
-//! pointer with its indices generalized, how many differences no ledger entry
-//! covered. The file holds no reference text, only names and counts.
-//!
-//! **Provenance.** The manifest entry of the corpus records the debt's
-//! SHA-256 and the corpus SHA-256 it was measured against, which has to be the
-//! corpus's own, so a recapture re-measures the debt and a debt edited by hand
-//! is refused.
-//!
-//! **The ratchet.** A replay consults the debt for a difference no entry
-//! covers, or one an own-words entry refuses, and the figures count what the
-//! debt covers as gap differences. A difference outside the debt fails the
-//! replay as unexplained; a group that covers more differences than it
-//! declares is a regression; a group that covers fewer fails until
-//! `repin.py debt` records the progress. That command raises a debt only when
-//! the corpus changed since it was measured, so the debt of an unchanged
-//! corpus can only shrink.
-//!
-//! **The pin.** A count alone cannot see a change inside a gap: a port
-//! that answers one wrong value where it answered another still differs once.
-//! So a group a replay absorbs with the port's values ([`Debt::absorb_value`])
-//! also pins what the port answered there, at the firmest [`Level`] its
-//! measuring runs agreed on: every pointer with its value, the values alone,
-//! or their shapes (a type and a length). A replay whose group holds its count
-//! but answers another fingerprint fails until `repin.py debt` records the
-//! change, which it may while the count does not grow. The debt is measured
-//! on Linux, where the corpora are captured, and only a Linux run checks a
-//! pin: another host compares the counts, since what the port answers inside
-//! a gap can name a path of that host.
-//!
-//! **Measuring.** With [`MEASURE`] set, a replay's debt covers every
-//! difference no entry covers and writes what it covered to
-//! `target/parity/debt/`, which is what `repin.py debt` reads. The replay's
-//! other assertions still run, so a measurement only completes over a sound
-//! ledger.
-
 #![allow(
     clippy::expect_used,
     clippy::panic,
@@ -57,39 +12,27 @@ use super::live::records;
 use super::manifest::{self, REPIN};
 use super::replay::repository;
 
-/// Where the debts are committed, relative to the workspace root.
 pub const DIRECTORY: &str = "scripts/parity/debt";
 
-/// The debt schema this module reads and `repin.py debt` writes.
 pub const SCHEMA: u64 = 2;
 
-/// Whether this host checks the pins of a debt: the host the debts are
-/// measured on.
 pub const CHECKS_PINS: bool = cfg!(target_os = "linux");
 
-/// The variable that turns a replay's debt into a measurement.
 pub const MEASURE: &str = "VIBE_PARITY_DEBT_MEASURE";
 
-/// Where a measuring replay writes what its debt covered, under the records
-/// directory.
 pub const MEASUREMENTS: &str = "debt";
 
-/// The debt file of the corpus `listed`, relative to the workspace root: its
-/// path under `crates/`, each separator written `--`.
 #[must_use]
 pub fn path_of(listed: &str) -> String {
     let relative = listed.strip_prefix("crates/").unwrap_or(listed);
     format!("{DIRECTORY}/{}", relative.replace('/', "--"))
 }
 
-/// Whether this run measures debts instead of checking them.
 #[must_use]
 pub fn measuring() -> bool {
     std::env::var_os(MEASURE).is_some_and(|value| !value.is_empty())
 }
 
-/// `pointer` with every array index written `*`, which is how a debt groups
-/// the differences of one scenario.
 #[must_use]
 pub fn generalize(pointer: &str) -> String {
     pointer
@@ -105,26 +48,18 @@ pub fn generalize(pointer: &str) -> String {
         .join("/")
 }
 
-/// One scenario and one generalized pointer.
 type Group = (String, String);
 
-/// How firmly a debt group pins what the port answers inside it, firmest
-/// first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    /// Every difference's pointer, indices included, with the port's value.
     Exact,
-    /// The port's values, wherever in the group they sit.
     Values,
-    /// The type and the length of each value the port answered.
     Shape,
 }
 
 impl Level {
-    /// Every level, firmest first, as a measurement records them.
     pub const ALL: [Self; 3] = [Self::Exact, Self::Values, Self::Shape];
 
-    /// The name a debt file writes.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -134,40 +69,30 @@ impl Level {
         }
     }
 
-    /// The level a debt file names.
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|level| level.name() == name)
     }
 }
 
-/// What a group pins: a fingerprint of the port's answers at one level.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pin {
     pub level: Level,
     pub fingerprint: String,
 }
 
-/// A group as a debt declares it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Declared {
     pub count: usize,
-    /// [`None`] for a group whose answers moved between measuring runs, or
-    /// that a replay absorbs without the port's values.
     pub pin: Option<Pin>,
 }
 
-/// What one run absorbed into a group.
 #[derive(Debug, Default)]
 struct Absorbed {
     count: usize,
-    /// Every difference's pointer and the port's value there (`None` where
-    /// the port has none), while every absorption carried one.
     answers: Option<Vec<(String, Option<Value>)>>,
 }
 
-/// The canonical text of `value`: keys sorted at every depth, so two equal
-/// values read alike whatever order a capture wrote them in.
 fn canonical(value: &Value) -> String {
     fn sorted(value: &Value) -> Value {
         match value {
@@ -189,7 +114,6 @@ fn canonical(value: &Value) -> String {
     sorted(value).to_string()
 }
 
-/// The type and the length of a port answer, which [`Level::Shape`] pins.
 fn shape(value: Option<&Value>) -> String {
     match value {
         None => "absent".to_owned(),
@@ -206,9 +130,6 @@ fn shape(value: Option<&Value>) -> String {
     }
 }
 
-/// The fingerprint of `answers` at `level`: the first 16 hexadecimal digits of
-/// the SHA-256 of their sorted lines, so the order the differences were found
-/// in does not count.
 #[must_use]
 pub fn fingerprint(level: Level, answers: &[(String, Option<Value>)]) -> String {
     let value = |answer: &Option<Value>| {
@@ -228,7 +149,6 @@ pub fn fingerprint(level: Level, answers: &[(String, Option<Value>)]) -> String 
     crate::text::sha256_hex(lines.join("\n").as_bytes())[..16].to_owned()
 }
 
-/// The debt one replay heading keeps over one corpus.
 #[derive(Debug)]
 pub struct Debt {
     listed: String,
@@ -239,13 +159,6 @@ pub struct Debt {
 }
 
 impl Debt {
-    /// The debt `heading` keeps over the corpus `listed` (a workspace-relative
-    /// path the manifest lists), empty when the corpus keeps none.
-    ///
-    /// # Panics
-    ///
-    /// When the corpus is unlisted, or its debt file is missing, edited by
-    /// hand, or measured against another corpus than the committed one.
     #[must_use]
     pub fn load(listed: &str, heading: &str) -> Self {
         let measuring = measuring();
@@ -263,8 +176,6 @@ impl Debt {
         }
     }
 
-    /// A debt over `declared` groups, none of them pinned, for a test of the
-    /// ratchet.
     #[must_use]
     pub fn of(listed: &str, heading: &str, declared: BTreeMap<Group, usize>) -> Self {
         Self::pinned(
@@ -277,7 +188,6 @@ impl Debt {
         )
     }
 
-    /// A debt over `declared` groups, for a test of the ratchet and its pins.
     #[must_use]
     pub fn pinned(listed: &str, heading: &str, declared: BTreeMap<Group, Declared>) -> Self {
         Self {
@@ -289,26 +199,14 @@ impl Debt {
         }
     }
 
-    /// Keeps only the groups of the scenarios `compared` says this run
-    /// compared: a replay that measures a subset of its corpus on a host, such
-    /// as a surface that host cannot drive, owes nothing for the rest. A
-    /// scenario the corpus stops recording changes the corpus, which the debt
-    /// is measured against, so no group is dropped unseen.
     pub fn retain_compared(&mut self, compared: impl Fn(&str) -> bool) {
         self.declared.retain(|(scenario, _), _| compared(scenario));
     }
 
-    /// Covers the difference at `pointer` in `scenario` when the debt holds
-    /// its group, or when this run measures, and says whether it did. Its
-    /// group counts it without pinning what the port answered: a replay that
-    /// has the port's value calls [`Debt::absorb_value`].
     pub fn absorb(&mut self, scenario: &str, pointer: &str) -> bool {
         self.take(scenario, pointer, None)
     }
 
-    /// [`Debt::absorb`], also recording `port`, what the port answered at
-    /// `pointer` (`None` where it has nothing), which the group's pin
-    /// fingerprints.
     pub fn absorb_value(&mut self, scenario: &str, pointer: &str, port: Option<&Value>) -> bool {
         self.take(scenario, pointer, Some(port))
     }
@@ -331,9 +229,6 @@ impl Debt {
         true
     }
 
-    /// The fingerprint at the level the group of `scenario` at the
-    /// generalized `pointer` pins, of `answers`, or [`None`] when this host
-    /// checks no pin or the group pins nothing.
     #[must_use]
     pub fn pin_of(
         &self,
@@ -352,8 +247,6 @@ impl Debt {
         Some(fingerprint(pin.level, answers))
     }
 
-    /// Whether the debt holds the group of the difference at `pointer` in
-    /// `scenario`, without covering it.
     #[must_use]
     pub fn holds(&self, scenario: &str, pointer: &str) -> bool {
         self.measuring
@@ -362,21 +255,16 @@ impl Debt {
                 .contains_key(&(scenario.to_owned(), generalize(pointer)))
     }
 
-    /// How many differences the debt has covered.
     #[must_use]
     pub fn covered(&self) -> usize {
         self.measured.values().map(|absorbed| absorbed.count).sum()
     }
 
-    /// How many groups the debt declares.
     #[must_use]
     pub fn groups(&self) -> usize {
         self.declared.len()
     }
 
-    /// What the ratchet refuses: every group that covered more differences
-    /// than it declares (a regression) or fewer (progress to record). A
-    /// measuring run writes what it covered instead and refuses nothing.
     #[must_use]
     pub fn problems(&self) -> Vec<String> {
         if self.measuring {
@@ -419,11 +307,6 @@ impl Debt {
         problems
     }
 
-    /// Asserts [`Debt::problems`] is empty.
-    ///
-    /// # Panics
-    ///
-    /// When a group of the debt moved.
     pub fn assert_settled(&self) {
         let problems = self.problems();
         assert!(
@@ -440,8 +323,6 @@ impl Debt {
     fn write_measurement(&self) {
         let mut groups: BTreeMap<&str, BTreeMap<&str, Value>> = BTreeMap::new();
         for ((scenario, pointer), absorbed) in &self.measured {
-            // A group absorbed with every answer records its fingerprint at
-            // every level; `repin.py debt` keeps the firmest its runs agree on.
             let measured = absorbed.answers.as_deref().map_or_else(
                 || json!(absorbed.count),
                 |answers| {
@@ -482,25 +363,14 @@ impl Debt {
     }
 }
 
-/// Why part of a debt differs: what someone learned about the gap, kept
-/// beside the measurement. A note covers nothing and declares no count, so it
-/// cannot absorb a difference; it has to explain at least one group of the
-/// committed debt ([`assert_notes`]), so it goes when the gap it explains
-/// closes.
 #[derive(Debug)]
 pub struct Note {
-    /// The scenarios it explains, each as
-    /// [`super::replay::scenario_matches`] reads a pattern.
     pub scenarios: &'static [&'static str],
-    /// The pointers it explains, each as [`super::replay::pointer_matches`]
-    /// reads a pattern, array indices written `*` as a debt groups them.
     pub pointers: &'static [&'static str],
     pub reason: &'static str,
 }
 
 impl Note {
-    /// Whether the note explains the debt group of `scenario` at the
-    /// generalized `pointer`.
     #[must_use]
     pub fn explains(&self, scenario: &str, pointer: &str) -> bool {
         self.scenarios
@@ -533,15 +403,7 @@ impl Note {
     }
 }
 
-/// Asserts every note of `notes` is declared soundly and explains at least
-/// one group of the measured debt of `listed`, under any heading, as
-/// committed.
-///
-/// # Panics
-///
-/// When a note is malformed or explains no measured difference.
 pub fn assert_notes(listed: &str, notes: &[Note]) {
-    // A measuring run is rewriting the debt the notes are checked against.
     if measuring() {
         return;
     }
@@ -566,8 +428,6 @@ pub fn assert_notes(listed: &str, notes: &[Note]) {
     );
 }
 
-/// The groups the committed debt of `listed` declares for `heading`, or
-/// under every heading when it is `None`.
 fn declared(listed: &str, heading: Option<&str>) -> BTreeMap<Group, Declared> {
     let manifest = manifest::load();
     let entry = manifest
@@ -613,12 +473,6 @@ fn declared(listed: &str, heading: Option<&str>) -> BTreeMap<Group, Declared> {
     }
 }
 
-/// Every rule the debt of `entry` breaks: a file the manifest records no
-/// debt for, a debt edited by hand, measured against another corpus than the
-/// committed one, malformed, or kept for a heading no replay reads. A heading
-/// is read when a line of the figures table carries it (`headings`) or, for a
-/// family whose replay asserts no figures, when a Rust source of the
-/// workspace names it as a literal ([`named_in_sources`]).
 #[must_use]
 pub fn entry_problems(
     entry: &manifest::ManifestEntry,
@@ -683,9 +537,6 @@ pub fn entry_problems(
     problems
 }
 
-/// Whether a Rust source under `crates/` names `heading` as a string
-/// literal, which is how a replay that asserts no figures line passes its
-/// heading to [`Debt::load`].
 #[must_use]
 pub fn named_in_sources(heading: &str) -> bool {
     static SOURCES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -714,7 +565,6 @@ pub fn named_in_sources(heading: &str) -> bool {
         .any(|source| source.contains(&literal))
 }
 
-/// The committed debt files no corpus of `listed` owns.
 #[must_use]
 pub fn orphans(listed: &[&str]) -> Vec<String> {
     let owned: std::collections::BTreeSet<String> =
@@ -734,8 +584,6 @@ pub fn orphans(listed: &[&str]) -> Vec<String> {
     found
 }
 
-/// What makes `document` something other than the debt of `listed` measured
-/// against the corpus SHA-256 `measured_against`.
 #[must_use]
 pub fn document_problems(document: &Value, listed: &str, measured_against: &str) -> Vec<String> {
     let mut problems = Vec::new();
@@ -787,8 +635,6 @@ pub fn document_problems(document: &Value, listed: &str, measured_against: &str)
     problems
 }
 
-/// A group as a debt file writes it: a positive count, or a positive count
-/// with the level and the fingerprint it pins.
 #[must_use]
 pub fn declared_group(group: &Value) -> Option<Declared> {
     let positive = |count: &Value| {
@@ -820,7 +666,6 @@ pub fn declared_group(group: &Value) -> Option<Declared> {
     })
 }
 
-/// The groups `document` declares for `heading`.
 #[must_use]
 pub fn groups(document: &Value, heading: &str) -> BTreeMap<Group, Declared> {
     let mut found = BTreeMap::new();

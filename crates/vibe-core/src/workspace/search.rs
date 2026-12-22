@@ -1,25 +1,3 @@
-//! `grep`, on the libraries ripgrep is built from.
-//!
-//! The reference shells out to `rg` with `--smart-case`, `--no-binary`,
-//! `--max-count=n+1`, a `!glob` per configured exclusion and `--no-ignore` when
-//! the call asks for it, then keeps the first `max_matches` output lines
-//! (`vibe/core/tools/builtins/grep.py:262`). This module reaches the same
-//! answers through `grep-regex`, `grep-searcher` and `ignore`, which are the
-//! crates that binary is assembled from, so the search needs no external
-//! program on the host.
-//!
-//! The search path resolves the way every file tool's does
-//! ([`Workspace::located`]): inside the root or outside it, once the permission
-//! chain approved the latter.
-//!
-//! One deliberate departure, recorded in `docs/parity.md`: the matches are
-//! ordered by path and then by line. `rg` walks in parallel
-//!   and emits whichever file finished first, so its order is not a contract
-//!   anything can conform to: the capture that feeds
-//!   `tool_execution_parity_tests` recorded two different orders for the same
-//!   query in one run. Sorting is the only normalization that makes the answer
-//!   comparable, and it is what the oracle now records on both sides.
-
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -32,33 +10,18 @@ use ignore::overrides::OverrideBuilder;
 use super::{Workspace, WorkspaceError, path_display};
 use crate::tools::config::{GrepConfig, ToolConfigResolver};
 
-/// What one search reads off the `grep` configuration.
-///
-/// Reference `GrepConfig` carries all five: how many matches a call returns
-/// when it names none, which globs never enter the walk, which ignore file adds
-/// to them, and how long the search may take. [`Self::from_config`] is where
-/// they arrive, so a handler never spells a limit itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchOptions {
     pub limit: usize,
     pub use_default_ignore: bool,
     pub exclude_patterns: Vec<String>,
     pub codeignore_file: String,
-    /// [`None`] runs without a deadline, which is what a caller with no
-    /// configured timeout asks for.
     pub timeout: Option<Duration>,
-    /// The budget the joined match list is clipped to.
     pub max_output_bytes: usize,
-    /// The patterns naming a file whose matches are dropped from the answer.
     pub sensitive_patterns: Vec<String>,
 }
 
 impl SearchOptions {
-    /// The options a resolved `grep` configuration composes, with `limit`
-    /// taken from the call when it named one.
-    ///
-    /// The reference reads `max_matches or default_max_matches`, so a null and
-    /// a zero both fall back to the configured cap.
     #[must_use]
     pub fn from_config(
         config: &GrepConfig,
@@ -86,27 +49,19 @@ impl Default for SearchOptions {
     }
 }
 
-/// What one `grep` call answers, in the shape the reference publishes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrepOutcome {
-    /// The `path:line:text` lines, joined by newlines and clipped to the
-    /// configured output budget.
     pub matches: String,
-    /// How many lines survived the match cap, which is what the reference
-    /// counts rather than how many the walk found.
     pub match_count: usize,
-    /// Whether the match cap or the byte budget cut the answer short.
     pub was_truncated: bool,
 }
 
-/// One match, before the cap and the budget apply.
 struct Hit {
     path: String,
     line: u64,
     text: String,
 }
 
-/// Runs one search over `requested`, resolved against the workspace root.
 pub(super) fn run(
     workspace: &Workspace,
     requested: &str,
@@ -116,8 +71,6 @@ pub(super) fn run(
     if pattern.trim().is_empty() {
         return Err(WorkspaceError::EmptyPattern);
     }
-    // A target that resolves nowhere is reported as missing, under the path as
-    // it was written.
     let relative = workspace
         .located(Path::new(requested), true)
         .map_err(|error| match error {
@@ -127,8 +80,6 @@ pub(super) fn run(
     let absolute = workspace.root().join(&relative);
     let is_directory = absolute.is_dir();
 
-    // Compiling before the walk, so an unusable pattern costs no filesystem
-    // access at all, which is what the story asks for.
     let matcher = RegexMatcherBuilder::new()
         .case_smart(true)
         .line_terminator(Some(b'\n'))
@@ -136,8 +87,6 @@ pub(super) fn run(
         .map_err(|error| WorkspaceError::InvalidPattern(error.to_string()))?;
 
     let deadline = options.timeout.map(|timeout| Instant::now() + timeout);
-    // One past the cap, the way the reference asks `rg` for `--max-count n+1`:
-    // the extra line is what tells a full answer from a clipped one.
     let per_file_cap = options.limit.saturating_add(1);
 
     let mut hits = Vec::new();
@@ -156,8 +105,6 @@ pub(super) fn run(
         let walk = WalkBuilder::new(&absolute)
             .overrides(overrides)
             .standard_filters(false)
-            // `rg` skips hidden entries whether or not `--no-ignore` was
-            // passed: only the ignore files stop being read.
             .hidden(true)
             .parents(honor_ignore)
             .ignore(honor_ignore)
@@ -171,8 +118,6 @@ pub(super) fn run(
                     seconds: options.timeout.unwrap_or_default().as_secs(),
                 });
             }
-            // A walk error is skipped rather than raised: `rg` reports an
-            // unreadable entry on stderr and keeps searching.
             let Ok(entry) = entry else { continue };
             if !entry.file_type().is_some_and(|kind| kind.is_file()) {
                 continue;
@@ -204,12 +149,6 @@ pub(super) fn run(
     Ok(assemble(&hits, options))
 }
 
-/// Whether `path` is a file whose matches the answer leaves out.
-///
-/// Reference `Grep._drop_sensitive_matches` resolves every output line's path
-/// and drops the line when a sensitive pattern names it, before the match cap
-/// applies. Every line of one file shares that verdict, so asking once per file
-/// answers the same.
 fn is_sensitive(path: &Path, options: &SearchOptions) -> bool {
     if options.sensitive_patterns.is_empty() {
         return false;
@@ -218,8 +157,6 @@ fn is_sensitive(path: &Path, options: &SearchOptions) -> bool {
     crate::policy::matches_sensitive_pattern(&options.sensitive_patterns, &resolved)
 }
 
-/// The `path:line:text` lines, capped and clipped the way the reference caps
-/// and clips them.
 fn assemble(hits: &[Hit], options: &SearchOptions) -> GrepOutcome {
     let lines = hits
         .iter()
@@ -227,8 +164,6 @@ fn assemble(hits: &[Hit], options: &SearchOptions) -> GrepOutcome {
         .collect::<Vec<_>>();
     let kept = lines.get(..options.limit).unwrap_or(&lines);
     let joined = kept.join("\n");
-    // The reference counts characters here rather than bytes, because it slices
-    // a Python string; the flag and the clip therefore agree on the same unit.
     let rendered = joined.chars().count();
     let was_truncated = lines.len() > options.limit || rendered > options.max_output_bytes;
     let matches = if rendered > options.max_output_bytes {
@@ -243,7 +178,6 @@ fn assemble(hits: &[Hit], options: &SearchOptions) -> GrepOutcome {
     }
 }
 
-/// Every match in one file, up to `cap`.
 fn collect(
     matcher: &grep_regex::RegexMatcher,
     path: &Path,
@@ -264,20 +198,15 @@ fn collect(
             into.push(Hit {
                 path: display.to_owned(),
                 line,
-                // `rg` strips the line terminator and nothing else, so a
-                // carriage return stays part of the matched line.
                 text: text.strip_suffix('\n').unwrap_or(text).to_owned(),
             });
             Ok(found < cap)
         }),
     );
-    // An unreadable or undecodable file is skipped, which is what `rg` does
-    // with the same file: the search answers about the rest of the tree.
     let _ = outcome;
     Ok(())
 }
 
-/// The configured exclusions plus whatever the codeignore file names.
 fn exclusions(workspace: &Workspace, options: &SearchOptions) -> Vec<String> {
     let mut patterns = options
         .exclude_patterns
@@ -288,8 +217,6 @@ fn exclusions(workspace: &Workspace, options: &SearchOptions) -> Vec<String> {
     if options.codeignore_file.is_empty() {
         return patterns;
     }
-    // Read from the working directory, which is where the reference looks for
-    // it, rather than from the directory the call happens to be scoped to.
     let codeignore = workspace.root().join(&options.codeignore_file);
     if let Ok(content) = std::fs::read_to_string(&codeignore) {
         patterns.extend(
@@ -303,11 +230,6 @@ fn exclusions(workspace: &Workspace, options: &SearchOptions) -> Vec<String> {
     patterns
 }
 
-/// The path argument as given, with the walked remainder joined onto it.
-///
-/// `rg` prints what it was handed plus the relative path underneath, which is
-/// why a search of `.` answers `./nested/beta.py` and a search of an absolute
-/// directory answers an absolute path.
 fn joined_display(requested: &str, inside: &Path) -> String {
     if inside.as_os_str().is_empty() {
         return normalized(requested);

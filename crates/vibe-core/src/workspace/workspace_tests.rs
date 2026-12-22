@@ -15,13 +15,10 @@ use crate::process::ClientToolIo;
 use crate::tools::config::ToolConfigResolver;
 use crate::tools::{ToolInvocation, ToolRegistry};
 
-/// What a rewind of the turn numbered zero asks of the review surface.
 const FIRST_TURN: ReviewTarget = ReviewTarget::Scope {
     owner: Owner::Agent { turn_id: 0 },
 };
 
-/// The key the review log files `relative` under: its resolved absolute
-/// path, joined one component at a time so the separators are native.
 fn log_key(root: &Path, relative: &str) -> String {
     relative
         .split('/')
@@ -33,8 +30,6 @@ fn log_key(root: &Path, relative: &str) -> String {
         .into_owned()
 }
 
-/// The declared `grep` options with the call's own limit and ignore
-/// choice, which is what the handler composes.
 fn probe_options(limit: usize, use_default_ignore: bool) -> SearchOptions {
     SearchOptions {
         limit,
@@ -54,9 +49,6 @@ impl ApprovalAgent for RejectApproval {
 #[test]
 fn discovery_reads_searches_and_honors_ignore_order() {
     let directory = tempdir().expect("tempdir");
-    // `rg` reads a `.gitignore` only inside a repository, and so does the
-    // `ignore` crate it is built on, so the marker is what makes this
-    // fixture's ignore file apply at all.
     std::fs::create_dir(directory.path().join(".git")).expect("git marker");
     std::fs::write(directory.path().join(".gitignore"), "ignored.txt\n").expect("ignore");
     std::fs::write(directory.path().join("visible.txt"), "alpha\nbeta\n").expect("visible");
@@ -73,8 +65,6 @@ fn discovery_reads_searches_and_honors_ignore_order() {
     assert_eq!(matched.match_count, 1);
     assert_eq!(matched.matches, "./visible.txt:1:alpha");
 
-    // `use_default_ignore: false` drops the .gitignore entries and keeps
-    // the always-excluded directories, matching the reference split.
     let unfiltered = workspace
         .search("alpha", ".", &probe_options(10, false))
         .expect("search");
@@ -255,9 +245,6 @@ fn rewind_restoration_is_target_specific_transactional_and_truncates_the_log() {
         .expect("later write");
     review.seal_turn().expect("second checkpoint");
 
-    // The plan is the log's, so its order is the order the dropped turns
-    // first touched each path rather than an alphabetical one, and each is
-    // named by the resolved absolute path the log keys it by.
     let canonical = crate::platform::canonicalize(directory.path()).expect("canonical");
     let key = |name: &str| {
         name.split('/')
@@ -397,8 +384,6 @@ async fn registered_workspace_tools_revalidate_trust_before_filesystem_access() 
     );
 }
 
-/// The three registered names and the argument keys each one reads, which
-/// is the contract a model prompted for reference behavior relies on.
 #[tokio::test]
 async fn the_file_tools_publish_the_reference_names_and_argument_keys() {
     let directory = tempdir().expect("tempdir");
@@ -410,7 +395,6 @@ async fn the_file_tools_publish_the_reference_names_and_argument_keys() {
         .into_iter()
         .map(|spec| spec.name)
         .collect::<Vec<_>>();
-    // Registration order, which is the order the surface carries.
     assert_eq!(names, ["read_file", "grep", "edit", "write_file"]);
 
     let read = registry
@@ -440,8 +424,6 @@ async fn the_file_tools_publish_the_reference_names_and_argument_keys() {
     assert_eq!(grep.typed_result["match_count"], 1);
 }
 
-/// Reading from beyond the final line refuses as out of range, so the model
-/// never mistakes the answer for an empty file.
 #[tokio::test]
 async fn read_file_reports_an_offset_past_the_end_of_the_file() {
     let directory = tempdir().expect("tempdir");
@@ -466,9 +448,6 @@ async fn read_file_reports_an_offset_past_the_end_of_the_file() {
     );
 }
 
-/// The out-of-range answer keys on the selected line count, not on whether
-/// those lines carry text, so a file holding one blank line reads back as
-/// that blank line rather than as a file shorter than the offset.
 #[tokio::test]
 async fn read_file_returns_a_blank_line_rather_than_an_out_of_range_warning() {
     let directory = tempdir().expect("tempdir");
@@ -490,8 +469,6 @@ async fn read_file_returns_a_blank_line_rather_than_an_out_of_range_warning() {
     assert_eq!(blank.typed_result["num_lines"], 1);
 }
 
-/// The reference resolves `max_matches` with `or`, so a zero is not a cap
-/// of zero: it falls back to the configured default like an absent value.
 #[tokio::test]
 async fn grep_treats_a_zero_max_matches_as_the_default_cap() {
     let directory = tempdir().expect("tempdir");
@@ -535,8 +512,6 @@ async fn grep_reports_an_invalid_pattern_instead_of_searching() {
     );
 }
 
-/// The camelCase keys the port used to publish are gone: a call written
-/// against them fails naming the reference key it left out.
 #[tokio::test]
 async fn edit_rejects_the_previous_camel_case_keys() {
     let directory = tempdir().expect("tempdir");
@@ -565,8 +540,6 @@ async fn edit_rejects_the_previous_camel_case_keys() {
     );
 }
 
-/// The stale-edit and ambiguity failures survive the key rename, and the
-/// write permission is still derived from the renamed path argument.
 #[tokio::test]
 async fn edit_keeps_its_failure_modes_and_its_permission_scope_under_the_new_keys() {
     let directory = tempdir().expect("tempdir");
@@ -575,9 +548,6 @@ async fn edit_keeps_its_failure_modes_and_its_permission_scope_under_the_new_key
     let review = Arc::new(ReviewManager::new(workspace.clone()));
     review.begin_turn_at(0).expect("turn");
     let policy = PermissionStore::default();
-    // The reference declares `edit` and `write_file` as `ask`, so a harness
-    // exercising their bodies grants them the way an operator's "allow
-    // always" does rather than answering a prompt per call.
     for tool in ["edit", "write_file"] {
         policy.set_tool_permission(tool, PermissionMode::Always);
     }
@@ -647,8 +617,6 @@ async fn edit_keeps_its_failure_modes_and_its_permission_scope_under_the_new_key
         )
         .await
         .expect("replace_all resolves the ambiguity");
-    // The diff moved to the display payload: the model reads the reference
-    // fields, and the transcript renders the hunk.
     assert!(
         replaced.display["diff"]
             .as_str()
@@ -662,16 +630,10 @@ async fn edit_keeps_its_failure_modes_and_its_permission_scope_under_the_new_key
     );
 }
 
-/// A trusted workspace with the file tools registered and every approval
-/// refused, so anything reaching the approval path fails loudly.
 async fn registered_workspace_tools(root: &Path) -> ToolRegistry {
     registered_with_settings(root, "").await.0
 }
 
-/// US-246: `grep` publishes a second document for the UI, one parsed entry
-/// per printed match. The separator rule is the reference's: the printed
-/// line splits on its first two colons only, so a colon inside the matched
-/// text stays in the text and never shifts the line number.
 #[tokio::test]
 async fn grep_projects_one_parsed_entry_per_match() {
     let root = tempdir().expect("workspace");
@@ -694,8 +656,6 @@ needle: a colon inside the text
         )
         .await
         .expect("the search answers");
-    // The reference resolves a printed match against the search root, so
-    // the entry carries the absolute path the corpus normalizes away.
     assert_eq!(
         found.projected_result["parsed_matches"],
         json!([{
@@ -725,10 +685,6 @@ needle: a colon inside the text
     assert_eq!(empty.projected_result["parsed_matches"], json!([]));
 }
 
-/// US-247: `edit` publishes one occurrence per replacement, each carrying
-/// the line it started on in the file as it stood before the edit and the
-/// whole lines the replacement covered, and drops the `message` the typed
-/// result carries.
 #[tokio::test]
 async fn edit_projects_one_occurrence_per_replacement() {
     let root = tempdir().expect("workspace");
@@ -771,14 +727,6 @@ let old = 2;
     assert!(edited.typed_result["message"].is_string());
 }
 
-/// US-108: a registered file tool passes the guard for the session
-/// scratchpad without an approval, even for a name its own
-/// `sensitive_patterns` would otherwise stop, and the same name inside the
-/// workspace still asks.
-///
-/// The scratchpad sits outside the workspace root, and reference
-/// `resolve_file_tool_permission` grants it before anything else is read,
-/// so the read lands rather than stopping at the root.
 #[tokio::test]
 async fn a_registered_file_tool_reaches_the_scratchpad_without_asking() {
     let root = tempdir().expect("workspace");
@@ -841,10 +789,6 @@ async fn a_registered_file_tool_reaches_the_scratchpad_without_asking() {
     drop(held);
 }
 
-/// US-011 (Windows support): through the published `read_file`, a
-/// dotenv file asks in any letter case, a denylist entry written with `/`
-/// refuses a target spelled with `\`, and an allowlist entry differing
-/// only in case grants a file outside the workspace.
 #[cfg(windows)]
 #[tokio::test]
 async fn the_published_read_file_applies_the_lists_to_windows_paths() {
@@ -901,26 +845,14 @@ async fn the_published_read_file_applies_the_lists_to_windows_paths() {
     );
 }
 
-/// The file tools of a trusted workspace, published against a resolver the
-/// caller can move afterward.
-///
-/// The resolver is returned rather than consumed, which is what proves the
-/// registration hands the families a resolver and not a snapshot: a test
-/// changes `settings` after the surface is published and the next call
-/// obeys it.
 async fn registered_with_settings(
     root: &Path,
     settings: &str,
 ) -> (ToolRegistry, ToolConfigResolver) {
     let workspace = Arc::new(Workspace::open(root).expect("workspace"));
     let review = Arc::new(ReviewManager::new(workspace.clone()));
-    // A mutating tool snapshots what it is about to change, which this port
-    // only allows inside a turn, so the helper opens one.
     review.begin_turn_at(0).expect("a turn opens");
     let policy = PermissionStore::default();
-    // The reference declares `edit` and `write_file` as `ask`, so a harness
-    // exercising their bodies grants them the way an operator's "allow
-    // always" does rather than answering a prompt per call.
     for tool in ["edit", "write_file"] {
         policy.set_tool_permission(tool, PermissionMode::Always);
     }
@@ -945,8 +877,6 @@ async fn registered_with_settings(
     (registry, config)
 }
 
-/// US-103: `read_file` reads its budget from the configuration, and a
-/// render past it fails naming both sizes rather than truncating.
 #[tokio::test]
 async fn a_configured_read_budget_refuses_the_render_naming_both_sizes() {
     let directory = tempdir().expect("tempdir");
@@ -972,8 +902,6 @@ async fn a_configured_read_budget_refuses_the_render_naming_both_sizes() {
     assert!(message.contains("120-byte budget"), "{message}");
     assert!(message.contains("offset and limit"), "{message}");
 
-    // The surface was published against the resolver, not a snapshot of it,
-    // so raising the budget between two calls is obeyed on the second.
     config.update(
         "[read_file]\nmax_read_bytes = 51200\n"
             .parse::<toml::Table>()
@@ -992,8 +920,6 @@ async fn a_configured_read_budget_refuses_the_render_naming_both_sizes() {
     assert_eq!(read.typed_result["total_lines"], json!(200));
 }
 
-/// US-103: `grep` reads its cap, its exclusion globs and its codeignore file
-/// from the configuration.
 #[tokio::test]
 async fn grep_reads_its_cap_and_its_exclusions_from_the_configuration() {
     let directory = tempdir().expect("tempdir");
@@ -1032,7 +958,6 @@ async fn grep_reads_its_cap_and_its_exclusions_from_the_configuration() {
         matched.model_text
     );
 
-    // The cap is the operator's: two matches out of the three.
     config.update(
         "[grep]\ndefault_max_matches = 2\n"
             .parse::<toml::Table>()
@@ -1054,7 +979,6 @@ async fn grep_reads_its_cap_and_its_exclusions_from_the_configuration() {
         capped.model_text
     );
 
-    // And so is the byte budget the model-facing text is clipped at.
     config.update(
         "[grep]\nmax_output_bytes = 12\n"
             .parse::<toml::Table>()
@@ -1070,8 +994,6 @@ async fn grep_reads_its_cap_and_its_exclusions_from_the_configuration() {
         )
         .await
         .expect("search");
-    // The budget clips the match list rather than the rendered result, and
-    // the flag is what tells the model the answer was cut short.
     assert_eq!(
         clipped.typed_result["matches"].as_str().map(str::len),
         Some(12),
@@ -1081,8 +1003,6 @@ async fn grep_reads_its_cap_and_its_exclusions_from_the_configuration() {
     assert_eq!(clipped.typed_result["was_truncated"], true);
 }
 
-/// US-103: `write_file` reads its byte budget and its parent-creation flag
-/// from the configuration, and refuses before touching the filesystem.
 #[tokio::test]
 async fn write_file_reads_its_budget_and_parent_creation_from_the_configuration() {
     let directory = tempdir().expect("tempdir");
@@ -1120,7 +1040,6 @@ async fn write_file_reads_its_budget_and_parent_creation_from_the_configuration(
     assert!(missing.to_string().contains("nested"), "{missing}");
     assert!(!directory.path().join("nested").exists());
 
-    // The reference default creates the directory instead.
     config.update(
         "[write_file]\ncreate_parent_dirs = true\n"
             .parse::<toml::Table>()
@@ -1139,9 +1058,6 @@ async fn write_file_reads_its_budget_and_parent_creation_from_the_configuration(
     assert!(directory.path().join("nested/child.txt").exists());
 }
 
-/// A client hosting an editor: it answers reads from a buffer that differs
-/// from what is on disk, so a delegated read is distinguishable from a local
-/// one by its content alone.
 #[derive(Default)]
 struct EditorClient {
     requests: Mutex<Vec<crate::process::ClientToolRequest>>,
@@ -1211,9 +1127,6 @@ async fn registered_workspace_tools_with_client(
     let review = Arc::new(ReviewManager::new(workspace.clone()));
     review.begin_turn_at(0).expect("turn");
     let policy = PermissionStore::default();
-    // The reference declares `edit` and `write_file` as `ask`, so a harness
-    // exercising their bodies grants them the way an operator's "allow
-    // always" does rather than answering a prompt per call.
     for tool in ["edit", "write_file"] {
         policy.set_tool_permission(tool, PermissionMode::Always);
     }
@@ -1232,8 +1145,6 @@ async fn registered_workspace_tools_with_client(
     registry
 }
 
-/// The agent reads the buffer the user is looking at rather than the file
-/// the workspace last saw.
 #[tokio::test]
 async fn a_client_hosting_reads_answers_read_file_from_its_buffer() {
     let directory = tempdir().expect("tempdir");
@@ -1263,9 +1174,6 @@ async fn a_client_hosting_reads_answers_read_file_from_its_buffer() {
         "        1\u{2192}unsaved one\n        2\u{2192}unsaved two"
     );
     assert_eq!(client.methods(), ["clientTool/readTextFile"]);
-    // The request carries the confined absolute path, which is the only
-    // form a client can resolve, and the result keeps the workspace-
-    // relative display the local read reports.
     let expected = crate::platform::canonicalize(directory.path())
         .expect("canonical root")
         .join("main.rs")
@@ -1282,8 +1190,6 @@ async fn a_client_hosting_reads_answers_read_file_from_its_buffer() {
     );
 }
 
-/// A write the client hosts never touches the workspace, so the file the
-/// user has open is the only copy that changed.
 #[tokio::test]
 async fn a_client_hosting_writes_answers_write_file_and_edit() {
     let directory = tempdir().expect("tempdir");
@@ -1357,9 +1263,6 @@ async fn a_client_hosting_writes_answers_write_file_and_edit() {
     );
 }
 
-/// A client that declared nothing leaves every tool on the workspace, which
-/// is what keeps a terminal client from paying for a delegation it cannot
-/// answer.
 #[tokio::test]
 async fn a_client_declaring_no_filesystem_leaves_the_tools_on_the_workspace() {
     let directory = tempdir().expect("tempdir");
@@ -1403,16 +1306,11 @@ async fn a_client_declaring_no_filesystem_leaves_the_tools_on_the_workspace() {
     );
 }
 
-/// The same, plus the review manager the caller needs to inspect what the
-/// write captured for rewind.
 async fn registered_workspace_tools_with_review(root: &Path) -> (ToolRegistry, Arc<ReviewManager>) {
     let workspace = Arc::new(Workspace::open(root).expect("workspace"));
     let review = Arc::new(ReviewManager::new(workspace.clone()));
     review.begin_turn_at(0).expect("turn");
     let policy = PermissionStore::default();
-    // The reference declares `edit` and `write_file` as `ask`, so a harness
-    // exercising their bodies grants them the way an operator's "allow
-    // always" does rather than answering a prompt per call.
     for tool in ["edit", "write_file"] {
         policy.set_tool_permission(tool, PermissionMode::Always);
     }
@@ -1430,8 +1328,6 @@ async fn registered_workspace_tools_with_review(root: &Path) -> (ToolRegistry, A
     (registry, review)
 }
 
-/// `write_file` creates a file, creates the parents it needs, and captures
-/// what it replaced so the turn stays rewindable.
 #[tokio::test]
 async fn write_file_creates_missing_parents_and_captures_the_turn_baseline() {
     let directory = tempdir().expect("tempdir");
@@ -1455,8 +1351,6 @@ async fn write_file_creates_missing_parents_and_captures_the_turn_baseline() {
         std::fs::read_to_string(directory.path().join("nested/deep/new.txt")).expect("file"),
         "alpha\n"
     );
-    // A file is reviewable only once its pre-write state was captured, so
-    // this is the rewind capture observed from outside.
     let state = review.review_state().expect("review state");
     assert_eq!(
         state
@@ -1468,8 +1362,6 @@ async fn write_file_creates_missing_parents_and_captures_the_turn_baseline() {
     );
 }
 
-/// The reference refuses to overwrite and names `edit` instead, and the
-/// refusal still runs after the baseline capture, so the turn can rewind.
 #[tokio::test]
 async fn write_file_refuses_an_existing_file_and_names_the_edit_tool() {
     let directory = tempdir().expect("tempdir");
@@ -1494,8 +1386,6 @@ async fn write_file_refuses_an_existing_file_and_names_the_edit_tool() {
     );
 }
 
-/// The path policy and the write limit both bind `write_file`, which is
-/// what keeps a shell-free tool from reaching outside the workspace.
 #[tokio::test]
 async fn write_file_is_bounded_by_the_workspace_root_and_the_write_limit() {
     let directory = tempdir().expect("tempdir");
@@ -1546,10 +1436,6 @@ impl ApprovalAgent for ApproveApproval {
     }
 }
 
-/// Reference `resolve_tool_path`: once the operator approves the
-/// `outside_directory` requirement, every file tool reaches a path outside
-/// the root, written absolute, relative or under `~`-free whitespace, and
-/// the edit it makes is checkpointed under its absolute path.
 #[tokio::test]
 async fn an_approved_path_outside_the_root_is_reached_by_every_file_tool() {
     let parent = tempdir().expect("parent");
@@ -1630,13 +1516,6 @@ async fn an_approved_path_outside_the_root_is_reached_by_every_file_tool() {
     );
 }
 
-// ----------------------------------------------------------------
-// EP-034: the builtin bodies
-// ----------------------------------------------------------------
-
-/// US-112: the walk honors `.gitignore` and `.ignore` inside a repository
-/// and drops both when the call asks, while the configured exclusion globs
-/// apply either way.
 #[tokio::test]
 async fn grep_separates_the_ignore_files_from_the_configured_exclusions() {
     let directory = tempdir().expect("tempdir");
@@ -1690,8 +1569,6 @@ async fn grep_separates_the_ignore_files_from_the_configured_exclusions() {
     );
 }
 
-/// US-112: a binary file is walked past rather than matched or raised on,
-/// and a hidden file is skipped the way `rg` skips one.
 #[tokio::test]
 async fn grep_skips_a_binary_file_without_failing_the_call() {
     let directory = tempdir().expect("tempdir");
@@ -1713,8 +1590,6 @@ async fn grep_skips_a_binary_file_without_failing_the_call() {
     assert_eq!(matched.typed_result["matches"], "./text.txt:1:needle");
 }
 
-/// US-112: a search that runs out of time answers nothing rather than
-/// returning what it had as though it were complete.
 #[test]
 fn a_search_past_its_timeout_discards_the_partial_answer() {
     let directory = tempdir().expect("tempdir");
@@ -1734,10 +1609,6 @@ fn a_search_past_its_timeout_discards_the_partial_answer() {
     assert!(error.to_string().contains("did not finish"), "{error}");
 }
 
-/// Reference `Grep._drop_sensitive_matches`: a match found in a file a
-/// sensitive pattern names is left out, whether the call names the file
-/// itself or walks a directory holding it, and the case of the name does
-/// not matter.
 #[test]
 fn grep_drops_the_matches_a_sensitive_pattern_names() {
     let directory = tempdir().expect("tempdir");
@@ -1770,9 +1641,6 @@ fn grep_drops_the_matches_a_sensitive_pattern_names() {
     assert_eq!(named.matches, ".env:1:TOKEN=needle");
 }
 
-/// US-113: a subdirectory's `AGENTS.md` reaches the model once, and the
-/// second read of the same directory pays for it again in neither the text
-/// nor the progress stream.
 #[tokio::test]
 async fn a_subdirectory_instruction_file_is_injected_once_per_session() {
     let directory = tempdir().expect("tempdir");
@@ -1825,8 +1693,6 @@ async fn a_subdirectory_instruction_file_is_injected_once_per_session() {
     assert_eq!(second.display["discovered"], json!([]));
 }
 
-/// US-113: the three ways a path can be unreadable each name their own
-/// cause, so a model can tell a typo from a directory.
 #[tokio::test]
 async fn read_file_names_each_unreadable_path_for_what_it_is() {
     let directory = tempdir().expect("tempdir");
@@ -1858,9 +1724,6 @@ async fn read_file_names_each_unreadable_path_for_what_it_is() {
     );
 }
 
-/// US-114: `write_file` refuses an existing file before it opens anything,
-/// and the create-new open refuses it again for a file that appeared in
-/// between.
 #[tokio::test]
 async fn write_file_refuses_an_existing_file_before_and_during_the_write() {
     let directory = tempdir().expect("tempdir");
@@ -1882,8 +1745,6 @@ async fn write_file_refuses_an_existing_file_before_and_during_the_write() {
         .expect_err("an existing file is refused");
     assert!(refused.to_string().contains("already exists"), "{refused}");
 
-    // The same refusal without the pre-check, which is the path a file
-    // created between the check and the open would take.
     let raced = review
         .write("taken.txt", b"replacement\n")
         .expect_err("the create-new open refuses it too");
@@ -1894,13 +1755,9 @@ async fn write_file_refuses_an_existing_file_before_and_during_the_write() {
     );
 }
 
-/// US-114: a file written in another codec with another line ending keeps
-/// both, so a one-line change does not rewrite the whole file.
 #[tokio::test]
 async fn edit_preserves_the_encoding_and_the_line_ending_it_found() {
     let directory = tempdir().expect("tempdir");
-    // "café\r\nlatin\r\n" in Latin-1: the accented byte is 0xE9, which is
-    // not valid UTF-8 on its own.
     std::fs::write(
         directory.path().join("legacy.txt"),
         b"caf\xe9\r\nlatin\r\n".as_slice(),
@@ -1929,7 +1786,6 @@ async fn edit_preserves_the_encoding_and_the_line_ending_it_found() {
     );
 }
 
-/// US-114: the four ways an edit can be refused each name their own cause.
 #[tokio::test]
 async fn edit_names_each_refusal_for_what_it_is() {
     let directory = tempdir().expect("tempdir");
@@ -1969,9 +1825,6 @@ async fn edit_names_each_refusal_for_what_it_is() {
     }
 }
 
-/// US-114: two edits of one file serialize, so the second reads what the
-/// first wrote rather than the original, and neither sees a half-written
-/// file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_edits_of_one_file_serialize_rather_than_losing_one() {
     let directory = tempdir().expect("tempdir");
@@ -2028,8 +1881,6 @@ async fn two_edits_of_one_file_serialize_rather_than_losing_one() {
     );
 }
 
-/// US-114: the file an edit is about to change is snapshotted before the
-/// handler runs, so a revert restores what was there.
 #[tokio::test]
 async fn a_mutating_call_snapshots_the_file_before_it_changes_it() {
     let directory = tempdir().expect("tempdir");

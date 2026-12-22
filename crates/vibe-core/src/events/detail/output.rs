@@ -1,18 +1,8 @@
-//! The settled output of an effect, in the shape its kind declares.
-//!
-//! Reference `project_effect_output_value` (`vibe/app_server/_tool_projection.py`)
-//! reads a tool's result through the output model of the effect kind
-//! (`vibe/app_server/_effect_models.py`): a top-level field is taken under its
-//! Python name or its camelCase alias, anything else is dropped, and the model
-//! is published under its aliases. A result that does not validate publishes no
-//! output at all. A kind with no output model publishes the result unchanged.
-
 use serde_json::{Map, Value, json};
 
 use super::ToolEffectKind;
 use crate::pycompat::pydantic;
 
-/// The type a field validates as, in pydantic's lax mode.
 #[derive(Clone, Copy)]
 enum Kind {
     Str,
@@ -29,7 +19,6 @@ struct Field {
     name: &'static str,
     alias: &'static str,
     kind: Kind,
-    /// The value a missing field takes, or `None` for a required one.
     default: Option<fn() -> Value>,
 }
 
@@ -160,9 +149,6 @@ const TODO_ITEM: &[Field] = &[
 
 const TODO: &[Field] = &[optional("todos", "todos", Kind::List(TODO_ITEM), nothing)];
 
-/// Since v2.26.0 the reference also declares whether the write replaced a file
-/// and the text it replaced, defaulted because only its Unified Harness states
-/// them: the legacy `write_file` refuses an existing file.
 const FILE_WRITE: &[Field] = &[
     required("file_path", "filePath", Kind::Str),
     required("content", "content", Kind::Str),
@@ -216,7 +202,6 @@ const SUBAGENT: &[Field] = &[
     required("completed", "completed", Kind::Bool),
 ];
 
-/// The output model a kind declares, or `None` for a kind published as is.
 const fn model(kind: ToolEffectKind) -> Option<&'static [Field]> {
     match kind {
         ToolEffectKind::Shell => Some(SHELL),
@@ -237,13 +222,11 @@ const fn model(kind: ToolEffectKind) -> Option<&'static [Field]> {
     }
 }
 
-/// Whether `kind` reads its output through a model.
 #[must_use]
 pub const fn has_output_model(kind: ToolEffectKind) -> bool {
     model(kind).is_some()
 }
 
-/// Reference `project_effect_output_value`.
 #[must_use]
 pub fn project_output(kind: ToolEffectKind, value: &Value) -> Value {
     if value.is_null() {
@@ -255,8 +238,6 @@ pub fn project_output(kind: ToolEffectKind, value: &Value) -> Value {
     let Value::Object(object) = value else {
         return Value::Null;
     };
-    // Reference `_project_model`: only the model's own fields are kept, and a
-    // non-empty result that shares none of them is foreign data.
     let mut picked = Map::new();
     for field in fields {
         if let Some(found) = object.get(field.name).or_else(|| object.get(field.alias)) {
@@ -275,7 +256,6 @@ pub fn project_output(kind: ToolEffectKind, value: &Value) -> Value {
     projected
 }
 
-/// Reference `ShellEffectOutput.transcript`, read off a projected output.
 #[must_use]
 pub fn shell_transcript(output: &Value) -> String {
     let text = |key: &str| output.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -289,7 +269,6 @@ pub fn shell_transcript(output: &Value) -> String {
     format!("{stdout}{stderr}")
 }
 
-/// Reference `FileEditEffectOutput.validate_diff_content`.
 fn valid_edit(output: &Value) -> bool {
     let old = output
         .get("oldString")
@@ -306,9 +285,6 @@ fn valid_edit(output: &Value) -> bool {
         .is_some_and(|occurrences| !occurrences.is_empty())
 }
 
-/// One model instance, keyed by alias on the way in and on the way out. The
-/// model forbids extra fields, so a nested object carrying one does not
-/// validate.
 fn validate(fields: &[Field], object: &Map<String, Value>) -> Option<Value> {
     for key in object.keys() {
         if !fields
@@ -351,8 +327,6 @@ fn coerce(kind: Kind, value: &Value) -> Option<Value> {
     }
 }
 
-/// Pydantic's lax integer: a JSON integer, a float with no fraction, or a
-/// string that reads as one.
 fn integer(value: &Value) -> Option<Value> {
     match value {
         Value::Number(number) if number.is_i64() || number.is_u64() => Some(value.clone()),
@@ -366,7 +340,6 @@ fn integer(value: &Value) -> Option<Value> {
     }
 }
 
-/// Pydantic's lax boolean.
 fn boolean(value: &Value) -> Option<Value> {
     match value {
         Value::Bool(flag) => Some(json!(flag)),

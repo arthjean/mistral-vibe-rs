@@ -1,7 +1,3 @@
-//! The libraries a native plugin vendors (`libraries.json`) and the managed
-//! connectors it requires (`connectors.json`). Reference
-//! `PluginResolver._load_libraries` and `PluginResolver._load_connectors`.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 

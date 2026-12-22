@@ -82,8 +82,6 @@ fn a_title_is_one_clean_line_and_a_generic_one_is_none() {
         clean_title(Some("  \"Parser   refactor  plan\"\nsecond line")),
         Some("Parser refactor plan".to_owned())
     );
-    // A control character is dropped before whitespace is collapsed, so a tab
-    // joins the words it separated, as the reference's does.
     assert_eq!(
         clean_title(Some("Parser\trefactor")),
         Some("Parserrefactor".to_owned())
@@ -98,8 +96,6 @@ fn a_title_is_one_clean_line_and_a_generic_one_is_none() {
 
 #[test]
 fn the_first_line_ends_at_every_python_line_boundary() {
-    // Printed by both reference cleaners (`title_model.py` `_clean_title` and
-    // the harness runtime's `clean_title`) under the pinned interpreter.
     for boundary in [
         "\n", "\r", "\r\n", "\u{b}", "\u{c}", "\u{1c}", "\u{1d}", "\u{1e}", "\u{85}", "\u{2028}",
         "\u{2029}",

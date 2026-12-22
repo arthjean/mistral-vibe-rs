@@ -1,12 +1,8 @@
-//! The detail a notice entry carries: what happened, and the hook that raised
-//! it when one did.
-
 use serde::{Deserialize, Serialize};
 
 use super::{HookScope, HookSeverity};
 use crate::hooks::HookEvent;
 
-/// What a hook notice reports about one hook or one hook run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HookNotice {
@@ -24,10 +20,6 @@ pub struct HookNotice {
     pub content: Option<String>,
 }
 
-/// Why a notice entry was written.
-///
-/// A condition with no variant here is not published as a notice: the port used
-/// to invent a `kind`, which a reference client rejects outright.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -66,8 +58,6 @@ pub enum NoticeDetail {
 }
 
 impl NoticeDetail {
-    /// The notice a hook event publishes, and the message it carries.
-    /// Reference `_project_hook`.
     pub(crate) fn for_hook(event: &HookEvent) -> (String, Self) {
         match event {
             HookEvent::RunStarted {

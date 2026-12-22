@@ -1,18 +1,3 @@
-//! The frontmatter parser, reproducing the reference's boundary rules over a
-//! real YAML parse.
-//!
-//! The boundary contract is parity surface and stays hand-written: the fence
-//! is `^-{3,}\s*$` applied per line, the document splits three ways on it, any
-//! non-whitespace text before the first fence rejects the file, a leading byte
-//! order mark is stripped first, and fewer than two fences reject the file
-//! (`vibe/core/skills/parser.py:15-40` at the pinned commit). Only the YAML
-//! block itself is delegated, to the event parser `serde-saphyr` re-exports,
-//! because the reference resolves plain scalars the PyYAML way and no YAML 1.2
-//! deserializer answers that: `no` unquoted is a boolean there while `"no"`
-//! quoted and the single letter `y` both stay strings. The resolver below
-//! reproduces that vocabulary over the event stream, where quoting is still
-//! visible.
-
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -21,9 +6,6 @@ use serde_json::{Map, Number, Value};
 use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle};
 use thiserror::Error;
 
-/// Which contract a skill document broke, mirroring the three rejection
-/// classes the reference distinguishes: the fence layout, the YAML text, and a
-/// document that parsed to something other than a mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillParseErrorKind {
     Boundary,
@@ -31,8 +13,6 @@ pub enum SkillParseErrorKind {
     Mapping,
 }
 
-/// A skill document the parser rejected, with the reason a diagnostic can
-/// carry verbatim.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("{message}")]
 pub struct SkillParseError {
@@ -65,9 +45,6 @@ impl SkillParseError {
     }
 }
 
-/// The fence line, matched per line so a fence of three or more hyphens with
-/// trailing whitespace splits the document exactly where the reference splits
-/// it.
 #[expect(
     clippy::expect_used,
     reason = "the pattern is a compile-time constant that compiles"
@@ -75,10 +52,6 @@ impl SkillParseError {
 static FRONTMATTER_BOUNDARY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^-{3,}\s*$").expect("the fence pattern compiles"));
 
-/// Splits a `SKILL.md` document into its frontmatter mapping and its body.
-///
-/// The body is returned verbatim, exactly as the text after the closing fence;
-/// trimming it into the published prompt is the caller's contract.
 pub fn parse_skill_markdown(
     content: &str,
 ) -> Result<(Map<String, Value>, String), SkillParseError> {
@@ -98,16 +71,11 @@ pub fn parse_skill_markdown(
     }
 }
 
-/// One container under construction while the event stream is walked, with
-/// the anchor it will register on completion.
 enum Node {
     Sequence(Vec<Value>, usize),
     Mapping(Map<String, Value>, Option<String>, usize),
 }
 
-/// Parses one YAML document into a JSON value, resolving plain scalars the
-/// PyYAML way. An empty stream is the null document, which the caller reads as
-/// an empty mapping.
 pub(crate) fn yaml_document(text: &str) -> Result<Value, SkillParseError> {
     let mut stack: Vec<Node> = Vec::new();
     let mut root: Option<Value> = None;
@@ -158,18 +126,12 @@ pub(crate) fn yaml_document(text: &str) -> Result<Value, SkillParseError> {
                     .ok_or_else(|| SkillParseError::yaml("alias to an undefined anchor"))?;
                 attach(&mut stack, &mut root, value)?;
             }
-            // `Event` is non-exhaustive; a construct this walker does not
-            // know is a rejection, never a silently wrong tree.
             _ => return Err(SkillParseError::yaml("unsupported YAML construct")),
         }
     }
     Ok(root.unwrap_or(Value::Null))
 }
 
-/// Places one completed value: into the open container, or as the document
-/// root. Inside a mapping, values alternate between key and value positions,
-/// and a later duplicate key overwrites the earlier one, as PyYAML resolves
-/// it.
 fn attach(
     stack: &mut [Node],
     root: &mut Option<Value>,
@@ -193,8 +155,6 @@ fn attach(
     Ok(())
 }
 
-/// A mapping key as JSON spells it, which is also how the corpus records a
-/// non-string key: `1: one` keys on `"1"`.
 fn mapping_key(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -202,24 +162,15 @@ fn mapping_key(value: &Value) -> String {
     }
 }
 
-/// The tag PyYAML's implicit resolver gives a plain scalar, [`None`] for a
-/// string. Reference `yaml.resolver.Resolver`: its boolean set is the YAML 1.1
-/// words in their three exact capitalizations, without the single-letter `y`
-/// and `n` the 1.1 specification also names, so those stay strings here
-/// exactly as they do upstream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ImplicitTag {
     Null,
     Bool(bool),
     Int,
     Float,
-    /// A timestamp, a merge key or a value key, which the loader below keeps
-    /// as the string it reads and the dumper still has to quote.
     Other,
 }
 
-/// Classifies `text` as PyYAML's resolver does, which is what decides both
-/// how a plain scalar loads and whether a string dumps plain.
 pub(super) fn implicit_tag(text: &str) -> Option<ImplicitTag> {
     match text {
         "" | "~" | "null" | "Null" | "NULL" => Some(ImplicitTag::Null),
@@ -237,7 +188,6 @@ pub(super) fn implicit_tag(text: &str) -> Option<ImplicitTag> {
     }
 }
 
-/// Resolves one plain scalar with PyYAML's vocabulary.
 fn resolve_plain(text: &str) -> Value {
     let resolved = match implicit_tag(text) {
         Some(ImplicitTag::Null) => Some(Value::Null),
@@ -249,8 +199,6 @@ fn resolve_plain(text: &str) -> Value {
     resolved.unwrap_or_else(|| Value::String(text.to_owned()))
 }
 
-/// The integer forms PyYAML resolves: binary, legacy leading-zero octal,
-/// decimal, hexadecimal and sexagesimal, each with `_` separators.
 #[expect(
     clippy::expect_used,
     reason = "the pattern is a compile-time constant that compiles"
@@ -262,8 +210,6 @@ static PLAIN_INT: LazyLock<Regex> = LazyLock::new(|| {
     .expect("the integer pattern compiles")
 });
 
-/// The float forms PyYAML resolves: a dot is mandatory and an exponent needs
-/// an explicit sign, so `1e5` stays a string upstream and here alike.
 #[expect(
     clippy::expect_used,
     reason = "the pattern is a compile-time constant that compiles"
@@ -279,8 +225,6 @@ static PLAIN_FLOAT: LazyLock<Regex> = LazyLock::new(|| {
     .expect("the float pattern compiles")
 });
 
-/// The timestamp forms PyYAML resolves: a date, or a date and a time with an
-/// optional fraction and zone.
 #[expect(
     clippy::expect_used,
     reason = "the pattern is a compile-time constant that compiles"
@@ -294,8 +238,6 @@ static PLAIN_TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
     .expect("the timestamp pattern compiles")
 });
 
-/// The value of an integer tag, or [`None`] for a form this port keeps as the
-/// string it reads.
 fn resolve_int(text: &str) -> Option<Value> {
     let negative = text.starts_with('-');
     let body = text.strip_prefix(['-', '+']).unwrap_or(text);
@@ -309,9 +251,6 @@ fn resolve_int(text: &str) -> Option<Value> {
     } else {
         digits.parse()
     };
-    // An integer wider than 64 bits is arbitrary-precision upstream, and a
-    // sexagesimal one is base 60; this port reads neither, so the scalar stays
-    // a string.
     let magnitude = magnitude.ok()?;
     Some(Value::Number(Number::from(if negative {
         -magnitude
@@ -320,8 +259,6 @@ fn resolve_int(text: &str) -> Option<Value> {
     })))
 }
 
-/// The value of a float tag, or [`None`] for the sexagesimal and non-finite
-/// spellings JSON cannot carry, which stay strings.
 fn resolve_float(text: &str) -> Option<Value> {
     let digits: String = text.chars().filter(|character| *character != '_').collect();
     digits

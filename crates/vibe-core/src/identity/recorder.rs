@@ -1,10 +1,3 @@
-//! A transport that stands where the identity connection would be.
-//!
-//! It records the request a real gateway built, answers with an authored
-//! response, and opens no socket. The unit tests and the parity replay drive
-//! every branch of the gateway through it, which is what lets a refused
-//! credential and an unreachable service both be measured without a service.
-
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -14,17 +7,13 @@ use super::{
 };
 use crate::sync::lock;
 
-/// What the transport does with a request.
 #[derive(Debug, Clone)]
 pub enum Outcome {
-    /// Answer with this status and this body.
     Answer { status: u16, body: String },
-    /// Never reach a response.
     Failure,
 }
 
 impl Outcome {
-    /// A 200 carrying one authored body.
     pub fn ok(body: &str) -> Self {
         Self::Answer {
             status: 200,
@@ -32,8 +21,6 @@ impl Outcome {
         }
     }
 
-    /// A status with an empty body, which is how every non-success branch is
-    /// driven.
     pub fn status(status: u16) -> Self {
         Self::Answer {
             status,
@@ -42,19 +29,15 @@ impl Outcome {
     }
 }
 
-/// One request, as the gateway handed it over.
 #[derive(Debug, Clone)]
 pub struct RecordedIdentityRequest {
     pub method: String,
     pub url: String,
     pub header_names: Vec<String>,
-    /// Whether the bearer header carried the credential, recorded as a boolean
-    /// so no test or corpus ever holds one.
     pub bearer_carries_key: bool,
     pub timeout: Option<Duration>,
 }
 
-/// A transport that answers from a script and remembers what it was asked.
 #[derive(Debug)]
 pub struct RecordingIdentityTransport {
     outcome: Outcome,
@@ -71,7 +54,6 @@ impl RecordingIdentityTransport {
         }
     }
 
-    /// A transport answering 200 with one authored identity.
     pub fn answering(body: &str, api_key: &str) -> Self {
         Self::new(Outcome::ok(body), api_key)
     }
@@ -116,18 +98,13 @@ impl IdentityTransport for RecordingIdentityTransport {
     }
 }
 
-/// One resolution, as the caller asked for it.
 #[derive(Debug, Clone)]
 pub struct RecordedResolution {
     pub base_url: String,
     pub timeout: Option<Duration>,
-    /// Whether the resolution carried the credential the recorder was built
-    /// with, recorded as a boolean so no test or corpus ever holds one.
     pub carries_key: bool,
 }
 
-/// A resolver that stands where the identity cache stands: it records what it
-/// was asked and answers a scripted organization, without a gateway behind it.
 #[derive(Debug)]
 pub struct RecordingResolver {
     organization: Option<String>,

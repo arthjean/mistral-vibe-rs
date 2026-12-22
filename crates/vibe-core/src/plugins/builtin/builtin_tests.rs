@@ -1,5 +1,3 @@
-//! The shipped plugin against what the reference resolves for its own copy.
-
 use super::*;
 use crate::plugins::native::PluginResolver;
 use crate::skills::SkillScope;
@@ -45,8 +43,6 @@ fn the_vibe_plugin_resolves_with_the_reference_manifest_and_skill_set() {
     );
 }
 
-/// The prose is this repository's own, so the tree digest must differ from
-/// the reference's.
 #[test]
 fn the_vibe_plugin_content_is_not_the_reference_text() {
     let home = tempfile::tempdir().unwrap();

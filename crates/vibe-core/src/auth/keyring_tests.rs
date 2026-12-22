@@ -1,8 +1,3 @@
-//! The store's migration and the native error mapping the corpus cannot
-//! reach: the prior-build service is this port's own compatibility surface,
-//! and the backend-versus-entry distinction is measured against the crate's
-//! error vocabulary rather than assumed.
-
 use super::keyring::{
     KEYRING_SERVICE, KeyringBackend, KeyringFailure, KeyringStore, NativeKeyringBackend,
     PRIOR_BUILD_KEYRING_SERVICE, StorelessBackend, map_native_error,
@@ -92,9 +87,6 @@ fn the_native_mapping_never_reports_an_absent_backend_as_an_absent_entry() {
         map_native_error(keyring::Error::NoEntry),
         KeyringFailure::NoEntry
     );
-    // Measured on keyring 4.1.5: a Linux host with no reachable Secret
-    // Service answers `NoDefaultStore` from `Entry::new`, on the first and
-    // every later access.
     assert_eq!(
         map_native_error(keyring::Error::NoDefaultStore),
         KeyringFailure::NoBackend
@@ -119,9 +111,6 @@ fn a_disabled_store_consults_nothing_and_refuses_writes() {
     assert!(backend.calls().is_empty());
 }
 
-/// `PYTHON_KEYRING_BACKEND` names a storeless backend of the reference's
-/// `keyring` library; any other value, and every value on macOS, where the
-/// reference reaches the Keychain through `security`, keeps the native store.
 #[test]
 fn only_the_storeless_backends_the_reference_honors_replace_the_native_store() {
     let fail = Some("keyring.backends.fail.Keyring");
@@ -147,11 +136,6 @@ fn only_the_storeless_backends_the_reference_honors_replace_the_native_store() {
     assert_eq!(StorelessBackend::named(null, true), None);
 }
 
-/// The fail backend answers every primitive as a host without a credential
-/// store does, before the OS store is consulted, so a Windows child under the
-/// capture drivers' switch answers what a Linux capture records: no key read,
-/// a refused write, and a removal that fails as the reference's
-/// `NoKeyringError` does.
 #[test]
 fn the_fail_backend_answers_as_a_host_without_a_credential_store() {
     let backend = NativeKeyringBackend::with_storeless(Some(StorelessBackend::Fail));
@@ -181,8 +165,6 @@ fn the_fail_backend_answers_as_a_host_without_a_credential_store() {
     );
 }
 
-/// The null backend stores nothing and refuses nothing: a write succeeds and
-/// is served from the process cache afterward, as the reference caches it.
 #[test]
 fn the_null_backend_stores_nothing_and_refuses_nothing() {
     let backend = NativeKeyringBackend::with_storeless(Some(StorelessBackend::Null));

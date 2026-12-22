@@ -1,27 +1,10 @@
-//! The text a configuration file is written back as.
-//!
-//! The reference persists a layer through `tomli_w.dump` with its default
-//! options (`vibe/core/config/layers/_base.py`, `_write_toml_snapshot`), so a
-//! file this port rewrites reads the same as one the reference rewrote: keys
-//! in document order, scalars before sub-tables, every non-empty array spread
-//! one item per line, an array of tables kept inline while each entry fits on
-//! one line, and a table holding nothing but sub-tables left without a header
-//! of its own. `toml::to_string_pretty` lays the same document out otherwise,
-//! which is why this encoder exists.
-
 use std::fmt::Write as _;
 
 use toml::{Table, Value};
 
-/// How many columns an inline table may take, indentation and trailing comma
-/// included, before an array of tables is written as `[[name]]` sections.
 const MAX_LINE_LENGTH: usize = 100;
-/// The indentation one array nesting level adds.
 const INDENT: &str = "    ";
 
-/// The document as `tomli_w.dumps` writes it with its default options, which
-/// is how the reference writes every TOML file it rewrites whole: a
-/// configuration layer, the trusted folders, the projects store.
 #[must_use]
 pub fn encode_document(table: &Table) -> String {
     let mut out = String::new();
@@ -76,7 +59,6 @@ fn write_table(out: &mut String, table: &Table, name: &str, inside_array: bool) 
     }
 }
 
-/// A non-empty array whose every item is a table.
 fn is_array_of_tables(items: &[Value]) -> bool {
     !items.is_empty() && items.iter().all(Value::is_table)
 }
@@ -113,8 +95,6 @@ fn inline_array(items: &[Value], nesting: usize) -> String {
     format!("[\n{},\n{closing}]", lines.join(",\n"))
 }
 
-/// An inline table restarts the array indentation, as `tomli_w` renders each
-/// of its values at the outermost level.
 fn inline_table(table: &Table) -> String {
     if table.is_empty() {
         return "{}".to_owned();
@@ -138,9 +118,6 @@ fn key_part(key: &str) -> String {
     }
 }
 
-/// A basic string: a quote, a backslash and every control character but the
-/// tab escaped, the short escapes where TOML has one. This is how `tomli_w`
-/// writes every string, the configuration's and the skills manifest's alike.
 pub(crate) fn basic_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
@@ -163,9 +140,6 @@ pub(crate) fn basic_string(text: &str) -> String {
     out
 }
 
-/// A date-time as Python's `str` spells the value `tomllib` reads it as: a
-/// space between date and time, microseconds only when non-zero, and an
-/// offset as `+HH:MM`, UTC included.
 fn python_datetime(datetime: &toml::value::Datetime) -> String {
     let mut out = String::new();
     if let Some(date) = datetime.date {

@@ -1,11 +1,3 @@
-//! The tool surface a session publishes, and how one call runs.
-//!
-//! A tool is a [`ToolSpec`] the model reads and a [`ToolHandler`] that answers
-//! it; [`ToolRegistry`] (`registry`) holds the session's tools and executes a
-//! call through validation, the handler and the output budget. What a call's
-//! arguments and a spec's schemas must satisfy is `validate`, and the result
-//! document a reference tool answers with is `document`.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -92,8 +84,6 @@ impl ToolOutputSink {
         Ok(())
     }
 
-    /// Names the session a delegation opened for this call, which its effect
-    /// carries from then on.
     pub fn link_child_session(&self, child_session_id: &str) -> Result<(), ToolError> {
         if let Some(stream) = &self.stream {
             stream(ToolStreamItem::ChildSession(child_session_id.to_owned()))
@@ -181,13 +171,6 @@ pub struct ToolInvocation {
 #[serde(rename_all = "camelCase")]
 pub struct ToolExecutionOutput {
     pub typed_result: Value,
-    /// What a client renders instead of the typed result, or null when the
-    /// tool publishes no second document.
-    ///
-    /// Reference `ToolUIData.project_result` returns `None` for every tool but
-    /// `grep` and `edit`, and the app-server falls back to the typed result
-    /// when it does, so null here means the same thing: the two documents are
-    /// one.
     #[serde(default)]
     pub projected_result: Value,
     pub model_text: String,
@@ -195,38 +178,20 @@ pub struct ToolExecutionOutput {
     pub display: Value,
     #[serde(default)]
     pub chunks: Vec<String>,
-    /// Set when the call never ran because its approval was refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip: Option<ToolSkip>,
-    /// Set when the answer the call waited on was refused, which fails the
-    /// whole turn with this message. Reference `CallbackRejectedError`
-    /// (`vibe/app_server/_turns.py`) raises out of the tool and ends the turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_failure: Option<String>,
-    /// How the permission gate settled the call, when one guarded it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<ToolApproval>,
-    /// Set when the call ran and failed after the gate let it through: the
-    /// error the model reads, carried here rather than as an `Err` so the
-    /// gate's answer still reaches the settled effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
-    /// A message the turn appends unseen once the step that ran the call has
-    /// settled, before its next request. Reference
-    /// `AgentLoop._pending_injected_messages`, which `_drain_pending_injections`
-    /// appends at the end of the step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_injection: Option<String>,
-    /// The `tools/call` result a proxied MCP or connector call came back
-    /// with, untouched, for a caller that keeps its content blocks rather
-    /// than the prose above. Never serialized.
     #[serde(skip)]
     pub remote_result: Option<Value>,
 }
 
-/// How a call's permission was settled. Reference `ToolResultEvent.decision`,
-/// `approval_type` and `approval_source`, which `AgentLoop._should_execute_tool`
-/// records on every call it gates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolApproval {
@@ -236,7 +201,6 @@ pub struct ToolApproval {
 }
 
 impl ToolApproval {
-    /// A call the operator declined when asked.
     #[must_use]
     pub fn declined() -> Self {
         Self {
@@ -247,7 +211,6 @@ impl ToolApproval {
     }
 }
 
-/// Whether the gate let the call run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolVerdict {
@@ -255,7 +218,6 @@ pub enum ToolVerdict {
     Skip,
 }
 
-/// The permission the call was held to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolApprovalType {
@@ -264,9 +226,6 @@ pub enum ToolApprovalType {
     Ask,
 }
 
-/// What answered for the call: the tool's configuration, a rule an earlier
-/// approval stored, the operator, an agent that bypasses the gate, or a
-/// permission that refuses it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolApprovalSource {
@@ -277,8 +236,6 @@ pub enum ToolApprovalSource {
     Never,
 }
 
-/// A call the user declined. Reference `ToolResultEvent.skipped`: the reason
-/// is what the model reads, and a decline that gave no reason cancels the turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolSkip {
@@ -286,10 +243,6 @@ pub struct ToolSkip {
 }
 
 impl ToolExecutionOutput {
-    /// A result whose whole content is what the model reads.
-    ///
-    /// The typed result is the same string, because a tool that answers in
-    /// prose has no structure to publish beside it.
     #[must_use]
     pub fn text(text: impl Into<String>) -> Self {
         let text = text.into();
@@ -308,12 +261,6 @@ impl ToolExecutionOutput {
         }
     }
 
-    /// A result carrying `model_text`, with nothing typed or displayed yet.
-    ///
-    /// The two optional halves are added by [`Self::displayed_as`] and
-    /// [`Self::typed`]. Every tool composes its output through these rather
-    /// than through a struct literal, so a field added to the output reaches
-    /// every tool at once instead of at thirty call sites.
     #[must_use]
     pub fn new(model_text: impl Into<String>) -> Self {
         Self {
@@ -331,32 +278,24 @@ impl ToolExecutionOutput {
         }
     }
 
-    /// The same result, with what a client renders for it.
     #[must_use]
     pub fn displayed_as(mut self, display: Value) -> Self {
         self.display = display;
         self
     }
 
-    /// The same result, with the structure a caller reads instead of the prose.
     #[must_use]
     pub fn typed(mut self, typed_result: Value) -> Self {
         self.typed_result = typed_result;
         self
     }
 
-    /// The same result, with the document a client reads instead of the typed
-    /// one.
-    ///
-    /// A tool that never calls this publishes one document for both readers,
-    /// which is what the reference's default projection means.
     #[must_use]
     pub fn projected(mut self, projected_result: Value) -> Self {
         self.projected_result = projected_result;
         self
     }
 
-    /// The same result, keeping the `tools/call` result it was read from.
     #[must_use]
     pub fn from_remote(mut self, result: Value) -> Self {
         self.remote_result = Some(result);
@@ -365,15 +304,9 @@ impl ToolExecutionOutput {
 }
 
 tokio::task_local! {
-    /// What the call being polled reached: whether it passed its permission
-    /// gate and its body started, and the decision that let it. Reference
-    /// `tool_started` and `decision` in `_execute_tool_call`, which decide
-    /// whether a cancelled call is shown to the post-tool hooks and what
-    /// provenance its interrupted answer carries.
     static CALL_PROGRESS: Arc<CallProgress>;
 }
 
-/// How far one call got before it settled or was cancelled.
 #[derive(Debug, Default)]
 pub struct CallProgress {
     started: std::sync::atomic::AtomicBool,
@@ -382,20 +315,16 @@ pub struct CallProgress {
 }
 
 impl CallProgress {
-    /// Whether the call's body started.
     #[must_use]
     pub fn started(&self) -> bool {
         self.started.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// The decision the permission gate reached, once it reached one.
     #[must_use]
     pub fn approval(&self) -> Option<ToolApproval> {
         *crate::sync::lock(&self.approval)
     }
 
-    /// Whether the call is waiting on the operator's answer to its approval
-    /// request.
     #[must_use]
     pub fn awaiting_approval(&self) -> bool {
         self.awaiting_approval
@@ -403,8 +332,6 @@ impl CallProgress {
     }
 }
 
-/// Records whether the call being polled is waiting on its approval request.
-/// A call cancelled while waiting keeps the mark.
 pub fn mark_awaiting_approval(waiting: bool) {
     let _ = CALL_PROGRESS.try_with(|progress| {
         progress
@@ -413,9 +340,6 @@ pub fn mark_awaiting_approval(waiting: bool) {
     });
 }
 
-/// Records that the call being polled passed its gate under `approval` and
-/// started running. A call polled outside [`track_call_start`] records
-/// nothing.
 pub fn mark_call_started(approval: ToolApproval) {
     let _ = CALL_PROGRESS.try_with(|progress| {
         *crate::sync::lock(&progress.approval) = Some(approval);
@@ -426,27 +350,18 @@ pub fn mark_call_started(approval: ToolApproval) {
 }
 
 tokio::task_local! {
-    /// The decision a caller reached before running the call being polled,
-    /// which a guarded tool takes instead of asking again: the Unified Harness
-    /// gates a call to a server's or connector's tool itself, then runs it
-    /// through the session's registry.
     static GATED: ToolApproval;
 }
 
-/// Polls `future`, a call [`ToolRegistry::invoke`] runs, as one its caller
-/// already let through under `approval`.
 pub async fn run_gated<F: std::future::Future>(approval: ToolApproval, future: F) -> F::Output {
     GATED.scope(approval, future).await
 }
 
-/// The decision the caller of the call being polled already reached, if it
-/// reached one.
 #[must_use]
 pub fn gated_approval() -> Option<ToolApproval> {
     GATED.try_with(|approval| *approval).ok()
 }
 
-/// Polls `future` with `progress` as what [`mark_call_started`] records into.
 pub async fn track_call_start<F: std::future::Future>(
     progress: Arc<CallProgress>,
     future: F,
@@ -454,7 +369,6 @@ pub async fn track_call_start<F: std::future::Future>(
     CALL_PROGRESS.scope(progress, future).await
 }
 
-/// What deciding a call without asking anyone or running it resolves to.
 pub type PermissionFuture<'a> = Pin<
     Box<
         dyn Future<Output = Result<crate::policy::PermissionOutcome, crate::policy::PolicyError>>
@@ -470,15 +384,6 @@ pub trait ToolHandler: Send + Sync {
         output: ToolOutputSink,
     ) -> ToolHandlerFuture<'a>;
 
-    /// What the policy in front of the handler makes of `invocation`, without
-    /// asking anyone or running it. `None` for a handler that guards nothing
-    /// of its own.
-    ///
-    /// A backend that executes the call elsewhere still decides it here, so
-    /// both backends answer an approval off the same rules and the same
-    /// session grants (reference `UnifiedPermissionResolver`, which binds each
-    /// tool's `resolve_permission` and the session's `PermissionStore` to the
-    /// unified harness).
     fn resolve_permission<'a>(
         &'a self,
         _invocation: &'a ToolInvocation,
@@ -502,13 +407,11 @@ where
 
 #[derive(Debug, Error)]
 pub enum ToolError {
-    /// A call the permission gate let through and that then failed.
     #[error("{source}")]
     Approved {
         approval: ToolApproval,
         source: Box<ToolError>,
     },
-    /// The answer the call waited on was refused, which fails the turn.
     #[error("{0}")]
     TurnFailed(String),
     #[error("invalid tool name `{0}`")]
@@ -527,12 +430,6 @@ pub enum ToolError {
     InvalidSchema { kind: &'static str, message: String },
     #[error("schema validation failed at {path}: {message}")]
     SchemaViolation { path: String, message: String },
-    /// One call's arguments failed the tool's schema, named by the tool that
-    /// refused them and carrying every place the payload was wrong.
-    ///
-    /// The reference raises from the tool wrapper and Pydantic collects, so a
-    /// model reads back which tool objected and to which arguments. Reporting
-    /// only the first would send it round the loop once per broken argument.
     #[error("tool `{tool}` rejected the arguments: {}", render_violations(.violations))]
     InvalidArguments {
         tool: String,

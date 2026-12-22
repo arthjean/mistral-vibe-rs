@@ -1,6 +1,3 @@
-//! `meta.json`: what a session records about itself, and the field patches
-//! that rewrite one part of it without losing the rest.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -18,8 +15,6 @@ use crate::platform::BackgroundCommand as _;
 use crate::time::format_iso_millis;
 use crate::time::parse_iso_millis;
 
-/// Reference `SessionMetadata` (`vibe/core/types.py`), in its field order, plus
-/// the keys a full save appends and every key neither side models.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionMetadata {
     #[serde(rename = "session_id")]
@@ -35,9 +30,6 @@ pub struct SessionMetadata {
     pub git_branch: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub environment: BTreeMap<String, Option<String>>,
-    /// The directory the session started in. `environment.working_directory`
-    /// tracks the session as it moves, whereas this value never changes, which
-    /// lets the listing keep showing the session under its starting place.
     #[serde(default)]
     pub origin_directory: Option<String>,
     #[serde(default = "unknown_username")]
@@ -50,21 +42,14 @@ pub struct SessionMetadata {
     pub title: Option<String>,
     #[serde(default = "default_title_source")]
     pub title_source: String,
-    /// The latest accepted user interaction, as a UTC instant.
     #[serde(default)]
     pub bumped_at: Option<String>,
-    /// When the session was pinned, or `None` while it is not.
     #[serde(default)]
     pub pinned_at: Option<String>,
-    /// When the session was archived, or `None` while it is visible. Only the
-    /// reference's Unified Harness sets it; this port keeps what it reads.
     #[serde(default)]
     pub archived_at: Option<String>,
-    /// When the session last finished something its user has not looked at.
-    /// Both marks stay `None` on a session written before unseen tracking.
     #[serde(default)]
     pub unseen_at: Option<String>,
-    /// When the user last looked at the session.
     #[serde(default)]
     pub seen_at: Option<String>,
     #[serde(default, rename = "experiments")]
@@ -91,8 +76,6 @@ pub struct SessionMetadata {
     pub agent_profile: Option<Value>,
     #[serde(default)]
     pub system_prompt: Option<Value>,
-    /// Keys neither implementation's model names, kept so a rewrite here never
-    /// drops what a newer writer added.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
     #[serde(skip)]
@@ -106,7 +89,6 @@ pub struct SessionMetadata {
 }
 
 impl SessionMetadata {
-    /// Whether this session has been written to disk.
     #[must_use]
     pub fn is_persisted(&self, store: &SessionStore) -> bool {
         store.session_path(self).join(METADATA_FILE).is_file()
@@ -114,8 +96,6 @@ impl SessionMetadata {
 }
 
 impl SessionStore {
-    /// Records `link` among `parent_session_id`'s child sessions, once per tool
-    /// call. Reference `record_child_session`.
     pub fn record_child_session(
         &self,
         parent_session_id: &str,
@@ -134,8 +114,6 @@ impl SessionStore {
         self.write_metadata(&metadata)
     }
 
-    /// Reference `SessionLogger._initialize_session_metadata`: what a new
-    /// session records before anything happens in it.
     pub(super) fn compose_session(
         &self,
         id: &str,
@@ -186,23 +164,14 @@ impl SessionStore {
         }
     }
 
-    /// Writes `metadata` over the session's record. A session not yet written
-    /// keeps the change in memory, where its first save picks it up.
     pub fn update_metadata(&self, metadata: &SessionMetadata) -> Result<(), StorageError> {
         self.write_metadata(metadata)
     }
 
-    /// One session's metadata, without reading its messages.
-    ///
-    /// What a caller updating a single metadata field reads first, so a rollout
-    /// persisted into `experiments` never pays for a transcript it does not
-    /// look at.
     pub fn metadata(&self, selector: &str) -> Result<SessionMetadata, StorageError> {
         self.resolve(selector)
     }
 
-    /// Reference `update_saved_session_title`: a rename is manual, and it is
-    /// what a later automatic title never overrides.
     pub fn update_title(
         &self,
         session_id: &str,
@@ -219,8 +188,6 @@ impl SessionStore {
         Ok(metadata)
     }
 
-    /// Reference `refresh_auto_title`: a generated title replaces an earlier
-    /// generated one and never a manual rename. Answers whether it changed.
     pub fn refresh_auto_title(
         &self,
         metadata: &mut SessionMetadata,
@@ -244,9 +211,6 @@ impl SessionStore {
         Ok(true)
     }
 
-    /// Reference `SessionLogger.persist_active_model`: the model a session
-    /// pinned when it first took a turn, under `config.active_model`.
-    /// Answers whether the record changed.
     pub fn persist_active_model(
         &self,
         metadata: &mut SessionMetadata,
@@ -262,9 +226,6 @@ impl SessionStore {
         Ok(true)
     }
 
-    /// Reference `persist_bumped_at`: the latest accepted user interaction,
-    /// kept monotonic. Answers the instant the session now records, in
-    /// milliseconds.
     pub fn persist_bumped_at(
         &self,
         metadata: &mut SessionMetadata,
@@ -280,9 +241,6 @@ impl SessionStore {
         Ok(now_ms)
     }
 
-    /// Reference `relocate_saved_session`: the session now works in `cwd`, and
-    /// the place it began is kept, promoted from the environment entry when the
-    /// record predates the field.
     pub fn relocate(&self, session_id: &str, cwd: &str) -> Result<SessionMetadata, StorageError> {
         let mut metadata = self.resolve_exact(session_id)?;
         relocate_metadata(&mut metadata, cwd);
@@ -290,8 +248,6 @@ impl SessionStore {
         Ok(metadata)
     }
 
-    /// Stamps a delegated session's end. One that never wrote anything has no
-    /// record to stamp.
     pub fn close(&self, selector: &str, now_ms: u64) -> Result<(), StorageError> {
         let mut metadata = match self.resolve(selector) {
             Ok(metadata) => metadata,
@@ -318,8 +274,6 @@ impl SessionStore {
                 source,
             })?;
         validate_session_id(&metadata.id)?;
-        // This port's first layout versioned its records; the key means
-        // nothing to either implementation now.
         metadata.extra.remove("format_version");
         metadata.directory = directory.to_owned();
         metadata.working_directory = metadata
@@ -342,9 +296,6 @@ impl SessionStore {
         Ok(metadata)
     }
 
-    /// Writes `metadata` over its record: every key the record already holds
-    /// that the model does not name is kept, which is what the reference's
-    /// field patches do. A session not yet written stays unwritten.
     pub(super) fn write_metadata(&self, metadata: &SessionMetadata) -> Result<(), StorageError> {
         let session_path = self.session_path(metadata);
         if !session_path.join(MESSAGES_FILE).is_file() {
@@ -363,9 +314,6 @@ impl SessionStore {
                 .unwrap_or_default();
             for (key, value) in existing {
                 if key == "child_sessions" {
-                    // A child links itself into its parent's record while the
-                    // parent's own writer holds an older copy, so a link on
-                    // disk is kept rather than overwritten.
                     for link in value.as_array().into_iter().flatten() {
                         if !record.child_sessions.contains(link) {
                             record.child_sessions.push(link.clone());
@@ -381,7 +329,6 @@ impl SessionStore {
     }
 }
 
-/// Reference `SessionLogger.relocated_to` and `relocate_saved_session_at_path`.
 pub fn relocate_metadata(metadata: &mut SessionMetadata, cwd: &str) {
     if metadata.origin_directory.is_none() {
         metadata.origin_directory = metadata
@@ -404,8 +351,6 @@ fn unknown_username() -> String {
     "unknown".to_owned()
 }
 
-/// Reads JSON `null` as the type's default, which is how a record written with
-/// an explicit `null` for an optional group loads.
 fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
@@ -414,8 +359,6 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-/// Reference `getpass.getuser`: the first of `LOGNAME`, `USER`, `LNAME` and
-/// `USERNAME` that is set.
 #[must_use]
 pub fn current_username() -> String {
     ["LOGNAME", "USER", "LNAME", "USERNAME"]
@@ -424,17 +367,10 @@ pub fn current_username() -> String {
         .unwrap_or_else(unknown_username)
 }
 
-/// How long the reference waits for `git rev-parse` before it records no
-/// commit and no branch.
 const GIT_METADATA_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How often that wait checks whether git has exited.
 const GIT_METADATA_POLL: Duration = Duration::from_millis(10);
 
-/// Reference `SessionLogger._fetch_git_metadata`
-/// (`vibe/core/session/session_logger.py:138-160`): the commit and branch the
-/// working directory is on, when it is a git checkout and a trusted git runs
-/// there within the timeout.
 fn git_metadata(working_directory: &Path) -> (Option<String>, Option<String>) {
     let Some(git) = crate::worktree::trusted_git_executable(working_directory) else {
         return (None, None);
@@ -446,8 +382,6 @@ fn git_metadata(working_directory: &Path) -> (Option<String>, Option<String>) {
         .current_dir(working_directory)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    // The reference detaches stdin on Windows only and lets the child inherit
-    // it elsewhere.
     if cfg!(windows) {
         command.stdin(std::process::Stdio::null());
     }

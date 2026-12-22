@@ -1,6 +1,3 @@
-//! The dotenv editing primitives: replacement in place, survival of foreign
-//! lines, the owner-only creation mode, and the no-op paths.
-
 use std::fs;
 
 use super::env_file::{remove_env_file_key, write_env_file_key};
@@ -80,15 +77,11 @@ fn a_rewrite_keeps_the_mode_the_operator_gave_an_existing_file() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        // Reference `rewrite` restores the mode it read through `lstat`.
         let mode = fs::metadata(&path).expect("metadata").permissions().mode();
         assert_eq!(mode & 0o777, 0o640);
     }
 }
 
-/// The reference declines to follow symlinks so a credential never lands at a
-/// path the operator did not name. A rewrite through the link would write the
-/// key into the target.
 #[cfg(unix)]
 #[test]
 fn a_write_replaces_a_symlinked_dotenv_instead_of_writing_through_it() {

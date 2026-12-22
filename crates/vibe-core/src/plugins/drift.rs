@@ -1,10 +1,3 @@
-//! Measuring reconnected tool sources against a pinned catalog.
-//!
-//! Reference `vibe/core/plugins/_drift.py`. A route is `live` when its source
-//! answered with the fingerprint the pin recorded, `stale` when the source
-//! answered differently or without the tool, and `unavailable` when the source
-//! did not answer at all.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::materialize::MaterializedPluginSet;
@@ -13,12 +6,9 @@ use super::snapshot::{
     build_plugin_snapshot,
 };
 
-/// `live`, `stale` or `unavailable`.
 pub type PluginRouteStatus = &'static str;
-/// `(group_name, function_name)`.
 pub type PluginRouteKey = (String, String);
 
-/// Statuses every pinned route. Reference `reconcile_plugin_routes`.
 #[must_use]
 pub fn reconcile_plugin_routes(
     pinned: &ResolvedPluginSnapshot,
@@ -56,8 +46,6 @@ pub fn reconcile_plugin_routes(
         .collect()
 }
 
-/// Keeps in the catalog the tools that a re-pin would otherwise stop deriving. Reference
-/// `retain_pinned_tools`.
 #[must_use]
 pub fn retain_pinned_tools(
     current: &ResolvedPluginSnapshot,

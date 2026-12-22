@@ -1,16 +1,3 @@
-//! What each non-ASCII character contributes to a worktree slug, as CPython
-//! 3.12 ships it (Unicode 15.0.0).
-//!
-//! The reference slugifies with `unicodedata.normalize("NFKD", value).lower()`
-//! and then turns every run of characters outside `[a-z0-9]` into one hyphen
-//! (`vibe/core/git/worktree/naming.py:41-43`). Per character that is a
-//! string of ASCII letters and digits, with `-` wherever a decomposed or
-//! lowered piece is anything else. Only the characters whose contribution
-//! holds a letter or a digit are listed; every other non-ASCII character is a
-//! separator. Generated from the reference interpreter's own `unicodedata`;
-//! regenerate on an interpreter upgrade rather than editing by hand.
-
-/// Sorted by code point, searched by [`slice::binary_search_by_key`].
 pub(super) const SLUG_PIECES: &[(u32, &str)] = &[
     (0x00AA, "a"),
     (0x00B2, "2"),

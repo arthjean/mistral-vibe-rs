@@ -1,32 +1,3 @@
-//! Differential oracle for the experiments engine, its configuration layer and
-//! its session gates.
-//!
-//! `scripts/parity/experiments.py` drives the reference's own
-//! `RemoteEvalClient`, `ExperimentManager`, `GrowthbookLayer` and session
-//! helpers over inputs the script authors, and records seventeen families into
-//! `crates/vibe-core/tests/experiments/corpus.json`. This module replays that
-//! corpus against this build unconditionally: only the recapture probe at the
-//! bottom skips when the checkout is absent or off-pin.
-//!
-//! The capture never reaches a network. In remote evaluation mode the GrowthBook
-//! proxy performs the bucketing and rewrites every feature as a pre-resolved
-//! `force` rule carrying the exposure metadata in `tracks`, so a client has no
-//! assignment logic of its own to get wrong. What a client implementation *can*
-//! get wrong is entirely local: which URL it builds, what payload it posts, how
-//! it fails open, how it resolves a value, which features it keeps, and which
-//! variants it lets reach configuration versus telemetry. All of that is
-//! measured here by feeding both sides the same synthetic eval response.
-//!
-//! Every answer is one scenario of a [`Tally`], named by its family and
-//! observed as `{field: {case: value}}`. A divergence no entry names fails the
-//! replay; an entry whose divergence stopped reproducing fails as stale, which
-//! is what forces a row out once the behavior conforms.
-//!
-//! Every family is compared field by field. Where this build has no counterpart
-//! at all the port answer is [`None`], which is what makes an entry go stale the
-//! moment the surface starts answering: EP-002 through EP-005 remove these rows
-//! by filling [`port_answer`], not by editing the ledger.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -63,26 +34,13 @@ use crate::telemetry::{
 use crate::whoami::recorder::Unanswered;
 
 const CORPUS_RELATIVE: &str = "crates/vibe-core/tests/experiments/corpus.json";
-/// The replay's line of the "Measured figures" table.
 const HEADING: &str = "experiments parity:";
 const CAPTURE_SCRIPT: &str = "scripts/parity/experiments.py";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the capture
-/// script.
 const CORPUS_SCHEMA_VERSION: u32 = 1;
-/// The comparison floor this replay commits to, so a regeneration that captured
-/// almost nothing fails instead of reporting a clean but empty run.
 const MINIMUM_COMPARISONS: usize = 628;
 
-/// Keys the corpus carries that are not families: the pin, the layout and the
-/// prose-free note.
 const METADATA: [&str; 3] = ["schemaVersion", "reference", "note"];
 
-/// Every family the corpus declares, with the case fields that are *inputs* the
-/// capture authored and the case fields that are *answers* both sides give.
-///
-/// A family the capture adds without an entry here fails the replay by name
-/// rather than passing unread, and so does a field: the runner asserts that
-/// inputs and answers together account for every key a case carries.
 const FAMILIES: &[Family] = &[
     Family {
         name: "constants",
@@ -221,44 +179,23 @@ const FAMILIES: &[Family] = &[
     },
 ];
 
-/// Answers this build gives otherwise than the reference on purpose, each
-/// naming the accepted divergence of `docs/parity.md` that decides it: the
-/// reference behavior, where it lives at the pin, and what this build does
-/// instead. An answer is the scenario of its family, observed as
-/// `{field: {case: value}}` ([`Report::check`]), so an entry names the family
-/// and the `/field/case` pointer, one entry per case and field, and a row
-/// goes stale on its own the moment this build answers it.
 const DIVERGENCES: &[PatternDivergence] = &[];
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[Note {
     scenarios: &["layerPrecedence"],
     pointers: &["/effective/routing-variant-for-an-unpinned-user"],
     reason: UNSET_THRESHOLD_REASON,
 }];
 
-/// Why a routed model definition reads otherwise at v3.1.0.
 const UNSET_THRESHOLD_REASON: &str = "v3.0.0 made a model's `auto_compact_threshold` optional \
                                       with no value by default (vibe/core/config/models.py), \
                                       where it used to carry an unset sentinel; this port still \
                                       writes the sentinel -1 into a routed model definition";
 
-/// One family's shape: which case fields the capture authored and which ones
-/// both sides answer.
 struct Family {
     name: &'static str,
     inputs: &'static [&'static str],
     answers: &'static [&'static str],
-    /// Whether this family's answers are read out of a TOML document, where a
-    /// reference `None` is an absent key rather than an explicit null.
-    ///
-    /// TOML carries no null, so a reference field validated to `None` has no
-    /// counterpart here and the expectation drops it before the comparison.
-    /// Same normalization as `config/surface_parity_tests.rs`, which reads the
-    /// merged document the same way. A key this port fills where the reference
-    /// answered null still diverges, because the answer keeps it.
     toml_document: bool,
 }
 
@@ -299,7 +236,6 @@ fn corpus() -> Map<String, Value> {
     corpus
 }
 
-/// Every case of one family, each as its object.
 fn cases<'a>(corpus: &'a Map<String, Value>, family: &str) -> &'a Vec<Value> {
     corpus
         .get(family)
@@ -313,18 +249,8 @@ fn case_id(case: &Value) -> &str {
         .expect("every corpus case carries an id")
 }
 
-// --------------------------------------------------------------------------
-// The ledger
-// --------------------------------------------------------------------------
-
-/// Every answer the replay compares, accounted for by one [`Tally`] over the
-/// whole corpus. An answer is the scenario its family names, observed as
-/// `{field: {case: value}}`, which is where the corpus's measured debt reads
-/// it; a divergence no entry or debt group covers fails the replay when it
-/// concludes, and so does an entry or group whose count moved.
 struct Report {
     tally: Tally<'static>,
-    /// Per family, the answers it compared and how many of them conform.
     families: BTreeMap<String, (usize, usize)>,
 }
 
@@ -338,10 +264,6 @@ impl Report {
         }
     }
 
-    /// One comparison against a surface this build may not have yet. The port
-    /// answer is [`None`] where the surface is absent, which is a difference
-    /// of its own and makes a ledger entry go stale the moment it starts
-    /// answering.
     fn check(
         &mut self,
         family: &str,
@@ -358,9 +280,6 @@ impl Report {
         self.tally.answer(family, &[field, case], expected, actual);
     }
 
-    /// Prints what every family compared, then concludes the tally against
-    /// the replay's line of "Measured figures", returning how many answers it
-    /// compared.
     fn conclude(self) -> usize {
         for (family, (conformant, total)) in &self.families {
             println!("experiments: {family} {conformant}/{total} conform");
@@ -371,36 +290,17 @@ impl Report {
     }
 }
 
-// --------------------------------------------------------------------------
-// The inputs the scenarios are driven over
-// --------------------------------------------------------------------------
-
-/// The eval host and key every request scenario is built from, spelled the way
-/// `scripts/parity/experiments_cases.py` spells them. Neither is a credential: both
-/// are authored values, and the GrowthBook client key is publishable by the
-/// vendor's own security documentation in any case.
 const ORACLE_API_HOST: &str = "https://experiments.example.test";
 const ORACLE_CLIENT_KEY: &str = "sdk-oracle-client-key";
 
-/// The userId every request scenario posts, authored rather than resolved
-/// from an identity so no scenario needs a credential to build a request.
 const ORACLE_USER_ID: &str = "0123456789abcdef0123456789abcdef";
 
-/// What the capture writes in place of the machine's own platform.
 const PLATFORM_ID_PLACEHOLDER: &str = "{platformId}";
 
-/// What the capture writes in place of the running build's own version, which
-/// is what an attribute answers when no adapter reports one.
 const VERSION_PLACEHOLDER: &str = "{version}";
 
-/// What the capture writes in place of the machine's own architecture, under
-/// the `arch` key only.
 const ARCH_PLACEHOLDER: &str = "{arch}";
 
-/// The credential sentinels the capture exports, mirroring `SENTINELS` in
-/// `scripts/parity/experiments.py`. They are authored strings that stand where
-/// an API key would, which is what lets the API-key digest family be measured
-/// without one.
 const SENTINELS: [(&str, &str); 4] = [
     ("MISTRAL_API_KEY", "oracle-default-sentinel"),
     ("ORACLE_MISTRAL_KEY", "oracle-mistral-sentinel"),
@@ -408,11 +308,6 @@ const SENTINELS: [(&str, &str); 4] = [
     ("ORACLE_THIRD_PARTY_KEY", "oracle-third-party-sentinel"),
 ];
 
-/// The variable a value is the sentinel of, or [`None`] when it is not one.
-///
-/// A request payload answering a variable here would mean the key itself had
-/// leaked into the request, which is the assertion the `credentialVariable`
-/// field carries.
 fn sentinel_variable(value: &str) -> Option<&'static str> {
     SENTINELS
         .into_iter()
@@ -420,44 +315,22 @@ fn sentinel_variable(value: &str) -> Option<&'static str> {
         .map(|(name, _)| name)
 }
 
-/// One case, as the corpus object its inputs are read from and its answers
-/// compared against.
-///
-/// The object keeps every key in the order the capture wrote it, because the
-/// workspace builds `serde_json` with `preserve_order`. An answer compares the
-/// same either way, but an *input* does not: an eval response is re-serialized
-/// on the way into this build, and a variant resolving to an object answers the
-/// text of that serialization, so the order the capture wrote is part of the
-/// question.
 struct Case<'a> {
     id: &'a str,
     object: &'a Map<String, Value>,
 }
 
 impl Case<'_> {
-    /// One input field as the JSON text it was written as, keys in order, or
-    /// [`None`] when the field is absent or null.
     fn input_text(&self, field: &str) -> Option<String> {
         let value = self.object.get(field)?;
         (!value.is_null()).then(|| dumps(value, Dumps::DEFAULT))
     }
 
-    /// One input field as a string.
     fn input_str(&self, field: &str) -> Option<&str> {
         self.object.get(field).and_then(Value::as_str)
     }
 }
 
-// --------------------------------------------------------------------------
-// This build's answers
-// --------------------------------------------------------------------------
-
-/// Every answer this build gives for one case, or [`None`] where the surface
-/// the case measures does not exist here yet.
-///
-/// This is the single seam every later story widens. An entry the ledger names
-/// goes stale as soon as a match here starts answering, so a surface cannot land
-/// without the row that recorded its absence coming out in the same change.
 fn port_case(family: &str, case: &Case<'_>, runtime: &Runtime) -> Option<Map<String, Value>> {
     match family {
         "constants" => constants_answer(case.id),
@@ -481,14 +354,12 @@ fn port_case(family: &str, case: &Case<'_>, runtime: &Runtime) -> Option<Map<Str
     }
 }
 
-/// One answered field, as the map a family builder returns.
 fn answered(field: &str, value: Value) -> Map<String, Value> {
     let mut answers = Map::new();
     answers.insert(field.to_owned(), value);
     answers
 }
 
-/// A map keyed by experiment name, which is the shape several families answer.
 fn by_experiment<F: Fn(ExperimentName) -> Value>(answer: F) -> Value {
     Value::Object(
         ExperimentName::ALL
@@ -497,8 +368,6 @@ fn by_experiment<F: Fn(ExperimentName) -> Value>(answer: F) -> Value {
             .collect(),
     )
 }
-
-// -- constants ------------------------------------------------------------
 
 fn constants_answer(case: &str) -> Option<Map<String, Value>> {
     let value = match case {
@@ -509,10 +378,6 @@ fn constants_answer(case: &str) -> Option<Map<String, Value>> {
                 .collect(),
         ),
         "defaultVariants" => by_experiment(ExperimentName::default_variant),
-        // The reference ties its names to its defaults with a module-level
-        // assertion. Here `default_variant` is an exhaustive match, so a name
-        // added without a default does not compile and this answer is a
-        // property of the type rather than of a runtime check.
         "everyNameHasADefault" => Value::Bool(true),
         "evalPathTemplate" => Value::String(EVAL_PATH_TEMPLATE.to_owned()),
         "identityPath" => Value::String(IDENTITY_PATH.to_owned()),
@@ -542,28 +407,20 @@ fn constants_answer(case: &str) -> Option<Map<String, Value>> {
                     .expect("the payload serializes");
             sorted_keys(&payload)
         }
-        // The `[experiments]` table is the socket the engine plugs into, and
-        // this port already publishes it with the reference's own schema and
-        // defaults, down to the committed client key.
         "experimentsConfigDefaults" => published_experiments_defaults(),
         _ => return None,
     };
     Some(answered("value", value))
 }
 
-/// The eval timeout as the number the corpus records, read off the duration the
-/// HTTP client is actually built with.
 fn timeout_seconds() -> Value {
     seconds(EVAL_REQUEST_TIMEOUT)
 }
 
-/// One duration as the number of seconds the corpus records.
 fn seconds(duration: std::time::Duration) -> Value {
     serde_json::Number::from_f64(duration.as_secs_f64()).map_or(Value::Null, Value::Number)
 }
 
-/// The keys of one JSON object, sorted, which is how the capture records a key
-/// set.
 fn sorted_keys(value: &Value) -> Value {
     let mut keys = value
         .as_object()
@@ -573,8 +430,6 @@ fn sorted_keys(value: &Value) -> Value {
     Value::Array(keys.into_iter().map(Value::String).collect())
 }
 
-/// The `[experiments]` defaults this build's published schema carries, read the
-/// way a running binary reads them.
 fn published_experiments_defaults() -> Value {
     let table = default_document();
     let experiments = table
@@ -594,13 +449,9 @@ fn published_experiments_defaults() -> Value {
     Value::Object(answered)
 }
 
-// -- bucketingKey ---------------------------------------------------------
-
 fn bucketing_key_answer(case: &Case<'_>) -> Map<String, Value> {
     let mut answers = Map::new();
     let Some(variable) = case.input_str("variable") else {
-        // The closing case asserts that the three keys hash apart, which is the
-        // property that makes the bucketing per user rather than per build.
         let digests = SENTINELS
             .into_iter()
             .filter(|(name, _)| *name != "ORACLE_THIRD_PARTY_KEY")
@@ -635,8 +486,6 @@ fn bucketing_key_answer(case: &Case<'_>) -> Map<String, Value> {
     answers
 }
 
-// -- evalUrl --------------------------------------------------------------
-
 fn eval_url_answer(case: &Case<'_>) -> Map<String, Value> {
     let host = case.input_str("apiHost").unwrap_or_default();
     let key = case.input_str("clientKey").unwrap_or_default();
@@ -646,9 +495,6 @@ fn eval_url_answer(case: &Case<'_>) -> Map<String, Value> {
     )
 }
 
-// -- evalRequest ----------------------------------------------------------
-
-/// The attributes one request scenario posts.
 fn oracle_attributes(case: &str) -> ExperimentAttributes {
     let mut attributes = ExperimentAttributes {
         user_id: Some(ORACLE_USER_ID.to_owned()),
@@ -684,9 +530,6 @@ fn oracle_attributes(case: &str) -> ExperimentAttributes {
     attributes
 }
 
-/// The machine's own platform and this build's own version replaced by the
-/// placeholders the capture records, so the corpus stays portable across
-/// machines and across releases.
 fn scrub(value: &Value) -> Value {
     match value {
         Value::String(text) if *text == platform_id() => {
@@ -729,11 +572,6 @@ fn eval_request_answer(case: &Case<'_>, runtime: &Runtime) -> Map<String, Value>
     answers.insert("requests".to_owned(), Value::from(0));
 
     match case.id {
-        // The timeout is a property of the client the reference builds lazily,
-        // read here off the duration this port's client is built with. `httpx`
-        // budgets each phase and `reqwest` budgets the whole request, so the
-        // same number bounds all four phases here and this port is never the
-        // more permissive of the two.
         "lazyClientTimeout" => {
             let seconds = timeout_seconds();
             answers.insert("url".to_owned(), url.map_or(Value::Null, Value::String));
@@ -828,10 +666,6 @@ fn eval_request_answer(case: &Case<'_>, runtime: &Runtime) -> Map<String, Value>
     answers
 }
 
-// -- evalFailures ---------------------------------------------------------
-
-/// What the transport does for one failure scenario, or [`None`] where the
-/// scenario has no transport at all because the URL is unset.
 fn failure_outcome(case: &str) -> Option<Outcome> {
     let body = r#"{"features": {}}"#;
     match case {
@@ -859,8 +693,6 @@ fn failure_outcome(case: &str) -> Option<Outcome> {
     }
 }
 
-/// A client for one failure scenario, and the recorder standing where its
-/// connection would be.
 fn failure_client(case: &str) -> (RemoteEvalClient, Option<Arc<RecordingTransport>>) {
     let url = build_eval_url(ORACLE_API_HOST, ORACLE_CLIENT_KEY);
     match failure_outcome(case) {
@@ -912,11 +744,6 @@ fn eval_failures_answer(case: &Case<'_>, runtime: &Runtime) -> Map<String, Value
         Value::Object(manager.config_variants()),
     );
 
-    // The same scenario a second time, through the seam that hands the failure
-    // back before `evaluate` reports it and drops it. This port's warning sink
-    // is the process-global log file `observability::log` writes, not a handler
-    // a test can attach, so what is measured here is the report the production
-    // path emits rather than a line read back off disk.
     let (probe, _recorder) = failure_client(case.id);
     let reported = runtime
         .block_on(probe.attempt(&attributes))
@@ -947,10 +774,6 @@ fn eval_failures_answer(case: &Case<'_>, runtime: &Runtime) -> Map<String, Value
     answers
 }
 
-// -- featureResolution ----------------------------------------------------
-
-/// One feature definition the capture authored, read back in the order it was
-/// written in.
 fn authored_feature(case: &Case<'_>, field: &str) -> FeatureDefinition {
     let text = case
         .input_text(field)
@@ -964,10 +787,6 @@ fn feature_resolution_answer(case: &Case<'_>) -> Map<String, Value> {
     answered("resolved", definition.resolved_value().clone())
 }
 
-// -- variantResolution, configVariants and variantLabels ------------------
-
-/// A manager hydrated from one authored eval response, or an unread one where
-/// the case carries no response at all.
 fn manager_over(response: Option<&str>) -> ExperimentManager {
     let mut manager = ExperimentManager::new(RemoteEvalClient::with_url(None));
     if let Some(text) = response {
@@ -979,9 +798,6 @@ fn manager_over(response: Option<&str>) -> ExperimentManager {
     manager
 }
 
-/// This build's exposures in the shape the corpus records them: one
-/// `ExperimentAssignment` record per experiment, every field present as
-/// `model_dump(mode="json")` writes it, an absent one as null.
 fn assignment_records(assignments: &[ExperimentAssignment]) -> Value {
     Value::Array(
         assignments
@@ -1085,17 +901,10 @@ fn variant_labels_answer(case: &Case<'_>) -> Map<String, Value> {
     answers
 }
 
-// -- configMapping and layerPrecedence ------------------------------------
-
-/// Reference `load_system_prompt`, which the variant mapper calls and whose
-/// failure drops the field. No custom prompt directory exists in these cases,
-/// so the builtins and the bundled files answer alone.
 fn prompt_resolves(prompt_id: &str) -> bool {
     crate::system_prompt::load_system_prompt(prompt_id, &[]).is_ok()
 }
 
-/// The configuration variants one case is driven over, typed and in the order
-/// the capture wrote them.
 fn case_variants(case: &Case<'_>) -> Map<String, Value> {
     case.object
         .get("variants")
@@ -1107,14 +916,6 @@ fn case_variants(case: &Case<'_>) -> Map<String, Value> {
 fn config_mapping_answer(case: &Case<'_>) -> Map<String, Value> {
     let mut answers = Map::new();
     if case.id == "persisting-is-refused" {
-        // The reference refuses a write to the layer by raising from
-        // `GrowthbookLayer._save_to_store`. Here the refusal is structural:
-        // every write is addressed to a [`ConfigTarget`], and the match below
-        // is exhaustive over the three this port declares, none of which names
-        // the experiments layer, so the attempt has no method to reach. The
-        // corpus records the reference's exception name and this stands for it,
-        // the same way `setup_auth_parity_tests` maps a typed refusal onto the
-        // exception the reference raises.
         let refusal = ConfigTarget::User;
         let addressable = match refusal {
             ConfigTarget::User | ConfigTarget::Project | ConfigTarget::Ephemeral => false,
@@ -1149,10 +950,6 @@ fn config_mapping_answer(case: &Case<'_>) -> Map<String, Value> {
     answers
 }
 
-/// The providers and models every precedence case is loaded over, spelled the
-/// way `PRECEDENCE_CASES` in `scripts/parity/experiments_cases.py` spells them. A
-/// case's own lines are prepended, because a bare key written after a table
-/// would land inside it.
 const ORACLE_USER_DOCUMENT: &str = r#"
 [[providers]]
 name = "mistral"
@@ -1166,7 +963,6 @@ provider = "mistral"
 alias = "oracle"
 "#;
 
-/// One case input as the TOML table it composes, or an empty one.
 fn case_table(case: &Case<'_>, field: &str) -> Table {
     case.object
         .get(field)
@@ -1232,8 +1028,6 @@ fn layer_precedence_answer(case: &Case<'_>) -> Map<String, Value> {
     .load()
     .unwrap_or_else(|error| panic!("the {} case composes: {error}", case.id));
 
-    // The fields a case reads are the ones its expectation names, so a case
-    // covering one field does not answer for five.
     let expected = case
         .object
         .get("effective")
@@ -1261,12 +1055,6 @@ fn layer_precedence_answer(case: &Case<'_>) -> Map<String, Value> {
     answered("effective", Value::Object(effective))
 }
 
-// -- sessionGates ---------------------------------------------------------
-
-/// The documents every session scenario is composed over, spelled the way
-/// `GATE_CONFIGURATIONS` in `scripts/parity/experiments_cases.py` spells them. The
-/// script authored them, so reproducing them here copies nothing the licensing
-/// boundary protects.
 const GATE_CONFIGURATIONS: [(&str, &str); 7] = [
     (
         "mistral-active",
@@ -1417,17 +1205,12 @@ alias = "oracle"
     ),
 ];
 
-/// The identity a scenario that resolves one answers, and the organization it
-/// carries into the attributes.
 const ORACLE_ORGANIZATION: &str = "oracle-organization";
 
-/// The eval body every gate scenario is answered with unless the case names a
-/// failure: one forced system-prompt feature carrying a confirmed track.
 const GATE_RESPONSE: &str = r#"{"features": {"vibe_cli_system_prompt": {"defaultValue": "cli",
     "rules": [{"force": "tests", "tracks": [{"experiment": {"key": "vibe_cli_system_prompt"},
     "result": {"key": "1", "variationId": 1, "inExperiment": true}}]}]}}}"#;
 
-/// The document one gate configuration names.
 fn gate_document(configuration: &str) -> &'static str {
     GATE_CONFIGURATIONS
         .into_iter()
@@ -1436,16 +1219,6 @@ fn gate_document(configuration: &str) -> &'static str {
         .unwrap_or_else(|| panic!("{configuration} is a gate configuration this replay knows"))
 }
 
-/// The configuration one gate document validates to: the declared defaults with
-/// the document written over them, key by key.
-///
-/// This is the composition the capture drove the reference over, which reads
-/// one authored document against its schema defaults. It is deliberately not a
-/// [`LayeredConfig`] load: the shipped defaults layer declares its own
-/// `providers`, and a *union* merge would put a Mistral provider under the
-/// `third-party-only` case that the document does not declare. What this family
-/// measures is what the session helpers read out of a configuration, and the
-/// composition of the configuration itself is `layerPrecedence`'s subject.
 fn gate_effective(configuration: &str) -> Table {
     let authored = gate_document(configuration)
         .parse::<Table>()
@@ -1455,8 +1228,6 @@ fn gate_effective(configuration: &str) -> Table {
     composed
 }
 
-/// `overlay` written over `target`: a table is merged key by key and everything
-/// else, arrays included, replaces what it covers.
 fn write_over(target: &mut Table, overlay: &Table) {
     for (key, value) in overlay {
         match (target.get_mut(key), value) {
@@ -1470,8 +1241,6 @@ fn write_over(target: &mut Table, overlay: &Table) {
     }
 }
 
-/// How the capture's exported variables become credentials, without any of them
-/// being read off this machine's environment.
 fn gate_credentials(name: &str) -> Option<String> {
     SENTINELS
         .into_iter()
@@ -1493,9 +1262,6 @@ fn session_gates_answer(case: &Case<'_>, runtime: &Runtime) -> Map<String, Value
                 build_eval_url(ORACLE_API_HOST, ORACLE_CLIENT_KEY),
                 Arc::clone(&transport) as _,
             ));
-            // The reference reads the field off the session metadata, where an
-            // absent metadata and a metadata carrying no experiments are the
-            // same absent state, so both answer the same here.
             let state = (scenario == "metadata-with-experiments").then(|| {
                 serde_json::from_str::<EvalResponse>(GATE_RESPONSE)
                     .expect("the authored gate response validates")
@@ -1577,10 +1343,6 @@ fn session_gates_answer(case: &Case<'_>, runtime: &Runtime) -> Map<String, Value
     answers
 }
 
-// -- attributes -----------------------------------------------------------
-
-/// The launch contexts the capture builds attributes from, by the name it gives
-/// each one.
 fn launch_context(context: &str) -> Option<LaunchContext> {
     let launch = |entrypoint: &str, client: &str, client_version: &str, terminal: Option<&str>| {
         LaunchContext {
@@ -1601,8 +1363,6 @@ fn launch_context(context: &str) -> Option<LaunchContext> {
     }
 }
 
-/// One set of attributes as the object the capture records: every declared key,
-/// including the ones an absent option leaves null on the way out.
 fn attribute_object(attributes: &ExperimentAttributes) -> Value {
     let text =
         |value: Option<&String>| value.map_or(Value::Null, |value| Value::String(value.clone()));
@@ -1652,8 +1412,6 @@ fn attributes_answer(case: &Case<'_>) -> Map<String, Value> {
         .input_str("context")
         .expect("every attributes case names its launch context");
     let launch = launch_context(context);
-    // The capture's identity always answers its id and drops only the
-    // organization for the bare context.
     let identity: crate::identity::IdentityResult =
         serde_json::from_value(if context == "no-launch-context" {
             serde_json::json!({"id": "oracle-user"})
@@ -1685,12 +1443,6 @@ fn attributes_answer(case: &Case<'_>) -> Map<String, Value> {
     );
     answers
 }
-
-// --------------------------------------------------------------------------
-// The replay
-// --------------------------------------------------------------------------
-
-// -- surfaces -------------------------------------------------------------
 
 fn surfaces_answer(case: &str) -> Option<Map<String, Value>> {
     let spelled = |surfaces: &[ExperimentSurface]| {
@@ -1728,8 +1480,6 @@ fn surfaces_answer(case: &str) -> Option<Map<String, Value>> {
     Some(answers)
 }
 
-// -- typedVariants ---------------------------------------------------------
-
 fn typed_variants_answer(case: &Case<'_>) -> Map<String, Value> {
     let mut answers = variant_resolution_answer(case);
     answers.remove("knownFeatures");
@@ -1737,9 +1487,6 @@ fn typed_variants_answer(case: &Case<'_>) -> Map<String, Value> {
     answers
 }
 
-// -- evalCache -------------------------------------------------------------
-
-/// The instant every cache scenario runs at, `CACHE_NOW` in the capture.
 const CACHE_NOW: i64 = 1_800_000_000;
 
 fn eval_cache_answer(case: &Case<'_>, runtime: &Runtime) -> Map<String, Value> {
@@ -1793,8 +1540,6 @@ fn eval_cache_answer(case: &Case<'_>, runtime: &Runtime) -> Map<String, Value> {
         }
         _ => {
             let scenario = case.object.get("response").cloned().unwrap_or(Value::Null);
-            // The body in the order the capture wrote it, which is the order
-            // the stored payload keeps.
             let body = case
                 .object
                 .get("response")
@@ -1859,7 +1604,6 @@ fn eval_cache_answer(case: &Case<'_>, runtime: &Runtime) -> Map<String, Value> {
     answers
 }
 
-/// The current second, which a lookup stores its entry at.
 fn now_seconds() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1868,13 +1612,6 @@ fn now_seconds() -> i64 {
         })
 }
 
-/// One expectation with every null a TOML document cannot hold dropped.
-///
-/// The reference dumps a field it validated to `None` as an explicit null, and
-/// TOML carries none, so the key is simply absent here. Dropping it from the
-/// expectation is the same normalization `config/surface_parity_tests.rs`
-/// applies to the merged document; a key this port fills where the reference
-/// answered null still diverges, because the answer keeps it.
 fn without_reference_nulls(value: &Value) -> Value {
     match value {
         Value::Object(entries) => Value::Object(
@@ -1889,7 +1626,6 @@ fn without_reference_nulls(value: &Value) -> Value {
     }
 }
 
-/// Replays one family, comparing every answer field of every case.
 fn run_family(
     corpus: &Map<String, Value>,
     family: &Family,
@@ -1973,15 +1709,6 @@ fn every_ledger_entry_names_a_declared_family() {
     );
 }
 
-/// The one tolerance the comparison carries, proven in both directions: a
-/// reference null compares equal to an absent key, and a key this port fills
-/// where the reference answered null still diverges.
-///
-/// Only `layerPrecedence` reads answers out of a TOML document, and only
-/// `routed_model_config` exercises the tolerance there: `cached_input_price`
-/// defaults to null upstream and TOML carries no null, so the key is absent
-/// rather than empty. Every other field of that definition is compared for
-/// equality.
 #[test]
 fn a_reference_null_compares_equal_to_the_absent_key_toml_leaves() {
     let reference = serde_json::json!({"a": 1, "cached_input_price": null});
@@ -2021,9 +1748,6 @@ fn the_committed_corpus_replays_against_this_port() {
     );
 }
 
-/// The corpus is only an oracle for as long as it still describes the pinned
-/// reference. This probe recaptures it where the checkout is present and on the
-/// pin, and skips everywhere else naming the pin and the way back.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     let Some(root) = pinned_reference("experiments") else {

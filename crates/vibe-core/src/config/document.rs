@@ -1,15 +1,3 @@
-//! Reading, checking and rewriting one configuration file.
-//!
-//! Everything here answers about a single document rather than about the stack
-//! of them: whether the bytes on disk parse, what they fingerprint to, whether
-//! the values they carry are acceptable, and what the file should look like
-//! once a migration or a patch has run. The layering above composes documents;
-//! this is what a document is worth on its own.
-//!
-//! [`MAX_CONFIG_BYTES`] bounds every read. A configuration file is operator
-//! input, and a file too large to hold has to cost a diagnostic rather than the
-//! process.
-
 use std::fs::File;
 use std::io::Read as _;
 use std::path::Path;
@@ -79,12 +67,6 @@ pub(super) fn fingerprint_optional(path: &Path) -> Result<Option<String>, Config
     Ok(Some(sha256_hex(&bytes)))
 }
 
-/// Applies `mutations` to one target's persisted document.
-///
-/// `models` is normalized to the alias-keyed map first, so a pointer addressing
-/// one model resolves against the same shape the merged document exposes; the
-/// caller writes it back as the persisted list. Reference `_base.py` normalizes
-/// on layer read and serializes on write for exactly this reason.
 pub(super) fn patch_target_document(
     persisted: &Table,
     mutations: &[ConfigMutation],
@@ -101,11 +83,6 @@ pub(super) fn validate_table(table: &Table) -> Result<(), ConfigError> {
     validate_urls(table, &mut Vec::new())
 }
 
-/// Migrates one configuration file in place, reporting the warning a failed
-/// write produces.
-///
-/// A file that needs no migration is not rewritten, so an untouched
-/// configuration keeps its formatting and its modification time.
 pub(super) fn migrate_file(path: &Path) -> Result<Option<String>, ConfigError> {
     let persisted = read_table_optional(path)?;
     if persisted.is_empty() {
@@ -123,8 +100,6 @@ pub(super) fn migrate_file(path: &Path) -> Result<Option<String>, ConfigError> {
     let encoded = super::encode::encode_document(&document);
     match write_atomically(path, "config", encoded.as_bytes(), FileMode::Private) {
         Ok(()) => Ok(None),
-        // The original file is untouched: the encoded document never replaced
-        // it, so the operator keeps a readable configuration.
         Err(error) => Ok(Some(format!(
             "Configuration migration skipped for `{}`: {}",
             path.display(),
@@ -133,15 +108,6 @@ pub(super) fn migrate_file(path: &Path) -> Result<Option<String>, ConfigError> {
     }
 }
 
-/// Writes an alias-keyed model map back as the persisted `[[models]]` list, so
-/// a client that patched the read form does not leave a document the reference
-/// extensions cannot parse. Reference `_canonical_toml_document`.
-///
-/// `persisted_order` is the order the file being rewritten already listed its
-/// models in, which the entries keep; anything the patch added follows.
-///
-/// The reference also drops null-valued fields on the way out; TOML has no
-/// null, so a [`Table`] cannot carry one and nothing has to be dropped here.
 pub(super) fn persist_models_as_list(table: &mut Table, persisted_order: &[String]) {
     if let Some(models) = table.get(merge::MODELS_FIELD)
         && models.is_table()

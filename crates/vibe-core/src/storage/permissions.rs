@@ -1,15 +1,5 @@
-//! Owner-only remediation of the save directory.
-//!
-//! Reference `restrict_session_log_permissions`
-//! (`vibe/core/session/session_permissions.py`): logs hold raw tool results, so
-//! the save directory and everything under it lose their group and other bits.
-//! Owner bits stay, symbolic links are neither followed nor changed, the root
-//! is never created, and a path that cannot be changed is skipped. The sweep
-//! writes no data, so it runs whether or not session logging is enabled.
-
 use std::path::Path;
 
-/// Tightens every path under `root` and answers how many changed.
 #[must_use]
 pub fn restrict_session_log_permissions(root: &Path) -> usize {
     #[cfg(unix)]
@@ -22,8 +12,6 @@ pub fn restrict_session_log_permissions(root: &Path) -> usize {
         let mut pending = vec![root.to_path_buf()];
         while let Some(directory) = pending.pop() {
             tightened += strip_group_other(&directory);
-            // A unified session directory is created owner-only, which is what
-            // gates its interior, so the walk stops at it.
             if directory != unified && directory.starts_with(&unified) {
                 continue;
             }
@@ -48,14 +36,11 @@ pub fn restrict_session_log_permissions(root: &Path) -> usize {
     }
     #[cfg(not(unix))]
     {
-        // Mode bits do not govern access on Windows.
         let _ = root;
         0
     }
 }
 
-/// Starts [`restrict_session_log_permissions`] on a background thread, once
-/// per process, as the reference does when it builds a session's config.
 pub fn start_restrict_session_log_permissions(root: &Path) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     let root = root.to_path_buf();

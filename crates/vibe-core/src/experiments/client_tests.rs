@@ -1,5 +1,3 @@
-//! The lookup, its payload and the four ways it can produce nothing.
-
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -41,8 +39,6 @@ fn client_over(outcome: Outcome) -> (RemoteEvalClient, Arc<RecordingTransport>) 
     (client, transport)
 }
 
-/// The timers and the I/O driver are enabled because the production transport
-/// carries a timeout, which `reqwest` arms against the runtime's own clock.
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -75,7 +71,6 @@ fn an_empty_host_or_key_leaves_the_client_with_no_url_and_issues_nothing() {
         assert!(answered.is_none());
     }
 
-    // And with a transport standing by, an unset URL still sends nothing.
     let transport = Arc::new(RecordingTransport::answering(r#"{"features": {}}"#));
     let client = RemoteEvalClient::with_transport(None, Arc::clone(&transport) as _);
     assert!(runtime().block_on(client.evaluate(&attributes())).is_none());
@@ -213,7 +208,6 @@ fn closing_is_idempotent_and_closing_an_unused_client_does_nothing() {
     });
     assert_eq!(transport.closes(), 1, "the transport is released once");
 
-    // A client that never issued a request never built a transport.
     let unused = RemoteEvalClient::with_url(Some(ORACLE_URL.to_owned()));
     runtime.block_on(async {
         unused.close().await;
@@ -221,8 +215,6 @@ fn closing_is_idempotent_and_closing_an_unused_client_does_nothing() {
     });
 }
 
-/// One HTTP request read off a socket: the headers, then as much of the body as
-/// `content-length` announces.
 fn read_request(stream: &mut TcpStream) -> String {
     let mut buffer = Vec::new();
     let mut chunk = [0_u8; 1024];
@@ -247,10 +239,6 @@ fn read_request(stream: &mut TcpStream) -> String {
     String::from_utf8_lossy(&buffer).into_owned()
 }
 
-/// The production transport, driven end to end over a loopback listener: the
-/// lazy branch builds its own `reqwest` client, posts the payload and reads the
-/// answer back. Every other test here stands a recorder where the connection
-/// would be, so this is the one that proves the branch a running binary takes.
 #[test]
 fn the_production_transport_posts_over_the_wire_and_reads_the_answer_back() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("fixture listener");

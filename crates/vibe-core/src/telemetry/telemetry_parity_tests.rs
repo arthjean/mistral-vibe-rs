@@ -1,27 +1,3 @@
-//! Differential oracle for the telemetry and observability surface.
-//!
-//! `scripts/parity/telemetry.py` drives the reference's own datalake client,
-//! metadata builders, event senders, tracing module, redaction policy, log
-//! formatter and log reader over inputs the script authors, and records fifteen
-//! families into `crates/vibe-core/tests/telemetry/corpus.json`. This module
-//! replays that corpus against this build unconditionally: only the recapture
-//! probe at the bottom skips when the checkout is absent or off-pin.
-//!
-//! What this build answers is read from the surfaces a running binary uses:
-//! `enable_telemetry` comes from a document loaded through [`LayeredConfig`],
-//! the envelope from [`TelemetryEnvelope`], the transport contract from
-//! [`telemetry_headers`] and the constants beside it, the event vocabulary from
-//! [`TelemetryEvent::event_name`], and the payload keys from
-//! [`TelemetryProjection::from_engine_event`], which is what the engine observer
-//! actually sends. Where this build has no counterpart at all, the answer is
-//! `None` and the ledger below names the story that closes it, so the row goes
-//! stale the moment the surface lands.
-//!
-//! Every answer is one scenario of a [`Tally`], named by its case and observed
-//! as `{family: {field: value}}`. A divergence no entry names fails the
-//! replay; an entry whose divergence stopped reproducing fails as stale, which
-//! is what forces a row out once the behavior conforms.
-
 #![expect(
     deprecated,
     reason = "`opentelemetry-semantic-conventions` 0.32.1 deprecates the whole `gen_ai.*` family \
@@ -77,37 +53,19 @@ use super::{
 };
 
 const CORPUS_RELATIVE: &str = "crates/vibe-core/tests/telemetry/corpus.json";
-/// The replay's line of the "Measured figures" table.
 const HEADING: &str = "telemetry parity:";
 const CAPTURE_SCRIPT: &str = "scripts/parity/telemetry.py";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 1;
-/// The comparison floor this replay commits to, so a regeneration that captured
-/// almost nothing fails instead of reporting a clean but empty run.
 const MINIMUM_COMPARISONS: usize = 400;
-/// The file the layered store reads a user document from.
 const CONFIG_FILE: &str = "config.toml";
 
-/// What the capture writes in place of a clock and a pair of process
-/// identifiers, so a line records its format rather than one run of it.
 const TIMESTAMP_PLACEHOLDER: &str = "{timestamp}";
 const PPID_PLACEHOLDER: &str = "{ppid}";
 const PID_PLACEHOLDER: &str = "{pid}";
-/// The exception text the `logFormat` case appends. The reference's traceback
-/// is machine-dependent, so only its separator and the absence of a raw newline
-/// are compared; this stands in for one.
 const EXCEPTION_TEXT: &str = "RuntimeError: oracle failure\n  at the oracle";
-/// The line number the capture hands `_parse_line`, which is the caller's to
-/// decide rather than the parser's to find.
 const LINE_NUMBER: i64 = 7;
-/// The encoding the reference's handler is built with, and the only one this
-/// port writes.
 const ENCODING: &str = "utf-8";
 
-/// Every family the corpus declares and this replay reads. A family the capture
-/// adds without a reader here fails the replay by name rather than passing
-/// unread, and so does a family this replay expects and the corpus dropped.
 const FAMILIES: [&str; 15] = [
     "constants",
     "envelope",
@@ -126,20 +84,10 @@ const FAMILIES: [&str; 15] = [
     "logConfig",
 ];
 
-/// Keys the corpus carries that are not families: the pin, the layout, the
-/// prose-free note and the documents the configuration families are measured
-/// over.
 const METADATA: [&str; 4] = ["schemaVersion", "reference", "note", "documents"];
 
-/// The row of `docs/parity.md` this corpus measures.
 const TELEMETRY_ROW: &str = "27";
 
-/// Answers this build gives otherwise than the reference on purpose, each
-/// naming the accepted divergence of `docs/parity.md` that decides it. An
-/// answer is the scenario of its case, observed as `{family: {field: value}}`
-/// ([`Report::check`]), so an entry names the case (or a pattern of cases)
-/// and the `/family/field` pointer. A [`Tally`] holds every entry to its count
-/// and fails one that stops reproducing.
 const DIVERGENCES: &[PatternDivergence] = &[
     PatternDivergence {
         scenario: "*",
@@ -167,15 +115,8 @@ const DIVERGENCES: &[PatternDivergence] = &[
     shrink_divergence("/logPagination/cursor"),
 ];
 
-/// How many base-metadata cases carry Sentry tags.
 const SENTRY_TAGGED_CASES: usize = 12;
 
-/// One field of the `file-shrank-between-polls` pagination case, which drives
-/// the reference's polling watcher: its `set_consumer` and `start_watching`
-/// have no caller outside `vibe/core/log_reader.py` at the pin, so nothing
-/// upstream ever counts a line for a shrink to reset. This port's console
-/// pulls pages through `diagnostics/logs/read` and reads backward from the end,
-/// where a truncated file needs no reset.
 const fn shrink_divergence(pointer: &'static str) -> PatternDivergence {
     PatternDivergence {
         scenario: "file-shrank-between-polls",
@@ -189,9 +130,6 @@ const fn shrink_divergence(pointer: &'static str) -> PatternDivergence {
     }
 }
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[
     Note {
         scenarios: &["vibe.artifact_*"],
@@ -289,11 +227,6 @@ const DEBT_NOTES: &[Note] = &[
     },
 ];
 
-/// Events this build publishes whose reference emitter left the Python
-/// package at v3.0.0 for the Rust terminal client
-/// (`vibe/cli-rust/src/telemetry.rs`), which this oracle does not drive, so
-/// the corpus no longer records them. Each fails as stale when the corpus
-/// records the event again or this build stops publishing it.
 const UNMEASURED_EVENTS: &[(&str, &str)] = &[
     (
         "vibe.startup",
@@ -312,10 +245,6 @@ const UNMEASURED_EVENTS: &[(&str, &str)] = &[
         "raised by the Rust terminal client's voice toggle",
     ),
 ];
-
-// --------------------------------------------------------------------------
-// The corpus
-// --------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -520,8 +449,6 @@ struct ExporterCase {
     credential_variable: Option<String>,
     enable_telemetry: Option<bool>,
     enable_otel: Option<bool>,
-    /// Absent on a resolution case and present on a setup one, which is what
-    /// tells the two apart.
     provider_installed: Option<bool>,
 }
 
@@ -565,7 +492,6 @@ struct ProviderNameCase {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RedactionCase {
     case: String,
-    /// The set the case carried in, which is what the replay authors again.
     attribute_set: String,
     mode: String,
     span_name: String,
@@ -679,18 +605,8 @@ fn corpus() -> Corpus {
     corpus
 }
 
-// --------------------------------------------------------------------------
-// The ledger
-// --------------------------------------------------------------------------
-
-/// Every answer the replay compares, accounted for by one [`Tally`] over the
-/// whole corpus. An answer is the scenario its case names, observed as
-/// `{family: {field: value}}`, which is where the corpus's measured debt reads
-/// it; a divergence no entry or debt group covers fails the replay when it
-/// concludes, and so does an entry or group whose count moved.
 struct Report {
     tally: Tally<'static>,
-    /// Per family, the answers it compared and how many of them conform.
     families: BTreeMap<String, (usize, usize)>,
 }
 
@@ -715,8 +631,6 @@ impl Report {
         self.check_absent(family, field, case, expected, Some(actual));
     }
 
-    /// A comparison against a surface this build may not have yet. The port
-    /// answer is [`None`] where it is absent, which is a difference of its own.
     fn check_absent<T: PartialEq + std::fmt::Debug + serde::Serialize>(
         &mut self,
         family: &str,
@@ -740,9 +654,6 @@ impl Report {
         self.tally.answer(case, &[family, field], expected, actual);
     }
 
-    /// Prints what every family compared, then concludes the tally against
-    /// the replay's line of "Measured figures", returning how many answers it
-    /// compared.
     fn conclude(self) -> usize {
         for (family, (conformant, total)) in &self.families {
             println!("telemetry: {family} {conformant}/{total} conform");
@@ -753,11 +664,6 @@ impl Report {
     }
 }
 
-// --------------------------------------------------------------------------
-// This build's answers
-// --------------------------------------------------------------------------
-
-/// One configuration document, loaded the way the app-server loads a user's.
 struct Loaded {
     _enclosure: tempfile::TempDir,
     effective: Option<toml::Table>,
@@ -787,15 +693,11 @@ impl Loaded {
         }
     }
 
-    /// Whether this build sends telemetry for the document, read where a
-    /// running binary would read it.
     fn enable_telemetry(&self) -> Option<bool> {
         self.effective.as_ref()?.get("enable_telemetry")?.as_bool()
     }
 }
 
-/// The declared choices of a published enum field, which is what a settings
-/// surface builds its list from.
 fn published_choices(field: &str) -> Option<Vec<String>> {
     Some(
         FIELDS
@@ -808,16 +710,6 @@ fn published_choices(field: &str) -> Option<Vec<String>> {
     )
 }
 
-/// The wire name each variant is measured under, restated here rather than read
-/// from [`TelemetryEvent::event_name`], so a rename on one side fails the
-/// replay instead of moving both the question and the answer.
-///
-/// The match carries no wildcard, which is what keeps the vocabulary
-/// exhaustive: a variant added to [`TelemetryEvent`] stops this module
-/// compiling until it is named here. Without that guard a new event would ship
-/// with no corpus entry and
-/// [`every_event_this_build_publishes_has_a_corpus_entry`] would pass quietly,
-/// which is the one way this replay could overstate the score.
 const fn declared_name(event: TelemetryEvent) -> &'static str {
     match event {
         TelemetryEvent::NewSession => "vibe.new_session",
@@ -850,13 +742,10 @@ const fn declared_name(event: TelemetryEvent) -> &'static str {
     }
 }
 
-/// The event names this build publishes.
 fn published_events() -> Vec<TelemetryEvent> {
     TelemetryEvent::ALL.to_vec()
 }
 
-/// The launch context the capture drove the reference's builders with, so both
-/// sides answer for the same inputs.
 fn oracle_launch(terminal: Option<&str>) -> LaunchContext {
     LaunchContext {
         agent_entrypoint: "cli".to_owned(),
@@ -867,8 +756,6 @@ fn oracle_launch(terminal: Option<&str>) -> LaunchContext {
     }
 }
 
-/// The context every envelope case is sent under, which is the one the capture
-/// built its client with.
 fn oracle_context() -> TelemetryContext {
     TelemetryContext {
         launch: Some(oracle_launch(Some("ghostty"))),
@@ -878,8 +765,6 @@ fn oracle_context() -> TelemetryContext {
     }
 }
 
-/// A census as the capture builds it: one confirmed assignment per feature,
-/// named `oracle-<feature>`, beside the plan its getter answers.
 fn oracle_exposures(assignments: &[(&str, &str)], user_plan: Option<&str>) -> ExperimentExposures {
     let exposures = ExperimentExposures::default();
     exposures.publish(
@@ -901,10 +786,6 @@ fn oracle_exposures(assignments: &[(&str, &str)], user_plan: Option<&str>) -> Ex
     exposures
 }
 
-/// The sentinels the capture set before driving the reference, named here by
-/// the same variables. A value never leaves this function, and
-/// `ORACLE_ABSENT_KEY` is deliberately absent so the no-credential branch is
-/// reached through a variable the corpus names.
 fn oracle_credentials(variable: &str) -> Option<String> {
     match variable {
         "MISTRAL_API_KEY"
@@ -915,8 +796,6 @@ fn oracle_credentials(variable: &str) -> Option<String> {
     }
 }
 
-/// Records the request one send would have issued, one call before the
-/// connection, which is where the capture intercepted the reference.
 #[derive(Default)]
 struct RecordingTransport {
     sent: std::sync::Mutex<Vec<(String, String, TelemetryEnvelope)>>,
@@ -941,8 +820,6 @@ impl TelemetryTransport for RecordingTransport {
     }
 }
 
-/// What this build answers for one envelope case, driven through the client the
-/// CLI observer sends with.
 struct Sent {
     enabled: bool,
     credential_resolved: bool,
@@ -984,8 +861,6 @@ impl Sent {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("a current-thread runtime for the replay");
-        // The record future resolving is what the reference's `aclose` waits
-        // for: a pending delivery is joined rather than dropped.
         runtime
             .block_on(client.record(&envelope))
             .expect("the record resolves");
@@ -1004,9 +879,6 @@ impl Sent {
     }
 }
 
-/// The corpus masks four host-dependent values, so a comparison substitutes
-/// what this host answers before comparing: `{arch}` stands for the machine
-/// name the host reports, which Windows spells `amd64` for `x86_64`.
 fn unmask(value: &Value) -> Value {
     let Some(text) = value.as_str() else {
         return value.clone();
@@ -1031,7 +903,6 @@ fn unmask_map(value: &Value) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// The wire type of one property, named as `type_name` in the capture names it.
 fn type_name(value: &Value) -> String {
     match value {
         Value::Null => "null",
@@ -1054,9 +925,6 @@ fn sorted_keys(value: &Value) -> Vec<String> {
     keys
 }
 
-/// Payload keys whose value is a clock reading or a generated identifier, which
-/// the capture records as a type marker rather than a value. Named as
-/// `VOLATILE_KEYS` in the capture names them.
 const VOLATILE_KEYS: [&str; 5] = [
     "recording_duration_ms",
     "transcription_duration_ms",
@@ -1065,10 +933,6 @@ const VOLATILE_KEYS: [&str; 5] = [
     "read_aloud_session_id",
 ];
 
-/// The record this build raises for one reference event name, built with the
-/// inputs the capture drove the reference's own sender with.
-///
-/// Every name the corpus carries is answered here.
 fn port_record(event: &str) -> Option<TelemetryRecord> {
     let picker = || records::ProjectPicker {
         shown: true,
@@ -1244,9 +1108,6 @@ fn port_record(event: &str) -> Option<TelemetryRecord> {
     })
 }
 
-/// The properties one event of this build puts on the wire, measured the way
-/// the capture measured the reference's: the census the envelope merges is
-/// removed, so what is left is what the sender itself decided.
 fn port_payload(event: &str) -> Option<Map<String, Value>> {
     let record = port_record(event)?;
     let context = oracle_context();
@@ -1275,8 +1136,6 @@ fn port_payload_keys(event: &str) -> Option<Vec<String>> {
     Some(sorted_keys(&Value::Object(port_payload(event)?)))
 }
 
-/// The value types this build reports for one event, which is the half of a
-/// payload contract a key set cannot carry.
 fn port_payload_types(event: &str) -> Option<BTreeMap<String, String>> {
     Some(
         port_payload(event)?
@@ -1286,14 +1145,9 @@ fn port_payload_types(event: &str) -> Option<BTreeMap<String, String>> {
     )
 }
 
-/// Whether this build correlates one event with the request it belongs to.
 fn port_payload_correlated(event: &str) -> Option<bool> {
     Some(port_record(event)?.correlates_last_request())
 }
-
-// --------------------------------------------------------------------------
-// The families
-// --------------------------------------------------------------------------
 
 fn run_constants(constants: &Constants, report: &mut Report) {
     let case = "declared";
@@ -1408,22 +1262,12 @@ fn run_constants(constants: &Constants, report: &mut Report) {
     run_vocabularies(&constants.vocabularies, report);
 }
 
-/// The reference ships its crash reporter dormant: both DSNs are `None` at the
-/// pin, so `sentry_sdk.init(dsn=None)` never initializes and `init_sentry`
-/// always answers `False` (`vibe/observability/sentry.py:15-16,177-209`). This
-/// port initializes no crash reporter at all, which conforms exactly while the
-/// reference stays dormant and stops conforming the moment it sets a DSN, which
-/// is what makes the divergence `docs/parity.md` records a measured one rather
-/// than a reading.
 fn run_sentry_constants(sentry: &Value, report: &mut Report) {
     for (field, configured) in flatten(sentry) {
         report.check("constants", "sentry", &field, &configured, &json!(false));
     }
 }
 
-/// Every tracing constant, read off the module that declares it. Flattened
-/// rather than enumerated field by field, so a key the reference adds arrives
-/// here with no counterpart and fails by name instead of passing unread.
 fn run_tracing_constants(tracing: &Value, report: &mut Report) {
     let declared = BTreeMap::from([
         ("agentName", AGENT_NAME),
@@ -1531,8 +1375,6 @@ fn run_logging_constants(logging: &Value, report: &mut Report) {
     }
 }
 
-/// A nested constant table as `(pointer, value)` pairs, so one comparison is
-/// reported per leaf rather than one per table.
 fn flatten(value: &Value) -> Vec<(String, Value)> {
     let mut flattened = Vec::new();
     let mut pending = vec![(String::new(), value.clone())];
@@ -1633,8 +1475,6 @@ fn run_vocabularies(vocabularies: &Vocabularies, report: &mut Report) {
             .collect::<Vec<String>>(),
     );
 
-    // The census fields are read off a fully populated one, which is the only
-    // way an optional field is observable at all.
     let populated = TelemetryContext {
         launch: Some(oracle_launch(Some("ghostty"))),
         parent_session_id: Some("oracle-parent-session".to_owned()),
@@ -1720,8 +1560,6 @@ fn run_vocabularies(vocabularies: &Vocabularies, report: &mut Report) {
     );
 }
 
-/// The wire values a closed vocabulary publishes, in its declaration order,
-/// which is the order the capture records it in.
 fn labels<T: Copy>(variants: &[T], label: impl Fn(T) -> &'static str) -> Vec<String> {
     variants
         .iter()
@@ -1729,8 +1567,6 @@ fn labels<T: Copy>(variants: &[T], label: impl Fn(T) -> &'static str) -> Vec<Str
         .collect()
 }
 
-/// The serialized names of an enum's variants, sorted, which is the vocabulary a
-/// wire value is drawn from.
 fn serde_variants<T: serde::Serialize>(variants: &[T]) -> Vec<String> {
     let mut names = variants
         .iter()
@@ -1745,9 +1581,6 @@ fn serde_variants<T: serde::Serialize>(variants: &[T]) -> Vec<String> {
     names
 }
 
-/// The payload and the correlation identifier the capture sent one case with.
-/// The two named cases are the caller-override and the empty-identifier
-/// probes; every other case sends the startup duration the reference sends.
 fn envelope_inputs(case: &str) -> (Map<String, Value>, Option<&'static str>) {
     match case {
         "caller-properties-win-over-metadata" => (
@@ -1786,17 +1619,12 @@ fn run_envelope(corpus: &Corpus, report: &mut Report) {
             .get(entry.configuration.as_str())
             .unwrap_or_else(|| panic!("`{}` names a declared document", entry.case));
         let case = entry.case.as_str();
-        // The capture validated the document on its own, so the provider table
-        // both sides resolve over is the document's own rather than one the
-        // shipped defaults filled in.
         let table = document
             .parse::<toml::Table>()
             .unwrap_or_else(|error| panic!("`{case}` parses: {error}"));
         let (payload, correlation) = envelope_inputs(case);
         let sent = Sent::drive(&table, payload, correlation);
 
-        // The gate, read twice: through the store a running binary loads, and
-        // through the resolution the client performs on every send.
         report.check(
             "envelope",
             "enabled",
@@ -1828,8 +1656,6 @@ fn run_envelope(corpus: &Corpus, report: &mut Report) {
             &entry.sent,
             &sent.request.is_some(),
         );
-        // The reference's `aclose` gathers the pending task before closing the
-        // client; this replay awaits the delivery future for the same reason.
         report.check("envelope", "flushed", case, &entry.flushed, &true);
         report.check(
             "envelope",
@@ -1961,9 +1787,6 @@ fn run_envelope(corpus: &Corpus, report: &mut Report) {
     }
 }
 
-/// The inputs the capture built one metadata case from, named by the case.
-/// A case this table does not know fails the replay rather than being measured
-/// against inputs it was not captured with.
 fn metadata_inputs(scenario: &str) -> Option<(TelemetryContext, Option<&'static str>)> {
     let session = Some("oracle-session");
     let parent = Some("oracle-parent-session".to_owned());
@@ -2087,7 +1910,6 @@ fn run_base_metadata(corpus: &Corpus, report: &mut Report) {
     }
 }
 
-/// The images and the image support one attachment case was captured with.
 fn attachment_inputs(case: &str) -> Option<usize> {
     match case {
         "no-message" | "no-images" => Some(0),
@@ -2150,9 +1972,6 @@ fn run_event_payloads(corpus: &Corpus, report: &mut Report) {
             &entry.property_keys,
             port_payload_keys(&entry.event).as_ref(),
         );
-        // The two call-site events are read from the reference's source rather
-        // than driven, so the capture recorded no types for them and there is
-        // nothing to compare beyond the key set.
         if let Some(types) = entry.property_types.as_ref() {
             report.check_absent(
                 "eventPayloads",
@@ -2172,7 +1991,6 @@ fn run_event_payloads(corpus: &Corpus, report: &mut Report) {
     }
 }
 
-/// The captured type map, as the map this build is compared against.
 fn declared_types(types: &Value) -> BTreeMap<String, String> {
     types
         .as_object()
@@ -2187,9 +2005,6 @@ fn declared_types(types: &Value) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-/// The three tracing keys a setup case writes over its document, the way the
-/// capture writes them: the document's own `enable_telemetry` line is dropped
-/// and the case's own three keys are written above what is left.
 fn setup_document(document: &str, telemetry: bool, otel: bool, endpoint: &str) -> toml::Table {
     let body = document
         .lines()
@@ -2204,9 +2019,6 @@ fn setup_document(document: &str, telemetry: bool, otel: bool, endpoint: &str) -
     .expect("the setup document parses")
 }
 
-/// The exporter resolution and the two-key gate, read where a starting binary
-/// reads them: [`build_span_exporter_config`] for the endpoint and the header
-/// set, and [`setup_tracing`] for whether a provider ends up installed.
 fn run_exporter_config(corpus: &Corpus, report: &mut Report) {
     let documents = corpus
         .documents
@@ -2309,8 +2121,6 @@ fn run_exporter_config(corpus: &Corpus, report: &mut Report) {
     }
 }
 
-/// One span as this build produced it, in the shape the capture recorded the
-/// reference's.
 #[derive(Debug, Default)]
 struct PortSpan {
     name: Option<String>,
@@ -2323,7 +2133,6 @@ struct PortSpan {
 }
 
 impl PortSpan {
-    /// A span the collector received, which is a span that was recorded.
     fn exported(span: &SpanData) -> Self {
         let mut attributes = Map::new();
         for attribute in &span.attributes {
@@ -2350,8 +2159,6 @@ impl PortSpan {
         }
     }
 
-    /// A span no provider recorded, which is what a build with tracing off
-    /// produces and the reference's `INVALID_SPAN` answers.
     fn unrecorded() -> Self {
         Self {
             attributes: Value::Object(Map::new()),
@@ -2360,8 +2167,6 @@ impl PortSpan {
     }
 }
 
-/// An attribute value as the corpus records it. The reference records a tuple as
-/// a list, so an array lands as one here too.
 fn attribute_value(value: &opentelemetry::Value) -> Value {
     match value {
         opentelemetry::Value::Bool(value) => json!(value),
@@ -2381,8 +2186,6 @@ fn attribute_value(value: &opentelemetry::Value) -> Value {
     }
 }
 
-/// A message recorded by its length and its SHA-256, never by its content, the
-/// way the capture records every reference-authored string.
 fn digest(value: &str) -> Value {
     use sha2::Digest as _;
 
@@ -2394,9 +2197,6 @@ fn digest(value: &str) -> Value {
     })
 }
 
-/// A failure with no backend behind it. The class name is what the reference's
-/// model-call status quotes, so the fixture is named after the exception the
-/// capture raised.
 #[derive(Debug)]
 struct OracleRuntimeError {
     message: &'static str,
@@ -2419,8 +2219,6 @@ impl TracedError for OracleRuntimeError {
     }
 }
 
-/// The backend failure the capture raised, whose provider and status are what
-/// the status description quotes.
 #[derive(Debug)]
 struct OracleBackendError {
     status: Option<i64>,
@@ -2447,10 +2245,6 @@ impl TracedError for OracleBackendError {
 
 type OracleResult = Result<(), OracleRuntimeError>;
 
-/// The scripted span run the capture drove, opened here through the same four
-/// families. Every case drains the collector, so the spans one case exported are
-/// compared against the entries the corpus records for it, in the order they
-/// ended: a child before the parent it ran inside.
 async fn port_spans() -> Vec<(String, PortSpan)> {
     let harness = tracing_harness::Harness::install();
     let mut produced: Vec<(String, PortSpan)> = Vec::new();
@@ -2609,8 +2403,6 @@ async fn port_spans() -> Vec<(String, PortSpan)> {
     drain("tool-span-raising-an-unhandled-exception", &harness);
 
     drop(harness);
-    // The never-raise policy, measured where no provider is installed at all:
-    // the body still runs and the span it runs under is not recording.
     let recording: Result<bool, OracleRuntimeError> = agent_span(
         AgentSpan {
             model: Some("oracle-model"),
@@ -2722,9 +2514,6 @@ fn run_provider_names(corpus: &Corpus, report: &mut Report) {
     }
 }
 
-/// The two attribute sets the capture carried into each mode. Every value is
-/// authored here, so what is compared is which key kept its value and which one
-/// lost it, never a credential.
 fn redaction_set(name: &str) -> Vec<opentelemetry::KeyValue> {
     match name {
         "content-attributes" => vec![
@@ -2764,8 +2553,6 @@ fn redaction_set(name: &str) -> Vec<opentelemetry::KeyValue> {
     }
 }
 
-/// What one redaction case exported: the keys that survived, the ones whose
-/// value is unchanged, and the four sets the capture derives from them.
 struct Redacted {
     span_name: String,
     surviving: Vec<String>,
@@ -2881,9 +2668,6 @@ fn run_redaction(corpus: &Corpus, report: &mut Report) {
     }
 }
 
-/// The line this build writes for one record, with the clock and the process
-/// identifiers replaced the way the capture replaces them, so what is compared
-/// is the format rather than one run of it.
 fn port_log_line(level: LogLevel, message: &str, exception: Option<&str>) -> String {
     let (ppid, pid) = process_identifiers();
     let line = format_log_line(UtcTimestamp::now(), ppid, pid, level, message, exception);
@@ -2912,9 +2696,6 @@ fn run_log_format(corpus: &Corpus, report: &mut Report) {
     for entry in &corpus.log_format {
         let level = LogLevel::parse(&entry.level).unwrap_or_default();
         let exception = entry.has_exception.then_some(EXCEPTION_TEXT);
-        // The traceback is machine-dependent, so the capture recorded the line
-        // up to the message and the shape of what follows it. The same line
-        // written without one is that head.
         let head = port_log_line(level, &entry.message, None);
         let tail = port_log_line(level, &entry.message, exception)
             .strip_prefix(head.as_str())
@@ -2952,8 +2733,6 @@ fn run_log_format(corpus: &Corpus, report: &mut Report) {
 fn run_log_encoding(corpus: &Corpus, report: &mut Report) {
     for (index, entry) in corpus.log_encoding.iter().enumerate() {
         let case = format!("message-{index}");
-        // A record the capture encoded is compared in both directions; one it
-        // only decoded carries no input, and the encoded text is the input.
         if let Some(input) = entry.input.as_deref() {
             report.check(
                 "logEncoding",
@@ -3037,9 +2816,6 @@ fn run_log_parse(corpus: &Corpus, report: &mut Report) {
     }
 }
 
-/// The file every pagination case is read from, authored the way the capture
-/// authors it: twelve records, a line no pattern matches before the fourth from
-/// the end, and a blank one before the ninth.
 fn pagination_file(enclosure: &Path) -> PathBuf {
     let mut lines = Vec::new();
     for index in 0..12 {
@@ -3062,8 +2838,6 @@ fn run_log_pagination(corpus: &Corpus, report: &mut Report) {
     let populated = pagination_file(enclosure.path());
     for entry in &corpus.log_pagination {
         let case = entry.case.as_str();
-        // The shrink case drives the reference's polling watcher, which never
-        // starts at the pin and has no counterpart here; the ledger names it.
         let page = match case {
             "file-shrank-between-polls" => None,
             "file-absent" => Some(
@@ -3130,8 +2904,6 @@ fn run_log_pagination(corpus: &Corpus, report: &mut Report) {
     }
 }
 
-/// The environment each `logConfig` case resolves under, named the way the
-/// capture names it.
 fn log_config_environment(case: &str) -> BTreeMap<String, String> {
     let pairs: &[(&str, &str)] = match case {
         "level-debug" => &[("LOG_LEVEL", "DEBUG")],
@@ -3162,8 +2934,6 @@ fn run_log_config(corpus: &Corpus, report: &mut Report) {
             .join(index.to_string())
             .join("logs")
             .join("vibe.log");
-        // The directory is made before the ceiling is read, so the refused case
-        // still leaves it behind, which is what the capture recorded.
         let installed = install_once(&path, &read);
         let settings = installed.as_ref().ok().map(FileLog::settings);
         report.check(
@@ -3208,9 +2978,6 @@ fn run_log_config(corpus: &Corpus, report: &mut Report) {
             &entry.encoding,
             &settings.map(|_| ENCODING.to_owned()),
         );
-        // The reference attaches one handler and returns on the second call.
-        // This port installs one file per process, so the second resolution
-        // answers the first one's settings rather than a second sink.
         report.check(
             "logConfig",
             "duplicateGuarded",
@@ -3224,12 +2991,6 @@ fn run_log_config(corpus: &Corpus, report: &mut Report) {
     }
 }
 
-/// What [`init_file_logging`] would install for one path, resolved without
-/// touching the process-wide installation the binaries own.
-///
-/// The global is a `OnceLock`, so a replay driving eleven cases through it
-/// would measure the first one eleven times. The steps are the same ones in the
-/// same order: the directory, then the settings, then a file that opens.
 fn install_once(
     path: &Path,
     read: &dyn Fn(&str) -> Option<String>,
@@ -3252,13 +3013,6 @@ fn install_once(
     Ok(FileLog::new(path, settings))
 }
 
-// --------------------------------------------------------------------------
-// The tests
-// --------------------------------------------------------------------------
-
-/// The corpus declares exactly the families this replay reads. A family the
-/// capture adds without a reader here fails by name rather than passing unread,
-/// which is the way a corpus silently outgrows its runner.
 #[test]
 fn every_declared_family_has_a_reader() {
     let path = repo_root().join(CORPUS_RELATIVE);
@@ -3280,8 +3034,6 @@ fn every_declared_family_has_a_reader() {
     );
 }
 
-/// The corpus is a corpus of documents, and every configuration case names one
-/// of them. A case with no document would compare this build against nothing.
 #[test]
 fn every_configuration_case_names_a_declared_document() {
     let corpus = corpus();
@@ -3309,9 +3061,6 @@ fn every_configuration_case_names_a_declared_document() {
     }
 }
 
-/// The corpus is the vocabulary this build is measured against, so an event name
-/// this build publishes has to appear in it. A name added here without a corpus
-/// entry would ship unmeasured.
 #[test]
 fn every_event_this_build_publishes_has_a_corpus_entry() {
     let corpus = corpus();
@@ -3368,9 +3117,6 @@ fn every_event_this_build_publishes_has_a_corpus_entry() {
 fn the_committed_corpus_replays_against_this_port() {
     crate::parity::manifest::assert_corpus("crates/vibe-core/tests/telemetry/corpus.json");
     let corpus = corpus();
-    // The tracer provider is process-global, so the three families that install
-    // one hold the tracing lock for the whole replay rather than racing the
-    // module's own tests for it.
     let _exclusive = tracing_harness::exclusive();
     let produced = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -3408,9 +3154,6 @@ fn the_committed_corpus_replays_against_this_port() {
     );
 }
 
-/// The corpus is only an oracle for as long as it still describes the pinned
-/// reference. This probe recaptures it where the checkout is present and on the
-/// pin, and skips everywhere else naming the pin and the way back.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     let Some(root) = pinned_reference("telemetry") else {

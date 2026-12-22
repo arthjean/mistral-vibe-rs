@@ -1,35 +1,3 @@
-//! Differential oracle for configuration layer composition.
-//!
-//! The Python reference is the authority on how two layer documents combine.
-//! `scripts/parity/config_surface.py` drives its `ConfigBuilder` merge over a
-//! set of synthetic layer stacks and records, per scenario, the merged document
-//! it produces plus the census of every field it declares. This module replays
-//! that corpus against [`LayeredConfig::load`].
-//!
-//! The corpus is committed, unlike the tool-surface one: it carries field names,
-//! merge strategies, merge keys, editor kinds and values authored for the
-//! capture, and no reference-authored description text, which is what `NOTICE`
-//! forbids shipping. Replay therefore runs unconditionally; only the live probe
-//! that recaptures from the pinned checkout skips when it is absent.
-//!
-//! Three families are replayed. `scenarios` records what `ConfigBuilder`
-//! *merges*, and is compared against a stack composed without the shipped
-//! defaults. `defaults` records the document `create_default_config` ships, and
-//! is compared against a load with no configuration file at all.
-//! `modelScenarios` records what the reference *validates* on top of its own
-//! default layer, because the model rules only run after the merge. The layer
-//! stack, write, environment, agent profile, dotenv, sign-in rewrite and
-//! encoding families of the same corpus are replayed by `layers_parity_tests`.
-//!
-//! One comparison is deliberately scoped: a key the reference schema does not
-//! declare is dropped by the reference merge and kept by this one, which FR-04
-//! requires. The corpus records those keys so the divergence is proved rather
-//! than assumed.
-//!
-//! Every other difference is collected pointer by pointer and must be named by
-//! a ledger below, scoped to its case and pointer: a difference no entry names
-//! fails the replay, and so does an entry whose difference stopped reproducing.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -52,22 +20,11 @@ use crate::redaction::is_sensitive_key;
 
 const CAPTURE_SCRIPT: &str = "scripts/parity/config_surface.py";
 const CORPUS_RELATIVE: &str = "tests/config-surface/corpus.json";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 7;
-/// The corpus as the manifest lists it, which every typed ledger here is
-/// checked against.
 pub(super) const LISTED: &str = "crates/vibe-core/tests/config-surface/corpus.json";
-/// The scenario floor this epic commits to.
 const MINIMUM_SCENARIOS: usize = 24;
-/// What the capture writes where the vibe home is machine-dependent.
 const VIBE_HOME_PLACEHOLDER: &str = "{vibe_home}";
 
-/// Reference fields this port does not declare, each with the reason. Each
-/// counts as an unmeasured field in the census figures: an open gap of row 30.
-///
-/// The replay fails on any field the reference adds without an entry here,
-/// and an entry whose field becomes declared fails it as stale.
 const UNDECLARED_FIELDS: &[(&str, &str)] = &[
     ("agent_max_output_tokens", ADDED_AT_V3),
     ("api_stream_idle_timeout", ADDED_AT_V3),
@@ -100,15 +57,9 @@ const UNDECLARED_FIELDS: &[(&str, &str)] = &[
     ("title_prompt_id", ADDED_AT_V3),
 ];
 
-/// Why the fields the v3 re-pin found are undeclared.
 const ADDED_AT_V3: &str = "declared by the reference since v3.0.0 (`vibe/core/config/vibe_schema.py` \
                            at `c96a6db`); this port has no counterpart yet";
 
-/// Reference fields that replaced an older name, as `(field, former name,
-/// reason)`. Each must be proved by a `migrations` case in which the
-/// reference migration moves a value from the former name to the field, and
-/// counts in the census like an undeclared field until this port declares
-/// it. It fails as stale when the corpus stops recording the move.
 const RENAMED_FIELDS: &[(&str, &str, &str)] = &[(
     "worktree_copy_on_write",
     "experimental_worktree_copy_on_write",
@@ -117,24 +68,10 @@ const RENAMED_FIELDS: &[(&str, &str, &str)] = &[(
      older value across. This port declares neither name",
 )];
 
-/// The sentinel v2.24.0 ships for `active_model`, meaning "not pinned": both
-/// implementations now carry it in the document they ship and resolve it when
-/// the alias is read, so this constant describes the shipped document rather
-/// than a divergence from it.
 const UNPINNED_ACTIVE_MODEL: &str = "";
 
-/// What the sentinel resolves to when no routed default is configured, which is
-/// the alias this port used to pin outright. Unpinning `active_model` must not
-/// move the model an installation actually runs on, and this is the constant
-/// that holds it still.
 const PINNED_ACTIVE_MODEL: &str = "mistral-medium-3.5";
 
-/// Registry fields the reference no longer declares, each with the reason:
-/// removed upstream, and still declared here.
-///
-/// The census fails on a registry field with no corpus entry; an entry here
-/// names one the reference withdrew and this port still declares. It fails as
-/// stale when the registry drops the field or the reference declares it again.
 const WITHDRAWN_FIELDS: &[(&str, &str)] = &[
     (
         "tool_paths",
@@ -150,27 +87,10 @@ const WITHDRAWN_FIELDS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Fields both sides declare with different merge strategies, as
-/// `(field, reference strategy, port strategy, reason)`.
-///
-/// An entry fails as stale when the two strategies agree again, and fails when
-/// either side moves to a third strategy.
-///
-/// It keeps its own tuple form rather than a `replay.rs` entry kind: an entry
-/// there admits differences at JSON pointers of a recorded observation,
-/// while this one pins a pair of named merge strategies the replay compares
-/// field by field, which no pointer, value admission or count expresses.
 const STRATEGY_DIVERGENCES: &[(&str, &str, &str, &str)] = &[];
 
-/// Strategies a reference field adopts that this port does not implement, each
-/// with the reason. An entry fails as stale when no reference field uses the
-/// strategy any more or the port implements it.
 const UNIMPLEMENTED_STRATEGIES: &[(&str, &str)] = &[];
 
-/// Pointers at which the document this port ships diverges from the reference
-/// default document, under the scenario `defaults`. A key the port ships and
-/// the reference does not is named at its own pointer.
-/// Why a v3 model difference stands, shared by the entries it explains.
 const LOCAL_WITHDRAWN: &str = "v3.0.0 withdrew the `local` default model (`_migrate_removed_local`, \
                                `vibe/core/config/_migration.py`); this port still ships it, so it \
                                lists, selects and resolves an alias the reference no longer has";
@@ -197,9 +117,6 @@ const EMPTY_ALLOWLIST: &str = "the admin allowlist names only the withdrawn `loc
                                the v3 reference refuses a stack it leaves without a model; this port, \
                                which still ships `local`, accepts it";
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[
     Note {
         scenarios: &["defaults"],
@@ -382,24 +299,15 @@ const DEBT_NOTES: &[Note] = &[
     },
 ];
 
-/// Settings rows the two sides list differently, under the scenario
-/// `settingsOrder`, each at `/<row>`: a row only one side lists. The rows both
-/// list are compared for their order.
-/// Why a row this port lists is absent from the reference listing.
 const DEPRECATED_ROW: &str = "v3 marks the field deprecated, and `config/fields/read` skips a \
                               deprecated field (`vibe/app_server/_config_introspect.py`); this \
                               port still lists it";
 
-/// Pointers at which a field migration leaves another document, or another
-/// verdict on whether it changed anything, than the reference migration.
-/// Why a field migration differs.
 const RENAME_MIGRATION: &str = "this port has no `_migrate_renamed_worktree_copy_on_write`, so a \
                                 document written with the former name keeps it";
 const TOOL_PATHS_MIGRATION: &str = "this port has no `_migrate_removed_tool_paths`, so an older \
                                     document keeps the withdrawn path list";
 
-/// One divergence a replay observed: the case, the pointer, and both values
-/// rendered with sensitive values redacted.
 #[derive(Debug)]
 pub(super) struct Observed {
     pub(super) case: String,
@@ -408,21 +316,14 @@ pub(super) struct Observed {
     pub(super) port: String,
 }
 
-/// What a typed ledger made of one family's divergences.
 #[derive(Debug, Default)]
 pub(super) struct Settled {
-    /// Differences an accepted divergence covers.
     accepted: usize,
-    /// Differences an open gap covers.
     gaps: usize,
-    /// The cases at least one gap covers a difference of.
     gapped_cases: BTreeSet<String>,
 }
 
 impl Settled {
-    /// The family's figures over `total` cases, `conformant` of which replayed
-    /// without a difference: a case that differs only where an accepted
-    /// divergence says it may is accepted, one a gap covers is not.
     pub(super) fn figures(&self, conformant: usize, total: usize) -> Figures {
         let differing = total.saturating_sub(conformant);
         Figures {
@@ -436,12 +337,6 @@ impl Settled {
     }
 }
 
-/// Settles every observed divergence of one family against `ledger`, the
-/// first entry that covers one accounting for it, then against the measured
-/// debt `heading` keeps over the corpus (`crate::parity::debt`). Fails on a
-/// divergence neither covers, on an entry that covers another number of
-/// divergences than it declares, on an entry `assert_ledger` finds unsound,
-/// and on a debt group that moved.
 pub(super) fn reconcile(
     family: &str,
     heading: &str,
@@ -504,7 +399,6 @@ pub(super) fn reconcile(
     settled
 }
 
-/// A ledger as a lookup, so a divergence is named once and read by name.
 fn ledger(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
     entries
         .iter()
@@ -524,14 +418,9 @@ struct Corpus {
     defaults: Defaults,
     scenarios: Vec<Scenario>,
     model_scenarios: Vec<ModelScenario>,
-    /// The rows `config/fields/read` lists over the shipped defaults, in order.
     settings_order: Vec<String>,
-    /// Replayed by `mcp_parity_tests`, which reads the same file through its
-    /// own view; named here because the corpus denies unknown fields.
     #[expect(dead_code, reason = "the MCP section is replayed by its own module")]
     mcp: JsonValue,
-    /// The layer stack, environment, agent profile, dotenv and sign-in
-    /// families, replayed by `layers_parity_tests` through its own view.
     #[expect(dead_code, reason = "replayed by `layers_parity_tests`")]
     stack: JsonValue,
     #[expect(dead_code, reason = "replayed by `layers_parity_tests`")]
@@ -544,12 +433,9 @@ struct Corpus {
     origin_rewrite: JsonValue,
     #[expect(dead_code, reason = "replayed by `layers_parity_tests`")]
     encoding: JsonValue,
-    /// Documents an older client wrote, and what the reference migration
-    /// leaves of each.
     migrations: Vec<MigrationCase>,
 }
 
-/// One document an older client wrote, as the reference migration left it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MigrationCase {
@@ -566,40 +452,24 @@ struct Defaults {
     tool_names: Vec<String>,
 }
 
-/// What the reference validated one model stack to. Every field but the name,
-/// the layers and the verdict is absent when validation refused the stack.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ModelScenario {
     name: String,
     layers: Vec<ScenarioLayer>,
-    /// Whether validation refused the stack, as a vision model that cannot
-    /// read images or names an unknown provider is refused.
     rejected: bool,
     active_model: Option<String>,
     models: Option<Map<String, JsonValue>>,
-    /// The validated `compaction_model`, or `null` where the document declares
-    /// none. It is a `ModelConfig` like every entry of `models`, so it carries
-    /// the same alias rule and the same per-entry defaults.
     compaction_model: Option<JsonValue>,
     vision_model: Option<JsonValue>,
     routed_extra_models: Option<Vec<JsonValue>>,
-    /// The aliases the allowlist leaves selectable, in the order the reference
-    /// lists them.
     available_models: Option<Vec<String>>,
     default_model_alias: Option<String>,
     active_model_alias: Option<String>,
     validation_warnings: Option<usize>,
-    /// The validated `routed_model_config`, a field of its own beside the copy
-    /// injected into `models`.
     routed_model_config: Option<JsonValue>,
-    /// The alias a compaction runs on, reference `get_compaction_model`.
     compaction_model_alias: Option<String>,
-    /// Per `[utility_models]` key, the alias reference `get_utility_model`
-    /// resolves, or `null` for automatic selection.
     utility_models: Option<BTreeMap<String, Option<String>>>,
-    /// The `config/fields/read` rows some layer above the defaults sets, and
-    /// the two read off the active model, without their prose.
     fields: Option<Vec<JsonValue>>,
 }
 
@@ -719,9 +589,6 @@ fn every_reference_field_is_declared_with_the_strategy_the_reference_uses() {
             "field `{}` disagrees with the reference popular set",
             field.name
         );
-        // `theme` is the one deliberate kind divergence: the reference types it
-        // as free text, this port as a choice over the theme catalog it ships,
-        // so the settings screen can offer a picker rather than a text field.
         if field.name == "theme" {
             assert_eq!(field.kind, "str");
             assert_eq!(spec.kind.as_str(), "enum");
@@ -795,10 +662,6 @@ fn every_reference_field_is_declared_with_the_strategy_the_reference_uses() {
         .filter(|spec| spec.local)
         .map(|spec| spec.name)
         .collect::<Vec<_>>();
-    // A field added to the registry without a corpus entry is the regression
-    // this gate exists for: it is either a reference field the corpus predates,
-    // which means recapturing, or a local one, which means declaring it as such
-    // and recording the divergence. Either way the field is named.
     let known = corpus
         .fields
         .iter()
@@ -820,9 +683,6 @@ fn every_reference_field_is_declared_with_the_strategy_the_reference_uses() {
         ["thinking", "proxy", "tls_ca_path", "dotenv_path"],
         "the locally declared key set changed; record the divergence in the PRD"
     );
-    // The numerator is the reference field set minus what the ledger still
-    // records as undeclared, so the count `docs/parity.md` quotes moves when the
-    // ledger does instead of restating the denominator twice.
     let undeclared = corpus
         .fields
         .iter()
@@ -843,7 +703,6 @@ fn every_reference_field_is_declared_with_the_strategy_the_reference_uses() {
         retired.len(),
         &corpus.reference.commit[..12]
     );
-    // A reference field this port does not declare is an open gap.
     assert_figures(
         "config surface parity (fields):",
         "crates/vibe-core/tests/config-surface/corpus.json",
@@ -859,8 +718,6 @@ fn every_reference_field_is_declared_with_the_strategy_the_reference_uses() {
     );
 }
 
-/// Whether the reference migration, in `case`, moved the value `former` held
-/// to `field` and dropped `former`.
 fn moves_a_value(case: &MigrationCase, former: &str, field: &str) -> bool {
     let Ok(written) = case.toml.parse::<Table>() else {
         return false;
@@ -873,8 +730,6 @@ fn moves_a_value(case: &MigrationCase, former: &str, field: &str) -> bool {
         && case.migrated.get(field) == serde_json::to_value(value).ok().as_ref()
 }
 
-/// The shipped defaults are the reference defaults, proved through the real
-/// load rather than by inspecting the declaration.
 #[test]
 fn a_load_with_no_configuration_file_composes_the_reference_default_document() {
     let corpus = corpus();
@@ -897,9 +752,6 @@ fn a_load_with_no_configuration_file_composes_the_reference_default_document() {
     let mut unpinned_observed = false;
     let mut observed = Vec::new();
     for (key, expected) in &corpus.defaults.document {
-        // The unpinned sentinel reaches the document unchanged on both sides,
-        // and the alias it resolves to is asserted beside it: unpinning the key
-        // must leave the model an installation runs on exactly where it was.
         if key == "active_model" && expected.as_str() == Some(UNPINNED_ACTIVE_MODEL) {
             assert_eq!(
                 actual.get(key).and_then(JsonValue::as_str),
@@ -914,9 +766,6 @@ fn a_load_with_no_configuration_file_composes_the_reference_default_document() {
             unpinned_observed = true;
             continue;
         }
-        // A field the reference declares and this port does not cannot appear
-        // in a document this port composes; the census test above is what names
-        // the gap, and this loop would report it a second time.
         if recorded.contains_key(key.as_str())
             || RENAMED_FIELDS.iter().any(|(field, ..)| field == key)
         {
@@ -926,8 +775,6 @@ fn a_load_with_no_configuration_file_composes_the_reference_default_document() {
             );
             continue;
         }
-        // The reference serializes models as a list on write and reads them
-        // back keyed by alias; the effective document carries the read form.
         let expected = if key == "models" {
             models_by_alias(expected)
         } else {
@@ -936,9 +783,6 @@ fn a_load_with_no_configuration_file_composes_the_reference_default_document() {
         let Some(found) = actual.get(key) else {
             panic!("`{key}` is missing from the shipped default document");
         };
-        // A default the load absolutizes is rendered with the host's path
-        // separator, where the capture ran on the reference's. The two describe
-        // the same directory, so they are compared separator-insensitively.
         let expected = with_posix_separators(&expected);
         let found = with_posix_separators(found);
         observe(
@@ -949,9 +793,6 @@ fn a_load_with_no_configuration_file_composes_the_reference_default_document() {
             &mut observed,
         );
     }
-    // A key the port ships and the reference does not is a divergence at its
-    // own pointer. A field the reference withdrew still ships here, and the
-    // census test is what records it; this check would report it a second time.
     let retired = ledger(WITHDRAWN_FIELDS);
     for (key, value) in actual
         .as_object()
@@ -981,8 +822,6 @@ fn a_load_with_no_configuration_file_composes_the_reference_default_document() {
     );
     assert!(snapshot.validation_warnings.is_empty());
 
-    // `tools` is compared for shape only: both implementations fill it from
-    // their own tool discovery, so only the reference's key set is recorded.
     assert!(
         !corpus.defaults.tool_names.is_empty(),
         "the reference default document carries no discovered tool"
@@ -993,9 +832,6 @@ fn a_load_with_no_configuration_file_composes_the_reference_default_document() {
     );
 }
 
-/// The settings rows that carry an observation, as the capture keeps them:
-/// every row some layer above the defaults sets, without its prose, and the two
-/// read off the active model with their values.
 fn settings_rows(snapshot: &ConfigSnapshot) -> Vec<JsonValue> {
     const MODEL_SCOPED: [&str; 2] = ["auto_compact_threshold", "max_context_length"];
     introspect::describe_fields(snapshot)
@@ -1026,7 +862,6 @@ fn settings_rows(snapshot: &ConfigSnapshot) -> Vec<JsonValue> {
         .collect()
 }
 
-/// Settings rows keyed by name, so a divergence names the row it lies in.
 fn settings_rows_by_name(rows: Vec<JsonValue>) -> JsonValue {
     JsonValue::Object(
         rows.into_iter()
@@ -1038,8 +873,6 @@ fn settings_rows_by_name(rows: Vec<JsonValue>) -> JsonValue {
     )
 }
 
-/// `config/fields/read` lists the same rows in the same order: every published
-/// field the settings screen offers, then the active model's context window.
 #[test]
 fn the_settings_rows_are_listed_in_the_reference_order() {
     let corpus = corpus();
@@ -1055,15 +888,11 @@ fn the_settings_rows_are_listed_in_the_reference_order() {
     )
     .load()
     .expect("the shipped defaults load on their own");
-    // The four keys only this port declares are published like any other; the
-    // ledger row `4 configuration keys with no upstream counterpart` keeps them.
     let rows = introspect::describe_fields(&snapshot)
         .into_iter()
         .filter(|field| registry::field(field.name).is_none_or(|spec| !spec.local))
         .map(|field| field.name.to_owned())
         .collect::<Vec<_>>();
-    // A reference row this port does not declare is the census's to name, and
-    // a row it withdrew while this port still declares it is too.
     let unmeasured = UNDECLARED_FIELDS
         .iter()
         .map(|(name, _)| *name)
@@ -1117,13 +946,6 @@ fn the_settings_rows_are_listed_in_the_reference_order() {
     );
 }
 
-/// What reference `create_default_config` writes for a loaded document: it
-/// dumps the schema's declaration without running the model validators, and
-/// drops the unset compaction threshold on the way out (`vibe_schema.py:1119`,
-/// `models.py:563`). The load runs the validators, which resolve a threshold
-/// on every model; the document shows the one the Defaults layer declares, so
-/// that is what the projection reads, and the resolved ones are replayed by the
-/// `models-defaults-only` model scenario.
 fn as_written_by_create_default_config(effective: &Table, declared: &Table) -> JsonValue {
     let mut document = serde_json::to_value(effective).expect("effective serializes");
     let unset = JsonValue::from(registry::UNSET_AUTO_COMPACT_THRESHOLD);
@@ -1166,8 +988,6 @@ fn as_written_by_create_default_config(effective: &Table, declared: &Table) -> J
     document
 }
 
-/// Reads the persisted list form the corpus records into the alias-keyed map
-/// the merge composes, as the reference does when it reads a layer back.
 fn models_by_alias(models: &JsonValue) -> JsonValue {
     let Some(entries) = models.as_array() else {
         return models.clone();
@@ -1187,9 +1007,6 @@ fn models_by_alias(models: &JsonValue) -> JsonValue {
     )
 }
 
-/// Rewrites backslashes as forward slashes so a path rendered by a Windows
-/// host compares equal to the same path rendered by the reference. On a POSIX
-/// host this changes nothing.
 fn with_posix_separators(value: &JsonValue) -> JsonValue {
     match value {
         JsonValue::String(text) => JsonValue::String(text.replace('\\', "/")),
@@ -1206,7 +1023,6 @@ fn with_posix_separators(value: &JsonValue) -> JsonValue {
     }
 }
 
-/// Substitutes the machine-dependent vibe home the capture wrote a placeholder for.
 fn resolve_vibe_home(value: &JsonValue, home: &Path) -> JsonValue {
     match value {
         JsonValue::String(text) if text.starts_with(VIBE_HOME_PLACEHOLDER) => {
@@ -1228,10 +1044,6 @@ fn resolve_vibe_home(value: &JsonValue, home: &Path) -> JsonValue {
     }
 }
 
-/// The model rules the reference applies once the merged document is validated:
-/// sparse entries completed from the default one, the routed and extra routed
-/// entries injected, the global and admin compaction thresholds, the allowlist,
-/// the vision model checks, and the `active_model` fallback with its warning.
 #[test]
 fn every_model_scenario_validates_to_the_document_the_reference_validates() {
     let corpus = corpus();
@@ -1258,7 +1070,6 @@ fn every_model_scenario_validates_to_the_document_the_reference_validates() {
         corpus.model_scenarios.len(),
         &corpus.reference.commit[..12]
     );
-    // Every observed divergence passed `reconcile`, so it is a recorded one.
     assert_figures(
         "config surface parity (models):",
         LISTED,
@@ -1267,11 +1078,6 @@ fn every_model_scenario_validates_to_the_document_the_reference_validates() {
     );
 }
 
-/// A `.vibe/config.toml` above the fixture, where a Windows profile keeps
-/// `%USERPROFILE%\.vibe\config.toml` above `%TEMP%`, changes no model
-/// scenario: each fixture's project sits under the directory holding its Vibe
-/// home, where the project walk stops, so the walk never leaves the fixture.
-/// The planted file is not TOML, so reaching it would reject every scenario.
 #[test]
 fn a_configuration_above_the_fixture_changes_no_model_scenario() {
     let corpus = corpus();
@@ -1294,9 +1100,6 @@ fn a_configuration_above_the_fixture_changes_no_model_scenario() {
     );
 }
 
-/// Every model scenario validated in a fixture of its own, created under
-/// `enclosure` when one is given, and whether one left `active_model`
-/// unpinned.
 fn model_observations(
     corpus: &Corpus,
     enclosure: Option<&std::path::Path>,
@@ -1309,8 +1112,6 @@ fn model_observations(
             None => tempfile::tempdir(),
         }
         .expect("temporary root");
-        // The project sits beside the Vibe home, under the directory the
-        // project walk stops at, so no file above the fixture is a layer.
         let home = temporary.path().join("home/.vibe");
         let project = temporary.path().join("home/project");
         fs::create_dir_all(&home).expect("home directory");
@@ -1327,7 +1128,6 @@ fn model_observations(
             let document = layer.toml.parse::<Table>().unwrap_or_else(|error| {
                 panic!("{}: layer `{}`: {error}", scenario.name, layer.name)
             });
-            // Each layer lands where the reference stack named it.
             match layer.name.as_str() {
                 "user" => {
                     fs::write(home.join(CONFIG_FILE), document.to_string()).expect("user fixture")
@@ -1358,9 +1158,6 @@ fn model_observations(
             continue;
         };
         let effective = &snapshot.effective;
-        // The unpinned sentinel survives the merge on both sides: the reference
-        // leaves the alias empty and resolves it on read, and so does this
-        // port. Every scenario is therefore compared as it stands.
         if scenario.active_model.as_deref() == Some(UNPINNED_ACTIVE_MODEL) {
             unpinned_observed = true;
         }
@@ -1427,8 +1224,6 @@ fn model_observations(
             expected(&scenario.routed_model_config),
             field("routed_model_config"),
         );
-        // The runtime reads the compaction model off the settings a session
-        // is built with, so that is what is compared.
         compare(
             "/compaction_model_alias",
             text(scenario.compaction_model_alias.as_deref()),
@@ -1500,9 +1295,6 @@ fn the_port_implements_every_strategy_the_reference_reaches() {
         implemented,
         "a reference field adopted a strategy this port does not implement"
     );
-    // `WithConflictMerge` exists in the reference vocabulary under the strategy
-    // value `conflict`; no field declares it, which is why it is not
-    // implemented here.
     assert_eq!(corpus.strategies.unused, ["conflict"]);
     assert!(
         corpus.strategies.declared.len() == used.len() + corpus.strategies.unused.len(),
@@ -1547,9 +1339,6 @@ fn every_scenario_composes_the_document_the_reference_produces() {
     );
 }
 
-/// A document an older client wrote is brought forward as the reference
-/// brings it forward: a renamed field's value moves to its new name, and a
-/// withdrawn field is dropped or left for the merge to ignore.
 #[test]
 fn every_field_migration_leaves_the_document_the_reference_leaves() {
     let corpus = corpus();
@@ -1597,7 +1386,6 @@ fn every_field_migration_leaves_the_document_the_reference_leaves() {
     );
 }
 
-/// How many of the named cases replayed without a single divergence.
 fn conforming<'a>(cases: impl Iterator<Item = &'a String>, observed: &[Observed]) -> usize {
     cases
         .filter(|case| !observed.iter().any(|found| &found.case == *case))
@@ -1609,10 +1397,6 @@ fn replay(scenario: &Scenario, observed: &mut Vec<Observed>) {
     let home = temporary.path().join("home/.vibe");
     fs::create_dir_all(&home).expect("home directory");
 
-    // Every layer is composed through the real load: the lowest becomes the
-    // defaults document, the next the experiments assignment, and the rest the
-    // selected file, the runtime and the agent layers, in the order `load`
-    // composes them.
     let mut documents = scenario.layers.iter().map(|layer| {
         layer
             .toml
@@ -1647,10 +1431,6 @@ fn replay(scenario: &Scenario, observed: &mut Vec<Observed>) {
     let snapshot = config
         .load()
         .unwrap_or_else(|error| panic!("{}: {error}", scenario.name));
-    // The reference family records what `ConfigBuilder` merges, before the
-    // schema validates the result, so the layers the load assembled are merged
-    // again here without the validation pass that completes model fields and
-    // resolves the session log directory.
     let mut effective = Table::new();
     for layer in &snapshot.layer_values {
         merge::merge_layer(&mut effective, &layer.values)
@@ -1660,8 +1440,6 @@ fn replay(scenario: &Scenario, observed: &mut Vec<Observed>) {
     let actual = serde_json::to_value(effective).expect("effective document serializes");
 
     for (key, expected) in &scenario.merged {
-        // TOML has no null, so a field the reference merged to `None` is absent
-        // here rather than present and empty.
         if expected.is_null() {
             assert!(
                 !effective.contains_key(key),
@@ -1685,8 +1463,6 @@ fn replay(scenario: &Scenario, observed: &mut Vec<Observed>) {
         );
     }
 
-    // A field this port composes and the reference does not is a divergence
-    // at its own pointer.
     for key in effective
         .keys()
         .filter(|key| registry::field(key).is_some())
@@ -1700,9 +1476,6 @@ fn replay(scenario: &Scenario, observed: &mut Vec<Observed>) {
         });
     }
 
-    // The keys the reference drops are the ones this port preserves without
-    // registering, which FR-04 requires; a key one side drops and the other
-    // does not is a divergence under `/droppedKeys`.
     let preserved = snapshot.unregistered_keys();
     for key in scenario
         .dropped_keys
@@ -1729,7 +1502,6 @@ fn replay(scenario: &Scenario, observed: &mut Vec<Observed>) {
     }
 }
 
-/// Records, under `case`, every pointer at which two documents disagree.
 fn observe(
     case: &str,
     pointer: &str,
@@ -1751,8 +1523,6 @@ fn observe(
     );
 }
 
-/// The first JSON pointer at which two documents disagree, with both values
-/// rendered and any value under a sensitive key redacted.
 fn difference(
     pointer: &str,
     expected: &JsonValue,
@@ -1763,10 +1533,6 @@ fn difference(
     found.into_iter().next()
 }
 
-/// Every JSON pointer at which two documents disagree, in document order, with
-/// both values rendered and any value under a sensitive key redacted. A key one
-/// side omits and an array whose length differs are each one divergence at
-/// their own pointer; nothing beneath them is walked.
 fn differences(
     pointer: &str,
     expected: &JsonValue,
@@ -1778,8 +1544,6 @@ fn differences(
             for (key, value) in expected {
                 let nested = format!("{pointer}/{}", escape_pointer_token(key));
                 let Some(present) = actual.get(key) else {
-                    // TOML has no null, so a field the reference validated to
-                    // `None` is absent here rather than present and empty.
                     if !value.is_null() {
                         found.push((nested, render(key, value), "absent".to_owned()));
                     }
@@ -1828,10 +1592,6 @@ fn render(key: &str, value: &JsonValue) -> String {
     redacted(value).to_string()
 }
 
-/// Redacts every nested value whose own key is sensitive.
-///
-/// A divergence at a key one side omits renders that side's whole subtree, so
-/// checking only the key at the pointer would let a nested secret through.
 fn redacted(value: &JsonValue) -> JsonValue {
     match value {
         JsonValue::Object(entries) => JsonValue::Object(
@@ -1856,10 +1616,6 @@ fn escape_pointer_token(token: &str) -> String {
     token.replace('~', "~0").replace('/', "~1")
 }
 
-/// A passing suite reports only the divergences its ledgers record, so the
-/// message an unrecorded one would produce is proved here instead: it has to
-/// name the pointer and both values, and it must never carry a value read from
-/// a sensitive-named key.
 #[test]
 fn a_divergence_names_its_pointer_and_redacts_a_sensitive_value() {
     let (pointer, expected, actual) = difference(
@@ -1887,8 +1643,6 @@ fn a_divergence_names_its_pointer_and_redacts_a_sensitive_value() {
     assert_eq!(expected, "[redacted]");
     assert_eq!(actual, "[redacted]");
 
-    // A key present on one side only renders that side's whole subtree, so the
-    // redaction has to reach a sensitive key nested inside it.
     let (pointer, expected, actual) = difference(
         "",
         &serde_json::json!({"tools": {"bash": {"token": "reference", "timeout": 30}}}),

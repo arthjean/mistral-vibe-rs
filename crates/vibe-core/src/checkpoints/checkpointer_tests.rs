@@ -1,5 +1,3 @@
-//! What the log accepts, what it refuses, and what a failure undoes.
-
 use super::checkpointer::Checkpointer;
 use super::lines::FileState;
 use super::models::{CheckpointError, Decision, Owner, RegionId};
@@ -32,8 +30,6 @@ fn decisions(log: &Checkpointer) -> Vec<Decision> {
         .map(|region| region.decision)
         .collect()
 }
-
-// -- US-123: the turn lifecycle ----------------------------------------------
 
 #[test]
 fn a_turn_opens_with_nothing_recorded_against_it() {
@@ -158,8 +154,6 @@ fn a_failure_inside_the_atomic_scope_restores_the_log() {
     assert_eq!(decisions(&log), before);
     assert_eq!(log.history().content(PATH), text("A\nb\n"));
 
-    // The sequence counter came back too, so the next append is numbered where
-    // it would have been had the rolled-back one never happened.
     turn_from(&mut log, 2, text("A\nb\n"), text("A\nB\n"));
     assert_eq!(ids(&log), vec![RegionId::new(2, 0), RegionId::new(4, 0)]);
 }
@@ -195,8 +189,6 @@ fn clearing_resets_the_log_and_everything_counted_against_it() {
     );
 }
 
-// -- US-126: recording decisions ---------------------------------------------
-
 #[test]
 fn keeping_a_region_records_the_pending_regions_it_was_built_on() {
     let mut log = Checkpointer::new();
@@ -227,8 +219,6 @@ fn reverting_a_region_records_only_that_region() {
         .unwrap();
 
     assert_eq!(decisions(&log), vec![Decision::Revert, Decision::Revert]);
-    // Nothing was recorded against the dependent: truncating the decision would
-    // free it again, which is what dragging at read buys.
     assert_eq!(log.history().content(PATH), text(""));
 }
 
@@ -326,8 +316,6 @@ fn a_pending_decision_is_refused_wherever_it_is_passed() {
     );
 }
 
-// -- US-129: manual edits ----------------------------------------------------
-
 fn owners(log: &Checkpointer) -> Vec<Owner> {
     log.history()
         .regions(PATH)
@@ -392,8 +380,6 @@ fn a_drift_seen_at_the_start_of_a_turn_is_sealed_before_that_turns_mark() {
     let mut log = Checkpointer::new();
     turn_from(&mut log, 1, text("one\n"), text("one\ntwo\n"));
 
-    // The user edited the file between the turns, and the next turn is the
-    // first thing to notice.
     log.begin_turn(2).unwrap();
     log.record_pre_edit(PATH, text("one\ntwo\nthree\n"))
         .unwrap();
@@ -411,7 +397,6 @@ fn a_drift_seen_at_the_start_of_a_turn_is_sealed_before_that_turns_mark() {
         "the hand edit is ordered where it happened, between the two turns"
     );
 
-    // Ordered before the mark means a truncation to that turn keeps it.
     log.drop_turns_from(2);
     assert_eq!(
         owners(&log),
@@ -483,8 +468,6 @@ fn each_owner_keeps_its_slot_when_a_sibling_is_decided() {
     );
 }
 
-// -- US-130: truncation and the restore plan ---------------------------------
-
 #[test]
 fn truncating_at_a_turn_drops_that_turn_and_everything_after_it() {
     let mut log = Checkpointer::new();
@@ -543,11 +526,6 @@ fn truncating_closes_an_open_turn() {
     assert!(log.begin_turn(2).is_ok());
 }
 
-// -- The view a running turn is read through ---------------------------------
-
-/// Reference `Checkpointer.view(current)`: while a turn runs, a path it
-/// recorded a before state for and that no longer holds it reads as an edit
-/// owned by that turn, numbered past the log by its position in `current`.
 #[test]
 fn a_running_turns_unsealed_change_reads_as_its_own_provisional_edit() {
     let mut log = Checkpointer::new();

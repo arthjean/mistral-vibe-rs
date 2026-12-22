@@ -1,12 +1,3 @@
-//! Canonical text bounding helpers.
-//!
-//! Every byte budget in this crate is enforced through [`truncate_utf8`] so
-//! that a limit can never land inside a multi-byte character. `String::truncate`
-//! panics on such a boundary, which is unacceptable for text that arrives from
-//! providers, MCP servers, hooks, and tools.
-
-/// Returns the longest prefix of `value` that fits within `max_bytes`, never
-/// splitting a UTF-8 character.
 #[must_use]
 pub fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
     if value.len() <= max_bytes {
@@ -19,7 +10,6 @@ pub fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
     value.get(..end).unwrap_or_default()
 }
 
-/// Bounds `value` to `max_bytes`, appending `marker` when content was dropped.
 #[must_use]
 pub fn bounded_utf8(value: &str, max_bytes: usize, marker: &str) -> String {
     let truncated = truncate_utf8(value, max_bytes);
@@ -29,10 +19,6 @@ pub fn bounded_utf8(value: &str, max_bytes: usize, marker: &str) -> String {
     format!("{truncated}{marker}")
 }
 
-/// Matches `value` against a `*` wildcard `pattern`.
-///
-/// Each `*` stands for any run of characters, including none. A pattern without
-/// a `*` matches literally.
 #[must_use]
 pub fn matches_wildcard(pattern: &str, value: &str) -> bool {
     if !pattern.contains('*') {
@@ -56,7 +42,6 @@ pub fn matches_wildcard(pattern: &str, value: &str) -> bool {
     pattern.ends_with('*') || remainder.is_empty()
 }
 
-/// Identity of a URL for duplicate detection: no fragment, no trailing slash.
 #[must_use]
 pub fn canonical_url(url: &url::Url) -> String {
     let mut canonical = url.clone();
@@ -64,9 +49,6 @@ pub fn canonical_url(url: &url::Url) -> String {
     canonical.to_string().trim_end_matches('/').to_owned()
 }
 
-/// Reports whether `url` is safe to send credentials to.
-///
-/// HTTPS always is; plain HTTP only when it cannot leave the machine.
 #[must_use]
 pub fn is_secure_transport(url: &url::Url) -> bool {
     match url.scheme() {
@@ -76,7 +58,6 @@ pub fn is_secure_transport(url: &url::Url) -> bool {
     }
 }
 
-/// Reports whether `host` always resolves to this machine.
 #[must_use]
 pub fn is_loopback_host(host: &str) -> bool {
     host == "localhost"
@@ -87,7 +68,6 @@ pub fn is_loopback_host(host: &str) -> bool {
             .is_ok_and(|address| address.is_loopback())
 }
 
-/// Lowercase hexadecimal encoding of `bytes`.
 #[must_use]
 pub fn hex_encode(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
@@ -99,7 +79,6 @@ pub fn hex_encode(bytes: &[u8]) -> String {
     encoded
 }
 
-/// The SHA-256 of `bytes`, as [`hex_encode`] spells it.
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest as _, Sha256};

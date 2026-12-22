@@ -1,15 +1,3 @@
-//! A managed session: a process that outlives the call that started it.
-//!
-//! The legacy variant runs one command to completion and answers with what it
-//! printed. A managed one starts a process the model then polls, feeds and
-//! kills through the family's four session tools, so the state has to survive
-//! the call: a log on disk the reader pumps into, a manifest beside it so a
-//! later process can describe a session this one left running, and an in-memory
-//! entry while the terminal is still open.
-//!
-//! What the tools say about a session, in either life, is
-//! [`super::session_info`]'s.
-
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -43,21 +31,12 @@ use super::{
     process_spec,
 };
 
-/// One Vibe session's shell state: the terminals it opened and the managed
-/// sessions still addressable by the model.
 pub(super) struct SessionShell {
     pub(super) family: ShellFamily,
     pub(super) terminals: TerminalManager,
     pub(super) managed: Mutex<BTreeMap<String, Arc<ManagedSession>>>,
-    /// The sessions a previous process left behind, by id, holding the manifest
-    /// each one wrote before its client stopped. Guarded by a blocking lock
-    /// because the family loads them while it is being constructed, which is
-    /// synchronous.
     pub(super) orphaned: StdMutex<BTreeMap<String, Value>>,
     pub(super) log_root: PathBuf,
-    /// Variables every command this session runs starts from, under the
-    /// family's own and a call's overrides: the library search paths a
-    /// unified session's plugins publish.
     pub(super) base_environment: Arc<StdMutex<BTreeMap<String, String>>>,
 }
 
@@ -66,12 +45,6 @@ impl SessionShell {
         self.log_root.join(SESSIONS_DIRECTORY)
     }
 
-    /// Reads the manifests this family owns and records what they describe.
-    ///
-    /// Reference `_load_orphaned_manifests` rewrites a manifest that still says
-    /// `running`, because the process that would have settled it is gone. A
-    /// manifest that cannot be read is skipped rather than failing the load, so
-    /// one corrupt file never hides the sessions beside it.
     pub(super) fn load_orphaned_manifests(&self) {
         let directory = self.sessions_directory();
         let Ok(entries) = std::fs::read_dir(&directory) else {
@@ -104,10 +77,6 @@ impl SessionShell {
                 metadata["status"] = Value::String(SessionStatus::Orphaned.as_str().to_owned());
                 metadata["updated_at"] = Value::String(now_iso());
                 if let Err(error) = write_manifest(&path, &metadata) {
-                    // Reference `_load_orphaned_manifests` swallows the write
-                    // and keeps the record it read, so one unwritable manifest
-                    // never hides the orphans beside it. The reason is carried
-                    // on the record the scan answers with rather than lost.
                     metadata["reader_error"] = Value::String(error);
                 }
             }
@@ -116,12 +85,10 @@ impl SessionShell {
         *sync::lock(&self.orphaned) = orphaned;
     }
 
-    /// The manifest recorded for `session_id`, if it names an orphan.
     pub(super) fn orphan(&self, session_id: &str) -> Option<Value> {
         sync::lock(&self.orphaned).get(session_id).cloned()
     }
 
-    /// Every orphan's manifest, by session id.
     pub(super) fn orphans(&self) -> Vec<(String, Value)> {
         sync::lock(&self.orphaned)
             .iter()
@@ -134,15 +101,8 @@ impl SessionShell {
     }
 }
 
-// --------------------------------------------------------------------------
-// Managed sessions
-// --------------------------------------------------------------------------
-
-/// What `reader_error` names when this port's reader had to drop output rather
-/// than fall behind the process producing it.
 pub(super) const DROPPED_OUTPUT: &str = "output was dropped while the session outran its buffer";
 
-/// Reference `Status`, the states a managed session reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum SessionStatus {
@@ -150,9 +110,6 @@ pub(super) enum SessionStatus {
     Completed,
     Killed,
     TimedOut,
-    /// Reference `orphaned`: a session a previous process left behind, whose
-    /// manifest and log survive it while the terminal that produced them does
-    /// not.
     Orphaned,
 }
 
@@ -184,14 +141,8 @@ pub(super) struct ManagedSession {
     shell: String,
     pub(super) log_path: PathBuf,
     pub(super) manifest_path: PathBuf,
-    /// Reference `SessionInfo.created_at`, which `_session_info_locked` renders
-    /// through `_now_iso` rather than publishing the epoch seconds it holds.
     created_at: String,
-    /// Reference `SessionInfo.pty_backend`, absent when the host provided no
-    /// terminal and the session fell back to pipes.
     pty_backend: Option<&'static str>,
-    /// Reference `SessionInfo.reader_error`, which this port also uses to name
-    /// the reason a terminal could not be opened.
     reader_error: Option<String>,
     state: StdMutex<SessionState>,
 }
@@ -202,7 +153,6 @@ impl ManagedSession {
         (state.status, state.exit_code, state.backpressure_dropped)
     }
 
-    /// Reference `_session_info_locked`.
     pub(super) fn info(&self) -> SessionInfo {
         self.info_of(&sync::lock(&self.state))
     }
@@ -214,10 +164,6 @@ impl ManagedSession {
             state.backpressure_dropped,
             state.updated_at.clone(),
         );
-        // The reference declares no field for a reader that fell behind: its
-        // own reader reports every failure through `reader_error`, so output
-        // this session had to drop is named there rather than through a field
-        // the reference does not publish.
         let reader_error = self
             .reader_error
             .clone()
@@ -241,17 +187,12 @@ impl ManagedSession {
         self.snapshot().0 == SessionStatus::Running
     }
 
-    /// Records the status a kill is about to produce before the kill runs, so
-    /// the reader that sees the process exit does not report it as completed.
-    /// Reference `kill` sets the status under the session's condition first.
     fn mark(&self, status: SessionStatus) {
         let mut state = sync::lock(&self.state);
         state.status = status;
         state.updated_at = now_iso();
     }
 
-    /// Records how the process ended without touching its status, for a
-    /// session a kill already marked.
     fn record_exit(&self, exit_code: Option<i32>) {
         let mut state = sync::lock(&self.state);
         if state.exit_code.is_none() {
@@ -259,9 +200,6 @@ impl ManagedSession {
         }
     }
 
-    /// The manifest is written before the state lock is released: a
-    /// foreground call returns once it sees the session settled, and reference
-    /// `_save_manifest` has the final state on disk by then.
     pub(super) fn settle(&self, status: SessionStatus, exit_code: Option<i32>) {
         let mut state = sync::lock(&self.state);
         state.status = status;
@@ -270,18 +208,11 @@ impl ManagedSession {
         let _ = write_manifest(&self.manifest_path, &self.info_of(&state).typed());
     }
 
-    /// Records what a later process needs to report this session as orphaned.
-    ///
-    /// Reference `_save_manifest` writes it beside the log at every state
-    /// change, so a client that dies between two of them still leaves a
-    /// manifest describing the session as it last was.
     pub(super) fn save_manifest(&self) {
         let _ = write_manifest(&self.manifest_path, &self.info().typed());
     }
 }
 
-/// Writes one manifest the way reference `_save_manifest` writes it:
-/// `json.dumps(metadata, indent=2, sort_keys=True)`, no trailing newline.
 fn write_manifest(path: &Path, metadata: &Value) -> Result<(), String> {
     let rendered = pycompat::dumps(
         metadata,
@@ -294,8 +225,6 @@ fn write_manifest(path: &Path, metadata: &Value) -> Result<(), String> {
     std::fs::write(path, rendered).map_err(|error| error.to_string())
 }
 
-/// Reference `_now_iso`: the current instant in UTC, rendered the way Python's
-/// `datetime.isoformat` renders it.
 pub(super) fn now_iso() -> String {
     UtcTimestamp::now().to_iso8601()
 }
@@ -313,10 +242,6 @@ pub(super) async fn run_managed_command(
         .cwd
         .as_ref()
         .map_or_else(|| working_directory.to_path_buf(), PathBuf::from);
-    // Reference `ExperimentalBash.run` resolves the shell before the session
-    // exists: the call's override, then the tool's configured shell, then the
-    // family's own default, and an override that does not resolve refuses the
-    // call rather than falling back.
     let config = resolve_session_shell(
         shell.family,
         config,
@@ -332,14 +257,6 @@ pub(super) async fn run_managed_command(
         settings.max_output_bytes,
     )
     .await?;
-    // One window and one handle for every exit of this call, so the four
-    // answers below cannot drift apart.
-    //
-    // Reference `ExperimentalBash.run` bounds every one of its reads with
-    // `self.config.max_output_bytes`, where the three polling tools bound theirs
-    // with `max_inline_bytes`. The two defaults differ, 16 000 against 30 000,
-    // so a command that prints 20 000 bytes truncates here and does not through
-    // a poll.
     let limit = settings.max_output_bytes;
     let handle = SessionHandle::Live(session.clone());
     if call.background {
@@ -349,9 +266,6 @@ pub(super) async fn run_managed_command(
     let hard_timeout = call.is_hard_timeout();
     let timeout = call.wait(settings);
     let deadline = Instant::now() + timeout;
-    // Reference `_kill_on_abort`: until the session exits or is handed to the
-    // background, it belongs to this call, so a cancelled turn stops it rather
-    // than leaving a PTY behind.
     let mut abort = AbortKill::new(shell.clone(), session.clone());
     let mut stream = ForegroundStream::new(limit);
     while session.is_running() && Instant::now() < deadline {
@@ -361,16 +275,12 @@ pub(super) async fn run_managed_command(
     stream.pump(&session, output);
     if session.is_running() {
         if !hard_timeout {
-            // A soft timeout leaves the session running, and the reference
-            // reports it as a backgrounded one: the model polls it with the
-            // family's output tool instead of losing the work.
             abort.disarm();
             let window = SessionWindow::read(&handle, 0, limit)?;
             return Ok(window.command_document(true).into_output(window.display()));
         }
         kill_managed_session(shell, &session, SessionStatus::TimedOut).await?;
         abort.disarm();
-        // The kill can push out a last line after the drain above.
         stream.pump(&session, output);
         let window = SessionWindow::read(&handle, 0, limit)?;
         return Err(ToolError::Execution(format!(
@@ -385,11 +295,6 @@ pub(super) async fn run_managed_command(
     let window = SessionWindow::read(&handle, 0, limit)?;
     let document = window.command_document(false);
     let code = window.returncode();
-    // Reference `_result_from_session` succeeds only when both halves agree:
-    // the session reached `completed` and its return code is zero. A session
-    // that was killed on its way out carries whatever code the kill produced,
-    // which is zero often enough that the code alone would report it as a
-    // success.
     let status = window.info.status;
     if status != SessionStatus::Completed || code != 0 {
         return Err(ToolError::Execution(format!(
@@ -403,12 +308,6 @@ pub(super) async fn run_managed_command(
     Ok(document.into_output(window.display()))
 }
 
-/// Reference `_ForegroundStream`: while a foreground command runs, what it
-/// prints reaches the client as it arrives.
-///
-/// One budget caps the whole stream, the same `max_output_bytes` the result is
-/// read under, and each piece is clipped to a whole character, so a stream
-/// never carries more than the result it precedes.
 struct ForegroundStream {
     cursor: u64,
     budget: usize,
@@ -424,7 +323,6 @@ impl ForegroundStream {
         }
     }
 
-    /// Emits what the log gained since the last pump.
     fn pump(&mut self, session: &ManagedSession, output: &ToolOutputSink) {
         let Ok((text, next_cursor, _)) = read_file_window(
             &session.log_path,
@@ -448,8 +346,6 @@ impl ForegroundStream {
     }
 }
 
-/// Reference `_clip_to_bytes`: the longest prefix of `text` that fits in
-/// `limit` bytes without splitting a character.
 fn clip_to_bytes(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.to_owned();
@@ -461,12 +357,6 @@ fn clip_to_bytes(text: &str, limit: usize) -> String {
     text[..end].to_owned()
 }
 
-/// Kills a foreground session when the call that owns it is dropped.
-///
-/// A cancelled turn drops the tool future, which drops this guard, which
-/// settles the session as killed and stops its process group, exactly as the
-/// reference's shielded kill does. A call that hands the session back, to its
-/// exit or to the background, disarms it first.
 struct AbortKill {
     shell: Arc<SessionShell>,
     session: Option<Arc<ManagedSession>>,
@@ -545,8 +435,6 @@ pub(super) async fn start_managed_session(
         ))
         .await
         .map_err(process_error)?;
-    // The terminal started, so it has a name; reading it is not allowed to turn
-    // a live managed session into one reporting no backend at all.
     let backend = shell
         .terminals
         .backend(&terminal_id)
@@ -572,8 +460,6 @@ pub(super) async fn start_managed_session(
         }),
     });
     session.save_manifest();
-    // A session id that was orphaned by a previous process and is now live
-    // again answers from the live entry rather than from the manifest.
     shell.forget_orphan(&session.id);
     shell
         .managed
@@ -584,12 +470,6 @@ pub(super) async fn start_managed_session(
     Ok(session)
 }
 
-/// Drains a session's terminal into its log until the process exits.
-///
-/// The terminal queue is bounded, so nothing but a reader draining it keeps a
-/// chatty background command from losing output. The log is the cursor's source
-/// of truth, which is what lets the output and log-file tools answer for a
-/// session long after it exited.
 pub(super) fn spawn_pump(terminals: TerminalManager, session: Arc<ManagedSession>) {
     if tokio::runtime::Handle::try_current().is_err() {
         return;
@@ -597,9 +477,6 @@ pub(super) fn spawn_pump(terminals: TerminalManager, session: Arc<ManagedSession
     tokio::spawn(async move {
         loop {
             let Ok(read) = terminals.read(&session.terminal_id).await else {
-                // A terminal released under the pump belongs to a kill, which
-                // settles the session itself; one that vanished otherwise
-                // leaves a session nothing will settle.
                 if session.is_running() {
                     session.settle(SessionStatus::Killed, None);
                 }
@@ -620,8 +497,6 @@ pub(super) fn spawn_pump(terminals: TerminalManager, session: Arc<ManagedSession
                         session.record_exit(code);
                     }
                 }
-                // The output is captured, so the child is reaped now rather
-                // than waiting for the session to be killed or closed.
                 let _ = terminals.release(&session.terminal_id).await;
                 return;
             }
@@ -650,17 +525,8 @@ pub(super) fn append_chunks(session: &ManagedSession, chunks: &[ProcessChunk], d
     }
 }
 
-/// A session id for `family`.
-///
-/// Reference `TerminalSessionManager.session_prefix` is per family, and the
-/// families share one session directory, so the prefix is what keeps one
-/// family's tools from reading, feeding or killing another's session.
 pub(super) fn new_session_id(family: ShellFamily) -> String {
     let now = UtcTimestamp::now();
-    // Reference `_new_session_id` takes its eight hexadecimal characters from
-    // `uuid4().hex[:8]`, so the stamp is not what separates two sessions minted
-    // inside the same second: a collision would let one read another's log, and
-    // the suffix carries real entropy rather than a counter.
     format!(
         "{}_{}_{}",
         family.name(),
@@ -669,10 +535,6 @@ pub(super) fn new_session_id(family: ShellFamily) -> String {
     )
 }
 
-/// Reference `_new_session_id` stamps `datetime.now(tz=UTC).strftime`
-/// `"%Y%m%d_%H%M%S"`. That is the ISO instant the manifest already carries with
-/// its separators removed, so the two spellings are derived from one value and
-/// cannot name different seconds.
 fn compact_stamp(instant: UtcTimestamp) -> String {
     let iso = instant.to_iso8601();
     let slice = |range: std::ops::Range<usize>| iso.get(range).unwrap_or_default();
@@ -687,13 +549,6 @@ fn compact_stamp(instant: UtcTimestamp) -> String {
     )
 }
 
-/// What a session tool reads off its own `tools.<name>` entry.
-///
-/// The four session tools declare different subsets: `_stdin` declares neither
-/// limit, `_output` declares both, and `_sessions` and `_log_file` only the
-/// read window. One value carries all of them so the four handlers share a
-/// signature; a tool that declares neither reads its base declaration and uses
-/// nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SessionLimits {
     pub(super) max_inline_bytes: usize,
@@ -711,8 +566,6 @@ impl SessionLimits {
     }
 }
 
-/// Wraps one managed-family handler, which all share the same shape: a session
-/// store, the call arguments, and the turn's output budget.
 pub(super) fn session_handler<F, Fut>(
     shell: Arc<SessionShell>,
     config: ToolConfigResolver,
@@ -732,9 +585,6 @@ where
     )
 }
 
-/// Wraps a session tool in the permission guard, which is what reads its
-/// configured permission: the three polling tools produce no requirement of
-/// their own, so the configuration is the whole decision.
 pub(super) fn guarded_session(
     tool: String,
     policy: &PermissionStore,
@@ -755,8 +605,6 @@ pub(super) async fn kill_managed_session(
     session: &ManagedSession,
     status: SessionStatus,
 ) -> Result<(), ToolError> {
-    // Reference `kill` answers a session that already settled with the record
-    // it holds rather than killing it again.
     if !session.is_running() {
         return Ok(());
     }
@@ -767,8 +615,6 @@ pub(super) async fn kill_managed_session(
             append_chunks(session, &read.chunks, read.backpressure_dropped);
             Some(exit_status(&read.state))
         }
-        // A terminal the pump already released is a session that exited on its
-        // own; its status is whatever the pump recorded.
         Err(_) => session.snapshot().1,
     };
     let _ = shell.terminals.release(&session.terminal_id).await;

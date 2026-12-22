@@ -1,6 +1,3 @@
-//! The policy in front of a tool: what a family registers its handlers
-//! behind, so a call is decided by the session's store before it runs.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,21 +11,11 @@ use crate::tools::{
     ToolSkip,
 };
 
-/// What a tool family publishes its tools behind: the session's permission
-/// store, the agent that answers an approval, and the configuration each tool
-/// reads at every call.
-///
-/// The three travel together through every registration, and the resolver is
-/// the store's own, so a family and the policy in front of it always read one
-/// composition rather than two.
 #[derive(Clone)]
 pub struct ToolGuard {
     pub policy: PermissionStore,
     pub approval: Arc<dyn ApprovalAgent>,
     pub config: ToolConfigResolver,
-    /// The session's own scratchpad, which every file tool grants outright.
-    /// [`None`] for a session whose scratchpad could not be opened, where the
-    /// chain simply never takes that branch.
     pub scratchpad: Option<PathBuf>,
 }
 
@@ -44,7 +31,6 @@ impl ToolGuard {
         }
     }
 
-    /// The same guard whose file tools may always reach `scratchpad`.
     #[must_use]
     pub fn with_scratchpad(mut self, scratchpad: Option<PathBuf>) -> Self {
         self.scratchpad = scratchpad;
@@ -81,9 +67,6 @@ impl PolicyGuardedTool {
         }
     }
 
-    /// The provenance of a call its own policy allows outright, which never
-    /// reaches the store: the bypass when the agent bypasses the gate, and the
-    /// configured permission otherwise (reference `_should_execute_tool`).
     #[must_use]
     pub fn allowed_outright(&self) -> ToolApproval {
         granted_without_asking(false, self.approval.attribution(&self.name))
@@ -145,10 +128,6 @@ impl ToolHandler for PolicyGuardedTool {
                 }
                 Err(error) => return Err(ToolError::Execution(error.to_string())),
             };
-            // The read guard is held across the side effect on purpose: it is
-            // what makes revocation atomic. `revoke_trust` needs the write lock,
-            // so it cannot land between this revalidation and the effect it
-            // authorizes, and any waiting revocation applies to the next call.
             let _frozen = lease
                 .revalidated()
                 .await

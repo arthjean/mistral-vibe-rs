@@ -1,8 +1,3 @@
-//! `scripts/parity/census.py` read through its command line, on synthetic
-//! trees whose modules would abort if anything imported them: the census
-//! reads public boundaries by syntax only, which is what lets the sentinel
-//! run it on upstream trees with a read-only token.
-
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -11,7 +6,6 @@ use serde_json::{Value, json};
 
 use super::replay::repository;
 
-/// Every module starts by aborting, so a census that imported one fails.
 const TRAP: &str = "raise SystemExit('the census imported reference code')\n";
 
 fn tree(methods: &[&str], fields: &[&str], tools: &[&str], flags: &[&str]) -> tempfile::TempDir {

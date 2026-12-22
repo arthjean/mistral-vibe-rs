@@ -1,12 +1,3 @@
-//! The published names: which events exist, which fields they carry, and what
-//! an attribute is worth.
-//!
-//! This is the half of the surface a parity measurement reads. An event's name,
-//! a field's name and the JSON shape a value takes are all contracts with the
-//! collector, so they are declared as enums rather than composed at each call
-//! site: a field the port spells differently is a compile error here and a
-//! silent divergence anywhere else.
-
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -15,10 +6,6 @@ use serde_json::{Map, Value};
 
 use super::{TelemetryError, validate_safe_label};
 
-/// Every event name this port publishes.
-///
-/// The reference raises 27 across its client, its app server and its five
-/// satellite emitters, and this vocabulary carries every one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TelemetryEvent {
@@ -52,8 +39,6 @@ pub enum TelemetryEvent {
 }
 
 impl TelemetryEvent {
-    /// Every name this port publishes, which is what the replay measures the
-    /// vocabulary against.
     pub const ALL: [Self; 27] = [
         Self::NewSession,
         Self::SessionClosed,
@@ -118,9 +103,6 @@ impl TelemetryEvent {
     }
 }
 
-/// Every property key an event this port authors can carry, drawn from the
-/// reference's own senders. A key is spelled once, here, so a payload cannot
-/// invent one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TelemetryField {
     Action,
@@ -298,12 +280,6 @@ impl TelemetryField {
     }
 }
 
-/// The payload of one event this port authors itself.
-///
-/// Every label passes [`validate_safe_label`], which is the invariant that
-/// survived the move to the reference's open envelope: a path, a secret-shaped
-/// token or a control character has no representation here. Properties a client
-/// recorded through `telemetry/record` never travel through this type.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TelemetryAttributes(Map<String, Value>);
@@ -320,9 +296,6 @@ impl TelemetryAttributes {
         Ok(self)
     }
 
-    /// A label the reference carries as null rather than dropping when its
-    /// source has no value: `decision`, `message_id`, `file_extension` and the
-    /// read-aloud error type all travel that way.
     pub fn optional_label(
         &mut self,
         field: TelemetryField,
@@ -334,12 +307,6 @@ impl TelemetryAttributes {
         }
     }
 
-    /// A value that is content rather than a label.
-    ///
-    /// The one payload that needs it is the transcription failure, whose whole
-    /// subject is the endpoint's message; the validators exist to keep a path
-    /// or a secret out of a *label*, and refusing this one would drop the event
-    /// the reference sends.
     pub fn text(&mut self, field: TelemetryField, value: impl Into<String>) -> &mut Self {
         self.0
             .insert(field.key().to_owned(), Value::String(value.into()));
@@ -371,9 +338,6 @@ impl TelemetryAttributes {
         }
     }
 
-    /// A map of counts, as `attachment_counts`, `context_types` and
-    /// `file_extensions` carry. An empty map travels as an empty object, which
-    /// is what the reference's comprehension over no attachments leaves.
     pub fn counts(&mut self, field: TelemetryField, values: &BTreeMap<String, u64>) -> &mut Self {
         let object = values
             .iter()
@@ -394,8 +358,6 @@ impl TelemetryAttributes {
         }
     }
 
-    /// A duration in fractional milliseconds, which is what the reference's
-    /// `time.monotonic()` arithmetic produces for the audio events.
     pub fn millis(&mut self, field: TelemetryField, value: Duration) -> &mut Self {
         self.number(field, value.as_secs_f64() * 1_000.0)
     }
@@ -407,20 +369,15 @@ impl TelemetryAttributes {
         }
     }
 
-    /// A duration in fractional seconds, as the two read-aloud measures carry.
     pub fn seconds(&mut self, field: TelemetryField, value: Duration) -> &mut Self {
         self.number(field, value.as_secs_f64())
     }
 
-    /// A key the reference sends with no value, as opposed to one it omits.
     pub fn null(&mut self, field: TelemetryField) -> &mut Self {
         self.0.insert(field.key().to_owned(), Value::Null);
         self
     }
 
-    /// A finite fractional number, which is the only kind JSON has. A reading
-    /// that is not finite cannot be serialized at all, so it travels as null
-    /// rather than dropping the event that carries it.
     fn number(&mut self, field: TelemetryField, value: f64) -> &mut Self {
         match serde_json::Number::from_f64(value) {
             Some(number) => {

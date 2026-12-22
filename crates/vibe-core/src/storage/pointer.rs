@@ -1,6 +1,3 @@
-//! The last-session pointer: `.last_session/<tty>` names the session a
-//! terminal last used, which is what a `continue` there reopens.
-
 use std::fs;
 
 use super::{
@@ -15,8 +12,6 @@ impl SessionStore {
         self.write_pointer(&metadata.id)
     }
 
-    /// Records `session_id` as the one this terminal last used, whether or not
-    /// it has been written yet (reference `last_session_pointer.record`).
     pub fn record_pointer(&self, session_id: &str) -> Result<(), StorageError> {
         self.write_pointer(session_id)
     }
@@ -61,13 +56,10 @@ impl SessionStore {
         }
     }
 
-    /// The session the terminal's pointer names, if any.
     pub fn pointer(&self) -> Option<String> {
         self.read_pointer().ok().flatten()
     }
 
-    /// Reference `last_session_pointer.clear_matching`: every terminal's
-    /// pointer that names the session is removed, not only this one's.
     pub(super) fn clear_pointer_if_matches(&self, session_id: &str) -> Result<(), StorageError> {
         let pointer_directory = self.root.join(LAST_SESSION_DIRECTORY);
         let Ok(entries) = fs::read_dir(&pointer_directory) else {
@@ -115,9 +107,6 @@ pub(super) fn current_tty_key() -> Option<String> {
     }
     #[cfg(not(unix))]
     {
-        // Reference `_windows_tty_key` without the console window handle,
-        // which needs a Win32 call this crate does not make: the Windows
-        // Terminal session, and otherwise the parent process.
         Some(match std::env::var("WT_SESSION") {
             Ok(value) => sanitize_pointer_key(&format!("wt-{value}")),
             Err(_) => sanitize_pointer_key(&format!("ppid-{}", parent_process_id())),

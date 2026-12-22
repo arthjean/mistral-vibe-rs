@@ -1,23 +1,10 @@
-//! Guards that keep the pin a single edit.
-//!
-//! US-099 consolidated eleven copies of the reference commit into two: the Rust
-//! constant and its Python mirror. These tests fail when a third appears, or
-//! when the two that remain disagree, which is the drift the constants used to
-//! accumulate silently. A rolling re-pin adds the commit it leaves,
-//! `PREVIOUS_COMMIT`, to both sources under the same guard: four values, two
-//! by two equal, and no third copy of either commit.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{PREVIOUS_COMMIT, REFERENCE_COMMIT, REFERENCE_VERSION, pin_commits};
 
-/// The two files allowed to spell the commit out, relative to the repository
-/// root. Every other oracle cites one of them.
 const PIN_SOURCES: [&str; 2] = ["crates/vibe-core/src/parity.rs", "scripts/parity/pin.py"];
 
-/// Where a source copy of the pin could hide. Committed corpora carry the
-/// commit as captured data, so only code is scanned.
 const SCANNED_ROOTS: [&str; 2] = ["crates", "scripts"];
 
 fn repo_root() -> PathBuf {
@@ -28,8 +15,6 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// `path` relative to `root`, separated by `/` on every platform, which is how
-/// the expectations below spell repository paths.
 fn slash_relative(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
@@ -39,7 +24,6 @@ fn slash_relative(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
-/// Every `.rs` and `.py` file under [`SCANNED_ROOTS`], repository-relative.
 fn scanned_sources(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut pending: Vec<PathBuf> = SCANNED_ROOTS.iter().map(|entry| root.join(entry)).collect();
@@ -50,8 +34,6 @@ fn scanned_sources(root: &Path) -> Vec<PathBuf> {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                // `target` holds build output and `__pycache__` compiled
-                // Python; neither is authored here.
                 let skipped = matches!(
                     path.file_name().and_then(|name| name.to_str()),
                     Some("target" | "__pycache__" | ".git")
@@ -78,8 +60,6 @@ fn the_reference_commit_is_written_in_exactly_two_places() {
         .map(|entry| root.join(entry))
         .collect::<Vec<_>>();
 
-    // Every commit of the pin: the target, and the previous commit during a
-    // transition.
     for commit in pin_commits() {
         let mut copies = Vec::new();
         for path in scanned_sources(&root) {
@@ -128,9 +108,6 @@ fn the_previous_commit_is_empty_or_a_full_commit_other_than_the_target() {
 #[test]
 fn no_rust_module_redeclares_its_own_reference_commit() {
     let root = repo_root();
-    // Composed rather than written whole so this test does not match its own
-    // source. The declaration form is what matters: a module that merely
-    // *names* the constant, through an import or a message, is not a copy.
     for name in ["REFERENCE_COMMIT", "PREVIOUS_COMMIT"] {
         let declaration = format!("const {name}: &str");
 

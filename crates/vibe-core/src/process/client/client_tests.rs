@@ -6,7 +6,6 @@ use serde_json::json;
 use super::*;
 use crate::sync::lock;
 
-/// A client that answers everything, recording what it was asked.
 #[derive(Default)]
 struct FakeClientPort {
     requests: StdMutex<Vec<ClientToolRequest>>,
@@ -132,8 +131,6 @@ async fn a_delegated_read_carries_the_reference_parameters() {
         "from the buffer\n"
     );
     let requests = port.requests.lock().expect("requests");
-    // The first line is the default, so the reference leaves `line` unset
-    // rather than sending the offset it would have meant anyway.
     assert!(matches!(
         &requests[0],
         ClientToolRequest::ReadTextFile { session_id, path, line, limit }
@@ -159,9 +156,6 @@ async fn a_read_below_the_reference_bounds_is_refused_before_it_is_sent() {
     );
 }
 
-/// A command the client's terminal did not exit from reports the signal
-/// that ended it, and one that reports neither is a fault rather than a
-/// success with an unknown status.
 #[test]
 fn a_terminal_exit_status_is_read_the_way_the_reference_reads_it() {
     let output = json!({"output": "partial", "truncated": true});

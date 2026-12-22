@@ -1,10 +1,3 @@
-//! The shipped default document and the rules the load applies on top of it.
-//!
-//! The corpus in [`surface_parity_tests`](super::surface_parity_tests) proves
-//! the defaults and the merged models match the reference. This module covers
-//! what a corpus scenario cannot reach: the errors a malformed document raises,
-//! the path the write back takes, and the keys only this port declares.
-
 use std::fs;
 
 use toml::Value;
@@ -12,8 +5,6 @@ use toml::Value;
 use super::registry::default_document;
 use super::*;
 
-/// A layered configuration over the shipped defaults, with `user` written to the
-/// selected file.
 fn shipped(user: &str) -> Result<ConfigSnapshot, ConfigError> {
     let temporary = tempfile::tempdir().expect("temporary root");
     let home = temporary.path().join("home/.vibe");
@@ -44,8 +35,6 @@ fn a_user_override_wins_without_dropping_the_untouched_defaults() {
         if matches!(key.as_str(), "theme" | "api_timeout" | "session_logging") {
             continue;
         }
-        // `models` gains its alias keys and the completed entry fields; every
-        // other default survives the override untouched.
         if key == "models" {
             assert!(
                 effective[key].is_table(),
@@ -66,8 +55,6 @@ fn a_user_override_wins_without_dropping_the_untouched_defaults() {
     );
 }
 
-/// The session log directory is absolutized through the real load, as the
-/// reference `expand_save_dir` absolutizes it.
 #[test]
 fn a_relative_session_log_directory_is_absolutized() {
     let effective = shipped("[session_logging]\nsave_dir = \"relative/logs\"\n")
@@ -95,8 +82,6 @@ fn a_home_relative_session_log_directory_is_expanded() {
     );
 }
 
-/// The branch a load cannot reach without an unset home directory, which
-/// mutating the environment would be the only other way to produce.
 #[test]
 fn a_session_log_directory_needing_an_unresolvable_home_fails_naming_the_field() {
     let mut effective = default_document();
@@ -135,9 +120,6 @@ fn a_model_key_that_disagrees_with_its_entry_alias_fails_naming_both() {
     assert!(message.contains("remote"), "{message}");
 }
 
-/// An emptied model set only reaches validation when nothing else contributed
-/// one, which the reference confirms: composed over the default layer, an empty
-/// list deep-merges to nothing and the shipped models survive.
 #[test]
 fn a_stack_that_configures_no_model_fails_the_load() {
     let temporary = tempfile::tempdir().expect("temporary root");
@@ -163,8 +145,6 @@ fn a_stack_that_configures_no_model_fails_the_load() {
     );
 }
 
-/// A client that patched the alias-keyed read form must leave the persisted
-/// list form behind, which is what the reference extensions parse.
 #[test]
 fn writing_a_model_map_persists_the_list_form() {
     let temporary = tempfile::tempdir().expect("temporary root");
@@ -193,23 +173,18 @@ fn writing_a_model_map_persists_the_list_form() {
         .expect("the map is written");
 
     let persisted = fs::read_to_string(home.join(CONFIG_FILE)).expect("the file is written");
-    // A short entry is written inline, as the reference's `tomli_w` writes an
-    // array of tables whose every entry fits on one line.
     assert!(persisted.starts_with("models = [\n    { "), "{persisted}");
     let parsed = persisted.parse::<Table>().expect("the file parses");
     let entries = parsed["models"].as_array().expect("a list of models");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["alias"].as_str(), Some("local"));
     assert_eq!(entries[0]["name"].as_str(), Some("devstral"));
-    // Read back, the same document is keyed by alias again.
     assert_eq!(
         snapshot.effective["models"]["local"]["provider"].as_str(),
         Some("llamacpp")
     );
 }
 
-/// The reference records the fallback as a warning rather than failing, and a
-/// client reads it back through the snapshot instead of only seeing it logged.
 #[test]
 fn an_unknown_active_model_falls_back_and_publishes_a_readable_warning() {
     let snapshot = shipped("active_model = \"not-configured\"\n").expect("the fallback loads");
@@ -238,9 +213,6 @@ fn an_unknown_active_model_falls_back_and_publishes_a_readable_warning() {
     );
 }
 
-/// The four keys only this port declares stay readable beside the shipped
-/// reference defaults; each is a recorded divergence rather than a mapping, so
-/// nothing reinterprets a value already on disk.
 #[test]
 fn a_persisted_locally_declared_key_still_loads_beside_the_shipped_defaults() {
     let effective = shipped(concat!(
@@ -265,7 +237,6 @@ fn a_persisted_locally_declared_key_still_loads_beside_the_shipped_defaults() {
         effective["dotenv_path"].as_str(),
         Some("/home/user/.vibe/.env")
     );
-    // They are declared, so they are not reported as unregistered either.
     assert!(effective.contains_key("thinking"));
     assert!(
         !shipped("")
@@ -276,9 +247,6 @@ fn a_persisted_locally_declared_key_still_loads_beside_the_shipped_defaults() {
     );
 }
 
-/// US-148: reference `_check_compaction_model_provider`. A compaction model
-/// naming a provider nothing configures fails the load rather than reaching a
-/// summarization that cannot be sent.
 #[test]
 fn a_compaction_model_on_an_unconfigured_provider_fails_naming_both() {
     let error = shipped(concat!(
@@ -301,10 +269,6 @@ fn a_compaction_model_on_an_unconfigured_provider_fails_naming_both() {
     assert!(message.contains("absent"), "{message}");
 }
 
-/// A compaction model served by a different provider than the active model
-/// would be sent to the wrong endpoint, since compaction rides the active
-/// model's connection: the reference loads the configuration, reports it, and
-/// compacts with the active model instead.
 #[test]
 fn a_compaction_model_on_another_provider_than_the_active_one_compacts_with_the_active_model() {
     let crossed = shipped(concat!(
@@ -358,13 +322,6 @@ fn a_compaction_model_on_another_provider_than_the_active_one_compacts_with_the_
     );
 }
 
-// --------------------------------------------------------------------------
-// The routed model an experiment assigns
-// --------------------------------------------------------------------------
-
-/// A layered configuration over the shipped defaults with `user` in the
-/// selected file and `experiments` in the layer the GrowthBook assignment
-/// fills, which is where the two routed keys actually arrive.
 fn routed(user: &str, experiments: &str) -> Result<ConfigSnapshot, ConfigError> {
     let temporary = tempfile::tempdir().expect("temporary root");
     let home = temporary.path().join("home/.vibe");
@@ -387,14 +344,6 @@ fn routed(user: &str, experiments: &str) -> Result<ConfigSnapshot, ConfigError> 
     .load()
 }
 
-/// The definition a routing variant carries, as the layer re-encodes it: the
-/// JSON text of one model, which the load coerces before anything reads it.
-///
-/// The prices are quoted and the surplus key is there on purpose: this is the
-/// shape the oracle records under `configMapping/routing-with-model-config` in
-/// `crates/vibe-core/tests/experiments/corpus.json`, and reference
-/// `ModelConfig` reads a quoted price as the number it spells and ignores a key
-/// it does not declare.
 const ROUTED_DEFINITION: &str = concat!(
     r#"routed_model_config = "{\"name\": \"vibe-routed-latest\", "#,
     r#"\"provider\": \"mistral\", \"alias\": \"routed\", \"supports_images\": true, "#,
@@ -402,8 +351,6 @@ const ROUTED_DEFINITION: &str = concat!(
     "\n",
 );
 
-/// US-004: an unpinned installation runs on the model the rollout routed it to,
-/// which is what makes `routed_default_model` more than a key nothing reads.
 #[test]
 fn an_unpinned_active_model_resolves_to_the_routed_default() {
     let snapshot = routed(
@@ -421,16 +368,12 @@ fn an_unpinned_active_model_resolves_to_the_routed_default() {
         "the document keeps the sentinel; only the read resolves"
     );
     assert_eq!(snapshot.active_model_alias(), Some("local"));
-    // The `config/read` view is a real reader of the resolved alias, so the
-    // assignment is observed where a client would see it.
     assert_eq!(
         snapshot.config_view()["activeModel"]["alias"],
         JsonValue::from("local")
     );
 }
 
-/// A rollout naming a model this installation does not configure selects the
-/// shipped default instead of failing, reference `resolve_default_model_alias`.
 #[test]
 fn a_routed_default_naming_no_configured_model_falls_back_to_the_shipped_alias() {
     let snapshot = routed("", "routed_default_model = \"absent\"\n")
@@ -444,8 +387,6 @@ fn a_routed_default_naming_no_configured_model_falls_back_to_the_shipped_alias()
     );
 }
 
-/// US-004: the definition travelling with the alias is merged into the model
-/// map, so a rollout can route onto a model no shipped default declares.
 #[test]
 fn a_routed_definition_is_merged_into_the_model_map_under_its_alias() {
     let snapshot = routed(
@@ -460,16 +401,12 @@ fn a_routed_definition_is_merged_into_the_model_map_under_its_alias() {
     assert_eq!(entry["name"].as_str(), Some("vibe-routed-latest"));
     assert_eq!(entry["provider"].as_str(), Some("mistral"));
     assert_eq!(entry["supports_images"].as_bool(), Some(true));
-    // The rollout quotes its prices and the model reads them as numbers, so a
-    // price reaches the map as one rather than as the text that spelled it.
     assert_eq!(entry["input_price"].as_float(), Some(0.0));
     assert_eq!(entry["output_price"].as_float(), Some(1.5));
     assert!(
         !entry.contains_key("graduated"),
         "a key the model does not declare reached the map: {entry:?}"
     );
-    // The injected entry is completed like any other: the per-entry defaults
-    // and the global compaction threshold both reach it.
     assert_eq!(entry["temperature"].as_float(), Some(0.2));
     assert_eq!(entry["auto_compact_threshold"].as_integer(), Some(200_000));
     assert_eq!(snapshot.active_model_alias(), Some("routed"));
@@ -479,13 +416,6 @@ fn a_routed_definition_is_merged_into_the_model_map_under_its_alias() {
     );
 }
 
-/// Reference `_coerce_routed_model_config` drops text that is not a model.
-/// Nothing else moves, and the load still succeeds.
-///
-/// A value the model cannot read makes the whole definition unusable, not just
-/// the field carrying it: a temperature that spells no number and a thinking
-/// level outside the five the model names are both measured against the oracle
-/// as dropping the definition outright.
 #[test]
 fn a_routed_definition_that_is_not_a_model_is_dropped_with_a_warning() {
     for payload in [
@@ -526,8 +456,6 @@ fn a_routed_definition_that_is_not_a_model_is_dropped_with_a_warning() {
     }
 }
 
-/// A definition naming another alias than the routed one is left where it is:
-/// reference `_inject_routed_model` compares the two before injecting.
 #[test]
 fn a_routed_definition_disagreeing_with_the_routed_alias_is_not_injected() {
     let snapshot = routed(
@@ -546,9 +474,6 @@ fn a_routed_definition_disagreeing_with_the_routed_alias_is_not_injected() {
     assert_eq!(snapshot.active_model_alias(), Some("mistral-medium-3.5"));
 }
 
-/// A pinned alias wins outright, and the routed definition is still injected:
-/// reference `_inject_routed_model` does not read the pin, so the routed model
-/// stays selectable from the picker of a pinned installation.
 #[test]
 fn a_pinned_active_model_wins_over_the_routed_default() {
     let snapshot = routed(

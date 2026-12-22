@@ -30,7 +30,6 @@ mod windows {
     use super::*;
     use crate::path_resources::{PathResourceKind, build_path_prompt_payload};
 
-    /// A PNG fixture under `directory`, named as the operator would see it.
     fn image(directory: &Path, name: &str) -> PathBuf {
         let path = directory.join(name);
         std::fs::write(&path, b"image").expect("image fixture");
@@ -42,8 +41,6 @@ mod windows {
         let workspace = tempfile::tempdir().expect("workspace");
         let path = spelled(&image(workspace.path(), "image one.png"));
         let expected = format!("@'{path}'");
-        // Windows Terminal and conhost quote a dropped path that holds a space,
-        // and a paste may carry it bare.
         for dropped in [format!("\"{path}\""), path.clone()] {
             let mention = normalize_pasted_text(&dropped);
             assert_eq!(mention, expected, "pasted {dropped:?}");
@@ -97,8 +94,6 @@ mod windows {
         let Some((drive, rest)) = local.split_once(":\\") else {
             panic!("the fixture is not on a drive: {local}");
         };
-        // The administrative share of the fixture's own drive is the one UNC
-        // path a test can reach without provisioning a share.
         let unc = format!(r"\\localhost\{drive}$\{rest}");
         if !Path::new(&unc).is_file() {
             eprintln!("skipping the live UNC probe: {unc} is not reachable from this token");

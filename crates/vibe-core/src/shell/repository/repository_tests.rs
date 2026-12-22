@@ -14,8 +14,6 @@ fn asks(directory: &Path, subcommand: &str) -> bool {
     git_repository_requires_approval(&["git".to_owned(), subcommand.to_owned()], directory)
 }
 
-/// Each configuration answers `status`, `diff` and `log` as the pinned
-/// reference answered the same fixture.
 #[test]
 fn a_repository_setting_that_runs_a_helper_asks() {
     let root = tempfile::tempdir().expect("root");
@@ -44,8 +42,6 @@ fn a_repository_setting_that_runs_a_helper_asks() {
     }
 }
 
-/// A linked worktree is named by its own git directory and reads its
-/// `config.worktree` beside the shared configuration.
 #[test]
 fn a_linked_worktree_keeps_its_own_identity_and_configuration() {
     let root = tempfile::tempdir().expect("root");

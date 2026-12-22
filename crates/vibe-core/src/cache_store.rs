@@ -1,10 +1,3 @@
-//! The shared `cache.toml` under one Vibe home.
-//!
-//! Reference `FileSystemCacheStore` (`vibe/utils/cache_store.py`): every
-//! subsystem that remembers something between launches owns one top-level
-//! section of the same file, so a write reads the whole document, merges into
-//! its own section, and writes the document back.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -14,11 +7,8 @@ use crate::config::encode_document;
 use crate::observability::{self, LogLevel};
 use crate::sync::lock;
 
-/// Reference `_FILE_LOCK`: the read-modify-write of one section must not
-/// interleave with another's, or the later write drops the earlier section.
 static FILE_LOCK: Mutex<()> = Mutex::new(());
 
-/// The `cache.toml` of one Vibe home, read and written one section at a time.
 #[derive(Debug, Clone)]
 pub struct CacheStore {
     path: PathBuf,
@@ -37,9 +27,6 @@ impl CacheStore {
         &self.path
     }
 
-    /// Reference `read_section`: the section's table, or an empty one when
-    /// the file cannot be read, does not parse, lacks the section, or holds
-    /// something other than a table there.
     #[must_use]
     pub fn read_section(&self, section: &str) -> toml::Table {
         let _guard = lock(&FILE_LOCK);
@@ -52,10 +39,6 @@ impl CacheStore {
         }
     }
 
-    /// Reference `write_section`, which updates the section in place: a key
-    /// `data` does not carry keeps whatever the file held, and only a section
-    /// that is not a table is replaced outright. A failed write is logged at
-    /// debug level and otherwise ignored, as the reference ignores it.
     pub fn write_section(&self, section: &str, data: toml::Table) {
         let _guard = lock(&FILE_LOCK);
         let mut document = self.read_document().unwrap_or_default();
@@ -93,8 +76,6 @@ impl CacheStore {
         }
     }
 
-    /// Reference `_read_cache`: the whole file, of any size, or nothing when it
-    /// cannot be read or does not parse.
     fn read_document(&self) -> Option<toml::Table> {
         toml::from_str(&fs::read_to_string(&self.path).ok()?).ok()
     }

@@ -1,6 +1,3 @@
-//! One turn at a time, against scripted collaborators: what it publishes, what
-//! it persists, and where it stops.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
@@ -19,8 +16,6 @@ use crate::storage::SessionStore;
 #[derive(Default)]
 struct ScriptedProvider {
     responses: Mutex<VecDeque<Result<AssistantMessage, ProviderError>>>,
-    /// Every request's transcript, so a test can prove what the model was
-    /// actually shown rather than what the turn ended up holding.
     requests: Mutex<Vec<Vec<ModelMessage>>>,
 }
 
@@ -231,8 +226,6 @@ impl TranscriptSink for BlockingSink {
     }
 }
 
-/// A provider that reports one retry before answering, the way a backend
-/// waiting on a retryable status does.
 struct RetryingProvider {
     inner: ScriptedProvider,
 }
@@ -252,8 +245,6 @@ impl CompletionProvider for RetryingProvider {
     }
 }
 
-/// A retry is a fact about the wait, so the turn reports it while it is
-/// still waiting rather than folding it into the outcome.
 #[tokio::test]
 async fn a_retried_request_is_reported_as_a_turn_event() {
     let outcome = ConversationEngine::new(RetryingProvider {
@@ -282,11 +273,6 @@ async fn a_retried_request_is_reported_as_a_turn_event() {
     );
 }
 
-/// US-016: the turn is one agent span, every model call and tool call the
-/// turn made hangs off it, the usage the aggregation read reaches the model
-/// call span, and the conversation id the turn published reaches the tool
-/// call. Reference `_loop.py` opens `agent_span` around the run loop and
-/// `tool_span` around each execution.
 #[tokio::test]
 async fn a_turn_hangs_every_call_off_one_agent_span() {
     let _exclusive = crate::tracing::harness::exclusive();
@@ -313,9 +299,6 @@ async fn a_turn_hangs_every_call_off_one_agent_span() {
     assert_eq!(outcome.stop_reason, TurnStopReason::Complete);
     let drained = harness.drain();
     drop(harness);
-    // The provider is global, so a test running beside this one exports
-    // into the same collector. This turn is one trace, and the trace is
-    // what tells its spans apart from everyone else's.
     let trace = drained
         .iter()
         .find(|span| {
@@ -390,12 +373,6 @@ async fn a_turn_hangs_every_call_off_one_agent_span() {
     );
 }
 
-/// US-016: a cancelled turn leaves no span open and closes the agent span
-/// the way the reference closes it. Reference `_conversation_loop` returns
-/// normally on a user cancellation (`_loop.py:1668`), so `_safe_span` reads
-/// no exception and sets `OK`; only a cancellation that unwinds the turn
-/// leaves the status unset, because `_safe_span` decides a status for an
-/// `Exception` and nothing else.
 #[tokio::test]
 async fn a_cancelled_turn_closes_its_agent_span() {
     let _exclusive = crate::tracing::harness::exclusive();
@@ -521,9 +498,6 @@ async fn tool_cycles_checkpoint_and_finalize_once() {
     );
 }
 
-/// US-009: every model call reports the request it is about to make, with
-/// the model, the profile and the user message the events of that request
-/// carry. Reference `send_request_sent`'s call site in the agent loop.
 #[tokio::test]
 async fn every_model_call_reports_the_request_it_makes() {
     let provider = ScriptedProvider::new([
@@ -667,8 +641,6 @@ async fn parallel_tool_events_and_transcript_follow_arrival() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    // Reference `_handle_tool_response` appends each answer as its call
-    // settles, so the transcript keeps arrival order too.
     assert_eq!(
         tool_messages,
         vec![("call-2", "second-result"), ("call-1", "first-result")]
@@ -716,11 +688,6 @@ async fn reactive_compaction_retries_without_spending_step_budget() {
     );
 }
 
-/// US-155: the calls a compaction makes are credited to the turn, so the
-/// token and price ceilings an operator set cover every request the tool
-/// makes rather than only the ones the operator asked for. The compaction
-/// still spends no step, and the context size it zeroed is recomputed by the
-/// completion that follows it.
 #[tokio::test]
 async fn a_compaction_credits_its_own_calls_to_the_turn_ledger() {
     let provider = ScriptedProvider::new([
@@ -743,7 +710,6 @@ async fn a_compaction_credits_its_own_calls_to_the_turn_ledger() {
         .await
         .expect("compacted turn completes");
 
-    // The one completion spends 2 and 3; the compaction spends 30 and 5.
     assert_eq!(
         outcome.usage,
         Usage {
@@ -768,9 +734,6 @@ async fn a_compaction_credits_its_own_calls_to_the_turn_ledger() {
     );
 }
 
-/// A tool that accepts a plan clears the context from inside the turn, the
-/// way the reference does: the transcript is dropped, the session rotates,
-/// and the continuation is the only thing the next request carries.
 #[tokio::test]
 async fn a_cleared_context_rotates_the_session_and_keeps_only_the_continuation() {
     struct ClearingTools {
@@ -818,8 +781,6 @@ async fn a_cleared_context_rotates_the_session_and_keeps_only_the_continuation()
         .expect("cleared turn completes");
 
     assert_eq!(outcome.session_id, "session-1-cleared");
-    // The reply carries the identity its public entry was minted under,
-    // which is random, so it is compared apart.
     let mut messages = outcome.messages.clone();
     if let Some(ModelMessage::Assistant { message_id, .. }) = messages.last_mut() {
         assert!(
@@ -827,8 +788,6 @@ async fn a_cleared_context_rotates_the_session_and_keeps_only_the_continuation()
             "the reply keeps its entry identity"
         );
     }
-    // The continuation is persisted before the step closes, which mints
-    // its identity as well.
     if let Some(ModelMessage::User { message_id, .. }) = messages.get_mut(1) {
         assert!(
             message_id.take().is_some(),
@@ -882,8 +841,6 @@ async fn a_cleared_context_rotates_the_session_and_keeps_only_the_continuation()
     );
 }
 
-/// A compactor that cannot mint a cleared identifier fails the turn instead
-/// of rotating onto its own name, which a reference projection rejects.
 #[tokio::test]
 async fn clearing_without_a_compactor_fails_the_turn() {
     struct ClearingTools {
@@ -936,8 +893,6 @@ async fn clearing_without_a_compactor_fails_the_turn() {
 
 #[tokio::test]
 async fn limits_finish_with_typed_public_status() {
-    // Limits are read before each request, so the turn needs a second
-    // cycle for the first completion's usage to stop it.
     let provider = ScriptedProvider::new([Ok(completion(
         "too costly",
         vec![ModelToolCall {
@@ -1218,8 +1173,6 @@ async fn cancellation_during_compaction_finalizes_once() {
         .expect("cancellation is an outcome");
     assert_eq!(outcome.stop_reason, TurnStopReason::Cancelled);
     assert_eq!(outcome.snapshot.lifecycle, LifecycleState::Cancelled);
-    // US-151: a cancelled compaction reports its status and publishes no
-    // end event, so nothing renders a handoff that never happened.
     assert!(outcome.events.iter().any(|envelope| matches!(
         envelope.event,
         EngineEvent::CompactionOutcome {
@@ -1268,7 +1221,6 @@ async fn transcript_checkpoints_append_and_rewrite_a_diverged_history() {
         vec!["first", "second"]
     );
 
-    // A rewind shortens the history: the log must be rewritten, not extended.
     sink.persist(&[system, first], &snapshot)
         .await
         .expect("rewound checkpoint");
@@ -1280,10 +1232,6 @@ async fn transcript_checkpoints_append_and_rewrite_a_diverged_history() {
     ));
 }
 
-/// US-158: the reference's `keep_parent` distinction, taken from the same
-/// persistence path both rotations use. A compacted session continues the
-/// one it summarized; a cleared session continues nothing, because what it
-/// would point at was discarded.
 #[tokio::test]
 async fn a_compaction_keeps_the_parent_a_clearing_does_not() {
     struct ClearingTools {
@@ -1305,8 +1253,6 @@ async fn a_compaction_keeps_the_parent_a_clearing_does_not() {
     let temporary = tempfile::tempdir().expect("temporary session root");
     let store = SessionStore::new(temporary.path()).with_pointer_key("parenting");
 
-    // The threshold fires the compaction before the first request, so the
-    // rotation the store sees is the compaction's.
     let compacted_metadata = store
         .create("session-compacted", "/workspace", None, 10)
         .expect("session creates");
@@ -1394,8 +1340,6 @@ fn provider_chunk_schema_remains_typed() {
     );
 }
 
-/// A policy whose answer is spent on the first poll, so a turn that would
-/// otherwise ask for the same thing on every cycle terminates.
 struct OnceThen {
     first: Mutex<Option<MiddlewareResult>>,
     resets: Mutex<Vec<ResetReason>>,
@@ -1436,8 +1380,6 @@ impl ConversationMiddleware for OnceThen {
 
 #[tokio::test]
 async fn a_policy_stop_ends_the_turn_before_any_request_is_built() {
-    // The scripted provider holds no response, so reaching it at all would
-    // fail the turn rather than stop it.
     let outcome = ConversationEngine::new(ScriptedProvider::default())
         .with_middleware(OnceThen::new(MiddlewareResult::stop(
             "policy said so",
@@ -1587,9 +1529,6 @@ async fn a_policy_compact_runs_before_any_request_and_resets_the_pipeline() {
 
 #[tokio::test]
 async fn a_reactive_compaction_resets_the_pipeline_too() {
-    // An overflow recovery replaces the transcript exactly like a policy
-    // compaction does, so anything a policy latched against the old one is
-    // just as stale.
     let policy = OnceThen::new(MiddlewareResult::default());
     let engine = ConversationEngine::new(ScriptedProvider::new([
         Err(ProviderError::ContextOverflow),
@@ -1638,8 +1577,6 @@ async fn every_user_turn_opens_with_a_stop_reset() {
     assert_eq!(policy.resets(), vec![ResetReason::Stop, ResetReason::Stop]);
 }
 
-/// US-149: the threshold fires before the request is built, from the
-/// context size the ledger carries into the turn.
 #[tokio::test]
 async fn the_threshold_compacts_before_the_first_request() {
     let engine = ConversationEngine::new(ScriptedProvider::new([Ok(completion(
@@ -1685,8 +1622,6 @@ async fn the_threshold_compacts_before_the_first_request() {
     );
 }
 
-/// US-149: below the threshold nothing compacts, which is what makes the
-/// test above a threshold test rather than a compactor test.
 #[tokio::test]
 async fn a_context_below_the_threshold_builds_its_request_untouched() {
     let outcome = ConversationEngine::new(ScriptedProvider::new([Ok(completion(
@@ -1720,9 +1655,6 @@ async fn a_context_below_the_threshold_builds_its_request_untouched() {
     );
 }
 
-/// US-149: the value the policy reads is the one `record_completion` wrote,
-/// which is the reference's `context_tokens`: the last completion's prompt
-/// and completion tokens, not the session totals.
 #[tokio::test]
 async fn the_threshold_reads_the_last_completion_usage() {
     let engine = ConversationEngine::new(ScriptedProvider::new([
@@ -1739,8 +1671,6 @@ async fn the_threshold_reads_the_last_completion_usage() {
     ]))
     .with_tools(FakeTools)
     .with_compactor(FakeCompactor)
-    // Two completions of 5 tokens each spend 10 in total, and the context
-    // is 5: a threshold of 6 must not fire.
     .with_compaction_settings(CompactionSettings {
         auto_compact_threshold: 6,
         ..CompactionSettings::default()
@@ -1769,8 +1699,6 @@ async fn the_threshold_reads_the_last_completion_usage() {
     );
 }
 
-/// US-150: an overflow is recovered from once per turn. A second one is
-/// reported instead of compacting again.
 #[tokio::test]
 async fn a_second_overflow_in_one_turn_is_reported_rather_than_compacted() {
     let engine = ConversationEngine::new(ScriptedProvider::new([
@@ -1804,7 +1732,6 @@ async fn a_second_overflow_in_one_turn_is_reported_rather_than_compacted() {
     );
 }
 
-/// US-150: the guard is per turn, so the next user turn may recover again.
 #[tokio::test]
 async fn a_new_turn_may_recover_from_an_overflow_again() {
     let engine = ConversationEngine::new(ScriptedProvider::new([
@@ -1827,8 +1754,6 @@ async fn a_new_turn_may_recover_from_an_overflow_again() {
     }
 }
 
-/// US-150: strict mode refuses the recovery outright, which is what
-/// `_should_self_heal` reads `raise_on_compaction_failure` for.
 #[tokio::test]
 async fn strict_mode_reports_an_overflow_without_recovering() {
     let engine = ConversationEngine::new(ScriptedProvider::new([
@@ -1865,8 +1790,6 @@ async fn strict_mode_reports_an_overflow_without_recovering() {
     );
 }
 
-/// US-151: the boundary pair brackets the model call, and the outcome
-/// reports the status the telemetry record carries.
 #[tokio::test]
 async fn a_compaction_publishes_its_boundary_pair_and_its_outcome() {
     let outcome = ConversationEngine::new(ScriptedProvider::new([Ok(completion(
@@ -1937,8 +1860,6 @@ async fn a_compaction_publishes_its_boundary_pair_and_its_outcome() {
             reason: None,
         }
     );
-    // The start is emitted before the model call the compaction makes, so a
-    // client renders the operation rather than its aftermath.
     let started_at = outcome
         .events
         .iter()
@@ -1950,8 +1871,6 @@ async fn a_compaction_publishes_its_boundary_pair_and_its_outcome() {
     assert!(started_at < handoff_at);
 }
 
-/// US-151: a failed compaction reports its classified reason and publishes
-/// no completed event, so nothing renders a handoff that never happened.
 #[tokio::test]
 async fn a_failed_compaction_reports_its_reason_and_no_end_event() {
     struct FailingCompactor;
@@ -2024,8 +1943,6 @@ async fn a_failed_compaction_reports_its_reason_and_no_end_event() {
 
 #[test]
 fn a_transcript_written_before_the_pipeline_still_deserializes() {
-    // The pipeline added no event variant and no message field, so every
-    // envelope a previous release wrote still reads back.
     for stored in [
         json!({"sessionId": "s", "eventId": 1, "type": "user_message", "content": "hello"}),
         json!({"sessionId": "s", "eventId": 2, "type": "context_injected", "content": "note", "as_message": false}),
@@ -2039,8 +1956,6 @@ fn a_transcript_written_before_the_pipeline_still_deserializes() {
     assert_eq!(message, ModelMessage::user("hello".to_owned()));
 }
 
-/// The invoked-skill resolver the injection tests drive: `/probe` is the
-/// one user-invocable skill, resolved the way the builtin resolver does.
 struct StubSkills;
 
 impl crate::skills::InvokedSkillResolver for StubSkills {
@@ -2072,10 +1987,6 @@ impl crate::skills::InvokedSkillResolver for StubSkills {
     }
 }
 
-/// US-172: a `/name` prompt appends the synthetic pair the reference
-/// writes: an assistant message whose only content is one `skill` tool
-/// call, then the tool message carrying the rendering, both before the
-/// first model request, which therefore reads them.
 #[tokio::test]
 async fn a_slash_invocation_appends_the_synthetic_skill_pair() {
     let provider = ScriptedProvider::new([Ok(completion("done", Vec::new()))]);
@@ -2166,9 +2077,6 @@ async fn a_slash_invocation_appends_the_synthetic_skill_pair() {
     );
 }
 
-/// US-172: the second invocation of a skill already in the stored history
-/// is acknowledged rather than rendered again, decided by searching the
-/// stored tool messages of `skill` calls for the content marker.
 #[tokio::test]
 async fn a_second_invocation_is_acknowledged_from_the_stored_history() {
     let marker = crate::skills::skill_content_marker("probe");
@@ -2222,9 +2130,6 @@ async fn a_second_invocation_is_acknowledged_from_the_stored_history() {
     );
 }
 
-/// US-172: the marker alone does not mark a skill loaded; it has to sit in
-/// the answer of a `skill` call, so a file read that happens to contain the
-/// marker text does not swallow a later invocation.
 #[tokio::test]
 async fn a_marker_in_an_unrelated_tool_answer_does_not_count_as_loaded() {
     let mut input = provider_input();
@@ -2273,8 +2178,6 @@ async fn a_marker_in_an_unrelated_tool_answer_does_not_count_as_loaded() {
     );
 }
 
-/// US-172: a slash word naming no skill, or a session publishing no
-/// resolver, leaves the prompt an ordinary message with no pair.
 #[tokio::test]
 async fn a_slash_word_naming_no_skill_is_an_ordinary_prompt() {
     let provider = ScriptedProvider::new([Ok(completion("done", Vec::new()))]);
@@ -2310,9 +2213,6 @@ async fn a_slash_word_naming_no_skill_is_an_ordinary_prompt() {
     );
 }
 
-/// US-173: the steer control carries the wire's `injectInvokedSkill`, so a
-/// steer naming a skill appends the pair when the flag is true and stays a
-/// plain message when it is false.
 #[tokio::test]
 async fn a_steer_injects_the_skill_only_when_its_flag_says_so() {
     for (inject, expected_pairs) in [(true, 1_usize), (false, 0_usize)] {
@@ -2347,8 +2247,6 @@ async fn a_steer_injects_the_skill_only_when_its_flag_says_so() {
     }
 }
 
-/// US-172: the pair round-trips through serialization unchanged, so a
-/// persisted transcript carrying one reloads as the conversation it was.
 #[test]
 fn the_synthetic_pair_round_trips_through_serialization() {
     use crate::skills::InvokedSkillResolver as _;

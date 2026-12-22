@@ -1,7 +1,3 @@
-//! The attestation gate: what it accepts, what it refuses and how it says so,
-//! and that its Rust half reads an attestation exactly as the Python
-//! materializer writes it.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,8 +14,6 @@ use crate::parity::replay::repository;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
-/// Writes an attestation for every file under `root`'s two trees through the
-/// Python materializer, the writer the gate has to agree with.
 fn attest_with_python(root: &Path, commit: &str) {
     let script = format!(
         "import json, sys; sys.path.insert(0, {scripts:?}); import materialize; \
@@ -41,8 +35,6 @@ fn attest_with_python(root: &Path, commit: &str) {
     );
 }
 
-/// A small environment: a source tree, a virtual environment with a package
-/// and a bytecode cache, attested by the Python materializer.
 fn environment(commit: &str) -> (tempfile::TempDir, PathBuf) {
     let cache = tempfile::tempdir().expect("temporary cache");
     let root = environment_root(cache.path(), commit);
@@ -68,7 +60,6 @@ fn refused(root: &Path, commit: &str) -> Refusal {
     verify(root, commit).expect_err("the environment must be refused")
 }
 
-/// Moves a file's modification time without touching its content.
 fn retime(path: &Path) {
     let file = fs::OpenOptions::new()
         .write(true)
@@ -233,7 +224,6 @@ fn a_host_other_than_the_corpus_platform_skips_as_a_platform_refusal() {
     );
     assert!(!message.contains("regenerate"), "{message}");
 
-    // Recorded with its class, and fatal under the require-live mode.
     let records = tempfile::tempdir().expect("records");
     assert!(decide("example", Err(refusal.clone()), false, records.path()).is_none());
     let skips = lines(&records.path().join("skips.jsonl"));
@@ -276,8 +266,6 @@ fn a_skip_fails_the_test_when_live_measurement_is_required() {
     assert_eq!(lines(&records.path().join("skips.jsonl")).len(), 1);
 }
 
-/// Runs `program` under `python3` as `repin.py capture` would start a
-/// capture of `COMMIT`.
 fn sanctioned_python(program: &str) -> std::process::Output {
     let mut command = Command::new("python3");
     command.args(["-c", program]);
@@ -287,8 +275,6 @@ fn sanctioned_python(program: &str) -> std::process::Output {
 
 #[test]
 fn a_capture_runs_the_attested_environment_and_never_the_checkout_it_was_handed() {
-    // A checkout whose working tree carries an edited console script: what a
-    // capture used to run, editable install and all.
     let checkout = tempfile::tempdir().expect("a checkout");
     let planted = checkout.path().join(".venv/bin/vibe-acp");
     fs::create_dir_all(planted.parent().expect("a parent")).expect("directories");
@@ -332,7 +318,6 @@ fn a_capture_runs_the_attested_environment_and_never_the_checkout_it_was_handed(
         "the checkout reached the capture: {stdout}"
     );
 
-    // Drift in the environment refuses the capture with the same class.
     fs::write(&script, "edited after the attestation").expect("drift");
     let output = sanctioned_python(&program);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -342,7 +327,6 @@ fn a_capture_runs_the_attested_environment_and_never_the_checkout_it_was_handed(
     );
 }
 
-/// A manifest entry for `corpus` at `commit`, replayed by `test`.
 fn listed(corpus: &str, test: &str, commit: &str) -> ManifestEntry {
     ManifestEntry {
         corpus: corpus.to_owned(),

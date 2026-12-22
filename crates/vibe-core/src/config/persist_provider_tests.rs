@@ -1,7 +1,3 @@
-//! The provider upsert the sign-in flows persist: keyed by name, carrying
-//! only non-default fields in model order, written even for an unchanged
-//! provider, and replacing the whole entry of the same name.
-
 use std::fs;
 
 use toml::Value;
@@ -9,8 +5,6 @@ use toml::Value;
 use super::registry::default_document;
 use super::*;
 
-/// A layered configuration over the shipped defaults with `user` as the
-/// selected file, plus the paths the assertions read back.
 fn store(user: &str) -> (LayeredConfig, PathBuf, tempfile::TempDir) {
     let temporary = tempfile::tempdir().expect("temporary root");
     let home = temporary.path().join("home/.vibe");
@@ -100,8 +94,6 @@ fn a_modified_provider_is_upserted_with_only_its_non_default_fields() {
         entry.get("browser_auth_base_url").and_then(Value::as_str),
         Some("https://console.internal.example")
     );
-    // Reference `exclude_defaults`: fields at the model's defaults stay out of
-    // the file so today's defaults are not pinned.
     for absent in ["api_style", "reasoning_field_name", "project_id", "region"] {
         assert!(
             !entry.contains_key(absent),

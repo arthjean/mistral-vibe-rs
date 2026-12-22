@@ -1,21 +1,3 @@
-//! Differential oracle for the compaction the reference still runs in Python.
-//!
-//! `scripts/parity/compaction.py` drives the reference's own summary parser
-//! over scripted inputs and records what it answers. This module replays that
-//! corpus against the port's.
-//!
-//! Through 2.26.0 the corpus also held the token counter, the truncation, the
-//! round trimmer, the envelope and the manager's decision tree. At 3.0.0 the
-//! reference moved all of them into its Rust harness
-//! (`harness/core/src/core/features/compaction/`), which the capture cannot
-//! drive in process, so those families left the corpus with schema version 4.
-//! The port's counterparts keep their own unit tests beside them.
-//!
-//! The corpus is committed and replayed unconditionally: every value in it is a
-//! case input or a substring of one, so no reference-authored sentence ships,
-//! which is what `NOTICE` allows. Only the live recapture probe skips, and it
-//! names the pin and the way back when it does.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -31,27 +13,15 @@ use super::context::extract_summary;
 
 const CORPUS_RELATIVE: &str = "crates/vibe-core/tests/compaction/corpus.json";
 const CAPTURE_SCRIPT: &str = "scripts/parity/compaction.py";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 4;
-/// The scenario floor, every case the capture's table scripts, so a
-/// regeneration that captured almost nothing fails instead of reporting a
-/// clean but empty run.
 const MINIMUM_SCENARIOS: usize = 16;
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[Note {
     scenarios: &["summaryExtractions/separators-*"],
     pointers: &["/summary"],
     reason: "the reference trims the summary with Python's `str.strip`, which counts \
              U+001C..U+001F as whitespace; this port trims with `str::trim`, which keeps them",
 }];
-
-// --------------------------------------------------------------------------
-// The corpus
-// --------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -85,7 +55,6 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// The committed corpus text, which [`Tally::new`] holds to its manifest entry.
 fn corpus_text() -> String {
     let path = repo_root().join(CORPUS_RELATIVE);
     fs::read_to_string(&path)
@@ -104,10 +73,6 @@ fn corpus(raw: &str) -> Corpus {
     );
     corpus
 }
-
-// --------------------------------------------------------------------------
-// The replay
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_committed_corpus_replays_every_family_the_reference_answered() {
@@ -135,9 +100,6 @@ fn the_committed_corpus_replays_every_family_the_reference_answered() {
     tally.conclude("compaction parity:");
 }
 
-/// The corpus is only an oracle for as long as it still describes the pinned
-/// reference. This probe recaptures it where the checkout is present and on the
-/// pin, and skips everywhere else naming the pin and the way back.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     let Some(root) = crate::parity::replay::pinned_reference("compaction") else {

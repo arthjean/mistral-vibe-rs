@@ -1,12 +1,7 @@
-//! The redaction an integration's free-form text passes through before it is
-//! published.
-
 use crate::text::truncate_utf8;
 
 const MAX_PUBLIC_LOG_MESSAGE: usize = 2_048;
 
-/// `message` bounded to what a log may publish, or replaced whole when it
-/// carries a credential marker or the user info of a URI.
 pub fn redact(message: &str) -> String {
     let bounded = truncate_utf8(message, MAX_PUBLIC_LOG_MESSAGE);
     let lowered = bounded.to_ascii_lowercase();

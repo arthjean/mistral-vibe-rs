@@ -1,13 +1,3 @@
-//! The write side of the registry service: a skill's details and versions,
-//! and the pins a skills browser imports, moves, removes and converts.
-//!
-//! Reference `vibe/core/skills/registry/_service.py` (`get_skill_details`,
-//! `get_skill_body`, `list_skill_versions`, `import_skill`,
-//! `set_skill_version`, `set_skill_latest`, `set_skill_alias`,
-//! `remove_skill`, `convert_skill_to_local`) and `_resolved.py`. A pin is
-//! written to the global manifest or to the first project manifest of the
-//! session's roots, never outside them.
-
 use std::path::{Path, PathBuf};
 
 use super::client::RegistrySkillsError;
@@ -18,18 +8,14 @@ use super::store;
 use crate::cache_store::CacheStore;
 use crate::platform::resolve_lenient;
 
-/// The `cache.toml` section recording what each custom alias resolved to.
 const RESOLVED_SECTION: &str = "registry_resolved_aliases";
 
-/// Which manifest a pin lives in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillScope {
     Global,
     Project,
 }
 
-/// Where the registry's files live under one Vibe home, and the project
-/// roots a project-scoped pin may write into.
 #[derive(Debug, Clone)]
 pub struct PinTarget<'a> {
     pub vibe_home: &'a Path,
@@ -52,7 +38,6 @@ impl PinTarget<'_> {
         }
     }
 
-    /// Reference `_manifest_path_for_scope`.
     fn manifest_for_scope(&self, scope: SkillScope) -> Result<PathBuf, RegistrySkillsError> {
         if scope == SkillScope::Global {
             return Ok(manifest::global_manifest_path(self.vibe_home));
@@ -69,7 +54,6 @@ impl PinTarget<'_> {
         Ok(path)
     }
 
-    /// The pin named `name` in `scope`, with the manifest that holds it.
     fn find(&self, name: &str, scope: SkillScope) -> Option<(ManifestEntry, PathBuf)> {
         self.scope_paths(scope).into_iter().find_map(|path| {
             manifest::load(&path)
@@ -82,8 +66,6 @@ impl PinTarget<'_> {
     }
 }
 
-/// One version's registry object, as a details card shows it (reference
-/// `SkillDetails`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillDetails {
     pub name: String,
@@ -112,8 +94,6 @@ fn no_endpoint() -> RegistrySkillsError {
     failure("no authenticated Mistral endpoint available")
 }
 
-/// A skill version's details, or [`None`] when there is no endpoint or the
-/// registry fails.
 pub async fn skill_details(
     endpoint: Option<&RegistryEndpoint>,
     skill_id: &str,
@@ -139,11 +119,6 @@ pub async fn skill_details(
     })
 }
 
-/// A skill version's body alone.
-///
-/// # Errors
-///
-/// No endpoint, or any registry failure.
 pub async fn skill_body(
     endpoint: Option<&RegistryEndpoint>,
     skill_id: &str,
@@ -157,8 +132,6 @@ pub async fn skill_body(
         .skill_body)
 }
 
-/// Every published version of a skill, newest first; none when there is no
-/// endpoint or the registry fails.
 pub async fn skill_versions(
     endpoint: Option<&RegistryEndpoint>,
     skill_id: &str,
@@ -172,13 +145,6 @@ pub async fn skill_versions(
     client.list_versions(skill_id).await.unwrap_or_default()
 }
 
-/// Reference `import_skill`: materializes a skill and pins it, to `version`
-/// frozen, to a custom `alias`, or to `latest` by default.
-///
-/// # Errors
-///
-/// No endpoint, a registry failure, a skill with no usable name or an empty
-/// body, or a project scope with no manifest inside the project roots.
 pub async fn import_skill(
     endpoint: Option<&RegistryEndpoint>,
     target: &PinTarget<'_>,
@@ -228,13 +194,6 @@ pub async fn import_skill(
     Ok(entry)
 }
 
-/// Reference `set_skill_version`, `set_skill_latest` and `set_skill_alias`:
-/// the pin named `name` in `scope` re-imported at a new pin, or nothing when
-/// the scope pins no such skill.
-///
-/// # Errors
-///
-/// What [`import_skill`] answers.
 pub async fn repin_skill(
     endpoint: Option<&RegistryEndpoint>,
     target: &PinTarget<'_>,
@@ -251,12 +210,6 @@ pub async fn repin_skill(
         .map(Some)
 }
 
-/// Reference `remove_skill`: the pin removed from `scope` only, answering
-/// whether one was there.
-///
-/// # Errors
-///
-/// A manifest that cannot be written.
 pub fn remove_skill(
     target: &PinTarget<'_>,
     name: &str,
@@ -281,14 +234,6 @@ pub fn remove_skill(
     Ok(removed)
 }
 
-/// Reference `convert_skill_to_local`: a pin's materialized content copied
-/// into the local skills directory of its scope as a standalone skill, and
-/// the pin removed. [`None`] when nothing is materialized, the name is not a
-/// plain path component, or the scope already has a local skill by that name.
-///
-/// # Errors
-///
-/// A copy or manifest write that fails.
 pub fn convert_skill_to_local(
     target: &PinTarget<'_>,
     name: &str,
@@ -341,7 +286,6 @@ pub fn convert_skill_to_local(
     Ok(Some(destination))
 }
 
-/// Reference `_within_project_roots`: `path` resolved lies under a root.
 fn within_roots(path: &Path, roots: &[PathBuf]) -> bool {
     let resolved = resolve_lenient(path);
     roots
@@ -349,7 +293,6 @@ fn within_roots(path: &Path, roots: &[PathBuf]) -> bool {
         .any(|root| resolved.starts_with(resolve_lenient(root)))
 }
 
-/// Reference `_resolved.get`: the version a custom alias last resolved to.
 pub(crate) fn resolved_alias(vibe_home: &Path, skill_id: &str, alias: &str) -> Option<i64> {
     CacheStore::new(vibe_home)
         .read_section(RESOLVED_SECTION)
@@ -357,9 +300,6 @@ pub(crate) fn resolved_alias(vibe_home: &Path, skill_id: &str, alias: &str) -> O
         .as_integer()
 }
 
-/// Reference `_resolved.record`: every `(skill_id, alias, version)` merged into
-/// the section in one write, a write that fails dropped as the reference logs
-/// and drops it.
 pub(crate) fn record_resolved(vibe_home: &Path, resolved: &[(String, String, i64)]) {
     if resolved.is_empty() {
         return;
@@ -376,7 +316,6 @@ pub(crate) fn record_resolved(vibe_home: &Path, resolved: &[(String, String, i64
     CacheStore::new(vibe_home).write_section(RESOLVED_SECTION, section);
 }
 
-/// Reference `_key`.
 fn resolved_key(skill_id: &str, alias: &str) -> String {
     format!("{skill_id}@{alias}")
 }

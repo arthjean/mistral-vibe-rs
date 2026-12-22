@@ -1,36 +1,3 @@
-//! Differential oracle for the shell policy.
-//!
-//! The Python reference is the authority on which commands a shell call
-//! extracts, which of them have their path operands inspected, which paths a
-//! call reaches outside the workspace, which of them the shell's allowlist
-//! already grants, and what permission the whole thing resolves to.
-//! `scripts/parity/shell_policy.py` asks it every one of those questions and
-//! records the answers; this module replays them against [`extract_commands`],
-//! [`inspects_paths`], [`path_grant_pattern_matches`] and [`analyze_shell`].
-//!
-//! The corpus is committed: it carries command names, node-kind names, scope
-//! values, booleans and the answers to cases this repository authored, and no
-//! reference-authored refusal or description text, which is what `NOTICE`
-//! forbids shipping. Replay therefore runs unconditionally; only the live probe
-//! that recaptures from the pinned checkout skips when it is absent.
-//!
-//! Divergences are enumerated, never tolerated wholesale. A resolution where
-//! this port asks and the reference grants belongs in
-//! [`STRICTER_THAN_THE_REFERENCE`], which only costs an approval prompt, so the
-//! guard still fails toward asking. Nothing that lets this port grant without a
-//! prompt where the reference asks has a ledger: a resolution in that direction
-//! fails, and so does a `find` primary the reference gates and this port does
-//! not, since `find` is allowlisted and the call would be granted outright.
-//!
-//! A requirement field that differs on a case whose permission conforms belongs
-//! in [`REQUIREMENT_DIVERGENCES`]. Both sides ask there, so the operator is
-//! always prompted, but some entries are permissive in what a session grant
-//! covers: where the reference records the literal command text, this port
-//! records an arity pattern such as `git reset *` or `python3 *`, so one
-//! approval here releases more later calls than it does upstream. Every ledger
-//! is checked in both directions: an entry that stops diverging fails the suite
-//! rather than rotting in the list.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,28 +21,12 @@ use crate::tools::config::{ToolConfigResolver, shell_read_only_commands};
 
 const CAPTURE_SCRIPT: &str = "scripts/parity/shell_policy.py";
 const CORPUS_RELATIVE: &str = "tests/shell-policy/policy.json";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 5;
 
-/// The commands the reference resolves to `always` and this port asks about.
-///
-/// Empty since 2.25.7, and still empty at the 3.1.0 pin: the three entries it
-/// held at 2.24.0 (`cat $(which ls)`, `cat file.txt > out.txt` and
-/// `git diff --no-index /etc/passwd /dev/null`) stopped diverging, because the
-/// reference asks about all three too (`BashTool.resolve_permission`,
-/// `vibe/core/tools/builtins/bash.py:658-713`).
 const STRICTER_THAN_THE_REFERENCE: [&str; 0] = [];
 
-/// The accepted divergence of `docs/parity.md` a stricter resolution would
-/// stand on, which the scorecard carries once [`STRICTER_THAN_THE_REFERENCE`]
-/// names a case.
 const STRICTER_DECISION: &str = "A shell resolution asks where the reference grants";
 
-/// A case of [`STRICTER_THAN_THE_REFERENCE`] as a ledger entry. It covers the
-/// case's `/permission` and admits only `always` upstream with `ask` here, so
-/// a case this port grants where the reference asks is never ledgered: that is
-/// the capability the pointer entries of [`crate::parity::replay`] lack.
 struct Stricter(&'static str);
 
 impl Entry for Stricter {
@@ -110,31 +61,15 @@ impl Entry for Stricter {
     }
 }
 
-/// Syntax that stops the extracted parts from describing what runs (a
-/// heredoc, a redirect to a file, a parse error) invalidates the scope on both
-/// sides, and both raise the same literal whole-command requirement after
-/// whatever the guardrail raised (`analyze_shell_command` and
-/// `ShellPermissionAnalysis.invalidates_scope` in
-/// `vibe/core/tools/builtins/_shell_permission_analysis.py`;
-/// `needs_exact_command_scope` and `BashTool.resolve_permission` in
-/// `vibe/core/tools/builtins/bash.py`). Only the label differs: the reference
-/// prints its own approval wording, which the licensing boundary keeps out of
-/// this repository, and this port prints original wording naming the same
-/// causes.
 const UNSCOPED_LABEL: &str = "the whole-command requirement for scope-invalidating syntax \
      carries this port's own wording where the reference prints its approval label \
      (ShellPermissionAnalysis.approval_label in _shell_permission_analysis.py, \
      BashTool.resolve_permission in bash.py)";
 
-/// The accepted divergence of `docs/parity.md` the requirement ledger stands
-/// on.
 const SHELL_WORDING: &str = "A shell approval names scope-invalidating syntax in this port's words";
 
-/// The row of `docs/parity.md` the shell policy answers to.
 const SHELL_ROW: &str = "6";
 
-/// A requirement label this port words its own way on a case whose
-/// permission conforms, as a ledger entry over that case's observation.
 const fn label_divergence(command: &'static str, pointer: &'static str) -> PatternDivergence {
     PatternDivergence {
         scenario: command,
@@ -146,11 +81,6 @@ const fn label_divergence(command: &'static str, pointer: &'static str) -> Patte
     }
 }
 
-/// Requirement fields that differ on a case whose permission conforms, each
-/// naming the case by its replay key and the pointer into its observation
-/// ([`resolution`]). The fields of the requirements both sides raise are
-/// compared pairwise; a bare `/requirements/<index>` pointer names a
-/// requirement that only one side raises.
 const REQUIREMENT_DIVERGENCES: &[PatternDivergence] = &[
     label_divergence("python3 <<'EOF'\nprint(1)\nEOF", "/requirements/0/label"),
     label_divergence("cat file.txt > out.txt", "/requirements/0/label"),
@@ -173,22 +103,12 @@ const REQUIREMENT_DIVERGENCES: &[PatternDivergence] = &[
     label_divergence("cargo $CMD", "/requirements/0/label"),
 ];
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const REQUIREMENT_NOTES: &[Note] = &[Note {
     scenarios: &["git diff --no-index /etc/passwd /dev/null"],
     pointers: &["/requirements/*/*", "/requirements/*"],
     reason: STREAM_DEVICES_ARE_NOT_FILES,
 }];
 
-/// Where this port's PowerShell grammar still answers otherwise than the
-/// reference, by unit (`commands/`, `patterns/`, `expansions/` or `tokens/`
-/// and the case it replays) and by the field that differs. Since 3.0 the
-/// reference splits commands and arguments with a tokenizer modeled on
-/// PowerShell's own command mode (`vibe/core/tools/builtins/_powershell_lexer.py`),
-/// where this port still splits the way the 2.x helpers of `windows_shell.py`
-/// did; the grammar in `windows.rs` owes these gaps of row 6.
 const WINDOWS_GRAMMAR_NOTES: &[Note] = &[
     Note {
         scenarios: &[
@@ -244,8 +164,6 @@ const WINDOWS_GRAMMAR_NOTES: &[Note] = &[
     },
 ];
 
-/// Why the reference raises one requirement fewer for an operand naming a
-/// stream device.
 const STREAM_DEVICES_ARE_NOT_FILES: &str = "since 3.0 the reference reads the null device and \
      the standard streams (`/dev/null`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, \
      `/dev/fd/<n>`) as streams rather than files (`is_stream_device_path` in \
@@ -253,12 +171,10 @@ const STREAM_DEVICES_ARE_NOT_FILES: &str = "since 3.0 the reference reads the nu
      only `/etc/passwd` does; this port still asks for both, so its first requirement names \
      `/dev/null` and it raises a second";
 
-/// The key a repository case is replayed and ledgered under.
 fn repository_key(case: &RepositoryCase) -> String {
     format!("{}: {}", case.fixture, case.command)
 }
 
-/// The key an allowlist grant case is replayed and ledgered under.
 fn grant_key(case: &GrantCase) -> String {
     format!(
         "{} {:?}: {} (cwd {:?})",
@@ -266,7 +182,6 @@ fn grant_key(case: &GrantCase) -> String {
     )
 }
 
-/// The key a managed case is replayed and ledgered under.
 fn managed_key(case: &ManagedCase) -> String {
     format!(
         "{} (cwd {:?}, shell {:?}, env {:?})",
@@ -338,11 +253,9 @@ struct OutsideCase {
     paths: Vec<String>,
 }
 
-/// A call resolved with path grants in the shell's allowlist.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GrantCase {
-    /// `legacy` or `managed`, the resolver that answered.
     resolver: String,
     allowlist: Vec<String>,
     command: String,
@@ -355,7 +268,6 @@ struct GrantCase {
     requirements: Vec<Requirement>,
 }
 
-/// One verdict of reference `path_grant_pattern_matches`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GrantMatchCase {
@@ -368,8 +280,6 @@ struct GrantMatchCase {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ResolutionCase {
     command: String,
-    /// [`None`] when the reference resolved nothing of its own, which defers to
-    /// the configured permission.
     permission: Option<String>,
     #[serde(default)]
     #[expect(dead_code, reason = "the reason text itself is reference prose")]
@@ -378,7 +288,6 @@ struct ResolutionCase {
     requirements: Vec<Requirement>,
 }
 
-/// A git reader resolved in a workdir holding one repository fixture.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RepositoryCase {
@@ -392,7 +301,6 @@ struct RepositoryCase {
     requirements: Vec<Requirement>,
 }
 
-/// A call the managed resolver answered, with the overrides it carried.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ManagedCase {
@@ -408,8 +316,6 @@ struct ManagedCase {
     requirements: Vec<Requirement>,
 }
 
-/// What the PowerShell grammar helpers answered, which are pure string
-/// functions a POSIX host evaluates as a Windows host would.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WindowsGrammar {
@@ -461,15 +367,11 @@ struct WindowsToken {
     attached_value: Option<String>,
 }
 
-/// The environment the capture expanded its tokens against:
-/// `WINDOWS_EXPANSION_ENVIRONMENT` in the capture script.
 const WINDOWS_EXPANSION_ENVIRONMENT: [(&str, &str); 2] = [
     ("USERPROFILE", "C:\\Users\\me"),
     ("AppData", "C:\\Users\\me\\AppData\\Roaming"),
 ];
 
-/// The repository configurations the capture wrote, by fixture name: the same
-/// text `REPOSITORY_FIXTURES` in the capture script writes.
 const REPOSITORY_FIXTURES: [(&str, &str); 8] = [
     ("plain", "[core]\n\tbare = false\n"),
     ("pager", "[core]\n\tpager = less\n"),
@@ -491,12 +393,6 @@ struct Requirement {
     path_scope_root: Option<String>,
 }
 
-/// A requirement label as the corpus commits it.
-///
-/// A label that is one of its requirement's two patterns is the case's own
-/// command text and survives verbatim. Any other label is reference-authored
-/// text, committed as a digest and a length, so the port's label is reduced
-/// the same way before the two are compared.
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(untagged)]
 enum Label {
@@ -512,7 +408,6 @@ struct Described {
 }
 
 impl Label {
-    /// The committed form of `label`, by the capture script's rule.
     fn committed(label: &str, invocation_pattern: &str, session_pattern: &str) -> Self {
         if label == invocation_pattern || label == session_pattern {
             return Self::Verbatim(label.to_owned());
@@ -528,7 +423,6 @@ fn corpus_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(CORPUS_RELATIVE)
 }
 
-/// The committed corpus text, which a [`Tally`] holds to its manifest entry.
 fn corpus_text() -> String {
     let path = corpus_path();
     fs::read_to_string(&path)
@@ -551,8 +445,6 @@ fn corpus() -> Corpus {
     corpus
 }
 
-/// The lists a POSIX host resolves for `bash`, which is what the capture ran
-/// the reference `BashTool` under.
 fn posix_lists() -> ShellCommandLists {
     ShellCommandLists::from_config(
         &ToolConfigResolver::new()
@@ -561,7 +453,6 @@ fn posix_lists() -> ShellCommandLists {
     )
 }
 
-/// The value `scope` crosses the wire as.
 fn wire_scope(scope: PermissionScope) -> String {
     serde_json::to_value(scope)
         .ok()
@@ -569,11 +460,7 @@ fn wire_scope(scope: PermissionScope) -> String {
         .expect("a scope serializes as a string")
 }
 
-/// Asserts the figures of a shell policy family whose every case is compared
-/// for equality: `conformant` of `total`, nothing ledgered.
-/// The corpus as the manifest lists it.
 const CORPUS_LISTED: &str = "crates/vibe-core/tests/shell-policy/policy.json";
-/// The Windows grammar replay's line of the "Measured figures" table.
 const WINDOWS_GRAMMAR: &str = "shell policy parity (windows grammar):";
 
 fn shell_figures(family: &str, conformant: usize, total: usize) {
@@ -589,8 +476,6 @@ fn shell_figures(family: &str, conformant: usize, total: usize) {
     );
 }
 
-/// US-109: the grammar extracts what the reference grammar extracts, segment
-/// for segment.
 #[test]
 fn every_extraction_matches_the_reference() {
     let corpus = corpus();
@@ -612,9 +497,6 @@ fn every_extraction_matches_the_reference() {
     shell_figures("extraction", conforming, corpus.counts.extraction_cases);
 }
 
-/// US-111: the inspected set is the reference set, and it covers every
-/// read-only command, which is what keeps an auto-allowed reader from escaping
-/// the operand walk.
 #[test]
 fn the_path_inspecting_set_is_the_reference_set() {
     let corpus = corpus();
@@ -636,9 +518,6 @@ fn the_path_inspecting_set_is_the_reference_set() {
         "commands the reference inspects and this port does not: {missing:?}"
     );
 
-    // The other direction: nothing invented. The port's set is the union of the
-    // eight mutating commands and the branch's readers, so it is compared
-    // against the same union.
     let reference = sets.path_commands.iter().cloned().collect::<BTreeSet<_>>();
     let ported = sets
         .mutating_path_commands
@@ -652,7 +531,6 @@ fn the_path_inspecting_set_is_the_reference_set() {
         .collect::<BTreeSet<_>>();
     assert_eq!(ported, reference, "the inspected set diverged");
 
-    // The three lists the set is composed from, each compared on its own.
     assert_eq!(
         sets.read_only_commands,
         shell_read_only_commands(true)
@@ -666,8 +544,6 @@ fn the_path_inspecting_set_is_the_reference_set() {
         posix_lists().allowlist,
         "the default allowlist diverged"
     );
-    // No ledger: `find` is allowlisted, so a primary the reference gates and
-    // this port does not is a call granted here without a prompt.
     assert_eq!(
         sets.find_execution_predicates,
         FIND_EXECUTION_PREDICATES
@@ -684,8 +560,6 @@ fn the_path_inspecting_set_is_the_reference_set() {
     shell_figures("path commands", ported.len(), corpus.counts.path_commands);
 }
 
-/// The tree the capture resolved its operands against, rebuilt so the recorded
-/// placeholders name real directories here too.
 struct OperandWorkspace {
     _root: tempfile::TempDir,
     workdir: PathBuf,
@@ -695,10 +569,6 @@ struct OperandWorkspace {
 
 impl OperandWorkspace {
     fn build() -> Self {
-        // The corpus climbs four levels out of the workspace and expects to
-        // stand on the root, which a capture under `/tmp` does. The Windows
-        // temporary directory sits deeper, so the tree hangs off its drive
-        // root there instead.
         let root = if cfg!(windows) {
             let temporary = std::env::temp_dir();
             let drive = temporary.ancestors().last().unwrap_or(&temporary);
@@ -718,7 +588,6 @@ impl OperandWorkspace {
         fs::write(outside.join("secret.txt"), "secret").expect("outside file");
         fs::write(outside.join("nested").join("secret.txt"), "secret").expect("nested file");
         fs::write(scratchpad.join("note.txt"), "note").expect("scratchpad file");
-        // The two directory links the capture's tree holds.
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
@@ -747,12 +616,6 @@ impl OperandWorkspace {
         }
     }
 
-    /// The host paths each recorded placeholder stands for, longest first so a
-    /// nested directory is substituted before its parent.
-    ///
-    /// On Windows a path is spelled with `/`, which Git Bash reads as it reads
-    /// `\` and which its POSIX word splitting, like the reference's, leaves
-    /// intact where it would consume a backslash.
     fn placeholders(&self) -> Vec<(&'static str, String)> {
         let mut pairs = vec![
             ("<scratchpad>", canonical(&self.scratchpad)),
@@ -779,12 +642,6 @@ impl OperandWorkspace {
         expanded
     }
 
-    /// `text` with every host path replaced by its placeholder.
-    ///
-    /// On Windows the reference names a resolved path with `\` and folds the
-    /// case of an encoded grant (`docs/parity.md`, "Windows observations"), so
-    /// every one of those spellings is replaced, and the separators after a
-    /// placeholder are folded back to the `/` the corpus was captured with.
     fn normalize(&self, text: &str) -> String {
         let mut normalized = text.to_owned();
         for (placeholder, host) in self.placeholders() {
@@ -816,8 +673,6 @@ impl OperandWorkspace {
     }
 }
 
-/// The shell family a replay runs under: the one the capture ran on Linux, and
-/// on Windows the Git Bash family a host with Git Bash publishes.
 fn replay_flavor() -> ShellFlavor {
     if cfg!(windows) {
         ShellFlavor::GitBash
@@ -826,15 +681,6 @@ fn replay_flavor() -> ShellFlavor {
     }
 }
 
-/// `text` with every `\` in the path run that follows a placeholder turned
-/// into `/`, the run ending where a path cannot continue.
-///
-/// A root without a drive (`/etc/passwd`) resolves on the current drive, as
-/// `Path.resolve()` anchors it on Windows, and a climb out of the workspace
-/// stops at the root of the drive the operand tree hangs off, the temporary
-/// directory's. The two differ on a host whose checkout and temporary
-/// directory sit on separate drives (`D:` and `C:` on windows-2022), so both
-/// roots are folded back to the bare `/` the corpus records.
 fn fold_placeholder_separators(text: &str) -> String {
     let drive = |path: Option<std::path::PathBuf>| {
         path.and_then(|path| {
@@ -885,8 +731,6 @@ fn canonical(path: &Path) -> String {
         .into_owned()
 }
 
-/// US-111: the paths a call reaches outside the workspace are the
-/// reference's, each named by where it resolves.
 #[test]
 fn every_escaping_operand_matches_the_reference() {
     let corpus = corpus();
@@ -922,7 +766,6 @@ fn every_escaping_operand_matches_the_reference() {
     );
 }
 
-/// The fields of a requirement both sides raise, compared pairwise.
 const REQUIREMENT_FIELDS: [&str; 5] = [
     "scope",
     "invocationPattern",
@@ -931,8 +774,6 @@ const REQUIREMENT_FIELDS: [&str; 5] = [
     "pathScopeRoot",
 ];
 
-/// What one resolution case is compared as: the permission it resolves to
-/// and the requirements it raises.
 fn resolution(permission: &str, requirements: &[Requirement]) -> Value {
     json!({
         "permission": permission,
@@ -940,7 +781,6 @@ fn resolution(permission: &str, requirements: &[Requirement]) -> Value {
     })
 }
 
-/// The keys of `value` when it is an object.
 fn keys_of(value: &Value) -> impl Iterator<Item = &str> {
     value
         .as_object()
@@ -948,12 +788,6 @@ fn keys_of(value: &Value) -> impl Iterator<Item = &str> {
         .flat_map(|object| object.keys().map(String::as_str))
 }
 
-/// Where two resolutions differ. A permission that differs is reported
-/// alone, since every requirement below it is a consequence of resolving
-/// otherwise. A requirement only one side raises is one difference at its
-/// index, and the ones both sides raise are compared field by field, each
-/// field as one value. Any other key only one side holds, or holds otherwise,
-/// is a difference of its own.
 fn resolution_differences(reference: &Value, port: &Value) -> Vec<String> {
     if !(reference.is_object() && port.is_object()) {
         return if reference == port {
@@ -1001,13 +835,8 @@ fn resolution_differences(reference: &Value, port: &Value) -> Vec<String> {
     found
 }
 
-/// One case of a resolution family: its replay key, what the reference
-/// recorded and what this port resolves.
 type ResolutionUnit = (String, Value, Value);
 
-/// The resolution case `key` as both sides answer it. The reference answering
-/// no permission defers to the configured one, which is what this port's
-/// analysis returns in the same place.
 fn resolution_unit(
     key: String,
     analysis: &ShellAnalysis,
@@ -1046,10 +875,6 @@ fn resolution_unit(
     )
 }
 
-/// Replays one family of resolutions through a [`Tally`] under its line of
-/// the "Measured figures" table: every difference falls under a ledger entry
-/// naming one of the family's cases or under the corpus's measured debt, and
-/// every entry still reproduces as many differences as it declares.
 fn settle_resolutions(family: &str, units: &[ResolutionUnit]) {
     let keys: BTreeSet<&str> = units.iter().map(|(key, ..)| key.as_str()).collect();
     let stricter: Vec<Stricter> = STRICTER_THAN_THE_REFERENCE
@@ -1071,8 +896,6 @@ fn settle_resolutions(family: &str, units: &[ResolutionUnit]) {
     tally.conclude(&format!("shell policy parity ({family}):"));
 }
 
-/// Every ledger entry names a case one family replays, so the family that
-/// holds it ([`settle_resolutions`]) fails it once it stops reproducing.
 #[test]
 fn every_requirement_ledger_entry_names_a_corpus_case() {
     let corpus = corpus();
@@ -1100,12 +923,6 @@ fn every_requirement_ledger_entry_names_a_corpus_case() {
     );
 }
 
-/// US-110: the permission a command resolves to is the reference's, and every
-/// requirement it raises carries the reference scope, patterns and label.
-///
-/// The ledgers are the one tolerated difference, and they are checked in both
-/// directions: a listed case that stopped diverging fails, so the list cannot
-/// rot.
 #[test]
 fn every_resolution_matches_the_reference() {
     crate::parity::manifest::assert_corpus("crates/vibe-core/tests/shell-policy/policy.json");
@@ -1130,9 +947,6 @@ fn every_resolution_matches_the_reference() {
     settle_resolutions("resolutions", &units);
 }
 
-/// A git reader is granted in a repository whose configuration runs nothing,
-/// and keyed to the repository it reads where the configuration could run a
-/// helper.
 #[test]
 fn every_repository_resolution_matches_the_reference() {
     let corpus = corpus();
@@ -1176,8 +990,6 @@ fn every_repository_resolution_matches_the_reference() {
     settle_resolutions("repository resolutions", &units);
 }
 
-/// The managed resolver: a call's `cwd`, custom shell and custom environment
-/// are read with its command, and the denylist also matches a basename.
 #[test]
 fn every_managed_resolution_matches_the_reference() {
     let corpus = corpus();
@@ -1208,8 +1020,6 @@ fn every_managed_resolution_matches_the_reference() {
     settle_resolutions("managed resolutions", &units);
 }
 
-/// A path grant in the shell's allowlist clears the outside paths it covers,
-/// and nothing else in the allowlist does, under both resolvers.
 #[test]
 fn every_allowlist_grant_resolution_matches_the_reference() {
     let corpus = corpus();
@@ -1250,8 +1060,6 @@ fn every_allowlist_grant_resolution_matches_the_reference() {
     settle_resolutions("allowlist grants", &units);
 }
 
-/// Only an encoded grant or an absolute path glob reads as a path grant, and
-/// then as the reference matches it.
 #[test]
 fn every_path_grant_verdict_matches_the_reference() {
     let corpus = corpus();
@@ -1286,19 +1094,14 @@ fn every_path_grant_verdict_matches_the_reference() {
     );
 }
 
-/// Why a caret splits a PowerShell command in the reference and not here.
 const CARET_IS_NOT_AN_ESCAPE: &str = "a caret escapes nothing in PowerShell, so the reference \
                                       ends the part at the ampersand after it and reads `b` \
                                       as a second command (`_ARGUMENT_BREAKS` in \
                                       _powershell_lexer.py); this port treats `^&` as an \
                                       escaped character and keeps one part";
 
-/// One unit of the Windows grammar replay: its scenario name, what the
-/// reference answered and what this port answers.
 type GrammarUnit = (String, serde_json::Value, serde_json::Value);
 
-/// What this port answers for every case of the Windows grammar corpus, beside
-/// what the reference answered.
 fn windows_grammar_units(grammar: &WindowsGrammar) -> Vec<GrammarUnit> {
     use super::windows;
     let mut units = Vec::new();
@@ -1371,12 +1174,6 @@ fn windows_grammar_units(grammar: &WindowsGrammar) -> Vec<GrammarUnit> {
     units
 }
 
-/// What the sensitivity pass of the Windows grammar replay cannot see on a
-/// host that checks no debt pin ([`CHECKS_PINS`]). Its measured debt covers
-/// whole subtrees (`/parts/*/**` of a command), so a token dropped where
-/// nothing yet differs shifts the tokens after it onto pointers the same debt
-/// group covers; on Linux the group's pin sees the shift, elsewhere only its
-/// count, which stays what it was.
 const WINDOWS_GRAMMAR_BLIND: &[Blind] = &[Blind {
     operator: Operator::DropElement,
     reason: "a token dropped from a command whose `/parts/*/**` subtree the measured debt \
@@ -1385,11 +1182,6 @@ const WINDOWS_GRAMMAR_BLIND: &[Blind] = &[Blind {
              was, so the drop reads as the difference it already counted",
 }];
 
-/// The PowerShell grammar splits, tokenizes, names, matches and expands as the
-/// reference does, except where its measured debt records a gap
-/// ([`WINDOWS_GRAMMAR_NOTES`] says why).
-/// Every unit is compared in full, so a gap in one field never hides a
-/// difference in another.
 #[test]
 fn every_windows_grammar_answer_matches_the_reference() {
     let corpus = corpus();
@@ -1414,7 +1206,6 @@ fn every_windows_grammar_answer_matches_the_reference() {
     tally.conclude(WINDOWS_GRAMMAR);
 }
 
-/// The value `mode` is recorded under upstream, which is its lowercase name.
 fn permission_wire(mode: PermissionMode) -> String {
     match mode {
         PermissionMode::Never => "never".to_owned(),
@@ -1423,12 +1214,8 @@ fn permission_wire(mode: PermissionMode) -> String {
     }
 }
 
-/// The live probe: recaptures from the pinned checkout and compares, so a
-/// reference that moves is reported rather than silently replayed.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
-    // The capture script has no `--check` mode, so the probe recaptures into a
-    // scratch file and compares it here rather than through `Capture::probe`.
     let Some(root) = pinned_reference("shell policy") else {
         return;
     };

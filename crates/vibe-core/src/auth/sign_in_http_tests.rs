@@ -1,8 +1,3 @@
-//! What the corpus cannot measure about the HTTP half: the provider entry the
-//! bases resolve from, the configuration keys observably steering the
-//! requests, and the redaction of every failure string. The wire behavior and
-//! the 33 URL verdicts are replayed in `setup_auth_parity_tests`.
-
 use std::future::Future;
 
 use serde_json::json;
@@ -28,10 +23,6 @@ fn provider(entries: &[(&str, &str)]) -> Table {
         .map(|(key, value)| ((*key).to_owned(), toml::Value::String((*value).to_owned())))
         .collect()
 }
-
-// --------------------------------------------------------------------------
-// The bases a provider entry resolves to (US-187)
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_mistral_provider_falls_back_to_the_shipped_defaults() {
@@ -83,17 +74,12 @@ fn a_provider_without_the_keys_resolves_no_bases() {
         browser_sign_in_bases(&provider(&[("name", "llamacpp"), ("backend", "generic")])),
         None
     );
-    // An explicit generic backend on a mistral-named entry opts out of the
-    // legacy defaults, as the reference's field-set check does.
     assert_eq!(
         browser_sign_in_bases(&provider(&[("name", "mistral"), ("backend", "generic")])),
         None
     );
 }
 
-/// The reference's `supports_browser_sign_in` gates on the backend or the
-/// name before it looks at the URLs, so a third-party entry carrying both
-/// keys still has no browser sign-in.
 #[test]
 fn a_non_mistral_entry_carrying_both_keys_still_resolves_no_bases() {
     assert_eq!(
@@ -108,8 +94,6 @@ fn a_non_mistral_entry_carrying_both_keys_still_resolves_no_bases() {
         ])),
         None
     );
-    // The mistral backend under another name keeps it, as the reference's
-    // first disjunct does.
     assert!(
         browser_sign_in_bases(&provider(&[
             ("name", "mistral-eu"),
@@ -124,8 +108,6 @@ fn a_non_mistral_entry_carrying_both_keys_still_resolves_no_bases() {
     );
 }
 
-/// US-187: changing either browser-auth configuration key observably moves
-/// the requests, proven end to end from the provider entry to the issued URL.
 #[test]
 fn a_changed_api_base_key_changes_the_request_host() {
     let entry = provider(&[
@@ -158,13 +140,6 @@ fn a_changed_api_base_key_changes_the_request_host() {
     );
 }
 
-// --------------------------------------------------------------------------
-// Redaction (US-188, FR-16)
-// --------------------------------------------------------------------------
-
-/// Every failure a gateway operation can produce is printable verbatim: no
-/// server URL, no exchange token, no verifier and no credential appears in
-/// the error's display form.
 #[test]
 fn gateway_failures_carry_no_secret_and_no_url() {
     let secrets = [
@@ -175,9 +150,7 @@ fn gateway_failures_carry_no_secret_and_no_url() {
         "oracle-process",
     ];
     let failures = [
-        // A transport failure on create.
         ("create", vec![json!({"transportError": true})]),
-        // A rejected server-supplied URL on create.
         (
             "create",
             vec![json!({"body": {
@@ -187,9 +160,7 @@ fn gateway_failures_carry_no_secret_and_no_url() {
                 "expires_at": "2026-01-01T00:10:00Z",
             }})],
         ),
-        // A poll URL rejected before any request.
         ("poll-evil", vec![]),
-        // An exchange refused by the server.
         (
             "exchange",
             vec![json!({"status": 403, "body": {"detail": "denied"}})],
@@ -226,10 +197,6 @@ fn gateway_failures_carry_no_secret_and_no_url() {
     }
 }
 
-// --------------------------------------------------------------------------
-// The production constructor (US-187)
-// --------------------------------------------------------------------------
-
 #[test]
 fn for_provider_builds_only_when_the_entry_resolves_bases() {
     assert!(
@@ -255,9 +222,6 @@ fn poll_rejects_an_off_base_url_with_the_poll_code() {
     assert_eq!(error.code, SignInErrorCode::PollFailed);
 }
 
-/// Reference `_validate_url_against_base` with `allow_origin_rewrite`: a URL on
-/// another origin is re-homed onto the base's scheme, host and port, its path,
-/// query and fragment kept, and its path still held under the base path.
 #[test]
 fn an_origin_rewrite_rehomes_a_foreign_url_and_still_checks_its_path() {
     use super::sign_in_http::rehome_url_against_base;
@@ -286,9 +250,6 @@ fn an_origin_rewrite_rehomes_a_foreign_url_and_still_checks_its_path() {
     );
 }
 
-/// `urlsplit` reads `evil.example\` as credentials and the console as the
-/// host; the HTTP client reads the backslash as a path delimiter and would
-/// send the request to `evil.example`. Neither form may pass.
 #[test]
 fn a_url_the_client_would_send_elsewhere_is_refused() {
     let base = "https://console.mistral.ai/api";

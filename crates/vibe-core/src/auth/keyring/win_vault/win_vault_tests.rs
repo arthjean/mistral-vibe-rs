@@ -4,7 +4,6 @@ use std::sync::Mutex;
 use super::{CredentialTargets, StoredCredential, WinVaultLayout};
 use crate::auth::keyring::{KEYRING_SERVICE, KeyringBackend, KeyringFailure, KeyringStore};
 
-/// The credential manager as a map from target to user name and secret.
 #[derive(Default)]
 struct MemoryTargets {
     credentials: Mutex<BTreeMap<String, StoredCredential>>,
@@ -183,8 +182,6 @@ fn a_delete_removes_only_what_the_account_owns() {
 
 #[test]
 fn the_store_reads_a_prior_build_key_through_the_layout() {
-    // The whole read path a launch takes: the current service answers through
-    // the prior-build target and the key lands in the reference's layout.
     struct Shared(std::sync::Arc<WinVaultLayout<MemoryTargets>>);
     impl KeyringBackend for Shared {
         fn get(&self, service: &str, account: &str) -> Result<Option<String>, KeyringFailure> {
@@ -216,9 +213,6 @@ fn the_store_reads_a_prior_build_key_through_the_layout() {
     );
 }
 
-/// The live half: this port and the pinned reference's `keyring` share one
-/// Windows credential manager, each reading what the other wrote, under a
-/// service name of the test's own so no real credential is touched.
 #[cfg(windows)]
 #[test]
 fn the_reference_and_the_port_read_each_other_s_secrets() {
@@ -235,7 +229,6 @@ fn the_reference_and_the_port_read_each_other_s_secrets() {
         }
     }
 
-    // The vault is the Windows host's own, so this probe measures on Windows.
     let Some(root) = crate::parity::replay::pinned_reference_native("keyring") else {
         return;
     };

@@ -33,14 +33,11 @@ fn a_detail_carries_neither_the_call_id_nor_the_raw_arguments() {
     let mut keys = object.keys().map(String::as_str).collect::<Vec<_>>();
     keys.sort_unstable();
     assert_eq!(keys, ["display", "input", "kind", "toolName"]);
-    // The shell input model declares `command` and nothing else, so the
-    // surplus argument is dropped rather than forwarded.
     assert_eq!(wire["input"], json!({"command": "ls"}));
 }
 
 #[test]
 fn a_call_display_carries_all_eight_reference_fields() {
-    // An absolute path in the host's own spelling, which the summary repeats.
     let path = if cfg!(windows) {
         r"C:\tmp\a.txt"
     } else {
@@ -288,8 +285,6 @@ fn a_notice_detail_round_trips_through_its_discriminator() {
         assert_eq!(parsed, detail);
     }
 
-    // A hook notice publishes its scope even when the caller left the default,
-    // which is what makes the four hook kinds share one body.
     let wire =
         serde_json::to_value(NoticeDetail::HookStarted(HookNotice::default())).expect("serializes");
     assert_eq!(wire["scope"], "post_agent");
@@ -307,7 +302,6 @@ fn a_callback_output_names_the_form_it_answers() {
     let wire = serde_json::to_value(&approval).expect("serializes");
     assert_eq!(wire["type"], "approval");
     assert_eq!(wire["decision"]["type"], "cancel_turn");
-    // Reference `ApprovalDecision.path_scope` crosses the wire even unset.
     assert_eq!(wire["decision"]["pathScope"], serde_json::Value::Null);
     assert!(approval.requests_turn_cancel());
 
@@ -375,8 +369,6 @@ fn a_proxied_call_display_names_the_published_tool_and_its_server() {
         r#"{"query":"parity"}"#,
         &RemoteToolOrigin::mcp("search"),
     );
-    // The reference's `MCPTool` inherits the base `format_call_display`, which
-    // names the tool and renders none of its arguments.
     assert_eq!(mcp.display.summary, "mcp_docs_search");
     assert_eq!(mcp.display.status_text, "Calling MCP tool search");
     assert_eq!(mcp.kind, ToolEffectKind::Tool);
@@ -392,13 +384,9 @@ fn a_proxied_call_display_names_the_published_tool_and_its_server() {
         "Calling connector tool issue"
     );
 
-    // An unnamed remote leaves the label pointing at the published name rather
-    // than trailing off after the verb.
     let unnamed = EffectDetail::for_proxied_call("mcp_bare", "{}", &RemoteToolOrigin::mcp(""));
     assert_eq!(unnamed.display.status_text, "Calling MCP tool mcp_bare");
 
-    // Arguments that never decode reach the same display: the proxy renders
-    // none of them, so there is nothing for a broken payload to break.
     for arguments in ["", "{not json", "[]"] {
         let broken = EffectDetail::for_proxied_call(
             "mcp_docs_search",
@@ -415,13 +403,10 @@ fn a_proxied_call_display_names_the_published_tool_and_its_server() {
 
 #[test]
 fn every_call_display_publishes_a_settled_message() {
-    // A presentation that names its own subject keeps it across both headers.
     let named = EffectDetail::for_encoded_call("bash", r#"{"command":"echo alpha"}"#);
     assert_eq!(named.display.summary, "bash: echo alpha");
     assert_eq!(named.display.settled_message.as_deref(), Some("echo alpha"));
 
-    // A presentation that names none falls back to the summary, not to the
-    // message, which is the rule the reference adapter applies.
     let proxied =
         EffectDetail::for_proxied_call("mcp_docs_search", "{}", &RemoteToolOrigin::mcp("search"));
     assert_eq!(
@@ -432,8 +417,6 @@ fn every_call_display_publishes_a_settled_message() {
     assert_eq!(proxied.display.verb, "Running");
     assert_eq!(proxied.display.settled_verb, "Ran");
 
-    // A call whose arguments never arrived still carries both, and neither is
-    // the empty string a bare verb would render.
     let argumentless = EffectDetail::for_encoded_call("read_file", "");
     assert_eq!(
         argumentless.display.message.as_deref(),
@@ -448,8 +431,6 @@ fn every_call_display_publishes_a_settled_message() {
 
 #[test]
 fn a_stored_display_with_no_settled_message_still_hydrates() {
-    // A session recorded before the fill was published carries neither optional
-    // header, and hydrating it renders through the collapsed summary.
     let stored = json!({
         "summary": "bash: echo alpha",
         "verb": "Running",
@@ -468,8 +449,6 @@ fn the_generic_fallback_spells_its_arguments_the_way_the_interpreter_does() {
         "custom_tool",
         r#"{"a_flag":true,"b_missing":null,"c_nested":{"key":"value"},"d_dropped":1}"#,
     );
-    // Three arguments at most, spelled under Python's literal syntax, in the
-    // order the call carried them.
     assert_eq!(
         detail.display.summary,
         "custom_tool(a_flag=True, b_missing=None, c_nested={'key': 'value'})"
@@ -484,10 +463,6 @@ fn the_generic_fallback_spells_its_arguments_the_way_the_interpreter_does() {
         r#"custom_tool(a_off=False, b_items=['a', 2], c_text="it's here")"#
     );
 
-    // The reference interpolates the `dict` its model was called with, which
-    // keeps insertion order, and a `serde_json::Map` iterates lexicographically
-    // instead. Reading the keys back off the call text is what keeps the two
-    // agreeing on which three arguments are shown and in which order.
     let unsorted =
         EffectDetail::for_encoded_call("custom_tool", r#"{"zulu":1,"alpha":2,"mike":3,"bravo":4}"#);
     assert_eq!(
@@ -495,8 +470,6 @@ fn the_generic_fallback_spells_its_arguments_the_way_the_interpreter_does() {
         "custom_tool(zulu=1, alpha=2, mike=3)"
     );
 
-    // Arguments that never decoded name no order, and the summary is still the
-    // published name with empty parentheses behind it.
     let undecodable = EffectDetail::for_encoded_call("custom_tool", "not json");
     assert_eq!(undecodable.display.summary, "custom_tool()");
 }
@@ -505,19 +478,14 @@ fn the_generic_fallback_spells_its_arguments_the_way_the_interpreter_does() {
 fn a_remote_settlement_reads_the_three_branches_in_reference_order() {
     let remote = RemoteToolOrigin::mcp("search");
     let call = EffectDetail::for_proxied_call("mcp_docs_search", "{}", &remote).display;
-    // The shape the reference's proxy builds and the presentation corpus
-    // records: `server` is what names it as the proxy's own rather than as the
-    // content the remote tool answered with.
     let answered = json!({"ok": true, "server": "docs", "tool": "search"});
 
-    // A result the server answered names the remote tool under the settled verb.
     let completed =
         EffectResultDisplay::for_remote(&remote, &call, &RemoteSettlement::answered(&answered));
     assert!(completed.success);
     assert_eq!(completed.verb, "Ran");
     assert_eq!(completed.message, "search");
 
-    // The connector proxy prefixes the same name.
     let connector = RemoteToolOrigin::connector("issue");
     let connector_call =
         EffectDetail::for_proxied_call("connector_github_issue", "{}", &connector).display;
@@ -528,7 +496,6 @@ fn a_remote_settlement_reads_the_three_branches_in_reference_order() {
     );
     assert_eq!(settled.message, "connector issue");
 
-    // A proxy result that reported failure settles as one.
     let refused = EffectResultDisplay::for_remote(
         &remote,
         &call,
@@ -537,10 +504,6 @@ fn a_remote_settlement_reads_the_three_branches_in_reference_order() {
     assert!(!refused.success);
     assert_eq!(refused.message, "search");
 
-    // What this port's peers actually publish is the server's own
-    // `structuredContent`, which shares the proxy result's field names without
-    // carrying its meaning. Nothing in it answers for the call, so the
-    // settlement is what the origin knows.
     for payload in [
         json!({"ok": false, "tool": "the server's own field"}),
         json!({"content": [{"type": "text", "text": "done"}]}),
@@ -552,7 +515,6 @@ fn a_remote_settlement_reads_the_three_branches_in_reference_order() {
         assert_eq!(structured.message, "search", "{payload}");
     }
 
-    // An error outranks the result branch.
     let errored = EffectResultDisplay::for_remote(
         &remote,
         &call,
@@ -561,7 +523,6 @@ fn a_remote_settlement_reads_the_three_branches_in_reference_order() {
     assert!(!errored.success);
     assert_eq!(errored.message, "server unavailable");
 
-    // A skip outranks it too, and names its reason or the default label.
     let skipped = EffectResultDisplay::for_remote(
         &remote,
         &call,
@@ -574,8 +535,6 @@ fn a_remote_settlement_reads_the_three_branches_in_reference_order() {
         EffectResultDisplay::for_remote(&remote, &call, &RemoteSettlement::skipped("", &answered));
     assert_eq!(unexplained.message, "Skipped");
 
-    // An output shaped like nothing the proxy declares settles as a failure
-    // rather than taking the process down.
     for output in [json!("a bare string"), json!([1, 2]), Value::Null] {
         let unreadable =
             EffectResultDisplay::for_remote(&remote, &call, &RemoteSettlement::answered(&output));
@@ -583,8 +542,6 @@ fn a_remote_settlement_reads_the_three_branches_in_reference_order() {
         assert_eq!(unreadable.message, "No result", "{output}");
     }
 
-    // A proxy result carrying no tool name falls back to the remote name the
-    // origin carries, which is what the proxy knows it called.
     let unnamed = EffectResultDisplay::for_remote(
         &remote,
         &call,

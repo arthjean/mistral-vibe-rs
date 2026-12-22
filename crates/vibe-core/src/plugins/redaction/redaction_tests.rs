@@ -1,6 +1,3 @@
-//! URL redaction against what the pinned reference's `redact_url` answers
-//! (`vibe/core/plugins/_redaction.py` over `vibe/utils/url.py` at `376f6a3`).
-
 use super::*;
 
 #[test]

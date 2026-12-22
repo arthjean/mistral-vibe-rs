@@ -1,14 +1,3 @@
-//! Python's `string.Template.safe_substitute`, which every prompt placeholder
-//! upstream goes through.
-//!
-//! The rules are the standard library's: `$$` becomes `$`, `$name` and
-//! `${name}` become the named value when one is given and stay as written
-//! otherwise, and a `$` that starts neither is left alone. A name is an ASCII
-//! letter or underscore followed by ASCII letters, digits or underscores, and
-//! the match is greedy, so `$current_dates` names `current_dates`, not
-//! `current_date`.
-
-/// Substitutes `values` into `template` the way `safe_substitute` does.
 #[must_use]
 pub fn safe_substitute(template: &str, values: &[(&str, &str)]) -> String {
     let mut output = String::with_capacity(template.len());
@@ -67,8 +56,6 @@ fn lookup<'a>(values: &[(&str, &'a str)], name: &str) -> Option<&'a str> {
         .map(|(_, value)| *value)
 }
 
-/// The byte length of the identifier `text` opens with, zero when it opens
-/// with none.
 fn identifier_length(text: &str) -> usize {
     let bytes = text.as_bytes();
     match bytes.first() {

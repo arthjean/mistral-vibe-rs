@@ -1,5 +1,3 @@
-//! The Kimi Code adapter's manifest selection and validation.
-
 use std::fs;
 
 use super::adapt;

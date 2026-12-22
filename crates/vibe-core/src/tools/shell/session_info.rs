@@ -1,11 +1,3 @@
-//! What the session tools say about a managed session, whichever life it is in.
-//!
-//! Reference `read_output`, `inspect_session`, `info` and `list_sessions` all
-//! answer with one `SessionInfo`, built from the live session by
-//! `_session_info_locked` and from the manifest by `_info_from_manifest`. Both
-//! are a [`SessionInfo`] here, so every tool that describes a session reads the
-//! same typed value and the documents the tools publish are built from it.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -18,15 +10,6 @@ use crate::tools::document::Document;
 use super::decode::read_file_window;
 use super::session::{ManagedSession, SessionShell, SessionStatus};
 
-/// Reference `SessionInfo`: eleven snake_case fields, the two stamps rendered
-/// as ISO-8601 instants in UTC, and the three optional ones present and null
-/// rather than omitted. The fields are declared in the reference order, which
-/// is the order a manifest is read back in.
-///
-/// Only the three optional fields may be missing from a manifest. One that
-/// lacks any other field, or carries one of the wrong type, is refused, as
-/// reference `_info_from_manifest` refuses it, and so is every listing that
-/// reads it (`a_fragment_manifest_refuses_the_sessions_listing`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct SessionInfo {
     pub(super) session_id: String,
@@ -46,8 +29,6 @@ pub(super) struct SessionInfo {
 }
 
 impl SessionInfo {
-    /// Reference `_info_from_manifest`: the manifest a previous process left,
-    /// validated when a tool reads it rather than when it is loaded.
     pub(super) fn from_manifest(session_id: &str, manifest: &Value) -> Result<Self, ToolError> {
         Self::deserialize(manifest).map_err(|error| {
             ToolError::Execution(format!(
@@ -56,8 +37,6 @@ impl SessionInfo {
         })
     }
 
-    /// The session as the tools that embed one publish it, in the order
-    /// reference `SessionInfo` declares its fields.
     #[allow(clippy::expect_used)]
     pub(super) fn typed(&self) -> Value {
         serde_json::to_value(self)
@@ -65,18 +44,8 @@ impl SessionInfo {
     }
 }
 
-/// The session `session_id` names, live or left behind.
-///
-/// Reference `_live_session` separates the two: a live session is driven, an
-/// orphaned one is only described, and an id that is neither is unknown. The
-/// three answers are distinct here for the same reason, so a tool that needs a
-/// process says so rather than reporting the id as missing.
 pub(super) enum SessionHandle {
     Live(Arc<ManagedSession>),
-    /// An orphan reports the status its own process last recorded rather than
-    /// one this side invents: only
-    /// [`SessionShell::load_orphaned_manifests`] rewrites a manifest, and only
-    /// when it still claims the process is running.
     Orphaned(Box<SessionInfo>),
 }
 
@@ -88,7 +57,6 @@ impl SessionHandle {
         }
     }
 
-    /// The log the session wrote, which outlives the process that wrote it.
     pub(super) fn log_path(&self) -> PathBuf {
         match self {
             Self::Live(session) => session.log_path.clone(),
@@ -96,10 +64,6 @@ impl SessionHandle {
         }
     }
 
-    /// Whether more bytes are still coming, which is what decides a cut
-    /// character is held back. An orphan's terminal is gone, and
-    /// [`SessionShell::load_orphaned_manifests`] already rewrote any manifest
-    /// that still said `running`, so it never answers `true`.
     pub(super) fn is_running(&self) -> bool {
         matches!(self, Self::Live(session) if session.is_running())
     }
@@ -148,7 +112,6 @@ pub(super) async fn managed_session(
     }
 }
 
-/// One read of a session's log, and the session it was read from.
 pub(super) struct SessionWindow {
     pub(super) info: SessionInfo,
     log_path: PathBuf,
@@ -179,19 +142,10 @@ impl SessionWindow {
         json!({"kind": "shell", "command": self.info.command})
     }
 
-    /// Reference `_result_from_session`'s computed `returncode`, which falls
-    /// back to zero while `exit_code` stays null for a session that has not
-    /// exited.
     pub(super) fn returncode(&self) -> i64 {
         self.info.exit_code.unwrap_or(0)
     }
 
-    /// What the family's command tool answers once a session has been started.
-    ///
-    /// Reference `_result_from_session` reads the session once and fills the
-    /// whole result from that one read: `output` is what the log held, both
-    /// streams interleaved by the terminal, so there is no separate `stdout` or
-    /// `stderr`.
     pub(super) fn command_document(&self, background: bool) -> Document {
         Document::new()
             .field("command", self.info.command.clone())
@@ -207,9 +161,6 @@ impl SessionWindow {
             .field("returncode", self.returncode())
     }
 
-    /// What the family's output tool answers, which is the session's state and
-    /// the window it just read rather than anything about the call that
-    /// started it.
     pub(super) fn poll_document(&self) -> Document {
         Document::new()
             .field("session_id", self.info.session_id.clone())

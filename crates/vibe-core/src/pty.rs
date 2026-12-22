@@ -1,19 +1,3 @@
-//! The terminal a managed shell session runs under.
-//!
-//! The reference opens a real PTY for every managed session and hands the child
-//! a controlling terminal (`vibe/core/tools/builtins/managed_shell/_posix.py`),
-//! which is what makes a program that probes for a terminal behave the way it
-//! behaves under one, and what lets a control key reach the foreground process
-//! group instead of landing in a pipe nobody reads as a signal. Opening one
-//! directly needs the `setsid` and `TIOCSCTTY` calls that `unsafe_code` forbids
-//! here, so `portable-pty` owns those two and this module owns the rest: the
-//! blocking-to-async bridge and the single release of the writer, with the
-//! escalation ladder over the process group run by [`crate::child`].
-//!
-//! Everything here is deliberately backend-shaped rather than session-shaped:
-//! [`crate::process::TerminalManager`] decides which backend a terminal gets and
-//! keeps one vocabulary in front of both.
-
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
@@ -32,20 +16,6 @@ mod pty_tests;
 
 pub use console::pseudoconsole_streams;
 
-/// The terminals a managed session tries, in the order it tries them, and under
-/// the names a session reports through `pty_backend`.
-///
-/// The spellings are the reference's own: `_posix.py` names the single POSIX
-/// terminal, and `_windows.py` names ConPTY and WinPTY with that casing and in
-/// that order, so a client branching on the value branches the same way here.
-/// `portable-pty` publishes no WinPTY implementation, so the Windows ladder is
-/// one rung long rather than two; `docs/parity.md` carries that as an accepted
-/// divergence and [`crate::pty::pty_tests`] fails if a rung is added without
-/// restating the row.
-/// Both ladders are named here rather than inside the selection below, so a
-/// suite running on either family still asserts the other's spellings: a
-/// `cfg!` arm the host does not take is compiled but never read, and a
-/// lowercase `conpty` would have travelled unmeasured off a POSIX runner.
 pub(crate) const POSIX_BACKENDS: &[&str] = &["posix"];
 pub(crate) const WINDOWS_BACKENDS: &[&str] = &["ConPTY"];
 
@@ -55,12 +25,9 @@ pub(crate) const PTY_BACKENDS: &[&str] = if cfg!(windows) {
     POSIX_BACKENDS
 };
 
-/// The visible size the reference pins through `COLUMNS` and `LINES` when it
-/// builds a managed session's environment.
 const DEFAULT_COLUMNS: u16 = 120;
 const DEFAULT_ROWS: u16 = 40;
 
-/// What one terminal needs to start a child under it.
 pub(crate) struct PtySpec<'a> {
     pub(crate) program: &'a Path,
     pub(crate) arguments: &'a [String],
@@ -69,28 +36,15 @@ pub(crate) struct PtySpec<'a> {
     pub(crate) unset_environment: &'a [String],
 }
 
-/// The two halves a caller drives the terminal through.
-///
-/// Both are blocking, which is why the writer arrives already wrapped: a write
-/// runs on a blocking task while the reader runs on its own thread.
 pub(crate) struct PtyStreams {
     pub(crate) reader: Box<dyn std::io::Read + Send>,
     pub(crate) writer: PtyWriter,
 }
 
-/// A child running under its own terminal, session and process group.
-///
-/// `portable-pty` calls `setsid` before `exec`, so the child leads both its
-/// session and its process group and its pid is that group's id.
 pub(crate) type PtyTerminal = ChildGroup<PtyChild>;
 
-/// The child a terminal started, and the terminal it runs under.
 pub(crate) struct PtyChild {
     child: Box<dyn portable_pty::Child + Send + Sync>,
-    /// Held so the terminal outlives the child: dropping the master closes the
-    /// descriptor the reader thread is still draining. On Windows it is the
-    /// pseudoconsole, which [`Leader::close_console`] closes once the child is
-    /// gone so the reader reaches its end.
     #[cfg_attr(
         not(windows),
         expect(
@@ -102,11 +56,6 @@ pub(crate) struct PtyChild {
     exit: Option<ChildExit>,
 }
 
-/// The writing half of a terminal, released exactly once.
-///
-/// Dropping the boxed writer is what sends EOF to the slave, so the option is
-/// the release: [`PtyWriter::close`] takes it, and a second close finds nothing
-/// left to take rather than erroring.
 #[derive(Clone)]
 pub(crate) struct PtyWriter {
     inner: Arc<StdMutex<Option<Box<dyn Write + Send>>>>,
@@ -119,10 +68,6 @@ impl PtyWriter {
         }
     }
 
-    /// Writes `bytes` to the terminal.
-    ///
-    /// The handle is blocking, so the write runs on a blocking task rather than
-    /// on the runtime thread a slow reader could stall.
     pub(crate) async fn write_all(&self, bytes: Vec<u8>) -> std::io::Result<()> {
         let inner = self.inner.clone();
         let written = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
@@ -140,24 +85,15 @@ impl PtyWriter {
         }
     }
 
-    /// Releases the writer, sending EOF to the child. A second call is a no-op.
     pub(crate) fn close(&self) {
         lock(&self.inner).take();
     }
 }
 
-/// A started terminal: the rung that took it, the child, and its two halves.
 pub(crate) type StartedTerminal = (&'static str, PtyTerminal, PtyStreams);
 
-/// One rung's refusal: the backend's name and why it did not open.
 pub(crate) type PtyFailure = (&'static str, String);
 
-/// Opens a terminal and starts `spec` under it, reporting which backend took it.
-///
-/// Reference `_windows.py` walks its backends in order and keeps each one's
-/// failure, raising only once the ladder is exhausted; that shape is reproduced
-/// here so a host with no working terminal fails with every attempt named
-/// instead of quietly running somewhere else.
 pub(crate) fn spawn(spec: PtySpec<'_>) -> Result<StartedTerminal, Vec<PtyFailure>> {
     let mut failures = Vec::new();
     for backend in PTY_BACKENDS {
@@ -169,12 +105,6 @@ pub(crate) fn spawn(spec: PtySpec<'_>) -> Result<StartedTerminal, Vec<PtyFailure
     Err(failures)
 }
 
-/// Opens one rung of the ladder.
-///
-/// `portable-pty` reaches the host's terminal through a single system, which is
-/// why no rung is named here: the ladder above holds the one name this crate can
-/// open, and this becomes a switch the day a second rung has a constructor to
-/// call.
 fn open(spec: &PtySpec<'_>) -> Result<(PtyTerminal, PtyStreams), String> {
     let size = PtySize {
         rows: dimension(spec.environment, "LINES", DEFAULT_ROWS),
@@ -190,12 +120,6 @@ fn open(spec: &PtySpec<'_>) -> Result<(PtyTerminal, PtyStreams), String> {
         builder.arg(argument);
     }
     builder.cwd(spec.working_directory);
-    // `portable-pty` seeds a Windows child from the registry rather than from
-    // this process, which loses what the session's environment holds, such as
-    // the `PATH` a Git Bash put its tools on. The reference hands the child
-    // this process's environment, so it is passed explicitly. On POSIX the
-    // seed already is this process's, plus a `SHELL` when none is set, which
-    // the child keeps.
     if cfg!(windows) {
         builder.env_clear();
         for (key, value) in std::env::vars_os() {
@@ -215,8 +139,6 @@ fn open(spec: &PtySpec<'_>) -> Result<(PtyTerminal, PtyStreams), String> {
         .slave
         .spawn_command(builder)
         .map_err(|error| format!("no terminal child could be started: {error}"))?;
-    // The slave stays open only for the child: holding a copy here would keep
-    // the reader from ever seeing the terminal close.
     drop(pair.slave);
     let reader = pair
         .master
@@ -244,16 +166,6 @@ fn open(spec: &PtySpec<'_>) -> Result<(PtyTerminal, PtyStreams), String> {
     ))
 }
 
-/// Ends `pid` and every process still parented under it.
-///
-/// Reference `force_termination` (`vibe/_processes/_windows.py`) runs
-/// `taskkill /PID <pid> /T /F`, since a child started under a pseudoconsole
-/// belongs to no job object that could take its tree down. A process already
-/// gone is not a failure: the caller confirms the exit itself.
-///
-/// # Errors
-///
-/// When `taskkill` itself cannot be started.
 #[cfg(windows)]
 pub fn kill_tree(pid: u32) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt as _;
@@ -271,19 +183,11 @@ pub fn kill_tree(pid: u32) -> std::io::Result<()> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        // A console-less host never flashes a window for this.
         .creation_flags(crate::platform::CREATE_NO_WINDOW)
         .status()
         .map(drop)
 }
 
-/// How a terminal child ended.
-///
-/// `portable-pty` reports a signalled child as exit code 1 with the signal's
-/// description beside it, while the pipe backend reports no code at all.
-/// Dropping the code for a signalled child is what keeps the two backends
-/// telling one story, and the description is read back into the signal number
-/// so a caller can report it the way Python's `Popen.returncode` does.
 fn exit_of(status: portable_pty::ExitStatus) -> ChildExit {
     if let Some(description) = status.signal() {
         return ChildExit {
@@ -299,13 +203,6 @@ fn exit_of(status: portable_pty::ExitStatus) -> ChildExit {
     }
 }
 
-/// The number of the signal `portable-pty` described.
-///
-/// `portable-pty` names a signal through `strsignal`, which this process calls
-/// under the C locale it never leaves, so the text is the C library's English
-/// description: glibc's and the BSD one's are listed, and a signal neither
-/// names comes back as `Signal N` or `Unknown signal N`, whose number is read
-/// off the text.
 #[cfg(unix)]
 fn signal_number(description: &str) -> Option<i32> {
     use nix::sys::signal::Signal;
@@ -354,8 +251,6 @@ fn signal_number(_description: &str) -> Option<i32> {
     None
 }
 
-/// One dimension of the visible display, read from the environment the session
-/// already carries so the terminal and the child agree on the size.
 fn dimension(environment: &BTreeMap<String, String>, key: &str, fallback: u16) -> u16 {
     environment
         .get(key)
@@ -375,9 +270,6 @@ impl Leader for PtyChild {
         Ok(exit)
     }
 
-    /// `portable-pty` only offers a blocking wait, and the child cannot be moved
-    /// onto a blocking task while the ladder still needs it, so the wait polls
-    /// the non-blocking status at the same interval the process group does.
     fn wait(&mut self) -> LeaderFuture<'_, std::io::Result<ChildExit>> {
         Box::pin(async move {
             loop {
@@ -389,9 +281,6 @@ impl Leader for PtyChild {
         })
     }
 
-    /// On Windows this ends the leader's whole tree, as reference
-    /// `request_termination` does by forcing it, and a leader that already
-    /// exited needs nothing.
     fn kill(&mut self) -> Result<(), TerminationError> {
         #[cfg(windows)]
         {
@@ -414,16 +303,6 @@ impl Leader for PtyChild {
         })
     }
 
-    /// Closes the pseudoconsole, which ends every process still attached to it
-    /// and lets the reader reach end of file: ConPTY reports end of file when
-    /// the console closes, not when the child exits.
-    ///
-    /// `ClosePseudoConsole` blocks until the console host is gone, so it runs
-    /// on a thread of its own and a close that outlasts `grace` is a failure.
-    /// The thread is detached rather than a blocking task: a runtime waits for
-    /// its blocking tasks as it shuts down, so a close that never returns would
-    /// hold the whole process. A POSIX terminal has nothing to close before it
-    /// drops.
     #[cfg(windows)]
     fn close_console(
         &mut self,

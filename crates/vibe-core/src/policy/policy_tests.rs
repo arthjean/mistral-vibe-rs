@@ -1,12 +1,3 @@
-//! The permission model: the four scopes, the rules they are stored under, and
-//! the file-tool chain that produces them.
-//!
-//! The differential half lives in `permission_parity_tests`, which replays the
-//! committed capture of the reference vocabulary. These cases cover what the
-//! capture cannot reach: the composition with this port's trust roots, the
-//! atomicity of a revocation, and the wiring from a registered tool to a
-//! decision.
-
 use super::store::{PERMANENT_APPROVAL, SESSION_APPROVAL};
 use super::*;
 use crate::scratchpad::Scratchpad;
@@ -29,7 +20,6 @@ impl ApprovalAgent for FixedApproval {
     }
 }
 
-/// An approval agent recording what it was asked to approve.
 #[derive(Default)]
 struct RecordingApproval {
     decision: Option<ApprovalDecision>,
@@ -57,7 +47,6 @@ impl ApprovalAgent for RecordingApproval {
     }
 }
 
-/// A store trusting `root`, which is what a session opening a workspace does.
 async fn store_trusting(root: &Path) -> PermissionStore {
     let store = PermissionStore::default();
     store
@@ -67,12 +56,6 @@ async fn store_trusting(root: &Path) -> PermissionStore {
     store
 }
 
-// --------------------------------------------------------------------------
-// US-105: the four scopes and the requirement fields
-// --------------------------------------------------------------------------
-
-/// A requirement crosses the wire as exactly `scope`, `invocationPattern`,
-/// `sessionPattern`, `label` and `pathScopeRoot`, and refuses anything else.
 #[test]
 fn a_requirement_serializes_as_the_five_camel_cased_fields_and_nothing_else() {
     let requirement = PermissionRequirement::outside_path(Path::new("/outside/notes.txt"));
@@ -100,7 +83,6 @@ fn a_requirement_serializes_as_the_five_camel_cased_fields_and_nothing_else() {
     );
 }
 
-/// Only the four reference scopes exist, and each one spells its wire value.
 #[test]
 fn the_scope_vocabulary_is_exactly_the_four_reference_values() {
     let spoken = PermissionScope::ALL
@@ -124,9 +106,6 @@ fn the_scope_vocabulary_is_exactly_the_four_reference_values() {
     }
 }
 
-/// A file outside the working directory is asked about by its own path and
-/// granted by its exact encoded path, so approving it leaves its siblings
-/// asking, and a file offers no recursive grant root.
 #[tokio::test]
 async fn an_outside_file_is_named_by_its_own_path() {
     let workspace = tempdir().expect("workspace");
@@ -162,7 +141,6 @@ async fn an_outside_file_is_named_by_its_own_path() {
         &PermissionRequirement::outside_path(&canonical)
     );
     assert_eq!(requirement.invocation_pattern, path);
-    // The grant is the normalized path, which Windows also folds in case.
     let granted = if cfg!(windows) {
         path.to_lowercase()
     } else {
@@ -182,8 +160,6 @@ async fn an_outside_file_is_named_by_its_own_path() {
     assert_eq!(resolve(sibling).await.mode, PermissionMode::Ask);
 }
 
-/// A directory outside the working directory offers itself as the root a
-/// recursive grant would reach.
 #[tokio::test]
 async fn an_outside_directory_offers_itself_as_the_recursive_grant_root() {
     let workspace = tempdir().expect("workspace");
@@ -205,9 +181,6 @@ async fn an_outside_directory_offers_itself_as_the_recursive_grant_root() {
     );
 }
 
-/// US-105: an approval written under the retired vocabulary cannot be read as
-/// one of the new rules, so a session resumed after the change re-asks rather
-/// than reinterpreting a scope string it no longer understands.
 #[test]
 fn a_rule_written_under_the_retired_vocabulary_is_refused_rather_than_reinterpreted() {
     for retired in [
@@ -222,12 +195,6 @@ fn a_rule_written_under_the_retired_vocabulary_is_refused_rather_than_reinterpre
     }
 }
 
-// --------------------------------------------------------------------------
-// US-107: coverage by a stored rule
-// --------------------------------------------------------------------------
-
-/// A stored rule covers a later invocation of the same tool and scope whose
-/// invocation pattern matches, with the trailing arguments optional.
 #[tokio::test]
 async fn a_stored_rule_covers_a_matching_later_invocation() {
     let store = PermissionStore::default();
@@ -250,7 +217,6 @@ async fn a_stored_rule_covers_a_matching_later_invocation() {
         );
     }
 
-    // A different subcommand reduces to another session pattern and is asked.
     let uncovered = store
         .resolve(
             "bash",
@@ -261,8 +227,6 @@ async fn a_stored_rule_covers_a_matching_later_invocation() {
     assert_eq!(uncovered.mode, PermissionMode::Ask);
     assert_eq!(uncovered.required_permissions.len(), 1);
 
-    // A rule belongs to one tool: an identically shaped requirement raised by
-    // another tool is not covered.
     let other_tool = store
         .resolve(
             "powershell",
@@ -273,13 +237,6 @@ async fn a_stored_rule_covers_a_matching_later_invocation() {
     assert_eq!(other_tool.mode, PermissionMode::Ask);
 }
 
-/// A literal requirement is covered only by an approval of its exact text.
-///
-/// Reference `PermissionStore.covers` compares a literal requirement's
-/// invocation pattern with the stored session pattern instead of matching it:
-/// `git log *` approved as written must not read as a glob that covers
-/// `git log --ext-diff`. A profile rule, which carries no scope, still answers
-/// for every call it names.
 #[tokio::test]
 async fn a_literal_requirement_is_covered_only_by_its_exact_text() {
     let store = PermissionStore::default();
@@ -304,8 +261,6 @@ async fn a_literal_requirement_is_covered_only_by_its_exact_text() {
     assert_eq!(resolve("git log *").await, PermissionMode::Always);
     assert_eq!(resolve("git log --ext-diff").await, PermissionMode::Ask);
 
-    // The same stored pattern read as a glob covers the wider command, which is
-    // what the literal flag withholds.
     let wide = store
         .resolve(
             "bash",
@@ -319,7 +274,6 @@ async fn a_literal_requirement_is_covered_only_by_its_exact_text() {
         .expect("resolution");
     assert_eq!(wide.mode, PermissionMode::Always);
 
-    // The flag never reaches the wire, and a payload carrying it still reads.
     let encoded = serde_json::to_value(PermissionRequirement::exact_command("ls")).expect("encode");
     assert!(encoded.get("literal").is_none(), "{encoded}");
     let decoded: PermissionRequirement = serde_json::from_value(json!({
@@ -333,8 +287,6 @@ async fn a_literal_requirement_is_covered_only_by_its_exact_text() {
     assert!(decoded.literal);
 }
 
-/// A rule answers for its own scope only, so an approval for a host never
-/// covers a command that happens to spell the same text.
 #[tokio::test]
 async fn a_rule_answers_for_its_own_scope_only() {
     let store = PermissionStore::default();
@@ -363,7 +315,6 @@ async fn a_rule_answers_for_its_own_scope_only() {
     assert_eq!(other_scope.mode, PermissionMode::Ask);
 }
 
-/// Only the uncovered requirements reach the prompt.
 #[tokio::test]
 async fn the_prompt_lists_exactly_the_uncovered_requirements() {
     let store = PermissionStore::default();
@@ -398,9 +349,6 @@ async fn the_prompt_lists_exactly_the_uncovered_requirements() {
     );
 }
 
-/// A session-wide approval saves a rule for each requirement nothing covered,
-/// and a permanent approval additionally updates the tool's allowlist in the
-/// configuration, so later sessions begin with that coverage.
 #[tokio::test]
 async fn a_permanent_approval_writes_the_allowlist_a_session_one_does_not() {
     let written = Arc::new(StdRwLock::new(Vec::<(String, Vec<String>)>::new()));
@@ -444,7 +392,6 @@ async fn a_permanent_approval_writes_the_allowlist_a_session_one_does_not() {
         "a permanent approval extends the tool's configured allowlist"
     );
 
-    // Both are covered for the rest of this session.
     for covered in ["npm run build --watch", "cargo test --lib"] {
         assert_eq!(
             store
@@ -461,8 +408,6 @@ async fn a_permanent_approval_writes_the_allowlist_a_session_one_does_not() {
     }
 }
 
-/// A permanent approval whose tool's allowlist does not read a pattern back
-/// keeps that pattern for the session only, and says so on the rule it stores.
 #[tokio::test]
 async fn a_pattern_the_allowlist_drops_is_stored_as_a_session_approval() {
     let store = PermissionStore::default();
@@ -497,9 +442,6 @@ async fn a_pattern_the_allowlist_drops_is_stored_as_a_session_approval() {
     }
 }
 
-/// Reference `approval_grant_permissions`: a folder outside the workdir granted
-/// recursively covers what lies under it for the same tool, and a permanent
-/// grant writes the recursive encoding to the allowlist.
 #[tokio::test]
 async fn a_recursive_path_grant_covers_what_lies_under_the_folder() {
     let outside = tempfile::tempdir().expect("outside directory");
@@ -565,8 +507,6 @@ async fn a_recursive_path_grant_covers_what_lies_under_the_folder() {
     );
 }
 
-/// A scope the approval did not offer, or one chosen for an approval naming
-/// no outside path, fails the turn and grants nothing.
 #[tokio::test]
 async fn a_path_scope_the_approval_did_not_offer_fails_the_turn() {
     let outside = tempfile::tempdir().expect("outside directory");
@@ -619,8 +559,6 @@ async fn a_path_scope_the_approval_did_not_offer_fails_the_turn() {
     );
 }
 
-/// A persistence failure keeps the approval for the session and is reported
-/// rather than failing the call the operator just approved.
 #[tokio::test]
 async fn a_failed_permanent_write_is_reported_without_failing_the_call() {
     let store = PermissionStore::default().with_allowlist_persistence(Arc::new(
@@ -646,23 +584,15 @@ async fn a_failed_permanent_write_is_reported_without_failing_the_call() {
     );
 }
 
-// --------------------------------------------------------------------------
-// US-108: the file-tool chain
-// --------------------------------------------------------------------------
-
 fn settings_for(tool: &str) -> SharedToolConfig {
     ToolConfigResolver::new().view(tool)
 }
 
-/// The scratchpad is the runtime's own capability: a path inside it is granted
-/// before any list is read.
 #[test]
 fn a_scratchpad_path_is_granted_before_any_list_is_consulted() {
     let held = Scratchpad::open("policy-scratchpad-probe").expect("scratchpad");
     let scratchpad = held.path().to_owned();
     let mut settings = settings_for("read_file");
-    // Even a denylisted name is granted inside the scratchpad, which is what
-    // "without consulting any list" means.
     settings.denylist = vec!["*".to_owned()];
 
     let context = resolve_file_tool_permission(
@@ -680,12 +610,9 @@ fn a_scratchpad_path_is_granted_before_any_list_is_consulted() {
     );
 }
 
-/// The denylist is consulted first, and the allowlist grants what it does not
-/// close.
 #[test]
 fn the_denylist_is_consulted_before_the_allowlist() {
     let workspace = tempdir().expect("workspace");
-    // The patterns name the resolved directory, which the subject resolves to.
     let root = crate::platform::canonicalize(workspace.path()).expect("canonical root");
     let path = root.join("notes.txt");
     std::fs::write(&path, "notes").expect("write");
@@ -701,8 +628,6 @@ fn the_denylist_is_consulted_before_the_allowlist() {
     assert_eq!(granted.permission, Some(PermissionMode::Always));
 }
 
-/// US-108: a sensitive path raises a `file_pattern` requirement naming the file,
-/// granting the class for the session, even where the tool is `always`.
 #[tokio::test]
 async fn a_sensitive_path_asks_even_at_permission_always() {
     let directory = tempdir().expect("tempdir");
@@ -754,8 +679,6 @@ async fn a_sensitive_path_asks_even_at_permission_always() {
     assert_eq!(sensitive.mode, PermissionMode::Ask);
 }
 
-/// A tool configured to `never` refuses an outside path outright rather than
-/// producing a requirement the operator could approve.
 #[tokio::test]
 async fn an_outside_path_under_permission_never_is_refused_without_a_requirement() {
     let workspace = tempdir().expect("workspace");
@@ -788,8 +711,6 @@ async fn an_outside_path_under_permission_never_is_refused_without_a_requirement
     assert!(resolution.required_permissions.is_empty());
 }
 
-/// A path that resolves nowhere is treated as outside the working directory
-/// rather than as inside it, and the guard fails toward asking.
 #[tokio::test]
 async fn an_unresolvable_path_is_treated_as_outside_the_working_directory() {
     let workspace = tempdir().expect("workspace");
@@ -815,9 +736,6 @@ async fn an_unresolvable_path_is_treated_as_outside_the_working_directory() {
     );
 }
 
-/// A write into a directory that does not exist yet resolves against the
-/// deepest ancestor that does, and a traversal hidden behind that missing
-/// directory is refused rather than resolved into the trusted root.
 #[test]
 fn a_path_below_a_missing_directory_resolves_without_admitting_a_traversal() {
     let root = tempdir().expect("tempdir");
@@ -834,14 +752,9 @@ fn a_path_below_a_missing_directory_resolves_without_admitting_a_traversal() {
     ));
 }
 
-/// An allowlist entry grants its subject before the boundary is consulted, as
-/// reference `resolve_file_tool_permission` checks `resolve_path_permission`
-/// first (`vibe/core/tools/utils.py:171-193`), so the trust recorded for the
-/// directory holding it plays no part.
 #[tokio::test]
 async fn an_allowlisted_subject_is_granted_whatever_its_root_trust() {
     let directory = tempdir().expect("tempdir");
-    // The pattern names the resolved directory, which the subject resolves to.
     let root = crate::platform::canonicalize(directory.path()).expect("canonical root");
     let store = PermissionStore::default();
     store
@@ -869,8 +782,6 @@ async fn an_allowlisted_subject_is_granted_whatever_its_root_trust() {
     }
 }
 
-/// US-102: the configured permission is the whole decision for a tool that
-/// produces no granular requirement, and `never` refuses outright.
 #[tokio::test]
 async fn the_configured_permission_decides_a_tool_with_no_requirement() {
     let store = PermissionStore::default();
@@ -897,7 +808,6 @@ async fn the_configured_permission_decides_a_tool_with_no_requirement() {
         .expect("resolution");
     assert_eq!(refused.mode, PermissionMode::Never);
 
-    // The session override outranks the configured value, both ways.
     refusing.set_tool_permission("todo", PermissionMode::Always);
     assert_eq!(
         refusing
@@ -909,13 +819,8 @@ async fn the_configured_permission_decides_a_tool_with_no_requirement() {
     );
 }
 
-/// An approval carrying no granular requirement has no pattern to store a rule
-/// under, so what it grants is the tool for the session.
 #[tokio::test]
 async fn an_approval_without_a_requirement_grants_the_tool_for_the_session() {
-    // A store nobody handed a resolver still observes its own session
-    // overrides: the reference declares `web_fetch` as `ask`, so the grant
-    // below is what moves it.
     let store = PermissionStore::default();
     assert_eq!(
         store.tool_settings("web_fetch").permission,
@@ -936,7 +841,6 @@ async fn an_approval_without_a_requirement_grants_the_tool_for_the_session() {
         store.tool_permission("web_fetch"),
         Some(PermissionMode::Always)
     );
-    // The next call resolves without asking again.
     assert_eq!(
         store
             .resolve("web_fetch", &PermissionContext::deferred())
@@ -963,9 +867,6 @@ impl ApprovalAgent for GatedApproval {
     }
 }
 
-/// Trust never decides where a tool reaches, as in reference `Workspace.allows`
-/// (`vibe/core/workspace.py`): a directory the operator declined is asked about
-/// while it sits outside the session, and reached once the session opens there.
 #[tokio::test]
 async fn a_declined_root_is_asked_about_until_the_session_authorizes_it() {
     let directory = tempdir().expect("tempdir");
@@ -1008,9 +909,6 @@ async fn a_declined_root_is_asked_about_until_the_session_authorizes_it() {
     );
 }
 
-/// A directory added to the session joins its boundary, resolved against the
-/// working directory as reference `Workspace.for_session` joins `add_dirs`
-/// (`vibe/core/workspace.py`), and a sibling nobody listed stays outside.
 #[tokio::test]
 async fn an_added_directory_joins_the_boundary_and_its_sibling_does_not() {
     let parent = tempdir().expect("tempdir");
@@ -1048,8 +946,6 @@ async fn an_added_directory_joins_the_boundary_and_its_sibling_does_not() {
     assert_eq!(asked.mode, PermissionMode::Ask, "{}", asked.rationale);
 }
 
-/// An agent profile installs its refusal and its narrower grant through the
-/// same table, and the grant is the one that answers for the path it names.
 #[tokio::test]
 async fn a_profile_grant_outranks_the_blanket_refusal_written_next_to_it() {
     let store = PermissionStore::default();
@@ -1172,8 +1068,6 @@ async fn trust_revocation_invalidates_lease_before_side_effect() {
     ));
 }
 
-/// US-107: a covered invocation is re-validated before its side effect, so a
-/// revocation lands even on a call a stored rule had already granted.
 #[tokio::test]
 async fn revocation_is_atomic_with_guarded_side_effects() {
     let directory = tempdir().expect("tempdir");
@@ -1304,10 +1198,6 @@ async fn symlink_escape_requires_external_permission() {
     );
 }
 
-/// A tool executor reports its failures as strings, so the prefix a refusal
-/// carries is the only thing that tells an operator's refusal from a tool that
-/// failed on its own once the error has crossed that boundary. This holds the
-/// constant to the rendering it names.
 #[test]
 fn the_denial_prefix_is_what_a_denial_reports() {
     let denied = PolicyError::Denied("approval denied".to_owned()).to_string();
@@ -1335,14 +1225,6 @@ fn a_sensitive_file_approval_does_not_cover_another_sensitive_file() {
     assert_eq!(glob_escape("/a*b?c[d]"), "/a[*]b[?]c[[]d]");
 }
 
-// --------------------------------------------------------------------------
-// US-011 (Windows support): the lists read Windows paths as the reference
-// does there (`docs/parity.md`, "Windows observations")
-// --------------------------------------------------------------------------
-
-/// The shipped dotenv patterns name a Windows `.env` in any letter case and
-/// raise their requirement even where `read_file` is `always`. Neither path
-/// exists, so each is matched as written.
 #[cfg(windows)]
 #[test]
 fn a_windows_dotenv_path_is_sensitive_in_any_case() {
@@ -1366,9 +1248,6 @@ fn a_windows_dotenv_path_is_sensitive_in_any_case() {
     assert!(ordinary.requirements.is_empty());
 }
 
-/// A denylist entry written with either separator refuses the target, before
-/// an allowlist entry naming the same target is read, and an entry anchored on
-/// another drive refuses nothing on `C:`.
 #[cfg(windows)]
 #[test]
 fn a_windows_denylist_entry_refuses_with_either_separator() {
@@ -1386,8 +1265,6 @@ fn a_windows_denylist_entry_refuses_with_either_separator() {
     assert_eq!(context.permission, None, "another drive never denies");
 }
 
-/// An allowlist entry differing from the target only in letter case grants
-/// it, and one anchored on another drive does not, for either list form.
 #[cfg(windows)]
 #[test]
 fn a_windows_allowlist_entry_ignores_case_and_keeps_its_drive() {

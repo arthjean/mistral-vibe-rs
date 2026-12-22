@@ -1,17 +1,3 @@
-//! The Anthropic Messages dialect, and its Vertex AI variant.
-//!
-//! Reference `AnthropicAdapter` and `AnthropicMapper`
-//! (`vibe/core/llm/backend/anthropic.py`), and `VertexAnthropicAdapter`
-//! (`vibe/core/llm/backend/vertex.py`). The system prompt travels as a cached
-//! block, the last user block is marked cacheable, tool results join the user
-//! turn before them, and an assistant's native reasoning blocks are replayed
-//! first. Thinking is adaptive: on when the model asks for it, and forced to
-//! `medium` when the history already carries reasoning, since the API refuses
-//! a thinking block in a conversation that has thinking off.
-//!
-//! A streamed reasoning block arrives across several events; it is rebuilt
-//! here and released as a payload when its block closes.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
@@ -36,8 +22,6 @@ fn is_reasoning_block(block: &Map<String, Value>) -> bool {
     )
 }
 
-/// A tool call identifier with every character outside `[A-Za-z0-9_-]`
-/// replaced, which the Messages API requires.
 #[must_use]
 pub fn sanitize_tool_id(id: Option<&str>) -> String {
     id.unwrap_or_default()
@@ -52,7 +36,6 @@ pub fn sanitize_tool_id(id: Option<&str>) -> String {
         .collect()
 }
 
-/// The system prompt and the converted conversation.
 fn convert_messages(messages: &[Message]) -> (Option<String>, Vec<Map<String, Value>>) {
     let mut system = None;
     let mut converted: Vec<Map<String, Value>> = Vec::new();
@@ -234,7 +217,6 @@ fn apply_thinking(
     );
 }
 
-/// Marks the last block of a closing user turn cacheable.
 fn cache_last_user_block(messages: &mut [Map<String, Value>]) {
     let Some(last) = messages.last_mut() else {
         return;
@@ -255,7 +237,6 @@ fn cache_last_user_block(messages: &mut [Map<String, Value>]) {
     }
 }
 
-/// The payload both variants share, `model` aside.
 fn payload(parts: &RequestParts<'_>, leading: Map<String, Value>) -> Map<String, Value> {
     let (system, mut messages) = convert_messages(parts.messages);
     let mut payload = leading;
@@ -304,9 +285,6 @@ pub fn prepare(parts: &RequestParts<'_>) -> PreparedRequest {
     }
 }
 
-/// # Errors
-///
-/// A provider without its project or region, and no access token.
 pub fn prepare_vertex(
     parts: &RequestParts<'_>,
     token: Option<&str>,
@@ -346,7 +324,6 @@ pub fn prepare_vertex(
     })
 }
 
-/// A stop reason with the provider's details, as `_parse_stop_info` reads it.
 fn stop_info(
     reason: Option<&Value>,
     details: Option<&Value>,
@@ -372,8 +349,6 @@ fn stop_info(
     }))
 }
 
-/// Input tokens with the cached ones folded back in, which is what the
-/// OpenTelemetry convention calls the prompt.
 fn prompt_usage(usage: &Map<String, Value>) -> Result<Usage, LocalFailure> {
     let cache_read = count_field(usage, "cache_read_input_tokens")?;
     Ok(Usage {
@@ -389,7 +364,6 @@ fn empty() -> Chunk {
     Chunk::of(Message::assistant())
 }
 
-/// Reads one Messages response, whole or streamed.
 #[derive(Debug, Default)]
 pub struct AnthropicReader {
     open_reasoning: BTreeMap<i64, Map<String, Value>>,
@@ -425,9 +399,6 @@ fn object_field<'a>(
 }
 
 impl AnthropicReader {
-    /// # Errors
-    ///
-    /// An `error` event, and fields of the wrong type.
     pub fn parse(&mut self, data: &Map<String, Value>) -> Result<Chunk, LocalFailure> {
         match data.get("type").and_then(Value::as_str) {
             Some(kind) if STREAM_EVENTS.contains(&kind) => self.event(kind, data),
@@ -588,7 +559,6 @@ fn append_text(block: &mut Map<String, Value>, field: &str, piece: &str) {
     block.insert(field.to_owned(), Value::String(text));
 }
 
-/// A whole Messages response.
 fn whole_response(data: &Map<String, Value>) -> Result<Chunk, LocalFailure> {
     let mut text = String::new();
     let mut thinking = String::new();

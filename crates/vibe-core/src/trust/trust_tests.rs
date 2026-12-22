@@ -38,8 +38,6 @@ fn decisions_are_written_as_tomli_w_writes_them_and_keep_an_existing_mode() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
     }
     let store = TrustStore::for_vibe_home(&home);
-    // A Windows file name cannot hold `"` and reads `\` as a separator, so
-    // there the separators every path carries are what gets escaped.
     let odd = root.path().join(if cfg!(windows) {
         "q'u ote"
     } else {

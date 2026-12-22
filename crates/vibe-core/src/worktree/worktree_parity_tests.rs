@@ -1,41 +1,3 @@
-//! Differential oracle for the managed worktree contract.
-//!
-//! `scripts/parity/worktree.py` drove the pinned reference's own worktree
-//! functions over eight scripted repositories and committed what they answered
-//! to `crates/vibe-core/tests/worktree/corpus.json`. This module rebuilds those
-//! same repositories in Rust, drives [`super`] over them, projects both sides
-//! the same way, and diffs them as JSON pointers.
-//!
-//! The replay is unconditional. The corpus carries names, pointers, counts and
-//! digests and no reference prose, so CI reports a conformance count instead of
-//! skipping for want of a checkout. The one test that does need the checkout is
-//! the live probe at the bottom, which recaptures and asserts the committed
-//! corpus is still what the pinned reference answers.
-//!
-//! The surviving divergence is held in [`LEDGER`], one entry per known gap with
-//! the row that answers for it, and a [`Tally`] accounts for every difference.
-//! A divergence outside the ledger fails the suite, and so does a ledger entry
-//! whose divergence has been fixed: a ledger that cannot rot is the only kind
-//! worth keeping. EP-086 is instrument-first, so every entry here is
-//! expected to be deleted by a later epic rather than to live on.
-//!
-//! # What "hermetic" means on this side
-//!
-//! The capture script cuts this machine's git configuration off with
-//! `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` and a fixed identity. This module
-//! cannot: `std::env::set_var` is `unsafe` under edition 2024, `unsafe_code` is
-//! forbidden workspace-wide, and the environment is process-wide anyway while
-//! these tests run beside every other test in the crate. The isolation is done
-//! one level down instead, in each scripted repository's own `--local` config,
-//! which outranks the global file for every key that could change a verdict:
-//! the identity, `commit.gpgsign`, `core.hooksPath` so a developer's hooks
-//! cannot run on `worktree add`, and `core.excludesFile` so a global ignore
-//! file cannot hide the untracked fixture a cleanup case depends on. The
-//! initial branch is passed to `git init` rather than read from
-//! `init.defaultBranch`. What stays out of reach is a caller who exported
-//! `GIT_DIR` or `GIT_WORK_TREE` into `cargo test` itself, which nothing here
-//! can defend against and nothing in CI does.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -62,19 +24,11 @@ use super::{
 const CORPUS_RELATIVE: &str = "crates/vibe-core/tests/worktree/corpus.json";
 const CAPTURE_SCRIPT: &str = "scripts/parity/worktree.py";
 
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 1;
 
-/// The case floor, so a regeneration that captured almost nothing fails
-/// instead of reporting a clean but empty run.
 const MINIMUM_CASES: usize = 130;
-/// The per-family floor, so a corpus cannot reach the total above by driving
-/// one family sixty times.
 const MINIMUM_CASES_PER_FAMILY: usize = 4;
 
-/// Every family the corpus names, so a family the replay has no builder for is
-/// a named failure rather than a smaller green run.
 const FAMILIES: &[&str] = &[
     "autoName",
     "cleanup",
@@ -92,17 +46,12 @@ const FAMILIES: &[&str] = &[
     "targetCwd",
 ];
 
-/// The claim times a lifecycle case stamps in order of preparation, mirrored
-/// from `CLAIMED_AT` in the capture script.
 const CLAIMED_AT: &[&str] = &[
     "2001-02-03T04:05:06+00:00",
     "2001-02-03T04:05:07+00:00",
     "2001-02-03T04:05:08+00:00",
 ];
 
-/// Every scripted repository the capture builds, mirroring `SETUPS` in the
-/// capture script. The corpus commits its own copy and the replay asserts the
-/// two agree, so a setup added on one side cannot go unbuilt on the other.
 const SETUPS: &[&str] = &[
     "plain",
     "untracked-subdirectory",
@@ -115,13 +64,9 @@ const SETUPS: &[&str] = &[
     "target-tree",
 ];
 
-/// The placeholders the corpus stores in place of what varies per run, mirrored
-/// from the capture script.
 const REPO_DIRECTORY: &str = "{repoDir}";
 const HEAD_COMMIT: &str = "{headCommit}";
 
-/// The fixed layout of a scripted case, mirroring the capture script's
-/// constants so both sides name the same directories.
 const CHECKOUT: &str = "repo";
 const VIBE_HOME: &str = "home";
 const LINKED: &str = "linked";
@@ -132,18 +77,9 @@ const DEFAULT_BRANCH: &str = "main";
 const FIXED_AUTHOR: &str = "Parity Oracle";
 const FIXED_EMAIL: &str = "oracle@example.invalid";
 
-/// The divergences this port still carries, each scoped to the one case
-/// (`family/case`) it answers for and the row of `docs/parity.md` that does.
-/// A [`Tally`] holds every entry to its count and fails one that stops
-/// reproducing. Keep the list ordered by family then by case.
 const LEDGER: &[PatternDivergence] = &[];
 
-/// The corpus as the manifest lists it.
 const LISTED: &str = "crates/vibe-core/tests/worktree/corpus.json";
-
-// --------------------------------------------------------------------------
-// The corpus
-// --------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -151,8 +87,6 @@ struct Corpus {
     schema_version: u32,
     reference_commit: String,
     platform: String,
-    /// The scripted repositories the capture built, asserted against [`SETUPS`]
-    /// so neither side can add one the other never learns about.
     setups: Vec<String>,
     #[expect(dead_code, reason = "the note documents the file for its readers")]
     note: String,
@@ -164,8 +98,6 @@ struct Corpus {
 struct Case {
     family: String,
     case: String,
-    /// The scripted repository this case ran over. Absent for the two families
-    /// that need no filesystem.
     #[serde(default)]
     setup: Option<String>,
     input: Value,
@@ -177,14 +109,6 @@ impl Case {
         format!("{}/{}", self.family, self.case)
     }
 
-    /// The recorded verdict as one comparable document.
-    ///
-    /// The message digest is dropped rather than compared. The corpus records
-    /// it so a re-pin that reworded a refusal is visible in its diff, but it is
-    /// not a conformance target: reaching a reference digest would mean writing
-    /// the reference's own sentence into this repository, which `NOTICE`
-    /// forbids and the PRD lists as a non-goal. The class name beside it is
-    /// compared, which is what says the two sides refuse for the same reason.
     fn document(&self) -> Value {
         let mut observed = self.observed.clone();
         if let Some(fields) = observed.as_object_mut() {
@@ -209,12 +133,6 @@ fn corpus() -> Corpus {
     corpus
 }
 
-/// Why this corpus cannot answer for this host, or [`None`] when it can.
-///
-/// A corpus records what the reference did on one platform, and the scripted
-/// repositories carry symbolic links and a case-sensitive name list, so
-/// replaying a Linux capture on a Windows workstation would diff the host
-/// rather than the port. That skips with a named reason rather than failing.
 fn skip_reason(corpus: &Corpus) -> Option<String> {
     (corpus.platform != std::env::consts::OS).then(|| {
         format!(
@@ -226,8 +144,6 @@ fn skip_reason(corpus: &Corpus) -> Option<String> {
     })
 }
 
-/// Fails when the corpus no longer covers what EP-086 commits to, naming the
-/// count so a shrunken corpus cannot pass as a green one.
 fn assert_corpus_floor(corpus: &Corpus) {
     assert!(
         corpus.cases.len() >= MINIMUM_CASES,
@@ -258,10 +174,6 @@ fn assert_corpus_floor(corpus: &Corpus) {
         "the capture scripts another set of repositories than the replay rebuilds"
     );
 }
-
-// --------------------------------------------------------------------------
-// The scripted repositories, rebuilt in Rust
-// --------------------------------------------------------------------------
 
 fn git(directory: &Path, arguments: &[&str]) -> String {
     let output = Command::new("git")
@@ -301,13 +213,7 @@ fn text(path: &Path) -> String {
     path.to_str().expect("a scripted path is UTF-8").to_owned()
 }
 
-/// Cuts this machine's git configuration out of one scripted repository.
-///
-/// See the module header for why this is `--local` rather than the environment
-/// the capture script sets.
 fn harden(checkout: &Path) {
-    // Asked of git rather than assumed to be `.git` beside the checkout: a
-    // repository created with `--separate-git-dir` keeps a file there.
     let git_directory = common_git_directory(checkout);
     let hooks = git_directory.join("parity-hooks");
     fs::create_dir_all(&hooks).expect("the hook directory is writable");
@@ -338,7 +244,6 @@ fn initialize_checkout(checkout: &Path) {
     initialize_checkout_with(checkout, None);
 }
 
-/// `initialize_checkout`, optionally keeping the git data outside the checkout.
 fn initialize_checkout_with(checkout: &Path, separate_git_dir: Option<&Path>) {
     fs::create_dir_all(checkout).expect("the checkout directory is writable");
     let mut arguments = vec!["init", "--quiet", "--initial-branch", DEFAULT_BRANCH];
@@ -380,14 +285,6 @@ fn symlink(target: &Path, link: &Path) {
     std::os::windows::fs::symlink_dir(target, link).expect("the fixture symlink is created");
 }
 
-/// The managed root a scripted checkout's worktrees live under, from this
-/// port's own naming rule.
-///
-/// The capture calls the reference's `_worktree_root` for the same purpose, and
-/// the `managedRoot` family is what proves the two rules agree. Using this
-/// port's rule here is deliberate: a setup that pre-occupies the target has to
-/// occupy the directory this port will actually reach for, and if the two rules
-/// ever disagreed the `managedRoot` family would say so first.
 fn managed_directory(root: &Path) -> PathBuf {
     let checkout = root.join(CHECKOUT);
     let common_git_dir = common_git_directory(&checkout);
@@ -395,7 +292,6 @@ fn managed_directory(root: &Path) -> PathBuf {
         .expect("a scripted managed root stays under its vibe home")
 }
 
-/// Where the repository `checkout` belongs to keeps its shared git data.
 fn common_git_directory(checkout: &Path) -> PathBuf {
     let reported = PathBuf::from(git(checkout, &["rev-parse", "--git-common-dir"]));
     let resolved = if reported.is_absolute() {
@@ -406,16 +302,12 @@ fn common_git_directory(checkout: &Path) -> PathBuf {
     crate::platform::canonicalize(&resolved).expect("the common git directory resolves")
 }
 
-/// One case's own filesystem, resolved so every recorded path is relative to a
-/// root with no symbolic links in it.
 fn case_root(scratch: &Path, index: usize) -> PathBuf {
     let root = scratch.join(format!("case-{index}"));
     fs::create_dir_all(&root).expect("the case root is writable");
     crate::platform::canonicalize(&root).expect("the case root resolves")
 }
 
-/// Materializes one scripted case under `root`, mirroring `build_setup` in the
-/// capture script step for step.
 fn build_setup(setup: &str, root: &Path) {
     let checkout = root.join(CHECKOUT);
     fs::create_dir_all(root.join(VIBE_HOME)).expect("the vibe home is writable");
@@ -519,8 +411,6 @@ fn build_setup(setup: &str, root: &Path) {
                     &text(&linked.join("delta")),
                 ],
             );
-            // A record git still holds and a directory that is gone: the
-            // prunable case the reference's filter excludes.
             fs::remove_dir_all(linked.join("delta")).expect("the prunable worktree is removable");
         }
         other => assert!(
@@ -549,23 +439,14 @@ fn apply_mutation(worktree: &Path, step: &str) {
     }
 }
 
-// --------------------------------------------------------------------------
-// Projection, mirroring the capture script
-// --------------------------------------------------------------------------
-
 fn digest(value: &str) -> String {
     crate::text::sha256_hex(value.as_bytes())
 }
 
-/// A published sentence, reduced to something `NOTICE` allows shipping.
-///
-/// The length is counted in characters rather than bytes, because the capture
-/// script counts what `len()` counts on a Python string.
 fn describe(value: &str) -> Value {
     json!({ "prose": value.chars().count(), "sha256": digest(value) })
 }
 
-/// Rewrites one case's absolute paths into the pointers the corpus stores.
 struct Projection {
     root: PathBuf,
     repo_directory: Option<String>,
@@ -581,13 +462,6 @@ impl Projection {
         }
     }
 
-    /// The path relative to the case root, with `/` separators and the managed
-    /// directory's hashed segment replaced.
-    ///
-    /// The components are rebuilt rather than sliced, so a `.` this port joined
-    /// on compares equal to the plain directory the reference recorded. A path
-    /// outside the case root is returned marked rather than panicking, so it
-    /// reads as a divergence at that field instead of taking the suite down.
     fn path(&self, value: &Path) -> String {
         let Ok(relative) = value.strip_prefix(&self.root) else {
             return format!("{{outside}}{}", value.display());
@@ -615,8 +489,6 @@ impl Projection {
     }
 }
 
-/// The exception class the reference would have raised for this refusal,
-/// which the port's error enum names itself.
 fn error_class(error: &super::WorktreeError) -> &'static str {
     error.reference_class()
 }
@@ -624,10 +496,6 @@ fn error_class(error: &super::WorktreeError) -> &'static str {
 fn error_record(error: &super::WorktreeError) -> Value {
     json!({ "outcome": "error", "errorClass": error_class(error) })
 }
-
-// --------------------------------------------------------------------------
-// Driving this port
-// --------------------------------------------------------------------------
 
 fn observed_document(case: &Case, scratch: &Path, index: usize) -> Value {
     match case.family.as_str() {
@@ -653,8 +521,6 @@ fn observed_document(case: &Case, scratch: &Path, index: usize) -> Value {
                 "prune" => observed_prune(case, &root),
                 "restore" => observed_restore(case, &root),
                 "position" => observed_position(case, &root),
-                // Unreachable: `assert_corpus_floor` already refused any family
-                // outside `FAMILIES`, and every one of them is answered above.
                 other => json!({ "outcome": format!("no builder for {other}") }),
             }
         }
@@ -665,8 +531,6 @@ fn observed_name(case: &Case, root: &Path) -> Value {
     let name = case.input["name"].as_str().expect("a name case names one");
     json!({
         "portable": validate_worktree_name(name).is_ok(),
-        // `check-ref-format` reads no repository, so the case root only decides
-        // where the process starts.
         "branchValid": validate_branch_name(root, name).is_ok(),
     })
 }
@@ -682,9 +546,6 @@ fn observed_managed_root(case: &Case) -> Value {
             .as_str()
             .expect("a managed-root case names a common git directory"),
     );
-    // Any home serves: the corpus records the directory name the rule produces,
-    // relative to the managed root, so the replay recomputes the function
-    // rather than comparing a temporary path.
     let home = Path::new("/synthetic/home");
     let resolved = managed_worktree_root(home, &repo_root, &common_git_dir)
         .expect("a synthetic managed root stays under its vibe home");
@@ -885,7 +746,6 @@ fn repository(root: &Path) -> WorktreeRepository {
         .expect("a lifecycle case opens its checkout")
 }
 
-/// Holds and lets go of a prepared worktree, as a session that ran and ended.
 fn settle(root: &Path, prepared: &PreparedWorktree) {
     let managed = claim_of(root, &prepared.path);
     managed
@@ -1186,17 +1046,6 @@ fn observed_position(case: &Case, root: &Path) -> Value {
     opened.unwrap_or_else(|error| error_record(&error))
 }
 
-// --------------------------------------------------------------------------
-// Diffing
-// --------------------------------------------------------------------------
-
-/// Every difference between the two documents, as a JSON pointer and both
-/// values.
-///
-/// When the two sides disagree on the outcome itself, only that is reported:
-/// every field below it is a consequence of returning where the reference
-/// raised, and reporting them as well would turn one gap into four ledger
-/// entries that all close together.
 fn compare(expected: &Value, actual: &Value) -> Vec<ValuedDifference> {
     let outcome = |document: &Value| document.get("outcome").cloned().unwrap_or(Value::Null);
     if outcome(expected) != outcome(actual) {
@@ -1208,10 +1057,6 @@ fn compare(expected: &Value, actual: &Value) -> Vec<ValuedDifference> {
     }
     valued_differences(expected, actual)
 }
-
-// --------------------------------------------------------------------------
-// The replay
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_committed_corpus_replays_against_this_port() {
@@ -1270,9 +1115,6 @@ fn the_committed_corpus_carries_no_reference_prose() {
     );
 }
 
-/// Every string the capture authored for one case, plus the segments of the
-/// paths among them, because a record names the last segment of an input path
-/// on its own.
 fn collect_authored(value: &Value, into: &mut BTreeSet<String>) {
     match value {
         Value::Object(fields) => fields
@@ -1289,12 +1131,9 @@ fn collect_authored(value: &Value, into: &mut BTreeSet<String>) {
     }
 }
 
-/// Every committed string that [`keeps_literal`] would not have admitted, which
-/// is what a prose leak would look like.
 fn collect_literals(value: &Value, authored: &BTreeSet<String>, into: &mut Vec<String>) {
     match value {
         Value::Object(fields) => {
-            // A described sentence is recorded as a prose digest.
             if replay::is_digest(value) {
                 return;
             }
@@ -1310,17 +1149,10 @@ fn collect_literals(value: &Value, authored: &BTreeSet<String>, into: &mut Vec<S
     }
 }
 
-/// Whether a committed string may stand in cleartext.
-///
-/// Three shapes may: a string the capture itself authored, a normalized path
-/// built from path segments and the corpus placeholders, and a bare segment
-/// such as a class name or an outcome. A sentence carries a space and matches
-/// none of them.
 fn keeps_literal(text: &str, authored: &BTreeSet<String>) -> bool {
     if authored.contains(text) {
         return true;
     }
-    // An empty string has no room for prose, and the slug rule answers one.
     if text.is_empty() {
         return true;
     }
@@ -1338,9 +1170,6 @@ fn keeps_literal(text: &str, authored: &BTreeSet<String>) -> bool {
 
 #[test]
 fn the_projection_agrees_with_the_capture_script() {
-    // The two sides must digest identically, or every described string would
-    // read as a divergence. Anchored on a value the Python side computes with
-    // `hashlib.sha256(text.encode()).hexdigest()`.
     assert_eq!(
         digest("uncommitted changes"),
         "31e3e828864d2c00e54f15dcdd17be78a191ec3f41d38ebf1ab41c22d01e11af"
@@ -1352,13 +1181,8 @@ fn the_projection_agrees_with_the_capture_script() {
             "sha256": "58f592fe9ad4e9071b207336c06ba70caeebe205af516aeece557dad5fce39a7",
         })
     );
-    // A character count, not a byte count: the capture script counts what
-    // Python's `len()` counts.
     assert_eq!(describe("dépôt")["prose"], json!(5));
 
-    // The managed-root rule, anchored on the same synthetic path the corpus
-    // records, so a change to the digest length or the separator fails here
-    // rather than across six cases.
     let home = Path::new("/synthetic/home");
     assert_eq!(
         managed_worktree_root(
@@ -1367,8 +1191,6 @@ fn the_projection_agrees_with_the_capture_script() {
             Path::new("/synthetic/repo/.git")
         )
         .expect("the synthetic managed root stays under its vibe home"),
-        // Resolved as `Path.resolve()` resolves it: on Windows a rooted path
-        // with no drive lands on the current drive.
         std::path::absolute(home)
             .expect("the synthetic home is absolute once anchored")
             .join("worktrees")
@@ -1389,8 +1211,6 @@ fn the_projection_agrees_with_the_capture_script() {
     assert!(keeps_literal("", &authored));
 }
 
-/// The scripted repositories rebuild the same way twice, so a case cannot pass
-/// because of what the case before it left behind.
 #[test]
 fn the_scripted_repositories_are_deterministic() {
     let corpus = corpus();
@@ -1401,10 +1221,6 @@ fn the_scripted_repositories_are_deterministic() {
     let scratch = tempfile::tempdir().expect("tempdir");
 
     let listing = |root: &Path| -> BTreeSet<String> {
-        // The managed directory is named after a digest of an absolute path,
-        // so it differs between two case roots by construction. The projection
-        // replaces it the same way the corpus does. A setup that scripts no
-        // checkout at all has no managed directory to name.
         let projection = Projection::new(
             root,
             root.join(CHECKOUT)
@@ -1419,8 +1235,6 @@ fn the_scripted_repositories_are_deterministic() {
             for entry in fs::read_dir(&directory).expect("readable").flatten() {
                 let path = entry.path();
                 let relative = projection.path(&path);
-                // The git directory holds a commit hash and an index; the
-                // fixture layout is what has to be stable.
                 if relative.contains(".git") {
                     continue;
                 }
@@ -1446,13 +1260,6 @@ fn the_scripted_repositories_are_deterministic() {
     }
 }
 
-/// Recaptures against the local checkout and asserts the committed corpus is
-/// still what the pinned reference answers.
-///
-/// This is the only test here that needs the checkout, and it skips naming the
-/// pin and the way back when the checkout is absent or off-pin. The replay
-/// above runs regardless, which is what keeps a missing checkout from failing
-/// `cargo test`.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     let Some(root) = pinned_reference("worktree") else {

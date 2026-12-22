@@ -1,9 +1,3 @@
-//! One tool call, from its pre-tool hooks to its post-tool hooks.
-//!
-//! A call runs beside the other calls of its round and reports to the round
-//! through [`CallSignal`]s, in the order it produced them, until it settles as
-//! a [`CallSettled`].
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -30,12 +24,6 @@ where
     C: Compactor,
     S: TranscriptSink,
 {
-    /// One call, from its pre-tool hooks to its post-tool hooks. Reference
-    /// `_execute_tool_call`.
-    ///
-    /// Everything the call reports before it settles travels through
-    /// `signals`, so its hook events and its result event reach the transcript
-    /// in the order the call produced them while other calls run beside it.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_tool_call(
         &self,
@@ -52,18 +40,12 @@ where
         };
         let hooks = self.settings.hooks.as_ref();
         let mut rewritten = None;
-        // Reference `_serialize_tool_input`: the validated arguments, with
-        // every default filled in. A call whose arguments do not validate
-        // fails before any hook sees it, as the reference fails it while
-        // resolving the call.
         let mut tool_input =
             hooks.and_then(|_| self.tools.prepare_arguments(&call.name, &arguments).ok());
         if let (Some(hooks), Some(validated)) = (hooks, tool_input.clone()) {
             let pipeline = self
                 .run_pre_tool_hooks(hooks, call, validated, session_id)
                 .await;
-            // Reference `_run_pre_tool_pipeline` buffers the chain's events
-            // and yields them before the denial or the call.
             for event in pipeline.events {
                 emit(EngineEvent::Hook { event });
             }
@@ -112,9 +94,6 @@ where
         let started_at = Instant::now();
         let result = crate::tools::track_call_start(
             Arc::clone(&stages.progress),
-            // Reference `_loop.py` opens `tool_span` around the execution
-            // itself, so a tool that streams for a minute is one span rather
-            // than a point in the parent's timeline.
             tool_span(
                 ToolSpan {
                     tool_name: &call.name,
@@ -135,8 +114,6 @@ where
         )
         .await;
         let elapsed = started_at.elapsed();
-        // What the post-tool hooks are shown, when the call ran: reference
-        // `_invoke_tool` and the failure branch of `_execute_tool_call`.
         let mut ran = None;
         let (output, is_error) = match result {
             Ok(output) if output.turn_failure.is_some() => {
@@ -144,9 +121,6 @@ where
             }
             Ok(output) if output.failure.is_some() => {
                 let message = output.failure.unwrap_or_default();
-                // Reference `_execute_tool_call`: the model reads the error
-                // under the tool's name and the error tag, a post-tool hook
-                // reads it bare.
                 let mut failed = ToolExecutionOutput::text(format!(
                     "<tool_error>{} failed: {}</tool_error>",
                     call.name,
@@ -180,9 +154,6 @@ where
         };
         let user_cancelled = output.skip.is_some_and(|skip| skip.cancelled);
         let injection = output.pending_injection.clone();
-        // Reference `_run_post_tool_and_finalize`: an answer the tool returned
-        // is persisted with its typed result, how long it ran and how it was
-        // presented.
         let persisted = match &ran {
             Some((status, Some(typed), None)) => {
                 let detail = match self.tools.remote_origin(&call.name) {
@@ -211,10 +182,6 @@ where
             }
             _ => None,
         };
-        // Reference `ToolResultEvent.duration` keeps fractions of a
-        // millisecond, so a call that answered never reports taking none.
-        // A call that failed or never ran reports none, as the reference's
-        // failure and skip events carry no duration.
         let duration_ms = if ran.is_some() && !is_error {
             u64::try_from(elapsed.as_micros().div_ceil(1_000)).unwrap_or(u64::MAX)
         } else {
@@ -244,8 +211,6 @@ where
         if let (Some(hooks), Some(tool_input), Some((tool_status, tool_output, tool_error))) =
             (hooks, tool_input, ran)
         {
-            // Reference `_run_post_tool_and_finalize`: the events stream as
-            // the chain runs, and the last replacement is what the model reads.
             hooks
                 .manager
                 .run(
@@ -257,8 +222,6 @@ where
                         tool_status,
                         tool_output,
                         tool_output_text: content.clone(),
-                        // Reference `PostToolFinalization.duration_ms` is
-                        // left at zero for a call that raised.
                         duration_ms: if tool_status == ToolStatus::Failure {
                             0.0
                         } else {
@@ -289,9 +252,6 @@ where
         }
     }
 
-    /// Reference `_run_pre_tool_pipeline`: each rewrite is validated against
-    /// the tool's arguments as it arrives, and the first one that fails ends
-    /// the chain as a denial.
     async fn run_pre_tool_hooks(
         &self,
         hooks: &TurnHooks,
@@ -335,7 +295,6 @@ where
                             pipeline.rewritten = true;
                             std::ops::ControlFlow::Continue(())
                         }
-                        // Reference `_apply_tool_input_rewrite`.
                         Err(error) => {
                             pipeline.denial = Some((
                                 hook_name.clone(),
@@ -355,43 +314,25 @@ where
     }
 }
 
-/// What a pre-tool chain left the call to do.
 struct PreToolPipeline {
     events: Vec<crate::hooks::HookEvent>,
-    /// The hook that denied the call and why.
     denial: Option<(String, String)>,
-    /// The arguments the call runs with, rewritten or not.
     tool_input: Value,
     rewritten: bool,
 }
 
-/// What a running call reports before it settles.
 pub(super) enum CallSignal {
     Event(EngineEvent),
-    /// The validated arguments a cancelled call is shown to its post-tool
-    /// hooks with.
-    Prepared {
-        index: usize,
-        tool_input: Value,
-    },
-    /// The answer as the result event published it, which stands if the turn
-    /// is cancelled while its post-tool hooks run.
-    Settled {
-        index: usize,
-        answer: Answer,
-    },
+    Prepared { index: usize, tool_input: Value },
+    Settled { index: usize, answer: Answer },
 }
 
-/// What one call left behind to track it as it runs.
 #[derive(Clone)]
 pub(super) struct CallStages {
-    /// What the call reached at its permission gate.
     pub(super) progress: Arc<crate::tools::CallProgress>,
-    /// Whether the call is past its pre-tool hooks.
     pub(super) past_pre_tool: Arc<AtomicBool>,
 }
 
-/// One call's answer as the transcript records it.
 #[derive(Debug)]
 pub(super) struct Answer {
     pub(super) content: String,
@@ -409,17 +350,12 @@ impl Answer {
     }
 }
 
-/// How one call settled.
 pub(super) enum CallSettled {
     Answered {
         answer: Answer,
         user_cancelled: bool,
-        /// The arguments a hook rewrote the call to, as the assistant message
-        /// is patched to carry them.
         arguments: Option<String>,
-        /// The message the call left for the end of the step.
         injection: Option<String>,
     },
-    /// The call's answer failed the turn.
     TurnFailure(String),
 }

@@ -1,12 +1,3 @@
-//! What resolving a plugin tree reports when something in it is wrong.
-//!
-//! Reference `vibe/core/plugins/_diagnostics.py` declares the closed code
-//! vocabulary and `PluginConfigIssue` in `_native.py` carries one report: the
-//! file it concerns, the message, a severity, an optional code, whether it
-//! dropped the plugin, the format the plugin was read as, and the component
-//! kind. The codes are reproduced verbatim because clients and the reload
-//! notices key on them; the messages are this port's own prose.
-
 use std::path::PathBuf;
 
 use super::compatibility::DetectedPluginFormat;
@@ -51,7 +42,6 @@ pub const MCP_TOOL_SCHEMA_INVALID: &str = "plugin.mcp.tool_schema_invalid";
 pub const TOOL_NAME_COLLISION: &str = "plugin.tool.name_collision";
 pub const TOOL_OVERRIDE_UNUSED: &str = "plugin.tool_override.unused";
 
-/// How serious a report is, spelled as the reference's literal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Severity {
     Info,
@@ -69,7 +59,6 @@ impl Severity {
         }
     }
 
-    /// The literal a foreign adapter declares, read back.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value {
@@ -81,7 +70,6 @@ impl Severity {
     }
 }
 
-/// One report a resolve produced. Reference `PluginConfigIssue`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginConfigIssue {
     pub file: PathBuf,
@@ -94,8 +82,6 @@ pub struct PluginConfigIssue {
 }
 
 impl PluginConfigIssue {
-    /// A report with only a file and a message: severity `error`, no code,
-    /// not fatal, which is the reference model's default.
     #[must_use]
     pub fn plain(file: impl Into<PathBuf>, message: impl Into<String>) -> Self {
         Self {
@@ -109,7 +95,6 @@ impl PluginConfigIssue {
         }
     }
 
-    /// A coded report about one component of a plugin read in some format.
     #[must_use]
     pub fn coded(
         file: impl Into<PathBuf>,

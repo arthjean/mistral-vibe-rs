@@ -1,7 +1,3 @@
-//! The MCP servers a native plugin declares in `mcp.json`, and the private
-//! routing alias every plugin-owned server is renamed to. Reference
-//! `PluginResolver._load_mcp_servers` and `_MCPConfiguration`.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -125,7 +121,6 @@ impl Resolve<'_> {
     }
 }
 
-/// `server` as `plugin` owns it: renamed to its private routing alias.
 pub(super) fn plugin_mcp_server(
     plugin: &PluginDescriptor,
     source_id: String,
@@ -143,9 +138,6 @@ pub(super) fn plugin_mcp_server(
     }
 }
 
-/// The private routing alias of a plugin-owned MCP server: a BLAKE2s digest of
-/// the plugin name and the source id, then the identifier-safe source id.
-/// Reference `_private_server_alias`.
 pub(super) fn private_server_alias(plugin_name: &str, source_id: &str) -> String {
     let identity = format!("{plugin_name}\0{source_id}");
     let digest = blake2s_hex(identity.as_bytes(), 8);
@@ -158,8 +150,6 @@ pub(super) fn private_server_alias(plugin_name: &str, source_id: &str) -> String
     format!("plugin_{digest}_{source}")
 }
 
-/// One validated `mcpServers` entry. Reference `_MCPStdioServer`,
-/// `_MCPStreamableHTTPServer` and `_MCPSSEServer`.
 struct ParsedMcpServer {
     kind: String,
     command: String,

@@ -1,10 +1,3 @@
-//! The registry's own lifecycle, against peers that do no I/O.
-//!
-//! What a server sees and what the model reads is measured against the
-//! reference by the transport replay in `crates/vibe-app-server/tests`; these
-//! cases cover the session state around it: toggles, retirement, the
-//! descriptor caches and the invariants a tool call relies on.
-
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde_json::json;
@@ -158,8 +151,6 @@ async fn discover(
         .await
 }
 
-/// The add commands decide whether a plaintext URL on another host may be
-/// stored; once it is, the session connects to it as the reference does.
 #[test]
 fn a_configured_plaintext_server_url_is_accepted_on_any_host() {
     let mut lan = config("lan");
@@ -211,9 +202,6 @@ async fn partial_failure_keeps_healthy_server_and_policy_guards_tool() {
     assert_eq!(enabled.status, McpServerStatus::Healthy);
 }
 
-/// Reference `create_mcp_http_proxy_tool_class`: the server's name in
-/// brackets, the tool's description or the sentence naming its origin, and
-/// the server's hint.
 #[tokio::test]
 async fn a_published_description_names_its_server_and_carries_the_hint() {
     let mut bare = remote_tool();
@@ -246,8 +234,6 @@ async fn a_published_description_names_its_server_and_carries_the_hint() {
     );
 }
 
-/// A call that fails leaves the server and its tools where they were: the
-/// reference raises the failure to the model and keeps publishing the tool.
 #[tokio::test]
 async fn a_failed_call_keeps_the_server_published() {
     let peer: Arc<dyn McpPeer> = Arc::new(FakePeer {
@@ -276,8 +262,6 @@ async fn a_failed_call_keeps_the_server_published() {
     ));
 }
 
-/// Reference `_memory_hit`: a server discovered in this session answers the
-/// next discovery from memory, until something forces it to be reached.
 #[tokio::test]
 async fn a_rediscovery_answers_from_memory_until_refreshed() {
     let peer = Arc::new(FakePeer::with(vec![remote_tool()]));
@@ -293,8 +277,6 @@ async fn a_rediscovery_answers_from_memory_until_refreshed() {
     assert_eq!(peer.discoveries.load(Ordering::Acquire), 2);
 }
 
-/// A discovery written to the persistent cache is served to a new session
-/// without reaching the server.
 #[tokio::test]
 async fn a_new_session_reads_the_persistent_descriptor_cache() {
     let root = tempfile::tempdir().expect("cache root");
@@ -407,8 +389,6 @@ async fn disabled_tool_preferences_survive_disabled_startup_and_reconnect() {
     ));
 }
 
-/// Reference `_apply_per_source_filtering` keys the denylist by source, so two
-/// servers exposing the same remote name are filtered independently.
 #[tokio::test]
 async fn a_per_source_denylist_only_withholds_that_server_tools() {
     let mut muted = config("muted");
@@ -520,8 +500,6 @@ async fn disabling_a_server_cancels_its_running_call() {
     assert!(peer.closed.load(Ordering::Acquire));
 }
 
-/// An entry that names an OAuth block and no authentication service has
-/// nothing to connect with, and says so rather than connecting anonymously.
 #[tokio::test]
 async fn an_oauth_entry_without_a_service_requires_authorization() {
     let peer = Arc::new(FakePeer::with(vec![remote_tool()]));

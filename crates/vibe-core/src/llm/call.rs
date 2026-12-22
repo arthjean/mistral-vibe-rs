@@ -1,16 +1,3 @@
-//! One model call as the agent loop makes it.
-//!
-//! Reference `_chat_streaming`, `_chat` and `_complete`
-//! (`vibe/core/agent_loop/_loop.py`). Before a request: tool results are moved
-//! next to the call they answer, images are dropped for a model that cannot
-//! read them, and the provider's headers go out with the user agent and the
-//! session affinity. While a stream runs, each piece is reduced to what the
-//! loop keeps and folded into the answer. After it: a stream that never said
-//! why it ended is incomplete (unless the provider never says), an answer
-//! without usage is refused, and a refusal is appended before it fails the
-//! turn. A failure is classified into what the turn publishes; a partial
-//! answer interrupted by the backend keeps its text in the history.
-
 use std::collections::BTreeSet;
 
 use super::adapter::processed;
@@ -19,9 +6,6 @@ use super::transport::merge_headers;
 use super::types::{Chunk, Message, Role, Usage};
 use crate::provider::config::{BackendKind, ProviderConfig};
 
-/// Moves whatever fell between a tool call and its results to just after
-/// them, so every call is followed by its answers. Reference
-/// `reorder_for_tool_adjacency` (`vibe/core/compaction/context.py`).
 #[must_use]
 pub fn reorder_for_tool_adjacency(messages: Vec<Message>) -> Vec<Message> {
     let mut ordered = Vec::with_capacity(messages.len());
@@ -66,8 +50,6 @@ pub fn reorder_for_tool_adjacency(messages: Vec<Message>) -> Vec<Message> {
     ordered
 }
 
-/// The conversation a backend is sent. Reference `_messages_for_backend`,
-/// applied to a history the caller already cut at its latest compaction.
 #[must_use]
 pub fn messages_for_backend(messages: Vec<Message>, supports_images: bool) -> Vec<Message> {
     let mut messages = reorder_for_tool_adjacency(messages);
@@ -79,8 +61,6 @@ pub fn messages_for_backend(messages: Vec<Message>, supports_images: bool) -> Ve
     messages
 }
 
-/// `Mistral-Vibe/<version>`, prefixed the way the Mistral client prefixes its
-/// own. Reference `get_user_agent` (`vibe/utils/http.py`).
 #[must_use]
 pub fn user_agent(backend: BackendKind) -> String {
     let agent = format!("Mistral-Vibe/{}", env!("CARGO_PKG_VERSION"));
@@ -90,8 +70,6 @@ pub fn user_agent(backend: BackendKind) -> String {
     }
 }
 
-/// The headers every call adds: the provider's own, the user agent and the
-/// session affinity. Reference `_get_extra_headers`.
 #[must_use]
 pub fn extra_headers(provider: &ProviderConfig, session_id: &str) -> Vec<(String, String)> {
     let mut headers: Vec<(String, String)> = provider
@@ -110,40 +88,28 @@ pub fn extra_headers(provider: &ProviderConfig, session_id: &str) -> Vec<(String
     headers
 }
 
-/// What an answered call leaves behind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Answered {
-    /// The answer, folded from its pieces.
     pub chunk: Chunk,
-    /// The usage the loop's statistics add up.
     pub usage: Usage,
-    /// The provider's identifier for the call, which the loop hands its
-    /// telemetry rather than keeping on the answer.
     pub correlation_id: Option<String>,
 }
 
 impl Answered {
-    /// The message the loop appends to its history.
     #[must_use]
     pub fn message(&self) -> &Message {
         &self.chunk.message
     }
 }
 
-/// What a failed call leaves behind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Failed {
     pub failure: CallFailure,
-    /// The message the loop still appends: a refused answer in full, or the
-    /// text of an answer the backend interrupted.
     pub appended: Option<Message>,
-    /// The usage the statistics still count, which only a refusal has.
     pub usage: Option<Usage>,
-    /// The answer as far as it got.
     pub partial: Option<Chunk>,
 }
 
-/// Names a backend failure as the loop re-raises it.
 #[must_use]
 pub fn classify(failure: BackendFailure, provider: &str, model: &str) -> CallFailure {
     let wrap = |cause| CallFailure::Wrapped {
@@ -185,7 +151,6 @@ pub fn classify(failure: BackendFailure, provider: &str, model: &str) -> CallFai
     }
 }
 
-/// The text of an interrupted answer, which is all the history keeps of it.
 fn interrupted(partial: Option<&Chunk>) -> Option<Message> {
     let content = partial?.message.content.as_deref()?;
     (!content.is_empty()).then(|| Message::assistant().with_content(content))
@@ -201,7 +166,6 @@ fn refusal(chunk: &Chunk, provider: &str, model: &str) -> Option<CallFailure> {
     })
 }
 
-/// Folds a streamed answer the way `_chat_streaming` does.
 #[derive(Debug)]
 pub struct StreamingCall {
     provider: String,
@@ -225,17 +189,11 @@ impl StreamingCall {
         }
     }
 
-    /// The last correlation identifier a piece carried.
     #[must_use]
     pub fn correlation_id(&self) -> Option<&str> {
         self.correlation_id.as_deref()
     }
 
-    /// Folds one piece in and returns it as the loop publishes it.
-    ///
-    /// # Errors
-    ///
-    /// A piece that cannot be folded into the answer so far.
     pub fn push(&mut self, chunk: Chunk) -> Result<Chunk, Box<Failed>> {
         if let Some(correlation) = chunk.correlation_id.clone() {
             self.correlation_id = Some(correlation);
@@ -272,7 +230,6 @@ impl StreamingCall {
         Ok(piece)
     }
 
-    /// The call failed while it streamed.
     #[must_use]
     pub fn fail(self, failure: BackendFailure) -> Failed {
         let appended = match failure {
@@ -287,11 +244,6 @@ impl StreamingCall {
         }
     }
 
-    /// The stream ended.
-    ///
-    /// # Errors
-    ///
-    /// An incomplete stream, an answer without usage, and a refusal.
     pub fn finish(self) -> Result<Answered, Box<Failed>> {
         let emits_finish_reason = self.emits_finish_reason;
         let aggregate = match self.aggregate {
@@ -336,11 +288,6 @@ impl StreamingCall {
     }
 }
 
-/// Reads a non-streaming call's outcome the way `_complete` and `_chat` do.
-///
-/// # Errors
-///
-/// The backend failing, an answer without usage, and a refusal.
 pub fn finish_complete(
     result: Result<Chunk, BackendFailure>,
     provider: &ProviderConfig,

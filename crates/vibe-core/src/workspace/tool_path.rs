@@ -1,25 +1,5 @@
-//! The path argument of a file tool, read the way the reference reads it.
-//!
-//! Reference `ToolPath` (`vibe/core/tools/utils.py`) runs every `file_path`
-//! and `path` argument through `normalize_windows_input_path`
-//! (`vibe/utils/paths.py`) before the tool sees it, and `resolve_tool_path`
-//! then expands a leading `~` and anchors a relative path on the working
-//! directory. The first step lives here; the second is
-//! [`crate::platform::expand_home`] then [`crate::platform::resolve_lenient`],
-//! which the permission chain and the handler that runs after it both take, so
-//! the two resolve the same file.
-
 use crate::tools::ToolError;
 
-/// The argument as the tool reads it: surrounding whitespace removed on every
-/// platform, and on Windows a Git Bash drive path (`/c/work`) folded into its
-/// drive form (`C:/work`).
-///
-/// # Errors
-///
-/// On Windows, a path naming a drive without a root (`C:work`) or a root
-/// without a drive (`\work`) is refused at the argument boundary, because
-/// Windows would resolve it against whichever drive or directory is current.
 pub fn normalized(argument: &str, raw: &str) -> Result<String, ToolError> {
     let trimmed = raw.trim();
     if !cfg!(windows) {
@@ -40,10 +20,6 @@ pub fn normalized(argument: &str, raw: &str) -> Result<String, ToolError> {
     Ok(folded)
 }
 
-/// `/c/rest` as `C:/rest`, and anything else unchanged.
-///
-/// Reference `_MSYS_DRIVE`: one ASCII letter after the leading slash, then
-/// nothing or a separator and the rest of the path.
 pub(crate) fn fold_msys_drive(path: &str) -> String {
     let mut characters = path.chars();
     let (Some('/'), Some(letter)) = (characters.next(), characters.next()) else {
@@ -61,8 +37,6 @@ pub(crate) fn fold_msys_drive(path: &str) -> String {
     format!("{}:{suffix}", letter.to_ascii_uppercase())
 }
 
-/// Whether a Windows path carries exactly one of a drive and a root, as
-/// `PureWindowsPath` splits it. A UNC share carries both.
 fn is_unanchored_windows_path(path: &str) -> bool {
     let bytes = path.as_bytes();
     let separator = |byte: Option<&u8>| matches!(byte, Some(b'/' | b'\\'));

@@ -1,7 +1,3 @@
-//! A foreign plugin, once its compatibility adapter has read it, as the
-//! resolver carries it: the same descriptor and components a native package
-//! produces. Reference `PluginResolver._candidate_from_adapted`.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -288,8 +284,6 @@ fn adapt_mcp_servers(
         .collect()
 }
 
-/// The frontmatter a synthesized skill's `SKILL.md` carries. Reference
-/// `_render_generated_skill`.
 fn render_generated_skill(definition: &AdaptedSkill) -> String {
     let mut lines = vec![
         "---".to_owned(),

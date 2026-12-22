@@ -1,6 +1,3 @@
-//! What each tool class declares: its configuration keys and their defaults,
-//! under the names an operator writes in `tools.<name>`.
-
 use serde_json::Value as JsonValue;
 use toml::Value;
 
@@ -8,32 +5,20 @@ use super::ToolConfigResolver;
 use super::lists::{shell_allowlist, shell_denylist, shell_denylist_standalone};
 use crate::policy::PermissionMode;
 
-/// What a tool declares for one configuration key.
-///
-/// The variants are the value kinds the reference config models use, plus the
-/// three host-composed shell lists, which cannot be a constant because the
-/// reference builds them from the running shell.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ToolConfigDefault {
-    /// Reference `BaseToolConfig.permission`.
     Permission(PermissionMode),
     Flag(bool),
-    /// A whole number: a byte budget, a count, or a timeout in seconds.
     Integer(i64),
-    /// A fractional number of seconds, which the reference types as `float`.
     Seconds(f64),
     Text(&'static str),
     Texts(&'static [&'static str]),
-    /// Reference `_get_default_allowlist`.
     ShellAllowlist,
-    /// Reference `_get_default_denylist`.
     ShellDenylist,
-    /// Reference `_get_default_denylist_standalone`.
     ShellDenylistStandalone,
 }
 
 impl ToolConfigDefault {
-    /// The declared value, for a host whose shell is POSIX or is not.
     #[must_use]
     pub fn value(self, posix_shell: bool) -> Value {
         match self {
@@ -49,11 +34,6 @@ impl ToolConfigDefault {
         }
     }
 
-    /// Whether `value` is a value this key can carry.
-    ///
-    /// A number is accepted for the other numeric kind when it is exact, the way
-    /// the reference Pydantic accepts an `int` for a `float` field and a float
-    /// with no fractional part for an `int` one.
     pub(super) fn accepts(self, value: &Value) -> bool {
         match self {
             Self::Permission(_) => value
@@ -72,12 +52,10 @@ impl ToolConfigDefault {
         }
     }
 
-    /// Whether this key carries a limit that must stay positive.
     pub(super) fn is_limit(self) -> bool {
         matches!(self, Self::Integer(_) | Self::Seconds(_))
     }
 
-    /// The kind name a diagnostic uses when a configured value is refused.
     pub(super) fn kind(self) -> &'static str {
         match self {
             Self::Permission(_) => "one of `ask`, `always` or `never`",
@@ -93,14 +71,12 @@ impl ToolConfigDefault {
     }
 }
 
-/// One configurable key, under the name the reference config model gives it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToolConfigKey {
     pub name: &'static str,
     pub default: ToolConfigDefault,
 }
 
-/// Every key one tool declares, under the name it publishes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToolConfigDeclaration {
     pub tool: &'static str,
@@ -108,8 +84,6 @@ pub struct ToolConfigDeclaration {
 }
 
 impl ToolConfigDeclaration {
-    /// The declared default for `key`, or [`None`] when this tool has no such
-    /// key.
     #[must_use]
     pub fn default_for(&self, key: &str) -> Option<ToolConfigDefault> {
         self.keys
@@ -119,8 +93,6 @@ impl ToolConfigDeclaration {
     }
 }
 
-/// The four keys `BaseToolConfig` gives every tool, and the tool-specific ones
-/// after them.
 macro_rules! declare_tool {
     (
         $tool:literal,
@@ -143,11 +115,6 @@ macro_rules! declare_tool {
     };
 }
 
-/// The keys `BaseToolConfig` declares, for a tool no declaration covers.
-///
-/// Reference `get_tool_config` falls back to `BaseToolConfig` for an unknown
-/// name, which is what an MCP or connector tool with a `tools.<name>` entry
-/// resolves through.
 pub const BASE_DECLARATION: ToolConfigDeclaration = declare_tool!(
     "",
     permission: PermissionMode::Ask,
@@ -156,8 +123,6 @@ pub const BASE_DECLARATION: ToolConfigDeclaration = declare_tool!(
     sensitive_patterns: ToolConfigDefault::Texts(&[]),
 );
 
-/// Reference `DEFAULT_SENSITIVE_PATTERNS` (`vibe/core/tools/utils.py`), the
-/// `sensitive_patterns` default of `read_file`, `write_file`, `edit` and `grep`.
 pub(crate) const DOTENV_PATTERNS: &[&str] = &[
     "**/.env",
     "**/.env.*",
@@ -167,7 +132,6 @@ pub(crate) const DOTENV_PATTERNS: &[&str] = &[
     "**/.envrc~",
 ];
 
-/// Reference `grep.py` `exclude_patterns`.
 const GREP_EXCLUDE_PATTERNS: &[&str] = &[
     ".venv/",
     "venv/",
@@ -194,13 +158,9 @@ const GREP_EXCLUDE_PATTERNS: &[&str] = &[
     "Thumbs.db",
 ];
 
-/// Reference `web_fetch.py` `user_agent`: a browser string, because a plain bot
-/// agent is refused by a large share of the pages an operator asks for.
 const FETCH_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
      Chrome/120.0.0.0 Safari/537.36";
 
-/// One shell family's declaration: the reference publishes the same config
-/// model for `bash`, `git_bash` and `powershell`.
 macro_rules! declare_shell_family {
     ($command:literal, $output:literal, $stdin:literal, $sessions:literal, $log_file:literal) => {
         [
@@ -276,8 +236,6 @@ const POWERSHELL_FAMILY: [ToolConfigDeclaration; 5] = declare_shell_family!(
     "powershell_log_file"
 );
 
-/// The universal tools, the file tools and the three shell families: the 26
-/// classes reference `discover_tool_defaults` enumerates.
 pub const DECLARATIONS: [ToolConfigDeclaration; 26] = [
     declare_tool!(
         "ask_user_question",
@@ -388,21 +346,11 @@ pub const DECLARATIONS: [ToolConfigDeclaration; 26] = [
     ),
 ];
 
-/// The configuration document a [`crate::tools::ToolSpec`] publishes for
-/// `tool`: its declared keys and their defaults, under the names an operator
-/// writes in `tools.<name>`.
-///
-/// A spec is a declaration and holds no resolver, so this answers from the
-/// table rather than from a composition. The shell lists follow the host the
-/// binary runs on, which is the branch the reference composes there too.
 #[must_use]
 pub fn declared_document(tool: &str) -> JsonValue {
-    // A table of declared defaults always converts: its keys are strings, and
-    // no default is a datetime or a float JSON cannot hold.
     serde_json::to_value(ToolConfigResolver::new().view_document(tool)).unwrap_or(JsonValue::Null)
 }
 
-/// The declaration `tool` publishes, or [`None`] when no class declares it.
 #[must_use]
 pub fn declaration(tool: &str) -> Option<&'static ToolConfigDeclaration> {
     DECLARATIONS
@@ -410,8 +358,6 @@ pub fn declaration(tool: &str) -> Option<&'static ToolConfigDeclaration> {
         .find(|declaration| declaration.tool == tool)
 }
 
-/// The value the reference writes for a permission, which is the lowercase
-/// member name rather than the wire form [`PermissionMode`] serializes.
 #[must_use]
 pub fn permission_label(mode: PermissionMode) -> &'static str {
     match mode {
@@ -421,8 +367,6 @@ pub fn permission_label(mode: PermissionMode) -> &'static str {
     }
 }
 
-/// The permission `text` names, case-insensitively, or [`None`] when it names
-/// none.
 #[must_use]
 pub fn parse_permission(text: &str) -> Option<PermissionMode> {
     match text.trim().to_ascii_lowercase().as_str() {
@@ -442,7 +386,6 @@ fn text_array(entries: &[&str]) -> Value {
     )
 }
 
-/// The whole number a float carries, when it carries one exactly.
 pub(super) fn integral_float(value: &Value) -> Option<i64> {
     let number = value.as_float()?;
     if number.fract() != 0.0 || !number.is_finite() {

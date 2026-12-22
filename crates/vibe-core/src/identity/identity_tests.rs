@@ -1,6 +1,3 @@
-//! The identity read, the two failure classes it distinguishes, and the cache
-//! that keeps a session to one round trip.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,9 +11,6 @@ const ORACLE_BASE: &str = "https://api.mistral.ai/v1";
 const ORACLE_KEY: &str = "oracle-identity-sentinel";
 const ORACLE_TIMEOUT: Duration = Duration::from_millis(4_000);
 
-/// The payload every success branch is driven with. Authored here rather than
-/// captured: `NOTICE` keeps reference-authored text out, and an identity is a
-/// shape rather than a text.
 const ORACLE_IDENTITY: &str = r#"{
     "id": "oracle-user",
     "email": "operator@example.test",
@@ -94,9 +88,7 @@ fn every_failure_class_resolves_to_no_identity_and_propagates_nothing() {
         Outcome::Failure,
         Outcome::status(500),
         Outcome::ok("not json at all"),
-        // JSON the models refuse: `id` is declared and missing.
         Outcome::ok(r#"{"email": "operator@example.test"}"#),
-        // JSON the models refuse: `id` is declared as a string.
         Outcome::ok(r#"{"id": 7}"#),
     ] {
         let (gateway, transport) = gateway_over(outcome);
@@ -156,8 +148,6 @@ fn a_different_pair_is_a_different_entry() {
         cache
             .resolve(&gateway, "https://other.example.test/v1", ORACLE_KEY, None)
             .await;
-        // The bearer no longer matches the transport's sentinel, which is only
-        // a recording detail: what matters is that the pair is a new key.
         cache
             .resolve(&gateway, ORACLE_BASE, "another-sentinel", None)
             .await;

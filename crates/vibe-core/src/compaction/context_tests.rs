@@ -1,9 +1,3 @@
-//! The envelope and the selection US-144 through US-146 state, in the port's
-//! own words.
-//!
-//! The corpus replay proves these answers are the reference's; these name the
-//! rules the stories ask for, so a failure points at the rule that broke.
-
 use crate::events::ModelMessage;
 
 use super::context::{
@@ -45,8 +39,6 @@ fn tool(content: &str) -> ModelMessage {
 fn contents(messages: &[ModelMessage]) -> Vec<&str> {
     messages.iter().map(ModelMessage::content).collect()
 }
-
-// -- US-144: extraction and round dropping ---------------------------------
 
 #[test]
 fn a_summary_element_is_returned_trimmed_and_across_newlines() {
@@ -123,8 +115,6 @@ fn a_leading_assistant_run_is_dropped_with_the_round() {
     assert_eq!(contents(&trimmed), ["prompt", "one"]);
 }
 
-// -- US-145: the envelope --------------------------------------------------
-
 #[test]
 fn an_empty_block_is_present_rather_than_omitted() {
     let rendered = render_compaction_context(&[], "nothing happened");
@@ -141,8 +131,6 @@ fn a_reserved_tag_inside_content_cannot_reopen_the_block() {
         "escaped",
     );
     assert!(rendered.contains("&lt;previous_user_message&gt;x&lt;/previous_user_message&gt;"));
-    // One opening tag for the block and one for the element it holds, and no
-    // third one smuggled in by the content.
     assert_eq!(rendered.matches("<previous_user_message>").count(), 1);
 }
 
@@ -183,7 +171,6 @@ fn an_envelope_is_recognized_only_with_all_four_markers() {
     assert!(is_compaction_context_message(&ModelMessage::injected_user(
         rendered.clone()
     )));
-    // The same text from the operator is a real turn, not an envelope.
     assert!(!is_compaction_context_message(&ModelMessage::user(
         rendered.clone()
     )));
@@ -192,8 +179,6 @@ fn an_envelope_is_recognized_only_with_all_four_markers() {
         &ModelMessage::injected_user(without_summary)
     ));
 }
-
-// -- US-146: selection under budget ----------------------------------------
 
 #[test]
 fn only_user_turns_with_content_are_candidates() {
@@ -235,7 +220,7 @@ fn everything_under_budget_survives_in_transcript_order() {
 
 #[test]
 fn the_walk_runs_newest_first_and_stops_at_the_budget() {
-    let turn = "z".repeat(4000); // 1 000 tokens each
+    let turn = "z".repeat(4000);
     let messages = [
         system("prompt"),
         ModelMessage::user(format!("{turn}1")),
@@ -286,8 +271,6 @@ fn a_second_compaction_merges_what_the_first_preserved() {
     assert_eq!(contents(&selected), ["first", "second", "third"]);
 }
 
-/// The model reads from the latest envelope on, after the system messages that
-/// precede it, while the conversation before it stays in the transcript.
 #[test]
 fn the_model_context_starts_at_the_latest_envelope() {
     let first = ModelMessage::injected_user(render_compaction_context(&[], "one"));

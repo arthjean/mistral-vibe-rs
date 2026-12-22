@@ -1,6 +1,3 @@
-//! The knowledge folders a native plugin publishes under
-//! `ai.mistral.vibe/knowledge`. Reference `PluginResolver._load_knowledge`.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -100,7 +97,6 @@ impl Resolve<'_> {
     }
 }
 
-/// The validated knowledge frontmatter. Reference `_KnowledgeMetadata`.
 struct KnowledgeMetadata {
     name: String,
     description: String,

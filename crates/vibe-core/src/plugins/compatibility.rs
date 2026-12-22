@@ -1,11 +1,3 @@
-//! Which format a plugin directory is written in, and the shapes a foreign
-//! format is translated into.
-//!
-//! Reference `vibe/core/plugins/_compatibility.py`. A native package carries a
-//! `plugin.json` naming the Agent Plugins 1.0 schema; otherwise the directory
-//! is probed for the markers of the four foreign formats a compatibility
-//! adapter reads, and more than one format is ambiguous.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -31,8 +23,6 @@ static HTTP_HEADER_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$").expect("header pattern compiles")
 });
 
-/// The format a plugin directory was detected as. Reference
-/// `DetectedPluginFormat`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DetectedPluginFormat {
     AgentPlugins10,
@@ -58,7 +48,6 @@ impl DetectedPluginFormat {
         }
     }
 
-    /// The spelling read back. Reference `DetectedPluginFormat(value)`.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         [
@@ -81,9 +70,6 @@ impl fmt::Display for DetectedPluginFormat {
     }
 }
 
-/// The names inside a package that are runtime state rather than content:
-/// `.git` everywhere, and Claude Code's `.in_use` marker. Reference
-/// `plugin_runtime_state_names`.
 #[must_use]
 pub fn plugin_runtime_state_names(source_format: DetectedPluginFormat) -> BTreeSet<String> {
     let mut names = BTreeSet::from([".git".to_owned()]);
@@ -93,7 +79,6 @@ pub fn plugin_runtime_state_names(source_format: DetectedPluginFormat) -> BTreeS
     names
 }
 
-/// What detection found. Reference `PluginFormatDetection`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginFormatDetection {
     pub source_format: DetectedPluginFormat,
@@ -101,16 +86,12 @@ pub struct PluginFormatDetection {
     pub unsupported_schema: Option<String>,
 }
 
-/// A rename or exposure a manifest declares for one source tool. Reference
-/// `PluginToolOverride`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PluginToolOverride {
     pub name: Option<String>,
     pub exposure: Option<String>,
 }
 
-/// One MCP server a plugin declares, in the shape a session's MCP layer runs.
-/// Reference `MCPStdio` and `MCPStreamableHttp` as a plugin builds them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginMcpServer {
     Stdio {
@@ -120,16 +101,12 @@ pub enum PluginMcpServer {
         env: BTreeMap<String, String>,
         cwd: Option<String>,
     },
-    /// `transport` is `streamable-http` or `http`.
     Http {
         name: String,
         transport: String,
         url: String,
         headers: BTreeMap<String, String>,
     },
-    /// An `http` server that authenticates beyond its static headers, which
-    /// only the Codex adapter declares. Reference `MCPHttp` with
-    /// `MCPStaticAuth.api_key_env` or `MCPOAuth`.
     AuthenticatedHttp {
         name: String,
         url: String,
@@ -138,15 +115,9 @@ pub enum PluginMcpServer {
     },
 }
 
-/// How an [`PluginMcpServer::AuthenticatedHttp`] server authenticates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginMcpHttpAuth {
-    /// A token read from this environment variable when the server is
-    /// reached, sent as `Authorization: Bearer <token>` unless the headers
-    /// already name `Authorization`. Reference `MCPStaticAuth.http_headers`.
     BearerTokenEnv(String),
-    /// OAuth with the authorization server's default scopes. Reference
-    /// `MCPOAuth(type="oauth", scopes=[])`.
     OAuth,
 }
 
@@ -182,7 +153,6 @@ impl PluginMcpServer {
         }
     }
 
-    /// The command line, executable first. Reference `MCPStdio.argv`.
     #[must_use]
     pub fn argv(&self) -> Vec<String> {
         match self {
@@ -191,9 +161,6 @@ impl PluginMcpServer {
         }
     }
 
-    /// The headers an HTTP server is sent, a bearer token resolved from its
-    /// environment variable when one is declared and set. Reference
-    /// `MCPHttp.http_headers`.
     #[must_use]
     pub fn http_headers(&self) -> BTreeMap<String, String> {
         match self {
@@ -220,7 +187,6 @@ impl PluginMcpServer {
         }
     }
 
-    /// Every value that may be a credential. Reference `mcp_server_secrets`.
     #[must_use]
     pub fn secrets(&self) -> Vec<String> {
         match self {
@@ -241,7 +207,6 @@ impl PluginMcpServer {
     }
 }
 
-/// An MCP server a foreign adapter translated. Reference `AdaptedMCPServer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdaptedMcpServer {
     pub source_id: String,
@@ -249,8 +214,6 @@ pub struct AdaptedMcpServer {
     pub config_file: PathBuf,
 }
 
-/// A skill a foreign adapter translated or synthesized. Reference
-/// `AdaptedSkill`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdaptedSkill {
     pub source_name: String,
@@ -263,7 +226,6 @@ pub struct AdaptedSkill {
     pub license: Option<String>,
     pub compatibility: Option<String>,
     pub metadata: BTreeMap<String, String>,
-    /// `Some("synthetic_skill")` for a skill rendered from another component.
     pub translation: Option<String>,
 }
 
@@ -291,7 +253,6 @@ impl AdaptedSkill {
     }
 }
 
-/// A hook a foreign adapter translated. Reference `AdaptedHook`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdaptedHook {
     pub config: HookConfig,
@@ -299,7 +260,6 @@ pub struct AdaptedHook {
     pub protocol: HookProtocol,
 }
 
-/// A diagnostic a foreign adapter raised. Reference `PluginAdapterDiagnostic`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginAdapterDiagnostic {
     pub severity: super::diagnostics::Severity,
@@ -311,7 +271,6 @@ pub struct PluginAdapterDiagnostic {
 }
 
 impl PluginAdapterDiagnostic {
-    /// The same report, marked as having dropped the plugin.
     #[must_use]
     pub fn fatal(mut self) -> Self {
         self.fatal = true;
@@ -319,8 +278,6 @@ impl PluginAdapterDiagnostic {
     }
 }
 
-/// What kind of component a foreign adapter could not carry, spelled as the
-/// reference's `kind` literal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnsupportedKind {
     SessionStart,
@@ -385,8 +342,6 @@ impl fmt::Display for UnsupportedKind {
     }
 }
 
-/// A component a foreign adapter recognized and could not carry. Reference
-/// `AdaptedUnsupportedComponent`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdaptedUnsupportedComponent {
     pub kind: UnsupportedKind,
@@ -394,8 +349,6 @@ pub struct AdaptedUnsupportedComponent {
     pub reason: String,
 }
 
-/// A foreign package in the native vocabulary. Reference
-/// `AdaptedPluginPackage`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdaptedPluginPackage {
     pub source_format: DetectedPluginFormat,
@@ -415,7 +368,6 @@ pub struct AdaptedPluginPackage {
     pub adapted_hooks: Vec<AdaptedHook>,
 }
 
-/// What a foreign adapter produced. Reference `PluginAdapterResult`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PluginAdapterResult {
     pub package: Option<AdaptedPluginPackage>,
@@ -423,8 +375,6 @@ pub struct PluginAdapterResult {
     pub unsupported_components: Vec<AdaptedUnsupportedComponent>,
 }
 
-/// Detects the format of the plugin directory at `root`. Reference
-/// `detect_plugin_source_format`.
 #[must_use]
 pub fn detect_plugin_source_format(root: &Path) -> PluginFormatDetection {
     let native_manifest = root.join("plugin.json");
@@ -499,8 +449,6 @@ pub fn detect_plugin_source_format(root: &Path) -> PluginFormatDetection {
     }
 }
 
-/// An author's display name from a string or an object's `name`. Reference
-/// `author_display_name`.
 #[must_use]
 pub fn author_display_name(value: Option<&Value>) -> Option<String> {
     match value? {
@@ -513,8 +461,6 @@ pub fn author_display_name(value: Option<&Value>) -> Option<String> {
     }
 }
 
-/// Every character outside ASCII letters, digits, `_` and `$` becomes `_`,
-/// and a leading digit is prefixed with `_`. Reference `typescript_identifier`.
 #[must_use]
 pub fn typescript_identifier(value: &str) -> String {
     let normalized: String = value
@@ -534,13 +480,6 @@ pub fn typescript_identifier(value: &str) -> String {
     }
 }
 
-/// A skill name made of lowercase ASCII words joined by hyphens, at most 64
-/// characters, a longer one shortened behind a BLAKE2s suffix. Reference
-/// `portable_skill_name`.
-///
-/// # Errors
-///
-/// A value with no ASCII letter or digit and no prefix.
 pub fn portable_skill_name(value: &str, prefix: &str) -> Result<String, String> {
     let lowered = value.to_lowercase();
     let mut collapsed = String::new();
@@ -572,8 +511,6 @@ pub fn portable_skill_name(value: &str, prefix: &str) -> Result<String, String> 
     Ok(format!("{}-{digest}", head.trim_end_matches('-')))
 }
 
-/// BLAKE2s with a digest of `size` bytes, in hex. Reference
-/// `hashlib.blake2s(..., digest_size=size)`.
 #[must_use]
 pub fn blake2s_hex(payload: &[u8], size: usize) -> String {
     let Ok(mut hasher) = Blake2sVar::new(size) else {
@@ -587,13 +524,6 @@ pub fn blake2s_hex(payload: &[u8], size: usize) -> String {
     crate::text::hex_encode(&output)
 }
 
-/// A path a manifest declares, resolved inside the plugin root. Reference
-/// `resolve_declared_path`.
-///
-/// # Errors
-///
-/// An empty, backslashed, drive-lettered, absolute or escaping value, or one
-/// that does not exist.
 pub fn resolve_declared_path(root: &Path, value: &str) -> Result<PathBuf, String> {
     if value.is_empty() {
         return Err("declared path cannot be empty".to_owned());
@@ -623,8 +553,6 @@ pub fn resolve_declared_path(root: &Path, value: &str) -> Result<PathBuf, String
     Ok(resolved)
 }
 
-/// A path inside a plugin spelled relative to its root, `.` for the root and
-/// `<outside-plugin>` for anything elsewhere. Reference `relative_plugin_path`.
 #[must_use]
 pub fn relative_plugin_path(path: &Path, root: &Path) -> String {
     match path.strip_prefix(root) {
@@ -640,19 +568,11 @@ pub fn relative_plugin_path(path: &Path, root: &Path) -> String {
     }
 }
 
-/// The text of a file, decoded the way reference `read_safe` decodes it.
-///
-/// # Errors
-///
-/// The file cannot be read.
 pub fn read_text(path: &Path) -> std::io::Result<String> {
     let bytes = std::fs::read(path)?;
     Ok(crate::workspace::text_file::decode(&bytes).text)
 }
 
-/// Whether the model may invoke a plugin skill by its OpenAI metadata, which
-/// has to resolve inside the plugin at `root`. Reference
-/// `load_openai_skill_metadata` with a root.
 pub(super) fn openai_policy(path: &Path, root: &Path) -> Result<bool, String> {
     if let Some(metadata) = crate::skills::openai_metadata_path(path)
         && metadata.is_file()
@@ -666,9 +586,6 @@ pub(super) fn openai_policy(path: &Path, root: &Path) -> Result<bool, String> {
     crate::skills::openai_invocation_policy(path)
 }
 
-/// A stdio command a plugin declares: a bare executable, or a `./` path that
-/// resolves inside the plugin. Reference `_resolve_plugin_command` and the
-/// Codex adapter's `_resolve_command`.
 pub(super) fn resolve_stdio_command(root: &Path, command: &str) -> Result<String, String> {
     if let Some(relative) = command.strip_prefix("./") {
         let resolved = resolve_lenient(&root.join(relative));
@@ -683,9 +600,6 @@ pub(super) fn resolve_stdio_command(root: &Path, command: &str) -> Result<String
     Ok(command.to_owned())
 }
 
-/// Checks one HTTP header name against the token grammar and, case
-/// insensitively, against the names `seen` before it. Reference
-/// `_validate_http_headers` and `MCPStaticAuth._validate_headers`.
 pub(super) fn check_header_name(name: &str, seen: &mut BTreeSet<String>) -> Result<(), String> {
     if !HTTP_HEADER_NAME.is_match(name) {
         return Err(format!(
@@ -769,8 +683,6 @@ fn opencode_markers(root: &Path) -> Vec<PathBuf> {
     markers
 }
 
-/// Every path below `directory` as `Path.rglob("*")` lists it: without
-/// descending into a symbolic link to a directory.
 pub fn walk_files(directory: &Path, found: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;

@@ -1,12 +1,3 @@
-//! Asking a small model what to call a worktree.
-//!
-//! Reference `vibe/core/git/worktree/naming_model.py` over
-//! `vibe/core/llm/utility_completion.py`. Naming is a nicety on the
-//! session-start path whose caller already has a fallback name, so
-//! every failure is [`None`]: no prompt, no provider, no key, too slow, or an
-//! error of any kind. The request is bounded twice, one attempt at 1.5 seconds
-//! inside a 2 second budget for everything, and never retried.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,18 +12,10 @@ use crate::provider::config::{ApiSettings, ModelRouting};
 use crate::provider::{ProviderInput, RequestLimits};
 use crate::telemetry::{LaunchContext, TelemetryCallType};
 
-/// One attempt's deadline (`naming_model.py:15`).
 pub const REQUEST_TIMEOUT: Duration = Duration::from_millis(1_500);
-/// Everything around the attempt included (`naming_model.py:16`).
 pub const TOTAL_TIMEOUT: Duration = Duration::from_millis(2_000);
-/// A name is a handful of words (`naming_model.py:17`).
 pub const MAX_TOKENS: u32 = 24;
 
-/// The non-retrying provider a utility completion runs on, picked the way
-/// `select_utility_model` picks it (`vibe/core/llm/utility_completion.py`):
-/// a fast Mistral model a probe or the public API vouches for, the session's
-/// own model otherwise. [`None`] is the reference's
-/// `skip_if_no_key`: a provider whose key does not resolve is not called.
 #[must_use]
 pub fn utility_provider(
     routing: &ModelRouting,
@@ -63,9 +46,6 @@ pub fn utility_provider(
     Some(Arc::new(completion))
 }
 
-/// [`suggest_worktree_name`] for a caller with no runtime of its own to await
-/// on, or one already inside a runtime it must not block: the request runs on
-/// a thread of its own under a single-threaded runtime.
 #[must_use]
 pub fn suggest_worktree_name_blocking(
     prompt: Option<&str>,
@@ -89,12 +69,6 @@ pub fn suggest_worktree_name_blocking(
     })
 }
 
-/// The model's name for a worktree started by `prompt`, or [`None`].
-///
-/// What comes back is the model's raw text; the caller slugifies it with the
-/// same rule as the prompt, so an answer that does not fit is never used
-/// unfiltered. The request is labeled `worktree_title` and reports `launch`
-/// as a session's requests do.
 pub async fn suggest_worktree_name(
     prompt: Option<&str>,
     provider: Option<&dyn CompletionProvider>,
@@ -139,7 +113,6 @@ async fn complete(
             max_tokens: Some(MAX_TOKENS),
             temperature_millis: Some(0),
         },
-        // Every field the census carries without a session is a string.
         metadata: utility::request_metadata(launch, None, TelemetryCallType::WorktreeTitle)
             .into_iter()
             .filter_map(|(key, value)| match value {

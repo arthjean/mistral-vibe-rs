@@ -1,11 +1,3 @@
-//! Agent profiles: the overlay a named agent runs its turns under.
-//!
-//! A profile carries a model, a tool allowlist or denylist, and a set of
-//! permission rules. Reference expresses all three as a TOML overlay, so what
-//! lives here is the translation from that document into the typed values the
-//! session composes: which tools survive the filter, which model entry the
-//! profile pins, and which rules the permission store is seeded with.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -238,14 +230,6 @@ pub(super) fn profile_permission_mode(value: &str) -> Option<PermissionMode> {
     }
 }
 
-/// The scope a profile's `allowlist` entry answers for.
-///
-/// A file tool's entry is a path glob, which is the shape an
-/// `outside_directory` requirement carries; every other tool's is a command or
-/// a name, which is the `command_pattern` shape. The reference reaches the same
-/// place through the tool's own configured allowlist rather than through a
-/// rule, so this mapping is what keeps a profile written for one client
-/// meaningful on the other.
 pub(super) fn profile_permission_scope(tool: &str) -> PermissionScope {
     match tool {
         "read_file" | "grep" | "edit" | "write_file" => PermissionScope::OutsideDirectory,
@@ -253,12 +237,6 @@ pub(super) fn profile_permission_scope(tool: &str) -> PermissionScope {
     }
 }
 
-/// Maps a profile's tool name onto the name this port publishes.
-///
-/// `read_file` and `grep` used to be rewritten to invented local names; they
-/// are now published verbatim, so only the names this port has not yet aligned
-/// still need a rewrite. Each remaining entry disappears with the story that
-/// publishes the reference name.
 pub(super) fn canonical_tool_name(name: &str) -> &str {
     match name {
         "write" | "write_file" => "edit",
@@ -369,8 +347,6 @@ impl AgentRegistry {
         })?;
         self.agents.remove(name);
         if self.active == name {
-            // `with_initial` seats the active agent on a registered profile;
-            // keep that invariant by falling back to one that still is.
             self.active = self
                 .agents
                 .values()

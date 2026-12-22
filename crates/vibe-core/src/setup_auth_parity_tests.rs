@@ -1,37 +1,3 @@
-//! Differential oracle for the setup authentication surface.
-//!
-//! `scripts/parity/setup_auth.py` drives the reference's auth-state
-//! assessment, credential persistence, keyring migration, sign-in service and
-//! HTTP gateway over scripted inputs, with no network, no browser and no OS
-//! credential store, and records what each one answers. This module replays
-//! that corpus, family by family, against what the port answers today.
-//!
-//! The corpus is committed and replayed unconditionally: it carries
-//! scenario-supplied values, vocabulary, call orders and verdicts, and every
-//! reference-authored error sentence only as a length plus a SHA-256, which is
-//! what `NOTICE` allows. Only the live recapture probe skips, and it names the
-//! pin and the way back when it does.
-//!
-//! Every family now has a live comparator: the auth state and persistence
-//! replay against `vibe_core::auth`, the sign-in service and gateway against
-//! `auth::sign_in` and `auth::sign_in_http` over the same scripted stubs the
-//! capture used, the URL verdicts against `validate_url_against_base`, the
-//! split-horizon re-homing against `rehome_url_against_base`, tenant
-//! discovery against `resolve_tenant_domains` over a scripted console, and the
-//! batched sign-in write against `persist_provider_credentials` over a scratch
-//! home, compared file by file, and the account read's configuration heal
-//! against `reconcile_tenant_domains`, compared by file and by the reason
-//! every change event carries. `acpSignIn` is replayed by `vibe-acp`, which
-//! publishes the controller it drives.
-//! The error taxonomy is compared for structural equality and its sentences
-//! for permanent inequality: this port's prose failing to differ from a
-//! reference digest is itself a failure. `acpAuthProse` records the same way
-//! for the editor-protocol method labels, whose inequality `vibe-acp` asserts
-//! against this file, since that crate publishes them. The `constants` block reads the two
-//! browser-auth defaults and the default key variable out of the
-//! configuration registry through `default_document`, which is exactly the
-//! surface `config/fields/read` serves to clients.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::future::Future;
@@ -67,41 +33,17 @@ use crate::whoami::{
 };
 
 const CORPUS_RELATIVE: &str = "crates/vibe-core/tests/setup-auth/corpus.json";
-/// How a request is compared: with every object's keys in sorted order, as
-/// the capture writes it.
 const SORTED_KEYS: Dumps = Dumps {
     sort_keys: true,
     ..Dumps::DEFAULT
 };
 const CAPTURE_SCRIPT: &str = "scripts/parity/setup_auth.py";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 4;
-/// The scenario floor this replay commits to, so a regeneration that captured
-/// almost nothing fails instead of reporting a clean but empty run.
 const MINIMUM_SCENARIOS: usize = 280;
-/// The reference publishes eleven sign-in error codes; a corpus recording any
-/// other count was captured from something else.
 const ERROR_CODE_COUNT: usize = 11;
-/// The URL-validation floor the setup-parity PRD commits to.
 const MINIMUM_URL_CASES: usize = 29;
 
-/// Answers this port gives otherwise than the reference on purpose, each
-/// naming the accepted divergence of `docs/parity.md` that decides it. An
-/// answer is the scenario `family/case`, observed as `{field: value}`
-/// ([`Report::check`]), so `family/*` names every case of a family. A
-/// [`Tally`] holds every entry to its count and fails one that stops
-/// reproducing.
-///
-/// The ledger is empty since EP-054 landed the sign-in flow: every family
-/// answers, and the only divergences this subtree keeps are the
-/// `NOTICE`-mandated prose inequalities, which are asserted directly rather
-/// than ledgered.
 const DIVERGENCES: &[PatternDivergence] = &[];
-
-// --------------------------------------------------------------------------
-// The corpus
-// --------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -118,7 +60,6 @@ struct Corpus {
     url_rewrite: Vec<UrlRewriteCase>,
     tenant_domains: Vec<TenantDomainsCase>,
     provider_credentials: Vec<ProviderCredentialsCase>,
-    /// Replayed by `vibe-acp`, which publishes the controller it drives.
     #[expect(dead_code, reason = "vibe-acp replays this family")]
     acp_sign_in: Vec<Value>,
     tenant_reconcile: Vec<TenantReconcileCase>,
@@ -169,7 +110,6 @@ struct AuthStateCase {
     process_env: Option<String>,
     keyring: Option<String>,
     dotenv: String,
-    /// The six-state verdict, absent when the reference raised instead.
     #[serde(default)]
     kind: Option<String>,
     #[serde(default)]
@@ -282,9 +222,6 @@ struct UrlRewriteCase {
     returned: Option<String>,
 }
 
-/// A `sanitize:` case carries the candidate and its verdict; a `resolve:`
-/// case carries the console, its scripted answer, the requests the reference
-/// sent and the hosts it adopted.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TenantDomainsCase {
@@ -339,8 +276,6 @@ struct ErrorCode {
     messages: Vec<Digested>,
 }
 
-/// A reference-authored sentence by length and SHA-256 only; US-187 holds this
-/// port's own sentences permanently unequal to it.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Digested {
@@ -348,10 +283,6 @@ struct Digested {
     sha256: String,
 }
 
-/// One label a reference ACP authentication method carries. The inequality
-/// assertion lives in `vibe-acp`, which is the crate that publishes the
-/// methods; this crate owns the corpus and therefore checks that the family
-/// is present and well formed.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AcpProseRun {
@@ -359,9 +290,6 @@ struct AcpProseRun {
     run: Digested,
 }
 
-/// The surfaces `vibe-acp` holds unequal to the reference, named here so a
-/// capture that stopped recording one fails this replay rather than quietly
-/// weakening the guard in the other crate.
 const ACP_PROSE_SURFACES: [&str; 5] = [
     "browserMethod/description",
     "browserMethod/name",
@@ -394,16 +322,8 @@ fn corpus() -> Corpus {
     corpus
 }
 
-// --------------------------------------------------------------------------
-// The ledger
-// --------------------------------------------------------------------------
-
-/// Every answer the replay compares, accounted for by one [`Tally`] over the
-/// whole corpus: a divergence no entry covers fails the replay when it
-/// concludes, and so does an entry whose count moved.
 struct Report {
     tally: Tally<'static>,
-    /// Per family, the answers it compared and how many of them conform.
     families: BTreeMap<String, (usize, usize)>,
 }
 
@@ -445,9 +365,6 @@ impl Report {
         );
     }
 
-    /// Prints what every family compared, then concludes the tally against
-    /// the replay's line of "Measured figures", returning how many answers it
-    /// compared.
     fn conclude(self) -> usize {
         for (family, (conformant, total)) in &self.families {
             println!("setup-auth: {family} {conformant}/{total} conform");
@@ -458,12 +375,6 @@ impl Report {
     }
 }
 
-// --------------------------------------------------------------------------
-// Family runners
-// --------------------------------------------------------------------------
-
-/// The provider defaults the port actually publishes, read from the registry
-/// exactly as `config/fields/read` serves them.
 fn published_mistral_provider() -> toml::Table {
     let document = default_document();
     let providers = document
@@ -620,7 +531,6 @@ fn run_constants(corpus: &Constants, report: &mut Report) {
     );
 }
 
-/// The custom key variable the capture uses for the unsupported-provider rows.
 const CUSTOM_ENV_KEY: &str = "ORACLE_CUSTOM_KEY";
 
 fn case_env_key(kind: &str, case: &str) -> &'static str {
@@ -632,8 +542,6 @@ fn case_env_key(kind: &str, case: &str) -> &'static str {
     }
 }
 
-/// Builds the scenario's dotenv path inside `root`, mirroring the capture's
-/// `absent`, `value`, `empty`, `directory` and `unreadable` states.
 fn stage_dotenv(root: &Path, state: &str, env_key: &str, case: &str) -> PathBuf {
     let env_path = root.join("global.env");
     match state {
@@ -740,9 +648,6 @@ fn run_auth_state(cases: &[AuthStateCase], report: &mut Report) {
     }
 }
 
-/// Drops the calls that reach the prior-build service `mistral-vibe-rs`: the
-/// reference does not know that name, so the corpus cannot record them, and
-/// consulting it is this port's own deliberate compatibility read (US-184).
 fn without_prior_build_calls(calls: Vec<String>) -> Vec<String> {
     calls
         .into_iter()
@@ -750,7 +655,6 @@ fn without_prior_build_calls(calls: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// Makes the dotenv at `path` readable but not replaceable.
 fn lock_dotenv(path: &Path) {
     #[cfg(unix)]
     {
@@ -769,7 +673,6 @@ fn lock_dotenv(path: &Path) {
     }
 }
 
-/// Undoes [`lock_dotenv`], so the scratch directory can still be cleaned up.
 fn unlock_dotenv(path: &Path) {
     #[cfg(unix)]
     {
@@ -849,7 +752,6 @@ fn replay_persist_case(case: &PersistenceCase) -> (String, String) {
     };
     let temporary = tempfile::tempdir().expect("a scenario scratch directory");
     let env_file = if break_parent {
-        // The env-file parent is a *file*, so the fallback mkdir fails.
         let blocked = temporary.path().join("not-a-directory");
         fs::write(&blocked, "occupied").expect("the blocking file writes");
         blocked.join("nested").join(".env")
@@ -860,12 +762,6 @@ fn replay_persist_case(case: &PersistenceCase) -> (String, String) {
         fs::write(&env_file, format!("{}=stale-dotenv-copy\n", case.env_key))
             .expect("the stale dotenv seeds");
     }
-    // The capture injects the removal failure by raising `OSError` out of
-    // `unset_key`, so the replay has to reach the same failure without
-    // depending on how this port happens to rewrite the file: a location whose
-    // contents can be read but not replaced. On unix that is a parent the
-    // staging file cannot be created in, and elsewhere a destination the move
-    // is refused over.
     if break_unset {
         lock_dotenv(&env_file);
     }
@@ -889,8 +785,6 @@ fn replay_persist_case(case: &PersistenceCase) -> (String, String) {
         .split_once(':')
         .is_some_and(|(_, detail)| !detail.is_empty());
     let observed_outcome = if matches!(report.outcome, PersistOutcome::SaveError { .. }) {
-        // The save_error detail is an OS-authored sentence and is not
-        // deterministic across machines, so only its kind commits.
         "save_error".to_owned()
     } else {
         full.clone()
@@ -1149,8 +1043,6 @@ fn service_line(
     )
 }
 
-/// Drives the port's `SignInService` over the corpus scenario's scripted
-/// gateway, clock, opener and verifier, mirroring the capture's stubs.
 fn replay_service_case(case: &ProtocolCase, scripted_verifier: &str) -> (String, String) {
     let script = &case.script;
     let gateway = ScriptedSignInGateway::new(
@@ -1222,9 +1114,6 @@ fn replay_service_case(case: &ProtocolCase, scripted_verifier: &str) -> (String,
     (expected, observed)
 }
 
-/// Drives the port's HTTP gateway over the scenario's scripted responses,
-/// comparing the issued requests and the outcome, both in the corpus's own
-/// serialization.
 fn replay_gateway_case(case: &ProtocolCase) -> (String, String) {
     let client = ScriptedHttpClient::new(case.script.as_array().cloned().unwrap_or_default());
     let mut gateway = HttpSignInGateway::new(
@@ -1249,8 +1138,6 @@ fn replay_gateway_case(case: &ProtocolCase) -> (String, String) {
                     )
                 }),
             "poll" => {
-                // The capture records the poll URL only when it is not the
-                // one the scripted process handed out.
                 let poll_url = case
                     .poll_input
                     .as_deref()
@@ -1273,7 +1160,6 @@ fn replay_gateway_case(case: &ProtocolCase) -> (String, String) {
         Ok(line) => line,
         Err(error) => format!("error {}", error.code.as_str()),
     };
-    // The capture writes each request with sorted keys.
     let requests = dumps(&Value::Array(gateway.into_client().requests), SORTED_KEYS);
     let observed = format!("requests={requests} outcome={outcome_line}");
     let expected_outcome = if let Some(code) = &case.error_code {
@@ -1335,8 +1221,6 @@ fn run_url_validation(cases: &[UrlValidationCase], report: &mut Report) {
             case.case,
             case.verdict
         );
-        // The port's validator vouches for the URL without rewriting it, so
-        // an accepted verdict always passes the value through unchanged.
         let observed = match validate_url_against_base(&case.value, &case.base) {
             Ok(()) => "accepted unchanged",
             Err(auth::UrlRejection) => "rejected",
@@ -1368,8 +1252,6 @@ fn run_url_rewrite(cases: &[UrlRewriteCase], report: &mut Report) {
     }
 }
 
-/// One scripted console: records each request the way the capture's mock
-/// transport does and answers the scripted status and body.
 struct ScriptedConsole {
     status: u16,
     body: String,
@@ -1501,8 +1383,6 @@ fn run_provider_credentials(cases: &[ProviderCredentialsCase], report: &mut Repo
     }
 }
 
-/// A layered configuration over a scratch home holding `user`, and an empty
-/// working directory, as the capture builds the reference's.
 fn scratch_config(user: Option<&str>) -> (LayeredConfig, PathBuf, tempfile::TempDir) {
     let temporary = tempfile::tempdir().expect("temporary root");
     let home = temporary.path().join("vibe-home");
@@ -1522,9 +1402,6 @@ fn scratch_config(user: Option<&str>) -> (LayeredConfig, PathBuf, tempfile::Temp
     (config, home, temporary)
 }
 
-/// Every `config.toml` under `home`, as the layers replay compares them: the
-/// advisory lock this port serializes writers behind is not a configuration
-/// file.
 fn config_files(home: &Path) -> BTreeMap<String, String> {
     walk_files(home)
         .into_iter()
@@ -1638,9 +1515,6 @@ fn run_error_taxonomy(cases: &[ErrorCode], report: &mut Report) {
                 port_code.as_str()
             ),
         );
-        // `NOTICE`: this port's sentence must stay permanently unequal to
-        // every reference-authored sentence for the code, compared by length
-        // plus SHA-256 since the reference text is never committed.
         let sentence = port_code.message();
         let port_digest = Digested {
             prose: sentence.chars().count(),
@@ -1691,10 +1565,6 @@ fn run_acp_auth_prose(cases: &[AcpProseRun], report: &mut Report) {
     }
 }
 
-// --------------------------------------------------------------------------
-// The replay
-// --------------------------------------------------------------------------
-
 #[test]
 fn the_committed_corpus_replays_against_this_port() {
     crate::parity::manifest::assert_corpus("crates/vibe-core/tests/setup-auth/corpus.json");
@@ -1729,9 +1599,6 @@ fn the_committed_corpus_replays_against_this_port() {
     );
 }
 
-/// The corpus is only an oracle for as long as it still describes the pinned
-/// reference. This probe recaptures it where the checkout is present and on
-/// the pin, and skips everywhere else naming the pin and the way back.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     let Some(root) = pinned_reference("setup-auth") else {
