@@ -6,6 +6,9 @@ use futures_util::StreamExt;
 use super::super::CliError;
 use super::super::paste_burst::PasteBurst;
 
+#[cfg(test)]
+mod drain_tests;
+
 const MAX_FATAL_INPUT_DRAIN: usize = 256;
 pub(super) const INPUT_ENDED: &str =
     "Terminal input ended; recoverable session state was preserved";
@@ -40,10 +43,23 @@ pub(super) fn drain_ready_into<S>(events: &mut S, burst: &mut PasteBurst) -> Opt
 where
     S: futures_util::Stream<Item = std::io::Result<Event>> + Unpin,
 {
+    drain_while(events, burst, || {
+        crossterm::event::poll(NEXT_KEY_WAIT).unwrap_or(false)
+    })
+}
+
+fn drain_while<S>(
+    events: &mut S,
+    burst: &mut PasteBurst,
+    mut has_queued: impl FnMut() -> bool,
+) -> Option<String>
+where
+    S: futures_util::Stream<Item = std::io::Result<Event>> + Unpin,
+{
     use futures_util::FutureExt;
-    while burst.is_collecting() && crossterm::event::poll(NEXT_KEY_WAIT).unwrap_or(false) {
+    while burst.is_collecting() && has_queued() {
         match events.next().now_or_never() {
-            Some(Some(Ok(event))) => burst.push(event, Instant::now()),
+            Some(Some(Ok(event))) => burst.push_queued(event, Instant::now()),
             Some(Some(Err(error))) => return Some(error.to_string()),
             Some(None) => return Some(INPUT_ENDED.to_owned()),
             None => break,

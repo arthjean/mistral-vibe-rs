@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- On Windows, a paste read slowly on a busy machine stays one paste. Its line
+  breaks used to be taken for a typed Enter, which sent the prompt before the
+  rest of the text arrived.
+
 - `PYTHON_KEYRING_BACKEND` naming `keyring.backends.fail.Keyring` or
   `keyring.backends.null.Keyring` replaces the OS credential store on Linux
   and Windows, as it does for the reference: the fail backend answers as a

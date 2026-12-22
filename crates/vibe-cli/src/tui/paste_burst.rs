@@ -85,6 +85,13 @@ impl PasteBurst {
         }
     }
 
+    pub(super) fn push_queued(&mut self, event: Event, now: Instant) {
+        for (_, read_at) in &mut self.held {
+            *read_at = now;
+        }
+        self.push(event, now);
+    }
+
     pub(super) fn expire(&mut self, now: Instant) {
         if let Some((_, last)) = &self.burst
             && now.saturating_duration_since(*last) >= BURST_SILENCE
