@@ -3,9 +3,6 @@ use serde_json::json;
 
 #[test]
 fn detail_free_errors_keep_a_null_data_key() {
-    // The reference dumps `ProtocolError` without a null filter, so the key is
-    // on the wire whether or not a detail exists. Dropping it would make every
-    // error frame this port emits one key shorter than the reference's.
     let error = ProtocolError {
         code: ProtocolErrorCode::NotFound,
         message: "gone".to_owned(),

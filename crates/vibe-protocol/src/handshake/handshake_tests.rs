@@ -39,8 +39,6 @@ fn the_handshake_accepts_every_reference_capability_field() {
     .expect("a conforming client completes the handshake");
     assert_eq!(params.capabilities.disabled_notifications, ["warning"]);
 
-    // A field the reference does not declare still fails, which is what
-    // keeps `deny_unknown_fields` discriminating.
     assert!(
         serde_json::from_value::<InitializeParams>(json!({
             "clientInfo": {"name": "editor", "version": "1"},

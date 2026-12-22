@@ -85,9 +85,6 @@ fn error_frames_carry_the_null_data_key() {
 
 #[test]
 fn an_absent_params_key_is_refused() {
-    // The reference declares `params` without a default on both inbound
-    // shapes, so a frame that omits it fails validation there. Reading it as
-    // empty here would let a client through that upstream turns away.
     for value in [
         json!({"jsonrpc": "2.0", "method": "turn/started"}),
         json!({"jsonrpc": "2.0", "id": 1, "method": "turn/start"}),
@@ -116,9 +113,6 @@ fn outbound_frames_always_carry_params() {
 
 #[test]
 fn a_rejection_names_the_envelope_and_the_offending_field() {
-    // An untagged rejection says only that no variant matched, and the caller
-    // answers a rejection by closing the connection. These assert that the one
-    // message it gets to log identifies the frame and the cause.
     let cases: [(&[u8], &str, &str); 5] = [
         (
             br#"{"jsonrpc":"2.0","id":1,"error":{"code":"not_found"}}"#,
@@ -177,12 +171,6 @@ fn frames_with_no_envelope_shape_are_named_as_such() {
 
 #[test]
 fn exactly_one_envelope_claims_each_valid_frame() {
-    // `Envelope` is untagged, so the variant a frame decodes to is whichever
-    // one serde tries first that accepts it. That is only safe while no two
-    // variants accept the same frame, an invariant `deny_unknown_fields` holds
-    // up and nothing else does: relaxing it on one struct would silently make
-    // the declaration order above load-bearing. Counting claimants here fails
-    // the moment that happens, rather than at the next reordering.
     let frames: [&[u8]; 4] = [
         br#"{"jsonrpc":"2.0","method":"turn/started","params":{}}"#,
         br#"{"jsonrpc":"2.0","id":1,"method":"turn/start","params":{}}"#,

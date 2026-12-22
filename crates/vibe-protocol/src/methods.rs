@@ -1,15 +1,3 @@
-//! The method names the contract declares, and the predicate that answers
-//! whether a name belongs to it.
-
-/// Every method the reference declares, sorted and unique.
-///
-/// Reference `SERVER_METHODS` (`vibe/app_server/protocol.py`). A name belongs
-/// here because the reference declares it; a request naming anything else is
-/// answered `method_not_found`, as the reference answers it.
-///
-/// The lifecycle frames (`initialize` and the `initialized` notification) are
-/// deliberately absent: they are handled before method dispatch and are not
-/// part of the negotiated surface.
 pub const SERVER_METHODS: [&str; 146] = [
     "account/read",
     "agents/install",
@@ -159,7 +147,6 @@ pub const SERVER_METHODS: [&str; 146] = [
     "workspace/trust/untrustedConfig",
 ];
 
-/// Reports whether `method` is part of the negotiated surface.
 #[must_use]
 pub fn is_server_method(method: &str) -> bool {
     SERVER_METHODS.binary_search(&method).is_ok()
