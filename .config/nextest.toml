@@ -19,7 +19,7 @@ filter = "binary(e2e) & test(/^tui::/)"
 threads-required = "num-cpus"
 
 [[profile.default.overrides]]
-filter = "binary(protocol_parity_tests) | binary(acp_parity_tests)"
+filter = "binary(protocol_parity_tests) | binary(acp_parity_tests) | binary(agent_loop_parity_tests) | binary(unified_harness_parity_tests)"
 threads-required = "num-cpus"
 
 [[profile.default.overrides]]
