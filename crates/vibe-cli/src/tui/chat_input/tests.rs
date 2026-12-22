@@ -862,21 +862,6 @@ fn one_thousand_out_of_order_voice_sequences_apply_no_stale_result() {
 }
 
 #[test]
-fn safety_switching_and_recording_are_observable_render_states() {
-    let mut state = ChatInputState::new();
-    state.set_agent_name("agent");
-    state.set_safety(Safety::Destructive);
-    let render = state.observe_render();
-    assert_eq!(render.border_classes, ["border-warning"]);
-    assert_eq!(render.border_title, " agent ");
-
-    state.apply(InputEvent::Switching { active: true });
-    let render = state.observe_render();
-    assert_eq!(render.prompt, None);
-    assert_eq!(render.wrap_width, 0);
-}
-
-#[test]
 fn the_published_file_watcher_preference_reaches_the_completion_index() {
     let workspace = tempfile::tempdir().expect("temporary workspace");
     std::fs::write(workspace.path().join("alpha.txt"), "fixture").expect("path fixture");

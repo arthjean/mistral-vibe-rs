@@ -292,35 +292,6 @@ impl CompletionEngine {
         self.cancel();
     }
 
-    pub fn complete(
-        &mut self,
-        query: &str,
-        candidates: impl IntoIterator<Item = CompletionCandidate>,
-    ) -> CompletionResult {
-        self.generation = self.generation.saturating_add(1);
-        self.active = None;
-        ranked_completion(self.generation, query, candidates)
-    }
-
-    pub fn complete_prompt(
-        &mut self,
-        editor: &mut PromptEditor,
-        workspace: &Path,
-    ) -> Result<bool, InputError> {
-        let Some((token_range, query)) = active_token(editor) else {
-            self.cancel();
-            return Ok(false);
-        };
-        let candidates = self.prompt_candidates(workspace, &query)?;
-        let result = self.complete(&query, candidates);
-        if result.candidates.is_empty() {
-            return Ok(false);
-        }
-        editor.select(token_range);
-        self.apply(editor, &result, 0)?;
-        Ok(true)
-    }
-
     pub fn refresh(&mut self, editor: &PromptEditor, workspace: &Path) -> Result<(), InputError> {
         let Some((token_range, query)) = active_token(editor) else {
             self.cancel();
@@ -564,23 +535,6 @@ impl CompletionEngine {
                 CompletionAction::Applied
             },
         )
-    }
-
-    pub fn apply(
-        &self,
-        editor: &mut PromptEditor,
-        result: &CompletionResult,
-        selected: usize,
-    ) -> Result<(), InputError> {
-        if result.generation != self.generation {
-            return Err(InputError::StaleCompletion);
-        }
-        let candidate = result
-            .candidates
-            .get(selected)
-            .ok_or(InputError::MissingCompletion)?;
-        editor.insert(&candidate.insertion);
-        Ok(())
     }
 
     pub fn cancel(&mut self) {

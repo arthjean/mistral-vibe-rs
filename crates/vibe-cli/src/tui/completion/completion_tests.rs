@@ -1,38 +1,6 @@
 use super::*;
 
 #[test]
-fn completions_are_stable_and_racing_results_are_rejected() {
-    let mut engine = CompletionEngine::default();
-    let candidates = vec![
-        CompletionCandidate {
-            id: "skill".to_owned(),
-            kind: CompletionKind::Skill,
-            label: "review".to_owned(),
-            insertion: "/review".to_owned(),
-            description: "Review changes".to_owned(),
-        },
-        CompletionCandidate {
-            id: "command".to_owned(),
-            kind: CompletionKind::SlashCommand,
-            label: "reload".to_owned(),
-            insertion: "/reload".to_owned(),
-            description: "Reload configuration".to_owned(),
-        },
-    ];
-    let stale = engine.complete("re", candidates.clone());
-    let current = engine.complete("rev", candidates);
-    let mut editor = PromptEditor::default();
-    assert!(matches!(
-        engine.apply(&mut editor, &stale, 0),
-        Err(InputError::StaleCompletion)
-    ));
-    engine
-        .apply(&mut editor, &current, 0)
-        .expect("current completion applies");
-    assert_eq!(editor.text(), "/review");
-}
-
-#[test]
 fn runtime_completion_applies_slash_and_at_mention_candidates() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
     fs::create_dir(temporary.path().join("src")).expect("path fixture");
@@ -40,27 +8,29 @@ fn runtime_completion_applies_slash_and_at_mention_candidates() {
     let mut editor = PromptEditor::default();
 
     editor.set_text("/hel");
-    assert!(
-        engine
-            .complete_prompt(&mut editor, temporary.path())
-            .expect("slash completion")
-    );
+    engine
+        .refresh(&editor, temporary.path())
+        .expect("slash suggestions");
+    engine.accept(&mut editor).expect("slash completion");
     assert_eq!(editor.text(), "/help");
 
     editor.set_text("inspect sr");
+    engine
+        .refresh(&editor, temporary.path())
+        .expect("bare path");
     assert!(
-        !engine
-            .complete_prompt(&mut editor, temporary.path())
-            .expect("bare paths do not activate completion")
+        engine.view().is_none(),
+        "bare paths do not activate completion"
     );
-    assert_eq!(editor.text(), "inspect sr");
 
     editor.set_text("inspect @sr");
-    assert!(
-        engine
-            .complete_prompt(&mut editor, temporary.path())
-            .expect("mention completion")
-    );
+    engine
+        .refresh(&editor, temporary.path())
+        .expect("mention suggestions");
+    engine
+        .wait_for_pending(&editor)
+        .expect("completed mention search");
+    engine.accept(&mut editor).expect("mention completion");
     assert_eq!(editor.text(), "inspect @src/");
 }
 
@@ -142,22 +112,23 @@ fn live_completion_tracks_selection_and_applies_official_spacing() {
 #[test]
 fn completion_candidates_are_not_truncated_at_the_old_sixty_four_item_bound() {
     let mut engine = CompletionEngine::default();
-    let result = engine.complete(
+    engine.install(
+        engine.generation(),
+        0..1,
         "/",
-        (0..128).map(|index| CompletionCandidate {
-            id: format!("candidate-{index}"),
-            kind: CompletionKind::SlashCommand,
-            label: format!("/candidate-{index}"),
-            insertion: format!("/candidate-{index}"),
-            description: String::new(),
-        }),
+        (0..128)
+            .map(|index| CompletionCandidate {
+                id: format!("candidate-{index}"),
+                kind: CompletionKind::SlashCommand,
+                label: format!("/candidate-{index}"),
+                insertion: format!("/candidate-{index}"),
+                description: String::new(),
+            })
+            .collect(),
     );
-    assert_eq!(result.candidates.len(), 128);
+    assert_eq!(engine.view().expect("slash popup").candidates.len(), 128);
     engine.cancel();
-    assert!(matches!(
-        engine.apply(&mut PromptEditor::default(), &result, 0),
-        Err(InputError::StaleCompletion)
-    ));
+    assert!(engine.view().is_none());
 
     let mut editor = PromptEditor::default();
     editor.set_text("abcd");
@@ -173,9 +144,11 @@ fn completion_candidates_are_not_truncated_at_the_old_sixty_four_item_bound() {
 #[test]
 fn duplicate_slash_aliases_keep_one_entry_and_the_last_sorted_description() {
     let mut engine = CompletionEngine::default();
-    let result = engine.complete(
+    engine.install(
+        engine.generation(),
+        0..1,
         "/",
-        [
+        vec![
             CompletionCandidate {
                 id: "command:review".to_owned(),
                 kind: CompletionKind::SlashCommand,
@@ -192,8 +165,9 @@ fn duplicate_slash_aliases_keep_one_entry_and_the_last_sorted_description() {
             },
         ],
     );
-    assert_eq!(result.candidates.len(), 1);
-    assert_eq!(result.candidates[0].description, "Skill review");
+    let view = engine.view().expect("slash popup");
+    assert_eq!(view.candidates.len(), 1);
+    assert_eq!(view.candidates[0].description, "Skill review");
 }
 
 #[test]

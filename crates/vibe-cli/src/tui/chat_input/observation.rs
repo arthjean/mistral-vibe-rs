@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{ChatInputState, InputMode, Safety, candidate_kind, char_offset};
+use super::{ChatInputState, InputMode, candidate_kind, char_offset};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,19 +37,6 @@ pub struct StateObservation {
     pub history: HistoryObservation,
     pub feedback_active: bool,
     pub switching: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RenderObservation {
-    pub border_classes: Vec<String>,
-    pub border_title: String,
-    pub cursor_cell: [usize; 2],
-    pub popup_rows: Vec<String>,
-    pub popup_visible: bool,
-    pub prompt: Option<char>,
-    pub visual_lines: Vec<String>,
-    pub wrap_width: usize,
 }
 
 impl ChatInputState {
@@ -94,44 +81,6 @@ impl ChatInputState {
             },
             feedback_active: self.feedback_active,
             switching: self.switching,
-        }
-    }
-
-    #[must_use]
-    pub fn observe_render(&self) -> RenderObservation {
-        let layout = self.composer_layout();
-        let mut border_classes = match self.safety {
-            Safety::Neutral => Vec::new(),
-            Safety::Safe => vec!["border-safe".to_owned()],
-            Safety::Destructive => vec!["border-warning".to_owned()],
-            Safety::Yolo => vec!["border-error".to_owned()],
-        };
-        if self.voice.phase().is_active() {
-            border_classes = vec!["border-recording".to_owned()];
-        }
-        let presentation_hidden = self.switching || self.voice.phase().is_active();
-        RenderObservation {
-            border_classes,
-            border_title: if self.agent_name.is_empty() {
-                String::new()
-            } else {
-                format!(" {} ", self.agent_name)
-            },
-            cursor_cell: [layout.cursor_row(), layout.cursor_column()],
-            popup_rows: self.completion.view().map_or_else(Vec::new, |view| {
-                view.candidates
-                    .iter()
-                    .map(|candidate| candidate.label.clone())
-                    .collect()
-            }),
-            popup_visible: self.completion.view().is_some(),
-            prompt: (!presentation_hidden).then(|| self.mode.symbol()),
-            visual_lines: layout.visual().text_lines(self.editor.text()),
-            wrap_width: if presentation_hidden {
-                0
-            } else {
-                layout.width()
-            },
         }
     }
 }

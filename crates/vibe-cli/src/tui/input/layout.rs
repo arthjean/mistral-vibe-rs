@@ -67,7 +67,7 @@ impl VisualLayout {
         cursor
     }
 
-    #[must_use]
+    #[cfg(test)]
     pub(crate) fn text_lines(&self, text: &str) -> Vec<String> {
         self.lines
             .iter()

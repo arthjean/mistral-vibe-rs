@@ -824,10 +824,9 @@ fn user_invocable_skills_join_slash_completion() {
     let mut editor = PromptEditor::default();
     editor.set_text("/rev");
 
-    assert!(
-        completion
-            .complete_prompt(&mut editor, temporary.path())
-            .expect("skill completion")
-    );
+    completion
+        .refresh(&editor, temporary.path())
+        .expect("skill suggestions");
+    completion.accept(&mut editor).expect("skill completion");
     assert_eq!(editor.text(), "/review");
 }
