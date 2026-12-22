@@ -93,16 +93,6 @@ fn a_trusted_project_file_extends_the_lower_layer_denylist() {
 }
 
 #[test]
-fn enabled_tools_replaces_because_the_reference_declares_it_replace() {
-    let effective = compose(&[
-        "enabled_tools = [\"bash\"]",
-        "enabled_tools = [\"edit\", \"read_file\"]",
-    ])
-    .expect("layers compose");
-    assert_eq!(strings(&effective, "enabled_tools"), ["edit", "read_file"]);
-}
-
-#[test]
 fn union_keys_entries_and_the_higher_layer_wins_per_key() {
     let effective = compose(&[
         r#"

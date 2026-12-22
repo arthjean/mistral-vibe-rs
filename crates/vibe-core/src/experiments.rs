@@ -39,8 +39,6 @@ mod session_tests;
 
 pub const EVAL_PATH_TEMPLATE: &str = "/api/eval/{client_key}";
 
-pub const EVAL_REQUEST_TIMEOUT_SECONDS: f64 = 5.0;
-
 pub const EVAL_REQUEST_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

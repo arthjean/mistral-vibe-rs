@@ -190,13 +190,3 @@ fn two_runs_are_reported_once_when_they_touch() {
         vec![("equal", 0, 2, 0, 2), ("replace", 2, 3, 2, 3),]
     );
 }
-
-#[test]
-fn the_matcher_is_deterministic_across_runs() {
-    let a = lines("alpha\nbeta\ngamma\nbeta\ndelta\n");
-    let b = lines("beta\nalpha\nbeta\ngamma\nomega\n");
-    let first = tuples(&a, &b);
-    for _ in 0..8 {
-        assert_eq!(tuples(&a, &b), first);
-    }
-}

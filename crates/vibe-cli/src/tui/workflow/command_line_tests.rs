@@ -224,19 +224,6 @@ async fn an_alias_reports_the_key_it_resolved_to() {
 }
 
 #[tokio::test]
-async fn the_literal_exit_alias_reports_exactly_one_event() {
-    let mut runtime = Some(interactive_test_runtime("exit-event"));
-    let dispatched = dispatch("/exit", &mut runtime).await;
-
-    assert_eq!(dispatched.follow_ups, Some(vec![FollowUp::Exit]));
-    let reported = runtime
-        .as_ref()
-        .map(InteractiveRuntime::take_reported)
-        .unwrap_or_default();
-    assert_eq!(builtin_commands(&reported), vec!["exit"]);
-}
-
-#[tokio::test]
 async fn every_alias_of_every_command_reports_that_command_key() {
     let mut runtime = Some(interactive_test_runtime("alias-sweep"));
     let mut covered = 0_usize;

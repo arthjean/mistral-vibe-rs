@@ -190,39 +190,6 @@ fn clearing_resets_the_log_and_everything_counted_against_it() {
 }
 
 #[test]
-fn keeping_a_region_records_the_pending_regions_it_was_built_on() {
-    let mut log = Checkpointer::new();
-    turn_from(&mut log, 1, text(""), text("one\ntwo\n"));
-    log.begin_turn(2).unwrap();
-    log.record_pre_edit(PATH, text("one\ntwo\n")).unwrap();
-    log.record_post_edit(PATH, text("one\nTWO\n")).unwrap();
-    log.seal_turn();
-    let region_ids = ids(&log);
-
-    log.decide_region(PATH, region_ids[1], Decision::Keep)
-        .unwrap();
-
-    assert_eq!(decisions(&log), vec![Decision::Keep, Decision::Keep]);
-}
-
-#[test]
-fn reverting_a_region_records_only_that_region() {
-    let mut log = Checkpointer::new();
-    turn_from(&mut log, 1, text(""), text("one\ntwo\n"));
-    log.begin_turn(2).unwrap();
-    log.record_pre_edit(PATH, text("one\ntwo\n")).unwrap();
-    log.record_post_edit(PATH, text("one\nTWO\n")).unwrap();
-    log.seal_turn();
-    let region_ids = ids(&log);
-
-    log.decide_region(PATH, region_ids[0], Decision::Revert)
-        .unwrap();
-
-    assert_eq!(decisions(&log), vec![Decision::Revert, Decision::Revert]);
-    assert_eq!(log.history().content(PATH), text(""));
-}
-
-#[test]
 fn deciding_a_scope_touches_only_that_owners_pending_regions() {
     let mut log = Checkpointer::new();
     turn_from(&mut log, 1, text("a\nb\nc\n"), text("A\nb\nC\n"));

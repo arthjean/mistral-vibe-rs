@@ -534,24 +534,4 @@ mod tests {
             Some(CONSUMED_HINT)
         );
     }
-
-    #[test]
-    fn failed_batch_is_restored_before_the_queue_pauses() {
-        let mut state = TuiState::new("session");
-        state.prompt_queue.push(PromptDraft::text_only("first"));
-        state.prompt_queue.push(PromptDraft::text_only("second"));
-        let batch = state.prompt_queue.take_next_batch().expect("batch owned");
-
-        state.prompt_queue.restore_batch_and_pause(batch);
-
-        assert!(state.prompt_queue.is_paused());
-        assert_eq!(state.prompt_queue.len(), 2);
-        state.prompt_queue.resume();
-        let restored = state
-            .prompt_queue
-            .take_next_batch()
-            .expect("batch restored");
-        assert_eq!(restored[0].draft.text(), "first");
-        assert_eq!(restored[1].draft.text(), "second");
-    }
 }

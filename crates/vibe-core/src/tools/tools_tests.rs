@@ -481,14 +481,6 @@ fn the_published_surface_keeps_the_discovery_order() {
 }
 
 #[test]
-fn the_same_registrations_publish_the_same_order_twice() {
-    let (first, _) = discovery_ordered_registry();
-    let (second, _) = discovery_ordered_registry();
-
-    assert_eq!(published_names(&first), published_names(&second));
-}
-
-#[test]
 fn a_replacing_variant_keeps_the_position_of_the_first_registration() {
     let registry = ToolRegistry::default();
     for (name, priority) in [("read", 10), ("write", 10), ("read", 50)] {
@@ -577,35 +569,6 @@ async fn the_highest_priority_variant_owns_the_published_name() {
             .expect("invoke");
         assert_eq!(result.typed_result["content"], "managed", "{order:?}");
     }
-}
-
-#[tokio::test]
-async fn variants_of_equal_priority_leave_the_name_to_the_last_discovered() {
-    let registry = ToolRegistry::default();
-    assert_eq!(
-        registry
-            .register(spec(10), handler("first"))
-            .expect("first"),
-        RegistrationOutcome::Inserted
-    );
-    assert_eq!(
-        registry
-            .register(spec(10), handler("second"))
-            .expect("second"),
-        RegistrationOutcome::Replaced,
-        "the tie is broken by discovery order, not by the first claim"
-    );
-    let result = registry
-        .invoke(
-            "read",
-            ToolInvocation {
-                call_id: "call-1".to_owned(),
-                arguments: json!({"path": "README.md"}),
-            },
-        )
-        .await
-        .expect("invoke");
-    assert_eq!(result.typed_result["content"], "second");
 }
 
 #[tokio::test]

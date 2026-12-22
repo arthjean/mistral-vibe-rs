@@ -1,6 +1,6 @@
 use crate::tui::attachments::PromptDraft;
 use crate::tui::chat_input::InputMode;
-use crate::tui::clipboard::{SystemClipboard, SystemClipboardPort, osc52_sequence};
+use crate::tui::clipboard::osc52_sequence;
 use crate::tui::commands::{
     CommandContext, CommandId, command_aliases, command_aliases_in, parse_command, parse_command_in,
 };
@@ -302,12 +302,6 @@ fn osc52_clipboard_fallback_is_terminal_and_tmux_safe() {
         osc52_sequence("Mistral", true),
         "\u{1b}Ptmux;\u{1b}\u{1b}]52;c;TWlzdHJhbA==\u{7}\u{1b}\\"
     );
-}
-
-#[test]
-fn system_clipboard_reports_image_support_by_platform() {
-    let clipboard = SystemClipboard;
-    assert_eq!(clipboard.supports_images(), cfg!(target_os = "macos"));
 }
 
 fn rendered_transcript(state: &mut TuiState, height: u16) -> String {

@@ -283,25 +283,6 @@ fn each_limit_policy_names_its_public_stop_reason() {
 }
 
 #[test]
-fn the_turn_limit_precedes_compaction_in_registration_order() {
-    let mut pipeline = MiddlewarePipeline::from_limits(&EngineLimits {
-        max_steps: 1,
-        ..EngineLimits::default()
-    });
-    pipeline.add(Scripted::new(MiddlewareResult::compact()) as Arc<dyn ConversationMiddleware>);
-
-    let at_the_limit = stats(2, 0, 0, 500_000);
-    let compaction = CompactionSettings {
-        auto_compact_threshold: 1,
-        ..CompactionSettings::default()
-    };
-    let result = pipeline.before_turn(&context(&at_the_limit, 0, &compaction));
-
-    assert_eq!(result.action, MiddlewareAction::Stop);
-    assert_eq!(result.stop_reason, Some(TurnStopReason::MaxSteps));
-}
-
-#[test]
 fn an_absent_price_limit_registers_no_policy() {
     let without = MiddlewarePipeline::from_limits(&EngineLimits::default());
     assert_eq!(

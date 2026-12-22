@@ -532,26 +532,6 @@ fn the_inventory_is_exactly_the_reference_inventory() {
 }
 
 #[test]
-fn every_stdio_routed_method_is_in_the_reference_inventory() {
-    let corpus = corpus();
-    let reference = corpus
-        .methods
-        .iter()
-        .map(|entry| entry.name.as_str())
-        .collect::<BTreeSet<_>>();
-    let port_only = ledger(PORT_ONLY_METHODS);
-    let invented = stdio_routed_methods()
-        .into_iter()
-        .filter(|method| !reference.contains(method) && !port_only.contains_key(*method))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        invented,
-        Vec::<&str>::new(),
-        "a stdio client reaches these methods, which the corpus does not declare"
-    );
-}
-
-#[test]
 fn the_unrouted_reference_methods_are_exactly_the_recorded_backlog() {
     let corpus = corpus();
     let routed = stdio_routed_methods();

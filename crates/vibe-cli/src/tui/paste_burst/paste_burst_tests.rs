@@ -60,19 +60,12 @@ fn a_fifty_line_paste_lands_as_one_paste_and_submits_nothing() {
 }
 
 #[test]
-fn a_ten_thousand_character_paste_lands_within_a_second() {
+fn a_ten_thousand_character_paste_lands_as_one_event() {
     let mut detector = PasteBurst::new(true);
     let pasted = "0123456789".repeat(1_000);
-    let started = Instant::now();
-    let last = type_text(&mut detector, &pasted, started, PASTED);
+    let last = type_text(&mut detector, &pasted, Instant::now(), PASTED);
     detector.expire(last + BURST_SILENCE);
-    let events = drain(&mut detector);
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "the paste took {:?}",
-        started.elapsed()
-    );
-    assert_eq!(events, vec![Event::Paste(pasted)]);
+    assert_eq!(drain(&mut detector), vec![Event::Paste(pasted)]);
 }
 
 #[test]

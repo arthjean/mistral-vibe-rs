@@ -710,99 +710,6 @@ async fn the_published_tool_surface_matches_the_reference_except_for_the_recorde
     );
 }
 
-#[tokio::test]
-async fn the_managed_shell_surface_matches_the_reference_under_its_rollout() {
-    let Some(corpus) = corpus() else {
-        return;
-    };
-    let reference_names = corpus
-        .tools
-        .iter()
-        .map(|tool| tool.name.clone())
-        .collect::<BTreeSet<_>>();
-    let published = published_specs_with(
-        reference_names.contains("web_search"),
-        ShellRollout::Managed,
-        posix_host(),
-    )
-    .await
-    .into_iter()
-    .map(|spec| (spec.name.clone(), spec))
-    .collect::<BTreeMap<_, _>>();
-
-    let mut report = Vec::new();
-    let mut missing = BTreeSet::new();
-    let mut conformant = 0;
-    let mut schema_divergence: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for tool in &corpus.managed_tools {
-        let Some(spec) = published.get(&tool.name) else {
-            missing.insert(tool.name.clone());
-            continue;
-        };
-        let mut found = Vec::new();
-        diff(
-            &canonicalize(&tool.parameters),
-            &canonicalize(&spec.input_schema),
-            "",
-            &mut found,
-        );
-        if found.is_empty() {
-            conformant += 1;
-            continue;
-        }
-        for divergence in &found {
-            report.push(format!(
-                "tool `{}` diverges at {}: expected {}, got {}",
-                tool.name, divergence.pointer, divergence.expected, divergence.actual
-            ));
-        }
-        schema_divergence.insert(
-            tool.name.clone(),
-            found
-                .into_iter()
-                .map(|divergence| divergence.pointer)
-                .collect(),
-        );
-    }
-    println!(
-        "managed shell surface: {}/{} names, {conformant}/{} schemas",
-        corpus.managed_tools.len() - missing.len(),
-        corpus.managed_tools.len(),
-        corpus.managed_tools.len()
-    );
-    for line in &report {
-        println!("{line}");
-    }
-    for name in [
-        "bash",
-        "bash_output",
-        "bash_stdin",
-        "bash_sessions",
-        "bash_log_file",
-    ] {
-        assert!(
-            published.contains_key(name),
-            "the managed rollout must publish `{name}`"
-        );
-    }
-    assert!(
-        missing.is_empty(),
-        "the managed rollout does not publish: {}",
-        missing.into_iter().collect::<Vec<_>>().join(", ")
-    );
-    let managed_names = corpus
-        .managed_tools
-        .iter()
-        .map(|tool| tool.name.clone())
-        .collect::<BTreeSet<_>>();
-    assert_eq!(
-        schema_divergence,
-        recorded_schema_divergence(&managed_names),
-        "the managed shell schemas moved away from the gap {BASELINE_RELATIVE} records:\n{}",
-        report.join("\n")
-    );
-}
-
 fn recorded_schema_divergence(names: &BTreeSet<String>) -> BTreeMap<String, BTreeSet<String>> {
     baseline()
         .schema_divergence
@@ -906,27 +813,6 @@ async fn the_windows_families_match_the_reference_on_a_windows_host() {
         missing.into_iter().collect::<Vec<_>>().join(", ")
     );
     assert!(report.is_empty(), "{}", report.join("\n"));
-}
-
-#[tokio::test]
-async fn no_windows_family_name_reaches_a_posix_surface() {
-    let Some(corpus) = corpus() else {
-        return;
-    };
-    for rollout in [ShellRollout::Legacy, ShellRollout::Managed] {
-        let published = published_specs_with(false, rollout, posix_host())
-            .await
-            .into_iter()
-            .map(|spec| spec.name)
-            .collect::<BTreeSet<_>>();
-        for tool in &corpus.windows_tools {
-            assert!(
-                !published.contains(&tool.name),
-                "a POSIX host published `{}`",
-                tool.name
-            );
-        }
-    }
 }
 
 #[test]

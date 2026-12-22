@@ -272,23 +272,6 @@ fn the_fingerprint_follows_the_document_it_stands_for() {
     assert_ne!(first.fingerprint(), other.fingerprint());
 }
 
-#[test]
-fn no_write_target_addresses_the_experiments_layer() {
-    for target in [
-        ConfigTarget::User,
-        ConfigTarget::Project,
-        ConfigTarget::Ephemeral,
-    ] {
-        let addresses_the_layer = match target {
-            ConfigTarget::User | ConfigTarget::Project | ConfigTarget::Ephemeral => false,
-        };
-        assert!(
-            !addresses_the_layer,
-            "{target:?} would route a write into the experiments layer"
-        );
-    }
-}
-
 fn composed(
     user: &str,
     project: Option<&str>,

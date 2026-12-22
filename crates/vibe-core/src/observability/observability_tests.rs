@@ -272,8 +272,3 @@ fn a_line_the_pattern_refuses_is_skipped_rather_than_failing_the_page() {
         "the unparsed line still advances the numbering it occupies"
     );
 }
-
-#[test]
-fn the_pattern_publishes_the_five_captures_an_entry_is_built_from() {
-    assert_eq!(log_pattern_groups(), 5);
-}

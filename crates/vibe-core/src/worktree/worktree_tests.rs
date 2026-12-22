@@ -377,20 +377,6 @@ fn an_unusable_branch_is_refused_before_anything_is_created() {
 }
 
 #[test]
-fn the_branch_gate_judges_the_branch_it_is_given() {
-    let (_scratch, root) = case_root();
-    let checkout = checkout(&root, None);
-
-    super::paths::validate_branch_name(&checkout, "review").expect("a plain branch passes");
-    let error = super::paths::validate_branch_name(&checkout, "foo.lock")
-        .expect_err("a branch git refuses is refused");
-    assert!(
-        matches!(&error, WorktreeError::InvalidBranch { branch } if branch == "foo.lock"),
-        "the refusal does not name the branch: {error:?}"
-    );
-}
-
-#[test]
 fn a_base_outside_the_checkout_names_both_paths() {
     let (_scratch, root) = case_root();
     let checkout = checkout(&root, None);

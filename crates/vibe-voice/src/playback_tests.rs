@@ -150,13 +150,6 @@ fn a_multi_channel_source_keeps_its_channels() {
 }
 
 #[test]
-fn the_playback_constants_match_the_reference() {
-    assert_eq!(PLAYBACK_BUFFER_MS, 200);
-    assert_eq!(PLAYBACK_SAMPLE_FORMAT, "int16");
-    assert_eq!(PLAYBACK_SAMPLE_WIDTH, 2);
-}
-
-#[test]
 fn a_container_is_converted_to_the_device_layout() {
     let mono = DecodedAudio {
         sample_rate: 24_000,

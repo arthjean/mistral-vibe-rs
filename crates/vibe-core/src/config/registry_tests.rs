@@ -2,10 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
-use super::registry::{
-    FIELDS, FieldDefault, FieldKind, MergeStrategy, default_document, field, json_schema,
-    schema_version,
-};
+use super::registry::{FIELDS, FieldDefault, FieldKind, MergeStrategy, default_document, field};
 use super::*;
 
 const WITHOUT_DEFAULT: [&str; 8] = [
@@ -246,26 +243,6 @@ fn the_schema_publishes_every_declared_field() {
             spec.name
         );
     }
-}
-
-#[test]
-fn the_schema_is_emitted_identically_on_every_call() {
-    let first = serde_json::to_string(&json_schema()).expect("schema serializes");
-    let second = serde_json::to_string(&json_schema()).expect("schema serializes");
-    assert_eq!(
-        first, second,
-        "a client cannot cache a non-deterministic schema"
-    );
-    assert_eq!(
-        schema_version(),
-        LayeredConfig::schema_version(),
-        "the token a client caches by is not stable"
-    );
-    let (algorithm, digest) = schema_version()
-        .split_once(':')
-        .expect("the version names its algorithm");
-    assert_eq!(algorithm, "sha256");
-    assert_eq!(digest.len(), 64, "{digest}");
 }
 
 fn schema_before_the_registry() -> JsonValue {

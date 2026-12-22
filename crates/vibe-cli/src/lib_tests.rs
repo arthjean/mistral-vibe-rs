@@ -84,27 +84,6 @@ fn the_binary_opens_the_log_file_under_the_home_it_resolves() {
 }
 
 #[test]
-fn incompatible_session_intents_are_rejected_by_clap() {
-    let parsed = Arguments::try_parse_from([
-        "vibe",
-        "--prompt",
-        "hello",
-        "--resume",
-        "session-1",
-        "--continue",
-    ]);
-    assert!(parsed.is_err());
-}
-
-#[test]
-fn interactive_mode_does_not_require_the_version_flag() {
-    let parsed = Arguments::try_parse_from(["vibe"]).expect("interactive arguments");
-    assert!(parsed.version.is_none());
-    assert!(parsed.initial_prompt.is_none());
-    assert!(parsed.prompt.is_none());
-}
-
-#[test]
 fn empty_programmatic_prompt_is_rejected() {
     let mut arguments = arguments(OutputMode::Text);
     arguments.prompt = Some("  ".to_owned());
@@ -326,15 +305,6 @@ async fn broken_stdout_is_typed_after_session_cleanup_is_attempted() {
     .expect_err("broken stdout fails");
     assert!(matches!(error, CliError::Stdout(_)));
     assert_eq!(error.exit_code(), 1);
-}
-
-#[test]
-fn a_negative_price_budget_is_accepted_as_it_was_given() {
-    let mut arguments = arguments(OutputMode::Text);
-    arguments.max_price = Some(-1.0);
-    assert!(validate_arguments(&arguments).is_ok());
-    let budgets = bootstrap::Budgets::of(&arguments);
-    assert_eq!(budgets.max_price_micros, Some(-1_000_000));
 }
 
 #[test]

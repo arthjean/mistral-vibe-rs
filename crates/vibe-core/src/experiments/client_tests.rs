@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use crate::observability::LogLevel;
 
-use super::client::{EvalFailure, EvalPayload, RemoteEvalClient};
+use super::build_eval_url;
+use super::client::{EvalFailure, RemoteEvalClient};
 use super::models::ExperimentAttributes;
 use super::recorder::{Outcome, RecordingTransport};
-use super::{EVAL_REQUEST_TIMEOUT, EVAL_REQUEST_TIMEOUT_SECONDS, build_eval_url};
 
 const ORACLE_URL: &str = "https://experiments.example.test/api/eval/sdk-key";
 
@@ -116,14 +116,6 @@ fn the_posted_body_carries_the_attributes_and_the_three_empty_defaults() {
         Some("0123456789abcdef0123456789abcdef"),
         "the bucketing digest is what identifies the caller"
     );
-}
-
-#[test]
-fn the_payload_defaults_are_empty_before_any_request() {
-    let payload = EvalPayload::new(attributes());
-    assert!(payload.forced_variations.is_empty());
-    assert!(payload.forced_features.is_empty());
-    assert!(payload.url.is_empty());
 }
 
 #[test]
@@ -278,14 +270,5 @@ fn the_production_transport_posts_over_the_wire_and_reads_the_answer_back() {
     assert!(
         request.contains(r#""forcedVariations":{},"forcedFeatures":[],"url":"""#),
         "the three empty defaults reach the wire: {request}"
-    );
-}
-
-#[test]
-fn the_two_spellings_of_the_timeout_agree() {
-    assert!((EVAL_REQUEST_TIMEOUT_SECONDS - 5.0).abs() < f64::EPSILON);
-    assert!(
-        (EVAL_REQUEST_TIMEOUT.as_secs_f64() - EVAL_REQUEST_TIMEOUT_SECONDS).abs() < f64::EPSILON,
-        "the duration the client is built with is the constant the corpus records"
     );
 }

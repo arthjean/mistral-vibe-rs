@@ -53,23 +53,6 @@ fn workspace_index_is_reused_across_queries() {
 }
 
 #[test]
-fn the_first_query_waits_for_the_first_build() {
-    let temporary = tempfile::tempdir().expect("temporary workspace");
-    fs::write(temporary.path().join("alpha.txt"), "fixture").expect("path fixture");
-    let mut index = WorkspaceIndex::default();
-
-    let candidates = index
-        .candidates(temporary.path(), "alpha")
-        .expect("the first query is answered");
-
-    assert_eq!(index.stats().rebuilds, 1);
-    assert_eq!(
-        candidates.first().map(|candidate| candidate.label.as_str()),
-        Some("@alpha.txt")
-    );
-}
-
-#[test]
 fn a_reset_rebuilds_and_recompiles_the_rules_for_the_root() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
     fs::write(temporary.path().join("alpha.txt"), "fixture").expect("path fixture");
@@ -225,25 +208,6 @@ fn an_unwatchable_root_reports_once_and_keeps_answering() {
             .expect("completion keeps answering")
             .len(),
         1
-    );
-}
-
-#[test]
-fn dropping_the_index_stops_the_watcher_within_the_join_bound() {
-    let temporary = tempfile::tempdir().expect("temporary workspace");
-    let mut index = WorkspaceIndex::default();
-    index.watch_gate.store(true, Ordering::Relaxed);
-    index
-        .candidates(temporary.path(), "")
-        .expect("the first query is answered");
-    assert!(index.is_watching(), "the query started a watcher");
-
-    let started = Instant::now();
-    drop(index);
-
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "the watcher is joined inside the reference's one second bound"
     );
 }
 

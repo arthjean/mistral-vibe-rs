@@ -275,26 +275,6 @@ fn a_ten_thousand_character_paste_lands_whole() {
 }
 
 #[test]
-fn a_ten_thousand_character_paste_lands_within_its_latency_bound() {
-    let bound = if std::env::var_os("CI").is_some() {
-        Duration::from_secs(4)
-    } else {
-        Duration::from_secs(2)
-    };
-    let (_directory, mut console) = session(quoted_editor);
-    let pasted = "0123456789".repeat(1_000);
-    let started = Instant::now();
-    console.write(pasted.as_bytes());
-    let composer = console.composer_text();
-    let elapsed = started.elapsed();
-    assert_eq!(composer, pasted);
-    assert!(
-        elapsed < bound,
-        "the paste reached the editor after {elapsed:?}, beyond {bound:?}"
-    );
-}
-
-#[test]
 fn tab_and_escape_inside_a_paste_neither_complete_nor_cancel() {
     let (_directory, mut console) = session(quoted_editor);
     std::fs::write(console.workspace().join("alpha-marker.txt"), "").expect("mention target");

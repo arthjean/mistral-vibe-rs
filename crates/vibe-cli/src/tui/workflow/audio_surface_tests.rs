@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::Path;
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -293,12 +292,4 @@ fn view_string(runtime: &mut InteractiveRuntime, pointer: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned()
-}
-
-#[test]
-fn the_fixture_configuration_is_written_under_a_temporary_root() {
-    let (temporary, _runtime) = runtime_over(TWO_PER_FAMILY, true);
-    let seeded = temporary.path().join("vibe-home").join("config.toml");
-    assert!(seeded.exists());
-    assert!(Path::new(&seeded).starts_with(temporary.path()));
 }

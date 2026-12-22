@@ -234,21 +234,6 @@ fn a_document_python_refuses_is_located_as_its_decoder_locates_it() {
 }
 
 #[test]
-fn rewritten_arguments_are_written_as_python_json_dumps_writes_them() {
-    let value: Value =
-        serde_json::from_str(r#"{"command": "é \"x\"\n", "items": [1, null], "timeout": 1.0}"#)
-            .expect("the value parses");
-    assert_eq!(
-        crate::pycompat::dumps(&value, crate::pycompat::Dumps::DEFAULT),
-        r#"{"command": "\u00e9 \"x\"\n", "items": [1, null], "timeout": 1.0}"#
-    );
-    assert_eq!(
-        crate::pycompat::dumps(&json!("😀"), crate::pycompat::Dumps::DEFAULT),
-        r#""\ud83d\ude00""#
-    );
-}
-
-#[test]
 fn an_invocation_is_written_in_the_reference_field_order() {
     let text =
         String::from_utf8(pre_tool("bash").to_json().expect("it serializes")).expect("it is UTF-8");

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::{EVAL_PATH_TEMPLATE, ExperimentName, build_eval_url};
+use super::{ExperimentName, build_eval_url};
 use crate::pycompat::{Dumps, dumps};
 
 #[test]
@@ -119,10 +119,4 @@ fn a_blank_host_or_key_resolves_no_url() {
     ] {
         assert_eq!(build_eval_url(host, key), None, "{host:?} with {key:?}");
     }
-}
-
-#[test]
-fn the_path_template_names_the_key_it_substitutes() {
-    assert!(EVAL_PATH_TEMPLATE.contains("{client_key}"));
-    assert!(EVAL_PATH_TEMPLATE.starts_with('/'));
 }

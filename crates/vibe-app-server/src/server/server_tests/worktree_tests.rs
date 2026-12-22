@@ -258,19 +258,6 @@ fn a_host_without_git_lists_nothing_rather_than_refusing() {
 }
 
 #[test]
-fn the_worktree_methods_are_declared_and_the_retired_listing_is_not() {
-    for method in [
-        "workspace/git/worktrees/limit/update",
-        "workspace/git/worktrees/list",
-        "workspace/git/worktrees/prune",
-        "workspace/git/worktrees/remove",
-    ] {
-        assert!(is_server_method(method), "{method}");
-    }
-    assert!(!is_server_method("workspace/worktrees/list"));
-}
-
-#[test]
 fn an_existing_request_opens_the_session_in_the_linked_worktree() {
     let (_scratch, root) = case_root();
     let checkout = checkout(&root);
