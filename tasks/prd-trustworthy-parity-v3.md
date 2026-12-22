@@ -5,7 +5,7 @@
 
 | Version | Date | Author | Summary |
 |---------|------|--------|---------|
-| 1.0 | 2026-11-06 | Arthur Jean | Initial draft from the verified parity audit of 2026-11-06 (`docs/parity-audit-2026-11-06.md`): every finding C1, H1 to H4, M1 to M10 and L1 to L4 and all eleven recommendations, phased into three releases |
+| 1.0 | 2026-11-06 | Arthur Jean | Initial draft from the verified parity audit of 2026-11-06: every finding C1, H1 to H4, M1 to M10 and L1 to L4 and all eleven recommendations, phased into three releases |
 | 1.1 | 2026-11-08 | Arthur Jean | Two stories from the decisions EP-004 left open: US-030 replaces the own-row gaps a transition admits with a measured, ratcheted debt per corpus before US-022 closes the transition; US-031 replaces the hand-kept third-party exemption of the clean-room guard with a layer derived from the reference's lockfile |
 
 ## Problem Statement
@@ -79,7 +79,7 @@ Key findings that informed this PRD:
 - Execute third-party code in CI only in a job with no secrets, a read-only token, a commit-pinned checkout, and no cache shared with pull-request workflows (GitHub Actions security guidance for `pull_request_target`).
 - Keep exception lists reasoned and pruned; an over-broad allowlist is the common failure of conformance suites (Deno `node_compat` practice, audit H3).
 
-*Full research sources: `docs/parity-audit-2026-11-06.md` and the sources it cites.*
+*Full research sources: the parity audit of 2026-11-06, kept in the Git history up to `3c75617d`.*
 
 ## Assumptions & Constraints
 
