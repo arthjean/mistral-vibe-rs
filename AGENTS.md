@@ -23,34 +23,48 @@ Rule R1.2 covers the reference's tool descriptions and docstrings too.
 
 ## Quality gates
 
-Run from the workspace root, in Git Bash on Windows:
+Run from the workspace root, in Git Bash on Windows. For each task, once the
+change is ready:
 
 ```sh
 cargo fmt --all -- --check
-cargo check --workspace --all-targets --all-features
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 home="$(mktemp -d)"
-env -u FORCE_COLOR VIBE_HOME="$home" cargo test --workspace --all-features --no-fail-fast
+env -u FORCE_COLOR VIBE_HOME="$home" cargo nextest run --all-features -p <crate> <module or test>
+env -u FORCE_COLOR VIBE_HOME="$home" cargo nextest run --all-features -p vibe-core --lib parity::
 chmod -R u+w "$home" && rm -rf "$home"
-(cd scripts/parity && uvx ruff@0.15.2 check . && uvx mypy==2.4.1)
 ```
 
-- Routine change: test each crate you changed once, whole rather than filtered
-  to a module (other modules read the same fixtures), then run the gates once at
-  the end. Benchmark, compare old and new, or rerun a passing test only when
-  asked.
+- Test the modules you changed, plus the replays and `e2e` scenarios your change
+  reaches. The `parity::` line scans the whole repository, licensing included:
+  run it for every task, and always before a push.
+- The default nextest profile leaves out the slowest replays and stress tests.
+  When your change reaches one, name it and add `--ignore-default-filter`.
+- When `scripts/parity/` changes, add
+  `(cd scripts/parity && uvx ruff@0.15.2 check . && uvx mypy==2.4.1 --platform linux)`.
+- The full suite runs once per integrated batch of tasks, not per task or per
+  review. With the same `env` prefix:
+  `cargo nextest run --profile full --workspace --all-features`. No CI runs it for
+  you: say which OS you ran it on.
+- One pass is enough: rerun a test only after changing code it covers. Benchmark
+  or compare old and new only when asked.
 - Risky change (persisted state, permissions, concurrency, a public protocol) or
-  a bug that is hard to reproduce: check as much as you need to.
+  a bug that is hard to reproduce: add targeted tests, not full-suite runs.
+- A failure your change cannot reach is not yours: name it in your report and do
+  not rerun it.
+- On Windows, the temporary directory lies under the home directory, where `e2e`
+  refuses to run. For `e2e`, `vibe-e2e`, and the full suite, set
+  `VIBE_E2E_WORLDS` to a new directory outside it, such as one under
+  `C:\Users\Public`, and delete it after.
 - Keep `--all-features`: without it, tests such as `mcp_stdio_e2e.rs` compile to
   nothing and still pass.
 - The throwaway `VIBE_HOME` and the unset `FORCE_COLOR` keep your own `~/.vibe`
   and terminal out of the results.
-- To reproduce a failure only CI sees, add `env -u MISTRAL_API_KEY
+- To check a test against a bare host, add `env -u MISTRAL_API_KEY
   DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent CI=true` and move
   `.parity/reference-*` aside.
-- On Windows, CI replaces `cargo test` with `cargo nextest run --profile ci`,
-  then `cargo test --doc`. A test that fails there on a known defect is ignored
-  as `"windows: <cause> (US-NNN)"`, and one that cannot run there as
+- A test that fails on Windows on a known defect is ignored as
+  `"windows: <cause> (US-NNN)"`, and one that cannot run there as
   `"windows by design: <cause>"`.
 
 ## The behavioral oracle
@@ -78,7 +92,11 @@ chmod -R u+w "$home" && rm -rf "$home"
   while its corpus is unchanged.
 - Live probes run on Linux with a materialized environment and skip elsewhere
   without failing. A run that skipped them measured the committed corpora only:
-  claim live parity from a Linux run with `VIBE_PARITY_REQUIRE_LIVE=1`.
+  claim live parity from a Linux run with `VIBE_PARITY_REQUIRE_LIVE=1` and
+  `--profile parity-live`, followed by `repin.py check --unprobed`.
+  `scripts/parity/live_summary.py` sorts its failures by class.
+- `python3 scripts/parity/repin.py census --check` tells whether upstream has
+  released past the pin. Nothing runs it on a schedule.
 - Read a part's row in `docs/parity.md` before working on it. When its parity
   moves, update its figures line, its row, and the weighted total in the same
   change; the failing test prints the line to write.
@@ -107,7 +125,14 @@ edge to a later layer:
 ## Workflow and delivery
 
 - A change is done when the replays it touches pass, `docs/parity.md` states the
-  figures they measure, and the quality gates are green. The route is yours.
+  figures they measure, and the quality gates for the task are green. The route
+  is yours.
+- When a question spans much of the tree, search with one script or one `git
+  grep` that covers every pattern, not one shell command per file or pattern.
+  Starting thousands of processes slows the whole machine.
+- Each checkout builds in its own `target/`. Do not set `CARGO_TARGET_DIR`.
+- Stop only processes you started, by PID. Stopping `cargo`, `python`, or `bash`
+  by name ends the work of other agents.
 - Do what was asked. List other work you notice at the end and leave it alone.
 - Treat an objection from another agent or a review bot as a claim: confirm it
   in the code or drop it, and keep going.

@@ -76,4 +76,4 @@ mod repin_tests;
 #[cfg(test)]
 mod scorecard_tests;
 #[cfg(test)]
-mod workflow_tests;
+mod tooling_tests;

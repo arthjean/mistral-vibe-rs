@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """A static census of the public boundaries a reference tree publishes.
 
-The upstream sentinel (``.github/workflows/upstream-sentinel.yml``) compares
-the pin with the newest upstream tag every day, and it must do so without
-executing upstream code. This module reads an exported tree as text and
-syntax only, through Python's ``ast`` parser and a few patterns, and never
-imports from it. It records:
+``repin.py census --check`` compares the pin with the newest upstream tag, and
+it must do so without executing upstream code. This module reads an exported
+tree as text and syntax only, through Python's ``ast`` parser and a few
+patterns, and never imports from it. It records:
 
 * ``methods``: the app-server methods ``SERVER_METHODS`` lists
   (``vibe/app_server/protocol.py``),

@@ -87,7 +87,7 @@ measurement that moved; while a corpus is unchanged since its debt was
 measured, it refuses a group that grew or appeared, so the debt of an
 unchanged corpus only shrinks. It records each debt's SHA-256 and the corpus
 SHA-256 it was measured against in the manifest, then runs the replays once
-more as they run in CI.
+more as a full run does.
 
 The Rust meta-test ``crates/vibe-core/src/parity/manifest_tests.rs`` checks the
 same rules as ``verify`` without running Python.
@@ -745,7 +745,7 @@ def measure_debts(names: list[str], every: bool, runs: int) -> int:
     status = debt.run_tests(test_files, records, measure=False, log=log)
     if status:
         print(
-            f"the debts are recorded, and the replays fail as CI runs them (exit {status}): a figures line "
+            f"the debts are recorded, and the replays fail in a full run (exit {status}): a figures line "
             f"to restate after a recapture, or a replay to fix; read {log}",
             file=sys.stderr,
         )

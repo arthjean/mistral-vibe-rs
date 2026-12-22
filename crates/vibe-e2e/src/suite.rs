@@ -1,11 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Instant;
 
 use libtest_mimic::{Arguments, Completion, Failed, Trial};
 
@@ -364,7 +362,6 @@ impl Suite {
                 return ExitCode::from(2);
             }
         };
-        let package = self.package;
         let (trials, notices) = self.trials(subject, reference, jail);
         if !arguments.list {
             if subject == Subject::Reference {
@@ -374,45 +371,7 @@ impl Suite {
                 eprintln!("e2e: {notice}");
             }
         }
-        let started = Instant::now();
-        let conclusion = libtest_mimic::run(&arguments, trials);
-        if !arguments.list {
-            summarize(
-                package,
-                subject,
-                &conclusion,
-                started.elapsed().as_secs_f64(),
-            );
-        }
-        conclusion.exit_code()
-    }
-}
-
-fn summarize(
-    package: &str,
-    subject: Subject,
-    conclusion: &libtest_mimic::Conclusion,
-    seconds: f64,
-) {
-    let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") else {
-        return;
-    };
-    if std::env::var_os("NEXTEST").is_some() {
-        return;
-    }
-    let line = format!(
-        "- e2e `{package}` ({subject}): {} passed, {} failed, {} ignored, {} filtered out in {seconds:.1} s\n",
-        conclusion.num_passed,
-        conclusion.num_failed,
-        conclusion.num_ignored,
-        conclusion.num_filtered_out
-    );
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(path)
-    {
-        let _ = file.write_all(line.as_bytes());
+        libtest_mimic::run(&arguments, trials).exit_code()
     }
 }
 

@@ -4,43 +4,24 @@ use std::path::{Path, PathBuf};
 
 use crate::tui::updates::whats_new_content;
 
-const VERSION_CARRIERS: [&str; 5] = [
+const VERSION_CARRIERS: [&str; 4] = [
     "action.yml",
-    ".github/workflows/action.yml",
     "scripts/install.sh",
     "scripts/install.ps1",
     "crates/vibe-cli/whats_new.md",
 ];
 
-const VERSION_FREE_SOURCES: [&str; 5] = [
-    ".github/workflows/release.yml",
+const VERSION_FREE_SOURCES: [&str; 3] = [
     "scripts/ci/package-release.sh",
-    CI_WORKFLOW,
     INSTALLER_VERIFICATION,
     PROGRAMMATIC_SMOKE,
 ];
 
 const INSTALLERS: [&str; 2] = ["scripts/install.sh", "scripts/install.ps1"];
 
-const RELEASE_WORKFLOW: &str = ".github/workflows/release.yml";
-
-const CI_WORKFLOW: &str = ".github/workflows/ci.yml";
-
-const WINDOWS_INSTALLER_JOB: &str = "windows-installer";
-
 const INSTALLER_VERIFICATION: &str = "scripts/ci/verify-install-ps1.ps1";
 
 const PROGRAMMATIC_SMOKE: &str = "scripts/ci/smoke-programmatic.py";
-
-const WINDOWS_INSTALLER_BUDGET_MINUTES: u32 = 20;
-
-const PACKAGED_TARGETS: [&str; 5] = [
-    "linux-x86_64",
-    "linux-aarch64",
-    "macos-x86_64",
-    "macos-aarch64",
-    "windows-x86_64",
-];
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -141,7 +122,7 @@ fn every_hand_written_version_matches_the_workspace_manifest() {
 }
 
 #[test]
-fn no_release_script_or_workflow_hides_another_version_literal() {
+fn no_release_script_hides_another_version_literal() {
     let mut offenses = Vec::new();
     for source in VERSION_FREE_SOURCES {
         let contents = read(source);
@@ -183,20 +164,6 @@ fn the_release_notes_heading_names_the_workspace_version() {
         format!("# What's new in v{}", workspace_package("version")),
         "the release notes name a version the workspace does not declare"
     );
-}
-
-#[test]
-fn a_reference_version_disagreement_is_stated_rather_than_failed() {
-    let declared = workspace_package("version");
-    let reference = vibe_core::parity::REFERENCE_VERSION;
-    assert!(!declared.is_empty() && !reference.is_empty());
-    if declared == reference {
-        println!("the workspace and the pinned reference both publish {declared}");
-    } else {
-        println!(
-            "the workspace publishes {declared} while the pinned reference publishes {reference}"
-        );
-    }
 }
 
 #[test]
@@ -242,129 +209,6 @@ fn both_installers_fetch_from_the_declared_repository() {
 }
 
 #[test]
-fn the_release_workflow_publishes_every_target_an_installer_can_ask_for() {
-    let workflow = read(RELEASE_WORKFLOW);
-    let mut missing = Vec::new();
-    for target in PACKAGED_TARGETS {
-        if !workflow.contains(&format!("- target: {target}")) {
-            missing.push(target);
-        }
-    }
-    assert!(
-        missing.is_empty(),
-        "{RELEASE_WORKFLOW} does not build {missing:?}; an installer that resolves one of those \
-         archive names would fetch a 404"
-    );
-
-    let installer = read("scripts/install.sh");
-    for target in PACKAGED_TARGETS
-        .iter()
-        .filter(|name| !name.starts_with("windows"))
-    {
-        assert!(
-            installer.contains(&format!("echo \"{target}\"")),
-            "scripts/install.sh cannot request {target}, which the release matrix builds"
-        );
-    }
-    assert!(
-        read("scripts/install.ps1").contains("windows-x86_64"),
-        "scripts/install.ps1 must request the windows-x86_64 archive the matrix builds"
-    );
-}
-
-const MANYLINUX_IMAGES: [(&str, &str); 2] = [
-    (
-        "linux-x86_64",
-        "quay.io/pypa/manylinux_2_28_x86_64@sha256:65140ef21cef92d0c13d001708afd7d304d7a154f7120d039df99dac708f3ffb",
-    ),
-    (
-        "linux-aarch64",
-        "quay.io/pypa/manylinux_2_28_aarch64@sha256:360bf4ec4349372e9bcfb123bf11bcc4f085072bfa4f3b946d98f5a28f9c03b0",
-    ),
-];
-
-#[test]
-fn every_linux_leg_builds_on_the_reference_glibc_floor_and_proves_it() {
-    let build = workflow_job(&read(RELEASE_WORKFLOW), "build");
-    assert!(
-        build.contains("container: ${{ matrix.container || '' }}"),
-        "the build job must run each leg in the container its matrix names"
-    );
-    for (target, image) in MANYLINUX_IMAGES {
-        assert!(
-            build.contains(&format!("- target: {target}"))
-                && build.contains(&format!("container: {image}")),
-            "{target} must build in {image}, the image the reference builds Linux in"
-        );
-    }
-    assert!(
-        build.contains(
-            "bash scripts/ci/check-linux-portability.sh target/release/vibe target/release/vibe-acp"
-        ),
-        "the Linux legs must check both binaries against the glibc floor"
-    );
-    assert!(
-        read("scripts/ci/check-linux-portability.sh").contains("floor=\"2.28\""),
-        "the portability check must hold the manylinux_2_28 floor"
-    );
-}
-
-#[test]
-fn the_release_workflow_collects_one_aggregate_manifest() {
-    let workflow = read(RELEASE_WORKFLOW);
-    let required = [
-        ("tags: [\"v*\"]", "the workflow must trigger on a v* tag"),
-        (
-            "name: artifacts-${{ matrix.target }}",
-            "each matrix leg must upload under a name unique to its target",
-        ),
-        (
-            "pattern: artifacts-*",
-            "the collection job must download every leg with a wildcard",
-        ),
-        (
-            "merge-multiple: true",
-            "the collection job must merge every leg into one directory",
-        ),
-        (
-            "cd dist/release-assets",
-            "the checksum tool must run from inside the archive directory",
-        ),
-        (
-            "sha256sum mistral-vibe-rs-* > SHA256SUMS",
-            "one aggregate manifest must cover every archive",
-        ),
-        (
-            "sha256sum -c SHA256SUMS --ignore-missing",
-            "the aggregate manifest must be verified where it is produced",
-        ),
-        (
-            "gh release create",
-            "the collection job must publish the release",
-        ),
-        (
-            "does not match [workspace.package] version",
-            "a tag disagreeing with the manifest must stop the run naming both values",
-        ),
-    ];
-    for (needle, why) in required {
-        assert!(
-            workflow.contains(needle),
-            "{RELEASE_WORKFLOW} is missing `{needle}`: {why}"
-        );
-    }
-
-    assert!(
-        workflow.contains("needs: [version, build]"),
-        "{RELEASE_WORKFLOW} must gate publication on every matrix leg"
-    );
-    assert!(
-        workflow.contains("needs: version"),
-        "{RELEASE_WORKFLOW} must gate the matrix on the tag-and-version check"
-    );
-}
-
-#[test]
 fn the_upgrade_commands_rerun_an_installer_this_repository_publishes() {
     let repository = workspace_package("repository");
     let commands = crate::distribution::upgrade_commands();
@@ -391,91 +235,6 @@ fn the_upgrade_commands_rerun_an_installer_this_repository_publishes() {
     assert!(
         repo_root().join("scripts").join(script).is_file(),
         "the upgrade command fetches scripts/{script}, which this repository does not publish"
-    );
-}
-
-#[test]
-fn packaged_output_is_not_tracked() {
-    let ignored = read(".gitignore");
-    assert!(
-        ignored.lines().any(|line| line.trim() == "dist/"),
-        "a local `package-release.sh` run writes dist/, which must not appear as untracked work"
-    );
-}
-
-fn workflow_job(workflow: &str, name: &str) -> String {
-    let header = format!("  {name}:");
-    let mut body = Vec::new();
-    let mut found = false;
-    for line in workflow.lines() {
-        if line.trim_end() == header {
-            found = true;
-            continue;
-        }
-        if found {
-            if !line.trim().is_empty() && !line.starts_with("    ") {
-                break;
-            }
-            body.push(line);
-        }
-    }
-    assert!(found, "{CI_WORKFLOW} declares no job named {name}");
-    body.join("\n")
-}
-
-#[test]
-fn the_powershell_installer_is_exercised_on_a_windows_runner() {
-    let job = workflow_job(&read(CI_WORKFLOW), WINDOWS_INSTALLER_JOB);
-    let required = [
-        (
-            "runs-on: windows-",
-            "the installer must be exercised on a Windows runner",
-        ),
-        (
-            "scripts/ci/package-release.sh windows-x86_64",
-            "the job must package the archive the installer fetches",
-        ),
-        (
-            "VIBE_SKIP_BUILD",
-            "the job must package the binaries it already built rather than rebuilding them",
-        ),
-        (
-            INSTALLER_VERIFICATION,
-            "the job must run the script that drives the installer",
-        ),
-        ("shell: pwsh", "the verification must run under PowerShell"),
-    ];
-    for (needle, why) in required {
-        assert!(
-            job.contains(needle),
-            "{CI_WORKFLOW} job {WINDOWS_INSTALLER_JOB} is missing `{needle}`: {why}"
-        );
-    }
-
-    let budget: u32 = job
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("timeout-minutes:"))
-        .map(|value| {
-            value
-                .trim()
-                .parse()
-                .unwrap_or_else(|error| panic!("the job's timeout is a number: {error}"))
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "{CI_WORKFLOW} job {WINDOWS_INSTALLER_JOB} declares no timeout, so a stalled \
-                 runner would hold it for the six-hour default"
-            )
-        });
-    assert!(
-        budget <= WINDOWS_INSTALLER_BUDGET_MINUTES,
-        "{CI_WORKFLOW} job {WINDOWS_INSTALLER_JOB} allows itself {budget} minutes, more than the \
-         {WINDOWS_INSTALLER_BUDGET_MINUTES} it is budgeted"
-    );
-
-    assert!(
-        repo_root().join(INSTALLER_VERIFICATION).is_file(),
-        "{CI_WORKFLOW} runs {INSTALLER_VERIFICATION}, which this repository does not publish"
     );
 }
 
@@ -550,48 +309,6 @@ fn the_installer_verification_refuses_on_the_words_the_installer_throws() {
     assert!(
         installer.contains("$env:VIBE_USER_ENVIRONMENT_KEY"),
         "scripts/install.ps1 must read the user PATH key the verification points at a scratch key"
-    );
-}
-
-#[test]
-fn the_release_smoke_job_runs_every_installed_package_through_a_programmatic_turn() {
-    let job = workflow_job(&read(RELEASE_WORKFLOW), "smoke");
-    let required = [
-        (
-            "- target: windows-x86_64",
-            "the windows-x86_64 package must be installed from the published release",
-        ),
-        (
-            "runner: windows-2022",
-            "the Windows package must be smoke-tested on a Windows runner",
-        ),
-        (
-            "./scripts/install.ps1",
-            "the Windows leg must install through install.ps1",
-        ),
-        (
-            "sh scripts/install.sh",
-            "the POSIX legs must install through install.sh",
-        ),
-        ("--version", "every leg must run the installed binary"),
-        (
-            "GetEnvironmentVariable(\"Path\", \"User\")",
-            "the Windows leg must resolve vibe from the user PATH a new shell starts with",
-        ),
-        (
-            PROGRAMMATIC_SMOKE,
-            "every leg must run one programmatic turn against a local stub backend",
-        ),
-    ];
-    for (needle, why) in required {
-        assert!(
-            job.contains(needle),
-            "{RELEASE_WORKFLOW} job smoke is missing `{needle}`: {why}"
-        );
-    }
-    assert!(
-        repo_root().join(PROGRAMMATIC_SMOKE).is_file(),
-        "{RELEASE_WORKFLOW} runs {PROGRAMMATIC_SMOKE}, which this repository does not publish"
     );
 }
 

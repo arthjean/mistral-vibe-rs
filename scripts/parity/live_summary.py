@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Summarizes what a test run measured against the reference, for a CI job
-summary.
+"""Summarizes what a test run measured against the reference.
 
 The Rust gate ``vibe_core::parity::live`` appends a line to
 ``target/parity/probes.jsonl`` for every live probe that ran and to

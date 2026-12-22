@@ -567,7 +567,7 @@ def parse_arguments() -> argparse.Namespace:
         const=DEFAULT_DIGEST,
         default=None,
         help=(
-            "also write the committed canonical digest, which CI diffs against when no "
+            "also write the committed canonical digest, which the tests diff against when no "
             f"reference checkout is reachable (default {DEFAULT_DIGEST})"
         ),
     )

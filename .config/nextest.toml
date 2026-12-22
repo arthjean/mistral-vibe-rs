@@ -1,5 +1,15 @@
 nextest-version = "0.9.146"
 
+[profile.default]
+default-filter = """
+not (
+    (binary(/_parity_tests$/) & test(/^the_port_.*_as_the_corpus_records/))
+    | test(=windows_runs_every_unified_scenario_but_the_mcp_family)
+    | test(=process::conpty_tests::a_conpty_session_returns_its_whole_output_every_time)
+    | test(=parity::licensing_tests::an_empty_layer_fails_on_the_library_messages_and_nothing_else)
+)
+"""
+
 [[profile.default.overrides]]
 filter = "binary(tui_conpty)"
 threads-required = "num-cpus"
@@ -20,32 +30,34 @@ retries = 0
 filter = "binary(e2e)"
 retries = 0
 
-[profile.ci]
+[profile.full]
+default-filter = "all()"
 fail-fast = false
 retries = 2
 slow-timeout = { period = "60s", terminate-after = 5 }
 
-[profile.ci.junit]
+[profile.full.junit]
 path = "junit.xml"
 report-skipped = "ignored"
 
-[[profile.ci.overrides]]
+[[profile.full.overrides]]
 filter = "test(/parity|pinned_reference|each_other_s_secrets/) | binary(/parity/)"
 retries = 0
 
-[[profile.ci.overrides]]
+[[profile.full.overrides]]
 filter = "binary(protocol_parity_tests)"
 slow-timeout = { period = "60s", terminate-after = 10 }
 
-[[profile.ci.overrides]]
+[[profile.full.overrides]]
 filter = "package(vibe-core) & test(/^tools::shell::/)"
 slow-timeout = { period = "30s", terminate-after = 2 }
 
-[[profile.ci.overrides]]
+[[profile.full.overrides]]
 filter = "binary(e2e)"
 retries = 0
 
 [profile.parity-live]
+default-filter = "all()"
 fail-fast = false
 retries = 0
 slow-timeout = { period = "120s", terminate-after = 10 }
