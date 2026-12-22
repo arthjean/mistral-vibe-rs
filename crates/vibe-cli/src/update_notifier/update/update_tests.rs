@@ -99,7 +99,6 @@ fn dismissal_and_release_notes_follow_the_cache() {
     let seen = mark_version_as_seen(Some(&cache), "2.23.1", 11);
     assert!(!should_show_whats_new(Some(&seen), "2.23.1"));
     assert_eq!(seen.latest_version, "2.24.0");
-    // Without a cache the reference shows nothing and dismisses nothing.
     assert!(!should_show_whats_new(None, "2.23.1"));
     assert_eq!(dismiss_update(None, "2.24.0"), None);
 }
@@ -130,7 +129,6 @@ async fn discovery_persists_exactly_what_the_reference_persists() {
     );
     assert_eq!(store.load(), Some(UpdateCache::new("2.24.0", 7)));
 
-    // A fresh cache answers the next non-forced check without notifying.
     let offline = StubGateway(Err(UpdateGatewayError::new(UpdateGatewayCause::Unknown)));
     let cached = get_update_if_available(&offline, &store, "2.23.1", 8, false)
         .await
@@ -152,9 +150,6 @@ async fn discovery_persists_exactly_what_the_reference_persists() {
     );
 }
 
-/// The migration is reached from the same entry point the startup check and
-/// `--check-upgrade` both call, and its values answer before the gateway is
-/// contacted.
 #[tokio::test]
 async fn discovery_answers_from_a_migrated_legacy_cache_without_reaching_the_gateway() {
     let directory = tempfile::tempdir().expect("temporary vibe home");

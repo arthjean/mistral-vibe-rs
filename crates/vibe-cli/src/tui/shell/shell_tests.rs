@@ -4,8 +4,6 @@ use super::*;
 use crate::tui::state::{EntryStatus, TranscriptKind, TuiSnapshot};
 use crate::tui::transcript::{MANUAL_SHELL_TOOL_NAME, Region, region};
 
-/// The `shell` entry a session publishes for `printf ok` in `state`
-/// (reference `shell_effect_detail` and `shell_effect_state`).
 pub(in crate::tui) fn manual_shell_entry(state: Value) -> PublicHistoryEntry {
     let running = state["status"] == "running";
     serde_json::from_value(json!({
@@ -48,8 +46,6 @@ pub(in crate::tui) fn cancelled(output: &str) -> PublicHistoryEntry {
     }))
 }
 
-/// Reference `set_stream_message`: the published entry is drawn once and
-/// followed, showing what its output last appended.
 #[test]
 fn a_published_entry_is_drawn_once_and_followed() {
     let mut state = TuiState::new("session");
@@ -57,7 +53,6 @@ fn a_published_entry_is_drawn_once_and_followed() {
 
     draw_entry(&mut state, &mut transcript_id, running("a logged line\n"));
     let id = transcript_id.clone().expect("the entry is drawn");
-    // Output the command wrote before its entry was first drawn streams too.
     assert_eq!(
         state.effect_streams.get(&id).map(String::as_str),
         Some("a logged line\n")
@@ -118,7 +113,6 @@ fn late_output_cannot_revive_a_settled_command() {
     assert_eq!(state.entries[0].status, EntryStatus::Cancelled);
 }
 
-/// A resync that brings the canonical entry back keeps one copy of it.
 #[test]
 fn a_resync_holding_the_published_entry_shows_it_once() {
     let mut state = TuiState::new("session");

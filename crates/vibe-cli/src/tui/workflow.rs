@@ -42,16 +42,12 @@ use config::{
     update_proxy_value,
 };
 pub(in crate::tui) use keys::handle_overlay_key;
-// The form reducer runs through `handle_overlay_key` in production; its own
-// tests drive it directly.
 #[cfg(test)]
 pub(in crate::tui) use keys::handle_remote_project_create_key;
 pub(in crate::tui) use live_commands::{FollowUp, LiveBackend, run_command, todos_overlay};
 pub(in crate::tui) use mcp::{McpEffect, McpPendingOperation, apply_pending_operation};
 pub(super) use mcp::{SystemUrlOpener, UrlOpenerPort, execute_mcp_effect};
 
-/// How much of the saved transcript one page of the rewind picker reads,
-/// which is the most the store answers at once.
 const REWIND_HISTORY_LIMIT: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,8 +64,6 @@ pub(super) enum OverlayKeyResult {
     Effect(OverlayEffect),
 }
 
-/// Starts typing a panel field's value: the panel closes, the composer holds
-/// the current value, and the next `Enter` saves what it holds.
 fn begin_value_edit(
     edit: ValueEdit,
     current: String,
@@ -85,7 +79,6 @@ fn begin_value_edit(
     state.value_edit = Some(edit);
 }
 
-/// Saves the value typed for a panel field and reopens the panel it came from.
 pub(in crate::tui) fn apply_value_edit(
     edit: ValueEdit,
     value: &str,
@@ -119,7 +112,6 @@ pub(in crate::tui) fn apply_value_edit(
     }
 }
 
-/// Drops the value being typed for a panel field and reopens its panel.
 pub(in crate::tui) fn cancel_value_edit(
     edit: ValueEdit,
     runtime: &mut Option<InteractiveRuntime>,
@@ -169,9 +161,6 @@ pub(super) fn cycle_agent(
         state.push_diagnostic("No agent profiles are available");
         return;
     }
-    // Reference `AgentManager.next_agent`: an agent missing from the order
-    // (a subagent, or one the configuration stopped offering) counts as the
-    // position before the first, so the cycle restarts at the top.
     let next = agents
         .iter()
         .position(|agent| *agent == runtime.agent_name)
@@ -184,16 +173,10 @@ fn sync_voice_preference(runtime: &mut InteractiveRuntime, composer: &mut ChatIn
     let enabled = configured_value(runtime, "voice_mode_enabled")
         .and_then(|value| value.as_bool())
         .unwrap_or(false);
-    // Reference `action_toggle_voice_mode`: the event reports a change of the
-    // preference, so a resynchronization that moves nothing sends nothing.
     if enabled != runtime.voice.enabled() {
         super::report_voice_mode_toggled(runtime, enabled);
     }
     runtime.voice.set_enabled(enabled);
-    // Reference `LazyVoiceManager`: the audio surface is resolved from the
-    // configuration as it stands, so an edited active model, provider or
-    // credential variable takes effect on the next recording rather than at the
-    // next process start.
     if let Some(view) = runtime.published_config() {
         runtime.voice.resync(&view);
     }
@@ -219,8 +202,6 @@ fn reset_selected_config(runtime: &mut Option<InteractiveRuntime>, state: &mut T
 }
 
 fn show_config(runtime: &mut InteractiveRuntime, state: &mut TuiState) {
-    // The effective document with every layer it was composed from, which the
-    // published `ConfigView` does not carry and this process already holds.
     let Some(mut snapshot) = runtime
         .workspace
         .config_document()
@@ -247,16 +228,7 @@ fn show_model(runtime: &mut InteractiveRuntime, state: &mut TuiState) {
     state.overlay = Some(model_overlay(&fields, &runtime.model));
 }
 
-/// Opens the rewind picker over the session's saved user messages.
-///
-/// The list is the stored transcript, which is what a rewind cuts, and each
-/// point is addressed by its history identity rather than by a position that
-/// the next compaction would move. Whether a point would change files is asked
-/// for the selected point alone, because only the session's checkpoint log
-/// knows and the panel shows one point at a time.
 pub(super) fn show_rewind(runtime: &mut InteractiveRuntime, state: &mut TuiState) {
-    // Every page is read, so the latest messages of a long session are points
-    // too, as the reference reaches older ones by loading more history.
     let pages = match runtime
         .service
         .history_pages(&runtime.session_id, REWIND_HISTORY_LIMIT)
@@ -281,8 +253,6 @@ pub(super) fn show_rewind(runtime: &mut InteractiveRuntime, state: &mut TuiState
             }
         })
         .collect();
-    // Reference `action_rewind_prev`: with no message to rewind to, nothing
-    // opens and nothing is said.
     if let Some(rewind) = RewindState::new(targets) {
         state.overlay = None;
         state.rewind = Some(rewind);
@@ -297,11 +267,6 @@ fn show_voice(runtime: &mut InteractiveRuntime, state: &mut TuiState) {
     }
 }
 
-/// The choice list one audio family offers, opened from the voice settings.
-///
-/// Reference `_apply_dynamic_choices`: the two active-model fields are strings
-/// on the wire and choice lists on the screen, and the options are the aliases
-/// the projection publishes rather than anything the client invents.
 fn show_voice_model(runtime: &mut InteractiveRuntime, state: &mut TuiState, field: &str) {
     let Some((_, list, label)) = VOICE_MODEL_FIELDS
         .into_iter()
@@ -351,8 +316,6 @@ fn show_debug(runtime: &mut InteractiveRuntime, state: &mut TuiState) {
     refresh_debug_console(runtime, state, unix_millis());
 }
 
-/// Reads the next log page and rebuilds the console overlay. A read failure is
-/// reported once and leaves the console open on what it already loaded.
 pub(in crate::tui) fn refresh_debug_console(
     runtime: &mut InteractiveRuntime,
     state: &mut TuiState,
@@ -401,8 +364,6 @@ fn resume_selected_session(
         state.push_diagnostic("This session is already active.");
         return;
     }
-    // Reference `on_session_picker_app_session_selected`: the picker closes
-    // first, and a refused resume is an error in the transcript.
     state.overlay = None;
     state.session_delete = None;
     let resumed = match runtime
@@ -480,10 +441,6 @@ fn handle_rewind_key(
     let selected = rewind.target_position().0.saturating_sub(1);
     match reduce_rewind_key(rewind, key) {
         RewindEffect::None => {
-            // Moving to another point changes which actions the panel offers,
-            // and only the log can say whether that point would change files.
-            // Reference `_select_rewind_widget`: a point the server cannot
-            // answer for is reported and not selected.
             let moved = state
                 .rewind
                 .as_ref()
@@ -519,12 +476,6 @@ fn handle_rewind_key(
     }
 }
 
-/// Asks the session's checkpoint log whether the selected point would change
-/// files, which is what decides the actions the panel offers.
-///
-/// A point the log carries no turn for answers false, which is the same answer
-/// a session with no engine attached gives. Answers whether the server
-/// answered at all; a refusal is already on screen when it did not.
 fn probe_rewind_target(runtime: &mut InteractiveRuntime, state: &mut TuiState) -> bool {
     let Some(entry_id) = state
         .rewind
@@ -594,17 +545,12 @@ fn accept_rewind(
         .filter_map(Value::as_str)
         .map(ToOwned::to_owned)
         .collect::<Vec<_>>();
-    // The answer carries the rewound session's public state rather than its
-    // stored metadata, so the session to adopt is named there. A fork lands on
-    // a new identifier and an in-place rewind on the same one.
     let previous_session_id = runtime.session_id.clone();
     let rewound = result
         .get("state")
         .and_then(|state| state.pointer("/session/id"))
         .and_then(Value::as_str)
         .map(ToOwned::to_owned);
-    // Reference `_reset_session` on a fork: the session left behind reports
-    // its close before the new one is adopted.
     let forked = rewound
         .as_deref()
         .is_some_and(|session_id| session_id != previous_session_id);
@@ -622,8 +568,6 @@ fn accept_rewind(
             state.push_diagnostic(format!("File restoration warning: {error}"));
         }
         state.rewind = None;
-        // Reference `RewindForkMessage`: only a fork says where the
-        // conversation went, naming both sessions.
         if !inplace {
             push_local_notice(
                 state,

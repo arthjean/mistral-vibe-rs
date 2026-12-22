@@ -35,7 +35,6 @@ fn a_resumed_transcript_shows_its_tail_and_reveals_the_rest_ten_at_a_time() {
     assert!(!state.has_older_history());
     assert!(!state.reveal_older_history());
 
-    // A short transcript holds nothing back.
     let mut short = history(20);
     short.window_history_tail();
     assert!(!short.has_older_history());
@@ -48,7 +47,6 @@ fn the_button_names_no_count_while_the_server_holds_older_pages() {
     state.cursor_before = Some("5".to_owned());
     assert!(state.has_older_history());
     assert_eq!(state.older_history_remaining(), None);
-    // A page fetched from the server is shown whole.
     state
         .prepend_history(
             vec![entry("older", 1, "text", EntryStatus::Completed)],
@@ -119,8 +117,6 @@ fn watermark_only_events_preserve_live_sequence_without_mutating_projection() {
     assert!(!state.resync_required);
 }
 
-/// Reference `_appended_text(update.patch, "/state/outputText")`: the call
-/// shows what each update appended, and nothing once it settles.
 #[test]
 fn a_running_effect_streams_what_each_update_appended() {
     let effect = |revision: u64, state: serde_json::Value| {
@@ -306,7 +302,6 @@ fn a_resync_replaces_history_without_disturbing_local_observability() {
         state.transcript_view.has_selection(),
         "the operator's selection survived the resync"
     );
-    // The turn clock keeps running: the resync did not restart the turn.
     state.sync_activity(9_000);
     assert_eq!(
         state
@@ -471,7 +466,6 @@ fn activity_reports_the_running_effect_and_clears_the_moment_work_settles() {
     state.sync_activity(9_000);
     assert_eq!(state.activity, None, "a settled turn leaves no indicator");
 
-    // The next turn restarts its own clock instead of resuming the old one.
     state.waiting = true;
     state.entries.clear();
     state.sync_activity(20_000);

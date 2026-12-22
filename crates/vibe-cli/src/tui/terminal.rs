@@ -140,14 +140,8 @@ where
     }
 }
 
-/// A full-screen surface on standard output: the modes [`TerminalGuard`]
-/// enters and the ratatui terminal drawing into them, which the startup
-/// dialogs, onboarding and the session each hold.
 pub(in crate::tui) struct FullScreen {
-    // Declared first so it drops before the modes are left.
     pub terminal: Terminal<CrosstermBackend<Stdout>>,
-    /// The modes, which the session leaves and re-enters around a suspend or
-    /// an external editor.
     pub guard: TerminalGuard<CrosstermOps<Stdout>>,
 }
 
@@ -160,7 +154,6 @@ impl FullScreen {
         Ok(Self { terminal, guard })
     }
 
-    /// Gives the screen back, reporting a mode that could not be left.
     pub(in crate::tui) fn restore(self) -> Result<(), String> {
         let Self {
             terminal,

@@ -1,6 +1,3 @@
-//! US-013: the `vibe` surface outside the TUI: worktrees, signals, argument
-//! errors, budgets, cross-harness resume, and the vibe home a run leaves.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -11,8 +8,6 @@ use crate::cli::{
     chat_count, exits, interrupted_entries, last_user, session_id, stream_entries, vibe, with_role,
 };
 
-/// A Windows child inherits the runner's console, so the update prompt opens
-/// there and waits, where a Linux child has no terminal and is refused.
 const CONSOLE_PROMPT: &str = "windows by design: a child inherits the runner's console, so the \
      update prompt opens and waits for a key";
 
@@ -140,7 +135,6 @@ fn git(world: &World, arguments: &[&str]) -> Outcome<String> {
     Ok(output.stdout)
 }
 
-/// The worktree directories under `$VIBE_HOME/worktrees/<repository>/`.
 fn worktrees(world: &World) -> Vec<String> {
     let root = world.vibe_home().join("worktrees");
     let mut found = Vec::new();
@@ -221,15 +215,9 @@ fn worktree_outside(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// Why the update scenarios cannot run against the reference: its release
-/// index is hardcoded (`vibe/cli/update_notifier/adapters/pypi_update_gateway.py`),
-/// so a jailed check reaches the sentinel. The TTY prompt waits for US-026.
 const UPDATE_HOST: &str = "the reference's update host, pypi.org, is hardcoded; only the port's \
                            release index is redirectable, through VIBE_UPDATE_BASE_URL";
 
-/// `--check-upgrade`, or `update` in first position, against the platform's
-/// release route, without a TTY: the index is asked once and the cache records
-/// the latest version.
 fn update_check(ctx: &mut Ctx, command: &str, newer: Option<&str>) -> Outcome {
     let world = ctx.world()?;
     if let Some(version) = newer {
@@ -268,10 +256,6 @@ fn update_check(ctx: &mut Ctx, command: &str, newer: Option<&str>) -> Outcome {
         format!("the check reported a failure: {}", output.stdout)
     })?;
     if newer.is_some() {
-        // The newer release opens the update prompt, which needs a terminal:
-        // the port refuses without one. The reference's answer could not be
-        // measured jailed, so the exit code is left to the PTY scenario of
-        // US-026.
         return Ok(());
     }
     exits(&output, 0)?;
@@ -283,8 +267,6 @@ fn update_check(ctx: &mut Ctx, command: &str, newer: Option<&str>) -> Outcome {
     })
 }
 
-/// A paced streaming run, interrupted after three pieces. With the signal
-/// ignored before `exec`, the run streams to its end.
 fn interrupted(ctx: &mut Ctx, ignored: bool) -> Outcome {
     let world = ctx.world()?;
     let pieces: Vec<String> = (1..=10).map(|n| format!("piece {n} ")).collect();
@@ -320,10 +302,6 @@ fn interrupted(ctx: &mut Ctx, ignored: bool) -> Outcome {
     }
 }
 
-/// `head` closes the pipe after the first line, and `vibe` fails on the next
-/// write. The exit code differs: the port exits 1, the reference dies in an
-/// uncaught `BrokenPipeError` and exits 120, which is left to a decision
-/// rather than encoded here.
 fn stdout_closed(ctx: &mut Ctx) -> Outcome {
     let world = ctx.world()?;
     world.platform().replies([
@@ -352,7 +330,6 @@ fn stdout_closed(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// Argument errors and the error line argparse words for each.
 const ARGUMENT_ERRORS: [(&str, &str, &str); 8] = [
     (
         "an_unknown_flag",
@@ -428,8 +405,6 @@ fn looping(world: &World) {
     );
 }
 
-/// The Unified Harness ends the run quietly at the limit; the legacy loop
-/// reports it and exits 1.
 fn max_turns(ctx: &mut Ctx, legacy: bool) -> Outcome {
     let world = ctx.world()?;
     looping(&world);
@@ -451,8 +426,6 @@ fn max_turns(ctx: &mut Ctx, legacy: bool) -> Outcome {
     chat_count(&world, 2).map(drop)
 }
 
-/// shared_with_reference: neither implementation enforces `--max-tokens` or
-/// `--max-price` on the Unified Harness (PRD shared-defect list).
 fn unenforced_budget(ctx: &mut Ctx, budget: &[&str]) -> Outcome {
     let world = ctx.world()?;
     world.platform().replies(
@@ -471,8 +444,6 @@ fn unenforced_budget(ctx: &mut Ctx, budget: &[&str]) -> Outcome {
     chat_count(&world, 4).map(drop)
 }
 
-/// `-c` only sees sessions of the harness it runs on; `--resume <id>` finds a
-/// session whichever harness saved it.
 fn cross_harness(ctx: &mut Ctx, legacy_first: bool, by_id: bool) -> Outcome {
     let world = ctx.world()?;
     world
@@ -512,9 +483,6 @@ fn cross_harness(ctx: &mut Ctx, legacy_first: bool, by_id: bool) -> Outcome {
     )
 }
 
-/// One normalized line per entry of `root`: mode, kind, and path, with
-/// content hashes, their shard directories, ids, and session stamps
-/// replaced, and the files inside a stored plugin package left out.
 fn listing(root: &Path) -> Vec<String> {
     fn walk(root: &Path, directory: &Path, into: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(directory) else {
@@ -589,8 +557,6 @@ fn normalize(path: &str) -> String {
         .join("/")
 }
 
-/// The normalized vibe home the reference leaves after one `vibe -p` run with
-/// one tool call, measured on 2026-10-28.
 const REFERENCE_HOME: &[&str] = &[
     "644 f config.toml",
     "700 d logs",

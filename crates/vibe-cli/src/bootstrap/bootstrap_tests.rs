@@ -1,15 +1,7 @@
-//! The two launches, told apart by what they put on the session options.
-
 use std::path::Path;
 
 use super::{Budgets, Launch, session_options};
 
-/// An interactive launch declares nothing headless and withholds nothing.
-///
-/// It is the only other caller of this constructor
-/// (`crates/vibe-cli/src/tui/session.rs:58`), so what it passes decides what
-/// an interactive session opens with. The reference sets neither on that
-/// branch (`vibe/cli/cli.py:209-272`).
 #[test]
 fn an_interactive_launch_sets_neither_the_flag_nor_the_two_names() {
     let mut arguments = crate::arguments_for_test();
@@ -27,8 +19,6 @@ fn an_interactive_launch_sets_neither_the_flag_nor_the_two_names() {
     assert_eq!(options.disabled_tools, ["shell"]);
 }
 
-/// A programmatic launch appends the two names to what the user wrote, and
-/// appends neither twice.
 #[test]
 fn a_programmatic_launch_appends_the_two_names_once_each() {
     let mut arguments = crate::arguments_for_test();
@@ -50,9 +40,6 @@ fn a_programmatic_launch_appends_the_two_names_once_each() {
     );
 }
 
-/// The budgets are programmatic options: an interactive launch drops them, as
-/// the reference's interactive session options name none
-/// (`vibe/cli/cli.py:271-279`).
 #[test]
 fn only_a_programmatic_launch_carries_the_budgets() {
     let mut arguments = crate::arguments_for_test();
@@ -89,9 +76,6 @@ fn only_a_programmatic_launch_carries_the_budgets() {
     );
 }
 
-/// The reference compares each budget as given: a turn budget at or below zero
-/// stops before the first turn, and so does a token or price budget below zero,
-/// which is already exceeded (`vibe/core/middleware.py:48-96`).
 #[test]
 fn the_budgets_keep_their_sign_as_the_reference_compares_them() {
     let budgets = |turns, tokens, price| {
@@ -101,8 +85,6 @@ fn the_budgets_keep_their_sign_as_the_reference_compares_them() {
         arguments.max_price = price;
         Budgets::of(&arguments)
     };
-    // A budget below zero is one the session spent before it starts, which
-    // the middleware answers with its own limit rather than the turn budget.
     assert_eq!(budgets(Some(-5), None, None).max_turns, Some(-5));
     let tokens = budgets(Some(7), Some(-1), None);
     assert_eq!((tokens.max_turns, tokens.max_tokens), (Some(7), Some(-1)));
@@ -116,8 +98,6 @@ fn the_budgets_keep_their_sign_as_the_reference_compares_them() {
         (zero.max_turns, zero.max_tokens, zero.max_price_micros),
         (None, Some(0), Some(0))
     );
-    // A price that is not a number never compares greater; an infinite one
-    // saturates into the value that means no budget.
     assert_eq!(budgets(None, None, Some(f64::NAN)).max_price_micros, None);
     assert_eq!(
         budgets(None, None, Some(f64::INFINITY)).max_price_micros,

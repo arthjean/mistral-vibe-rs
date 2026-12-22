@@ -1,12 +1,3 @@
-//! Rendering for the onboarding screens.
-//!
-//! The observation trace, not the rendered cells, is the parity surface, so
-//! this module aims for the reference's structure: a progressively typed
-//! welcome line with an indexed gradient highlight, a wrapping theme picker
-//! with three fade levels and a clamped preview, two-option card screens, a
-//! validated domain input, a three-step sign-in progress, and a masked key
-//! input. Every sentence is this port's own.
-
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -30,16 +21,12 @@ fn welcome_text_chars() -> usize {
         + WELCOME_SUFFIX.chars().count()
 }
 
-/// The animation clock the driver ticks every 40 ms: one welcome character
-/// per tick, and a gradient step every other tick.
 #[derive(Debug, Default)]
 pub struct Animation {
     tick: usize,
 }
 
 impl Animation {
-    /// Advances one tick; answers whether the welcome text has fully typed,
-    /// which is when the advance action arms.
     pub fn advance(&mut self) -> bool {
         self.tick = self.tick.saturating_add(1);
         self.tick >= welcome_text_chars()
@@ -59,15 +46,10 @@ fn hex_color(hex: &str) -> Color {
     Color::Rgb(parse(1..3), parse(3..5), parse(5..7))
 }
 
-/// The whole-frame style the selected theme's polarity implies, so a
-/// selection applies to the surrounding screen and not only the preview.
 fn polarity_style(model: &OnboardingModel) -> Style {
     themes::polarity_style(model.selected_theme())
 }
 
-/// Whether the current screen carries an animation a tick must repaint: the
-/// welcome typing and gradient, and the confirm step's animated waiting
-/// detail on the sign-in screen.
 pub fn animates(model: &OnboardingModel) -> bool {
     match model.current_screen() {
         ScreenId::Welcome => true,
@@ -216,8 +198,6 @@ fn draw_theme_selection(frame: &mut Frame<'_>, area: Rect, model: &OnboardingMod
     frame.render_widget(preview, preview_area);
 }
 
-/// A two-option card screen: the shared body of the method and target
-/// screens.
 #[allow(clippy::too_many_arguments)]
 fn draw_option_screen(
     frame: &mut Frame<'_>,
@@ -560,8 +540,6 @@ fn draw_api_key(frame: &mut Frame<'_>, area: Rect, model: &OnboardingModel) {
         .and_then(toml::Value::as_str)
         .unwrap_or("provider")
         .to_owned();
-    // The console link belongs to the shipped provider; another entry names
-    // its own console outside this build's knowledge.
     let help_url = (provider_name == "mistral").then(|| {
         format!(
             "{}/code/extensions?focus=key",

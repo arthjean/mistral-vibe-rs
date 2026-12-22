@@ -1,11 +1,8 @@
-//! `/loop`: scheduling, listing and cancelling the session's loops.
-
 use super::{CommandBackend, Effect, ScheduledLoop};
 
 const LOOP_USAGE: &str =
     "Usage:\n  /loop <interval> <prompt>\n  /loop list\n  /loop cancel <id|all>\n";
 
-/// Reference `_format_duration`: every nonzero unit, or only the largest.
 pub(super) fn format_duration(mut seconds: u64, short: bool) -> String {
     let mut parts = Vec::new();
     for (unit_seconds, suffix) in [(86_400, "d"), (3_600, "h"), (60, "m"), (1, "s")] {
@@ -25,7 +22,6 @@ pub(super) fn format_duration(mut seconds: u64, short: bool) -> String {
     }
 }
 
-/// Reference `_format_loop_list`.
 pub(in crate::tui) fn format_loop_list(loops: &[ScheduledLoop], now: f64) -> String {
     if loops.is_empty() {
         return "No scheduled loops.".to_owned();
@@ -35,7 +31,6 @@ pub(in crate::tui) fn format_loop_list(loops: &[ScheduledLoop], now: f64) -> Str
         "|--------|------|-------|----|".to_owned(),
     ];
     for scheduled in loops {
-        // Python's `int` truncates toward zero before `max(0, ...)` clamps.
         let remaining = (scheduled.next_fire_at - now).trunc().max(0.0) as u64;
         let prompt = scheduled.prompt.replace('|', "\\|").replace('\n', " ");
         rows.push(format!(
@@ -48,7 +43,6 @@ pub(in crate::tui) fn format_loop_list(loops: &[ScheduledLoop], now: f64) -> Str
     rows.join("\n")
 }
 
-/// Reference `ScheduledLoopCommands.handle_command`.
 pub(super) async fn handle<B: CommandBackend>(arguments: &str, backend: &mut B) {
     let arguments = arguments.trim();
     let outcome = loop_outcome(arguments, backend).await;

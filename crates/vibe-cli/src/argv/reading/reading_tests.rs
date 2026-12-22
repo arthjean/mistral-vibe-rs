@@ -1,5 +1,3 @@
-//! The rewrite argparse's reading makes of a vector, token by token.
-
 use std::ffi::OsString;
 
 use clap::CommandFactory;
@@ -35,8 +33,6 @@ fn an_unambiguous_prefix_is_spelled_out() {
     assert_eq!(rewrite(&["--yo"]).0, ["--auto-approve"]);
 }
 
-/// An argument only this port declares answers to its exact spelling, so it
-/// never makes a reference abbreviation ambiguous and is never reached by one.
 #[test]
 fn a_port_only_argument_takes_no_abbreviation() {
     assert_eq!(rewrite(&["--mod", "x"]).0, ["--mod", "--", "x"]);

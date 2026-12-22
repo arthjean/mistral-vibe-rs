@@ -1,17 +1,3 @@
-//! The TUI driven through a Windows pseudoconsole.
-//!
-//! What is written here reaches the TUI as a terminal's input does on Windows:
-//! the console host turns the VT it receives into the key events crossterm
-//! reads with `ReadConsoleInput`, one per character, which is how Windows
-//! Terminal and conhost deliver a paste. A whole key event, modifiers included,
-//! travels as a win32-input-mode sequence (`ESC [ Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`),
-//! the encoding `portable-pty` opens the console with, which is how AltGr
-//! reaches the TUI from a French AZERTY keyboard.
-//!
-//! The composer is read back through the external editor: `VISUAL` names a
-//! batch fixture that copies the file it is handed beside itself, so each test
-//! asserts the exact text the composer held.
-
 #![cfg(windows)]
 #![allow(
     clippy::expect_used,
@@ -31,17 +17,11 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 
 const STEP: Duration = Duration::from_secs(30);
 
-/// One console at a time: these tests type at a person's pace and time a
-/// paste, which a TUI stalled by its neighbors would not see as a person
-/// sees it. nextest runs them alone for the same reason.
 static ONE_CONSOLE: Mutex<()> = Mutex::new(());
 
-/// `LEFT_CTRL_PRESSED`, and AltGr as Windows reports it: `RIGHT_ALT_PRESSED`
-/// with `LEFT_CTRL_PRESSED`.
 const LEFT_CTRL: u32 = 0x0008;
 const ALTGR: u32 = 0x0001 | LEFT_CTRL;
 
-/// One key pressed and released, as a win32-input-mode terminal sends it.
 fn win32_key(virtual_key: u32, scan_code: u32, character: char, state: u32) -> Vec<u8> {
     let unicode = u32::from(character);
     format!(
@@ -50,12 +30,10 @@ fn win32_key(virtual_key: u32, scan_code: u32, character: char, state: u32) -> V
     .into_bytes()
 }
 
-/// `Ctrl+G`, the external editor chord.
 fn ctrl_g() -> Vec<u8> {
     win32_key(0x47, 0x22, '\u{7}', LEFT_CTRL)
 }
 
-/// The text a transcript painted, escape sequences removed.
 fn printable(transcript: &[u8]) -> String {
     let text = String::from_utf8_lossy(transcript);
     let mut out = String::new();
@@ -86,8 +64,6 @@ fn printable(transcript: &[u8]) -> String {
     out
 }
 
-/// A batch editor that copies the prompt it is handed to `captured.md` and its
-/// first argument to `argument.txt`, both beside itself.
 fn capturing_editor(directory: &Path) -> PathBuf {
     let script = directory.join("capture editor.cmd");
     std::fs::write(
@@ -112,8 +88,6 @@ struct Console {
 }
 
 impl Console {
-    /// Starts `vibe` in `directory/workspace` with its home in
-    /// `directory/home` and `VISUAL` set to `visual`.
     fn start(directory: &Path, visual: &str) -> Self {
         let alone = ONE_CONSOLE.lock().unwrap_or_else(PoisonError::into_inner);
         let workspace = directory.join("workspace");
@@ -141,7 +115,6 @@ impl Console {
         command.env("HOME", &home);
         command.env("VIBE_HOME", home.join(".vibe"));
         command.env("MISTRAL_API_KEY", "fixture");
-        // Update discovery must never leave the machine during tests.
         command.env("VIBE_UPDATE_BASE_URL", "http://127.0.0.1:9/v1");
         command.env("NO_COLOR", "1");
         command.env("VISUAL", visual);
@@ -181,7 +154,6 @@ impl Console {
         self.writer.flush().expect("console input flushes");
     }
 
-    /// Types `text` one key at a time, slower than any burst.
     fn type_slowly(&mut self, text: &str) {
         for character in text.chars() {
             let mut encoded = [0_u8; 4];
@@ -190,7 +162,6 @@ impl Console {
         }
     }
 
-    /// Waits until the painted text holds `pattern`.
     fn wait_for(&mut self, pattern: &str) {
         let deadline = Instant::now() + STEP;
         while !printable(&self.transcript).contains(pattern) {
@@ -205,7 +176,6 @@ impl Console {
         }
     }
 
-    /// Opens the external editor and answers the prompt it was handed.
     fn composer_text(&mut self) -> String {
         let captured = self.directory.join("captured.md");
         let _ = std::fs::remove_file(&captured);
@@ -234,8 +204,6 @@ impl Drop for Console {
             let _ = vibe_core::pty::kill_tree(pid);
         }
         let _ = self.child.wait();
-        // Closing the pseudoconsole blocks until its host is gone, so it never
-        // runs on the thread that has to report the result.
         if let Some(master) = self.master.take() {
             std::thread::spawn(move || drop(master));
         }
@@ -275,7 +243,6 @@ fn an_editor_that_cannot_start_is_named_on_screen() {
 fn altgr_zero_on_azerty_types_an_at_sign_that_opens_mention_completion() {
     let (_directory, mut console) = session(quoted_editor);
     std::fs::write(console.workspace().join("alpha-marker.txt"), "").expect("mention target");
-    // French AZERTY: AltGr+0 is `@` (`VK_0`, scan code 0x0B).
     console.write(&win32_key(0x30, 0x0B, '@', ALTGR));
     console.wait_for("alpha-marker.txt");
     assert_eq!(console.composer_text(), "@");
@@ -285,7 +252,6 @@ fn altgr_zero_on_azerty_types_an_at_sign_that_opens_mention_completion() {
 fn a_ctrl_alt_letter_is_not_typed() {
     let (_directory, mut console) = session(quoted_editor);
     console.type_slowly("x");
-    // `Ctrl+Alt+Q` on a US layout reports its own letter.
     console.write(&win32_key(0x51, 0x10, 'q', ALTGR));
     assert_eq!(console.composer_text(), "x");
 }
@@ -308,13 +274,6 @@ fn a_ten_thousand_character_paste_lands_whole() {
     assert_eq!(console.composer_text(), pasted);
 }
 
-/// crossterm reads the console one record per call, about 75 us each under
-/// ConPTY, so the 20,000 records of this paste take 1.5 s at best.
-///
-/// US-019 holds the paste to 2 s on a workstation. A hosted runner's console
-/// round trips are slower, about 2.3 s for the paste alone on windows-2022, so
-/// there (`CI` set) the bound is 4 s: still far below what a cost growing with
-/// the paste's length would take.
 #[test]
 fn a_ten_thousand_character_paste_lands_within_its_latency_bound() {
     let bound = if std::env::var_os("CI").is_some() {
@@ -346,8 +305,6 @@ fn tab_and_escape_inside_a_paste_neither_complete_nor_cancel() {
 #[test]
 fn a_bracketed_paste_of_line_feeds_keeps_its_lines() {
     let (_directory, mut console) = session(quoted_editor);
-    // Paneflow pastes line feeds where Windows Terminal pastes carriage
-    // returns, and frames them as a bracketed paste.
     console.write(b"\x1b[200~first\nsecond\nthird\x1b[201~");
     assert_eq!(console.composer_text(), "first\nsecond\nthird");
 }
@@ -356,7 +313,6 @@ fn a_bracketed_paste_of_line_feeds_keeps_its_lines() {
 fn a_paste_ending_with_a_newline_keeps_it() {
     let (_directory, mut console) = session(quoted_editor);
     console.write(b"first\rsecond\r");
-    // The editor trims what it hands back, never what it is handed.
     assert_eq!(console.composer_text(), "first\nsecond\n");
 }
 
@@ -370,18 +326,12 @@ fn typing_with_pauses_and_enter_submits_the_prompt() {
 
 #[test]
 fn a_character_outside_the_basic_plane_reaches_the_composer() {
-    // The console host delivers U+1F642 as two key events, one per UTF-16
-    // surrogate, each pressed and released.
     let text = "\u{e9} \u{fc} \u{6f22}\u{5b57} \u{1f642}";
     let (_directory, mut console) = session(quoted_editor);
     console.write(text.as_bytes());
     assert_eq!(console.composer_text(), text);
 }
 
-/// Windows Terminal sends a character outside the basic plane, typed or picked
-/// from the emoji panel, as one win32-input-mode key per UTF-16 surrogate,
-/// each pressed then released. crossterm 0.29 pairs the release of the first
-/// half with its press and drops both (crossterm-rs/crossterm#1073).
 #[test]
 #[cfg_attr(
     windows,

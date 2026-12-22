@@ -1,16 +1,3 @@
-//! The two shipped shell surfaces, exercised as scripts rather than as text.
-//!
-//! `scripts/ci/package-release.sh` and `scripts/install.sh` are what a user and
-//! a release actually run, and neither was reachable from `cargo test`. The
-//! aggregate checksum manifest, the release-base override and the scheme
-//! allowlist are therefore driven here through the real scripts, with the
-//! packaging output feeding the installer exactly as a published release does.
-//!
-//! The file compiles to no test on Windows: both scripts are POSIX shell, run
-//! through `sh` and `bash` with `#!/bin/sh` fixtures. The Windows installer,
-//! `scripts/install.ps1`, is covered by `scripts/ci/verify-install-ps1.ps1`,
-//! which the CI workflow runs.
-
 #![cfg(unix)]
 #![allow(
     clippy::expect_used,
@@ -23,12 +10,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// The version the fixtures package under. Deliberately not the workspace
-/// version: nothing in this file should start passing because a bump happened.
 const FIXTURE_VERSION: &str = "9.9.9";
 
-/// The targets every fixture release carries, so the installer's lookup runs
-/// against a manifest holding more than its own line.
 const FIXTURE_TARGETS: [&str; 3] = ["linux-x86_64", "linux-aarch64", "windows-x86_64"];
 
 fn repo_root() -> PathBuf {
@@ -39,8 +22,6 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// The archive name `scripts/install.sh` resolves on this machine, or [`None`]
-/// when the platform has no published artifact.
 fn host_target() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Some("linux-x86_64"),
@@ -56,13 +37,9 @@ fn write_executable(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("a fixture is executable");
 }
 
-/// Stand-in release binaries. `install.sh` runs both at the end of a successful
-/// install, so they answer `--version` and `--help` and nothing else.
 fn fixture_binaries(directory: &Path) -> PathBuf {
     let binaries = directory.join("binaries");
     fs::create_dir_all(&binaries).expect("a fixture binary directory");
-    // The Windows leg reads `.exe` names, so both spellings exist and the fixture
-    // covers every target the release publishes.
     for name in ["vibe", "vibe-acp", "vibe.exe", "vibe-acp.exe"] {
         write_executable(
             &binaries.join(name),
@@ -72,10 +49,6 @@ fn fixture_binaries(directory: &Path) -> PathBuf {
     binaries
 }
 
-/// A `curl` that records its invocation and fails. `install.sh` requires curl to
-/// be resolvable before it does anything, so a shim proves the difference
-/// between "present" and "used": any test that succeeds with this on `PATH`
-/// made no network request.
 fn curl_shim(directory: &Path) -> (PathBuf, PathBuf) {
     let shim_directory = directory.join("shim");
     fs::create_dir_all(&shim_directory).expect("a shim directory");
@@ -116,7 +89,6 @@ fn assert_packaged(output: &Output, target: &str) {
     );
 }
 
-/// Every `(digest, archive)` pair the aggregate manifest holds, in file order.
 fn manifest_entries(output_directory: &Path) -> Vec<(String, String)> {
     let manifest =
         fs::read_to_string(output_directory.join("SHA256SUMS")).expect("an aggregate manifest");
@@ -136,8 +108,6 @@ fn manifest_entries(output_directory: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A release directory holding every fixture target plus the host's, packaged by
-/// the real script.
 fn fixture_release(directory: &Path) -> (PathBuf, &'static str) {
     let host = host_target().expect("this platform has a published artifact");
     let binaries = fixture_binaries(directory);

@@ -1,16 +1,9 @@
-//! US-018: MCP servers over stdio and streamable HTTP under `vibe -p`: their
-//! tools through `run_typescript` on the default harness and as functions on
-//! the legacy one, each call outcome, each server setting, and `vibe mcp`.
-
 use serde_json::{Value, json};
 use vibe_e2e::{Ctx, Mcp, Outcome, Reply, Scenario, StdioMcp, World, ensure, text_result};
 
 use crate::cli::{edit_config, exits, vibe};
 use crate::tools::{canonical, tool_message, turn_requests};
 
-/// Measured on windows-2022 outside the harness too: `vibe -p` on either
-/// harness never starts a stdio server `config.toml` declares, while the
-/// same server answers `initialize` when started by hand.
 const STDIO_ON_WINDOWS: &str =
     "windows: E2E-D60 `vibe` never starts a stdio MCP server `config.toml` declares (US-034)";
 
@@ -81,8 +74,6 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// A stdio server `e2e` publishing `lookup`, whose output schema types an
-/// `answer` and an optional `score`.
 fn lookup_server(world: &World) -> Outcome<StdioMcp> {
     let script = Mcp::new()
         .tool(json!({
@@ -111,8 +102,6 @@ fn typescript(code: &str) -> Reply {
     Reply::tool_call("run_typescript", json!({ "code": code }))
 }
 
-/// Runs `vibe -p` over `calls` then a final answer, and returns the content of
-/// each tool message in call order.
 fn run(world: &World, calls: Vec<Reply>, extra: &[&str]) -> Outcome<Vec<String>> {
     let count = calls.len();
     world.platform().replies(calls);
@@ -130,7 +119,6 @@ fn run(world: &World, calls: Vec<Reply>, extra: &[&str]) -> Outcome<Vec<String>>
         .collect()
 }
 
-/// `ok <returned value>`, or the error name a `run_typescript` failure carries.
 pub fn outcome(message: &str) -> String {
     message
         .strip_prefix("run_typescript failed: ")
@@ -211,8 +199,6 @@ fn legacy_call(ctx: &mut Ctx, auto: bool) -> Outcome {
     })
 }
 
-/// `(case, calls in order, outcome of each)`, against the HTTP server `web`
-/// whose `tool_timeout_sec` is 1.
 const HTTP_CASES: &[(&str, &[&str], &[&str])] = &[
     ("a_call_that_succeeds", &["ok"], &[r#"ok "web ok""#]),
     (
@@ -387,9 +373,6 @@ fn missing_command(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// `(case, arguments, exit code, servers configured afterward)`, the servers
-/// written as the JSON of `config.toml`'s `mcp_servers` with sorted keys. Each case starts
-/// from a configuration holding the stdio server `kept`.
 const COMMAND_CASES: &[(&str, &[&str], i32, &str)] = &[
     (
         "add_a_stdio_server",

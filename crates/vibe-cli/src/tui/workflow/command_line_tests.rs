@@ -1,12 +1,3 @@
-//! What a submitted command line does, proved from
-//! [`super::run_command`], which every command line the dispatcher routes to a
-//! command reaches, and from [`crate::tui::submission::execute`], which is
-//! where a refused line is answered.
-//!
-//! Reference `_handle_command` echoes the line and reports the registry key
-//! once the command is known to run, and reference
-//! `on_chat_input_container_submitted` refuses before either happens.
-
 use std::path::Path;
 
 use vibe_core::telemetry::TelemetryRecord;
@@ -29,8 +20,6 @@ fn arguments() -> Arguments {
     <Arguments as clap::Parser>::try_parse_from(["vibe"]).expect("interactive arguments")
 }
 
-/// Every command available, which is the context a session with Vibe Code and a
-/// clipboard runs under.
 fn full_context() -> CommandContext {
     CommandContext::new(true, true).with_clipboard_image_supported(true)
 }
@@ -52,8 +41,6 @@ impl Dispatch {
     }
 }
 
-/// One command line through the real entry point, with the runtime slot the
-/// caller owns so a telemetry assertion can read what it was handed.
 async fn dispatch(line: &str, runtime: &mut Option<InteractiveRuntime>) -> Dispatch {
     let arguments = arguments();
     let mut state = TuiState::new("command-line");
@@ -85,14 +72,11 @@ async fn dispatch(line: &str, runtime: &mut Option<InteractiveRuntime>) -> Dispa
     }
 }
 
-/// The same line with no session behind it, which is enough for every
-/// assertion that does not read telemetry.
 async fn dispatch_without_runtime(line: &str) -> Dispatch {
     let mut runtime = None;
     dispatch(line, &mut runtime).await
 }
 
-/// The commands each event names, in the order they were reported.
 fn builtin_commands(records: &[TelemetryRecord]) -> Vec<&str> {
     records
         .iter()
@@ -106,7 +90,6 @@ fn builtin_commands(records: &[TelemetryRecord]) -> Vec<&str> {
         .collect()
 }
 
-/// US-233: the line is echoed above whatever the command itself writes.
 #[tokio::test]
 async fn a_submitted_slash_line_is_echoed_with_its_arguments() {
     let dispatched = dispatch_without_runtime("/mcp add server").await;
@@ -119,8 +102,6 @@ async fn a_submitted_slash_line_is_echoed_with_its_arguments() {
     );
 }
 
-/// US-233: a bare alias is echoed as the key it resolved to, the way reference
-/// `_handle_command` displays `parse_command`'s answer rather than the input.
 #[tokio::test]
 async fn a_bare_alias_is_echoed_as_its_registry_key() {
     let dispatched = dispatch_without_runtime(":q").await;
@@ -129,7 +110,6 @@ async fn a_bare_alias_is_echoed_as_its_registry_key() {
     assert_eq!(dispatched.follow_ups, Some(vec![FollowUp::Exit]));
 }
 
-/// US-233: exactly one leading slash is removed, and nothing is recased.
 #[tokio::test]
 async fn a_slash_line_keeps_the_case_the_operator_typed() {
     let dispatched = dispatch_without_runtime("/HELP").await;
@@ -145,8 +125,6 @@ async fn a_slash_line_keeps_the_case_the_operator_typed() {
     );
 }
 
-/// US-235: a refused line writes nothing to the transcript and goes back to
-/// the composer, and the two refusals tell the operator two different things.
 #[tokio::test]
 async fn a_refused_line_is_restored_with_its_reason() {
     let mut messages = Vec::new();
@@ -209,8 +187,6 @@ async fn a_refused_line_is_restored_with_its_reason() {
     }
 }
 
-/// US-233 and US-234: a line no command claims is left to the prompt path
-/// untouched.
 #[tokio::test]
 async fn a_line_that_parses_to_no_command_echoes_and_reports_nothing() {
     let mut runtime = Some(interactive_test_runtime("no-command"));
@@ -225,7 +201,6 @@ async fn a_line_that_parses_to_no_command_echoes_and_reports_nothing() {
     assert!(builtin_commands(&reported).is_empty());
 }
 
-/// US-234: the event names the registry key, not the alias typed.
 #[tokio::test]
 async fn an_alias_reports_the_key_it_resolved_to() {
     let mut runtime = Some(interactive_test_runtime("alias-key"));
@@ -248,7 +223,6 @@ async fn an_alias_reports_the_key_it_resolved_to() {
     }
 }
 
-/// US-234: `/exit` is reported like every other command, and reported once.
 #[tokio::test]
 async fn the_literal_exit_alias_reports_exactly_one_event() {
     let mut runtime = Some(interactive_test_runtime("exit-event"));
@@ -262,9 +236,6 @@ async fn the_literal_exit_alias_reports_exactly_one_event() {
     assert_eq!(builtin_commands(&reported), vec!["exit"]);
 }
 
-/// US-234: the whole registry, through every alias it publishes, reports the
-/// key that alias belongs to. A command whose alias set grows fails here until
-/// it is dispatched too.
 #[tokio::test]
 async fn every_alias_of_every_command_reports_that_command_key() {
     let mut runtime = Some(interactive_test_runtime("alias-sweep"));
@@ -288,13 +259,8 @@ async fn every_alias_of_every_command_reports_that_command_key() {
     assert!(covered > COMMANDS.len(), "every alias was dispatched");
 }
 
-/// US-233: `/clear` wipes the transcript it was echoed into, so reference
-/// `_clear_history` re-mounts the line afterward, under the registry key. The
-/// alias submitted is gone with everything else the reset took.
 #[tokio::test(flavor = "multi_thread")]
 async fn clearing_the_history_re_mounts_the_command_line_it_erased() {
-    // A clear rotates the stored session, so this one needs a session root it
-    // can actually write, which the default fixture has no home for.
     let temporary = tempfile::tempdir().expect("a temporary vibe home");
     let vibe_home = temporary.path().join("vibe-home");
     std::fs::create_dir_all(&vibe_home).expect("the vibe home is created");
@@ -307,8 +273,6 @@ async fn clearing_the_history_re_mounts_the_command_line_it_erased() {
         true,
     )
     .expect("the workspace service builds");
-    // The clear rotates a stored session, so one has to exist under the id the
-    // runtime attaches to, in the directory the configuration saves under.
     workspace
         .session_store()
         .create(
@@ -337,9 +301,6 @@ async fn clearing_the_history_re_mounts_the_command_line_it_erased() {
     );
 }
 
-/// Reference `on_session_picker_app_session_selected`: the picker closes
-/// before the resume, a refused one is reported with its prefix, and the
-/// resumed transcript ends by naming the session it now shows.
 #[test]
 fn a_picked_session_names_itself_and_a_refused_one_says_it_failed_to_load() {
     let mut runtime = interactive_test_runtime("picker-current");
@@ -366,9 +327,6 @@ fn a_picked_session_names_itself_and_a_refused_one_says_it_failed_to_load() {
     );
 }
 
-/// A runtime over a server whose configuration serves the active model from
-/// a provider whose base carries its own credential, under the harness asked
-/// for.
 fn status_runtime(temporary: &Path, unified: bool) -> InteractiveRuntime {
     let vibe_home = temporary.join("vibe-home");
     std::fs::create_dir_all(&vibe_home).expect("the vibe home is created");
@@ -414,10 +372,6 @@ fn status_message(dispatched: &Dispatch) -> &str {
         .expect("the statistics are shown")
 }
 
-/// Reference `_show_status` with `_provider_auth_section`: a unified session
-/// reads `providerAuth/read` and appends the redacted provider section, its
-/// values escaped for the Markdown they render through; a legacy one, whose
-/// backend declines that read, shows the statistics alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn status_appends_the_provider_section_on_the_unified_mode_only() {
     let temporary = crate::test_root::tempdir().expect("a temporary vibe home");

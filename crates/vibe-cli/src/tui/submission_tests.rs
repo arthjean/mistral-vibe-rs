@@ -17,8 +17,6 @@ fn classification_follows_the_reference_order_on_a_stripped_line() {
         classify("!ls -la", &offered, None),
         Submission::Shell("ls -la".to_owned())
     );
-    // The command is what follows the `!`, spaces included, the way reference
-    // `classify` slices it.
     assert_eq!(
         classify("! ls", &offered, None),
         Submission::Shell(" ls".to_owned())
@@ -45,7 +43,6 @@ fn classification_follows_the_reference_order_on_a_stripped_line() {
             side_channel: false
         }
     );
-    // A slash line that names neither a command nor a skill is a prompt.
     assert_eq!(classify("/unknown", &offered, None), Submission::Prompt);
     assert_eq!(classify("hello", &offered, None), Submission::Prompt);
 }

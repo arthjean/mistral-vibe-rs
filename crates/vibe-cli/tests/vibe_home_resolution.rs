@@ -1,11 +1,3 @@
-//! Where the `vibe` binary keeps its state when it starts.
-//!
-//! The reference reads `VIBE_HOME`, then `.vibe` under `Path.home()`, which on
-//! Windows is `USERPROFILE` (then `HOMEDRIVE` plus `HOMEPATH`) and never `HOME`
-//! (`docs/parity.md`, "Windows observations"). The first thing a launch writes
-//! is its log file, `<vibe home>/logs/vibe.log`, so a launch that fails right
-//! after (a `--workdir` that does not exist) shows where the home resolved.
-
 #![allow(
     clippy::expect_used,
     clippy::panic,

@@ -1,49 +1,30 @@
-//! The keystroke scripts of the black-box TUI families, and the worlds they
-//! run in. Every string a script types, every stand-in answer and every
-//! seeded name is authored here, which is what lets a normalized row that
-//! holds only these keep its text.
-
 use serde_json::json;
 use vibe_e2e::screens::{Script, Step};
 use vibe_e2e::{Key, Outcome, Reply, World};
 
-/// Where a world is prepared before the subject starts: seeded files and the
-/// stand-in's answers.
 pub type Prepare = fn(&World) -> Outcome;
 
-/// One script of a family.
 pub struct Scenario {
-    /// The replay heading the scenario counts under, which keys a line of
-    /// "Measured figures".
     pub heading: &'static str,
     pub script: Script,
     pub prepare: Prepare,
-    /// Why the reference cannot run it hermetically; the port still plays it.
     pub port_only: Option<&'static str>,
 }
 
-/// A family: one committed corpus and the scripts it records.
 pub struct Family {
     pub name: &'static str,
-    /// The corpus, relative to the `vibe-cli` package.
     pub corpus: &'static str,
     pub scenarios: fn() -> Vec<Scenario>,
 }
 
-/// What the composer shows once the client is up, on both subjects.
 pub const READY: &str = "/help";
 
-/// What the reference shows, beside a spinner, until its session can take
-/// input: the masked spinner would make that state look settled.
 pub const BOOTING: &str = "Initializing";
 
-/// The terminal every family starts on.
 pub const SIZE: (u16, u16) = (120, 40);
 
-/// The model alias every world configures, which the client shows.
 const MODEL: &str = "e2e-model";
 
-/// The session title the utility queue answers with.
 const TITLE: &str = "Scripted session";
 
 const ANSWER: &str = "Hello from the stand-in.";
@@ -269,7 +250,6 @@ fn composer() -> Vec<Scenario> {
     ]
 }
 
-/// What the stand-in answers a turn an unknown command may start.
 const PROMPTED_ANSWER: &str = "Answered as a prompt.";
 
 fn prompted(world: &World) -> Outcome {

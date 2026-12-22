@@ -1,8 +1,3 @@
-//! The app server over stdio, composed by the function `vibe` builds its own
-//! with, for the e2e battery (`tasks/prd-e2e-test-battery.md`, US-020). It
-//! takes `vibe`'s arguments, of which the reference's `vibe-app-server`
-//! declares `--legacy-harness` and `--experimental-harness`.
-
 use std::io::Write;
 use std::process::ExitCode;
 

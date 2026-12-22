@@ -2,7 +2,6 @@ use crossterm::event::KeyEventKind;
 
 use super::*;
 
-/// How far apart a console paste delivers its key events.
 const PASTED: Duration = Duration::from_micros(20);
 
 fn press(code: KeyCode) -> Event {
@@ -26,8 +25,6 @@ fn key_of(character: char) -> KeyCode {
     }
 }
 
-/// Types `text` the way conhost pastes it: a press and a release per
-/// character, `spacing` apart. Answers when the last key arrived.
 fn type_text(detector: &mut PasteBurst, text: &str, start: Instant, spacing: Duration) -> Instant {
     let mut now = start;
     for character in text.chars() {
@@ -166,7 +163,6 @@ fn a_paste_read_after_a_slow_repaint_stays_one_paste() {
     let mut detector = PasteBurst::new(true);
     let start = Instant::now();
     let first = type_text(&mut detector, "first half ", start, PASTED);
-    // The session repainted for longer than the silence before it read on.
     let resumed = first + BURST_SILENCE * 3;
     let last = type_text(&mut detector, "second half", resumed, PASTED);
     detector.expire(last + BURST_SILENCE);

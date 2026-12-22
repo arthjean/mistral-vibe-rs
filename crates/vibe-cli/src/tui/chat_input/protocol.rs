@@ -1,10 +1,7 @@
-//! Serializable input protocol shared by deterministic traces and the TUI adapter.
-
 use serde::{Deserialize, Serialize};
 
 use crate::tui::completion::{CompletionRequest, CompletionResolution};
 
-/// Composer input mode, mirroring the reference prefix characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum InputMode {
     #[default]
@@ -46,7 +43,6 @@ pub struct EditorSnapshot {
     pub selection: Option<[usize; 2]>,
 }
 
-/// Normalized key identity shared by the oracle traces and the terminal adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KeyName {
@@ -95,7 +91,6 @@ pub enum Severity {
     Error,
 }
 
-/// Every input the composer can observe, including responses to its effects.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -122,7 +117,6 @@ pub enum InputEvent {
         y: u16,
         #[serde(default)]
         extend_selection: bool,
-        /// When the press happened, which chains it with the ones before.
         #[serde(default)]
         at_ms: u64,
     },
@@ -168,13 +162,10 @@ pub enum InputEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
-    /// Reference `on_transcribe_error`: a transcription that failed, reported
-    /// whatever phase the composer reached in the meantime.
     VoiceError {
         generation: u64,
         message: String,
     },
-    /// Reference `on_transcribe_notice`.
     VoiceNotice {
         generation: u64,
         message: String,
@@ -190,7 +181,6 @@ pub enum InputEvent {
     },
 }
 
-/// Work the composer delegates, and decisions it exposes to the application.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -208,12 +198,8 @@ pub enum InputEffect {
         mode: InputMode,
     },
     HistoryPrevious,
-    /// Up reached the top of the composer while prompts are queued behind a
-    /// running job: the queue takes the key instead of the history.
     QueueSelectionRequested,
     HistoryNext,
-    /// Reference `ChatTextArea.NavigateBelow`: Down on the last line, with no
-    /// history to step through, moves the keyboard below the composer.
     NavigateBelow,
     HistoryReset,
     CompletionReset,
@@ -248,13 +234,10 @@ pub enum InputEffect {
         message: String,
         severity: Severity,
     },
-    /// Reference `InlineNoticeRequested`: a notice beside the loading line
-    /// that clears itself after `timeout_ms`.
     InlineNotice {
         message: String,
         timeout_ms: u64,
     },
-    /// An event the boundary refused; recorded instead of panicking.
     Rejected {
         reason: String,
     },

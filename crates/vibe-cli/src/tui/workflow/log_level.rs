@@ -1,6 +1,3 @@
-//! The log-level picker: its rows, its keys, and the write it makes when
-//! it closes.
-
 use serde_json::json;
 use vibe_core::observability::{LogLevel, LogLevelChain, log_level_chain, set_session_log_level};
 
@@ -17,9 +14,6 @@ pub(super) fn open_log_level_picker(state: &mut TuiState) {
     state.log_level_picker = Some(picker);
 }
 
-/// Reference `_build_row`, as a list: the effective level is marked, and each
-/// row names the badges it carries, the highlighted row naming the one that
-/// `Enter` toggles.
 fn log_level_overlay(picker: &Picker) -> Overlay {
     let effective = picker.effective();
     let items = LogLevel::ALL
@@ -55,7 +49,6 @@ fn log_level_overlay(picker: &Picker) -> Overlay {
     overlay
 }
 
-/// What the picker's keys do, and applying it when it closes.
 pub(in crate::tui) fn handle_log_level_key(
     key: crossterm::event::KeyEvent,
     runtime: &mut Option<InteractiveRuntime>,
@@ -127,8 +120,6 @@ impl LogLevelBackend for LiveLogLevel<'_> {
                 }),
             )
             .map_err(|error| error.to_string())?;
-        // Reference `_on_config_changed`: the written level is the configured
-        // tier from now on.
         vibe_core::observability::set_config_log_level(level);
         Ok(())
     }

@@ -24,9 +24,6 @@ pub fn resolve_workspace_trust(
             .as_deref()
             .unwrap_or_else(|| Path::new(".")),
     );
-    // `--setup` no longer suppresses the dialog: the reference decides trust
-    // through the pre-session dialog, and the onboarding flow never asks, so
-    // an undecided workspace is prompted even when setup was requested.
     if arguments.check_upgrade || arguments.trust {
         return Ok(TrustResolution {
             trusted: arguments.trust,
@@ -118,8 +115,6 @@ mod tests {
         let workspace = tempfile::tempdir().expect("temporary workspace");
         let canonical =
             vibe_core::platform::canonicalize(workspace.path()).expect("canonical workspace");
-        // The settings record the form a user types, never a Windows verbatim
-        // path.
         let canonical = canonical.to_string_lossy();
         let canonical = std::path::Path::new(canonical.strip_prefix(r"\\?\").unwrap_or(&canonical));
         let vibe_home = home.path().join(".vibe");
@@ -142,8 +137,6 @@ mod tests {
         let host = super::super::startup_host(&arguments, workspace.path());
         let resolution =
             resolve_workspace_trust(&mut arguments, &host).expect("trust resolution runs");
-        // Before EP-055 the `--setup` flag returned early with `trusted:
-        // false`; the decided workspace must now resolve without a dialog.
         assert!(resolution.trusted);
         assert!(!resolution.cancelled);
         assert!(arguments.trust);

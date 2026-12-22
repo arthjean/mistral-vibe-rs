@@ -1,9 +1,3 @@
-//! Opening an interactive session: the preferences a launch resolves, the
-//! services it wires together, and the banner counts the first frame reports.
-//!
-//! [`super::run_interactive`] owns the event loop; everything it needs to exist
-//! before the first frame is built here.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -34,9 +28,6 @@ pub(super) fn start_runtime(
 ) -> Result<InteractiveRuntime, CliError> {
     let telemetry =
         crate::telemetry_observer_for(arguments, &workspace, crate::tui_launch_context())?;
-    // Reference `_build_session_config` applies the rollout cached for this
-    // user before anything reads the configuration, so the banner, the model
-    // and the mode below already see a cached routing or prompt variant.
     let experiments = Arc::new(
         SessionExperiments::new(
             &workspace,
@@ -85,9 +76,6 @@ pub(super) fn start_runtime(
         )
     };
     let session_id = match service.start_session(&options(arguments)) {
-        // Reference `_auto_resume_on_startup`: the session is open before
-        // `--continue` resolves, and finding nothing to continue keeps it.
-        // The caller reads the cleared flag as that miss.
         Err(vibe_app_server::client::ClientError::Protocol(
             vibe_app_server::client::ProtocolErrorCode::NotFound,
             message,
@@ -99,10 +87,6 @@ pub(super) fn start_runtime(
     };
     let session_init_duration_ms =
         u64::try_from(session_start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    // Reference `start_initialize_experiments`: the lookup is detached the
-    // moment the session exists, so nothing between here and the first frame
-    // waits on a rollout service. A resumed or forked session first takes
-    // back the variants its metadata carries.
     experiments.start(&session_id);
     let awaiting_model = experiments.awaits_model();
     experiments.follow_resets(
@@ -111,10 +95,6 @@ pub(super) fn start_runtime(
         working_directory,
         arguments.trust,
     );
-    // The audio surface is resolved from the configuration this session
-    // publishes, not from the LLM endpoint: the transcription model, its wire
-    // values, the provider's endpoint and the variable its credential is read
-    // from all come from the same view a settings screen renders.
     let published_config =
         super::runtime::published_config_view(&mut service, &session_id).unwrap_or(Value::Null);
     let voice_enabled = published_config
@@ -122,8 +102,6 @@ pub(super) fn start_runtime(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let vibe_home = startup::vibe_home_directory(arguments, working_directory);
-    // Reference `build_audio_request_metadata`: both audio directions report
-    // the session they serve, which a resume replaces.
     let audio_session_id = Arc::new(std::sync::Mutex::new(session_id.clone()));
     let audio_metadata = audio_metadata(&audio_session_id);
     let credentials = audio_credentials(&vibe_home);
@@ -133,9 +111,6 @@ pub(super) fn start_runtime(
         Arc::clone(&audio_metadata),
         voice_enabled,
     );
-    // Reference `_make_tts_client`: the read-aloud client comes from the same
-    // view, and a configuration it cannot be built from leaves the narrator
-    // silent rather than failing the session.
     let speech = SpeechManager::production(&published_config, credentials, audio_metadata);
     let session = service.session(&session_id)?;
     let agent_name = session
@@ -165,9 +140,6 @@ pub(super) fn start_runtime(
         safety,
         banner,
         context_tokens: 0,
-        // The budgets are programmatic-mode options: an interactive session
-        // carries none of them (`vibe/cli/cli.py:271-279`), so `--max-tokens`
-        // does not size the meter either.
         context_window: DEFAULT_CONTEXT_WINDOW,
         auto_approve: session.intent.auto_approve,
         registry_skills_enabled: preferences.registry_skills_enabled,
@@ -195,9 +167,6 @@ pub(super) fn start_runtime(
     })
 }
 
-/// Reference `emit_new_session_telemetry` and `emit_ready_telemetry`, which the
-/// agent loop raises together once initialization settles: the session census
-/// first, then how long reaching it took.
 struct StartupPreferences {
     model: String,
     image_models: ImageModels,
@@ -210,8 +179,6 @@ fn startup_preferences(
     arguments: &Arguments,
     workspace: &WorkspaceService,
 ) -> Result<StartupPreferences, CliError> {
-    // One load answers both: the document the rest of this reads, and the alias
-    // the sentinel resolves to, which is never the raw `active_model` value.
     let snapshot = workspace
         .layered_config()
         .load()
@@ -225,8 +192,6 @@ fn startup_preferences(
     };
     let mut image_models = ImageModels::default();
     image_models.insert(DEFAULT_MODEL, true);
-    // Models are keyed by alias in the effective configuration; the entry still
-    // carries its own name, which a provider request is sent under.
     if let Some(models) = config
         .and_then(|config| config.get("models"))
         .and_then(Value::as_object)
@@ -269,8 +234,6 @@ fn startup_preferences(
     })
 }
 
-/// Reference `action_suspend_with_message`: restore the terminal, print the
-/// resume hint, stop, and repaint on return. Unsupported platforms do nothing.
 pub(super) fn runtime_skills(workspace: &WorkspaceService) -> BTreeMap<String, RuntimeSkill> {
     workspace
         .dispatch("skills/list", &BTreeMap::new())
@@ -315,9 +278,6 @@ pub(super) fn banner_metrics_from_workspace(
 ) -> BannerMetrics {
     let mut banner = BannerMetrics::default();
     if let Ok(dispatch) = workspace.dispatch("skills/list", &BTreeMap::new()) {
-        // The banner reports the skills the operator added, so the two seeded
-        // builtins are excluded the way the reference's `custom_skills_count`
-        // excludes them.
         banner.skills_count = dispatch
             .result
             .get("skills")
@@ -355,8 +315,6 @@ pub(super) async fn refresh_server_banner_metrics(
         .await
         && let Ok(sources) = McpSource::published(&map_value(dispatch.result))
     {
-        // The published list carries the connectors too, and the banner counts
-        // them on their own line.
         let servers = sources
             .iter()
             .filter(|source| source.kind == IntegrationKind::McpServer)
@@ -394,9 +352,6 @@ fn json_usize(value: Option<&Value>) -> usize {
 mod tests {
     use super::*;
 
-    /// The shipped defaults reach the terminal client: with no configuration
-    /// file at all, the session opens on the default model, knows that model
-    /// takes images, and reads the hosted-surface flag from the same document.
     #[test]
     fn startup_preferences_read_the_shipped_default_configuration() {
         let temporary = tempfile::tempdir().expect("temporary home");
@@ -426,9 +381,6 @@ mod tests {
         assert_eq!(preferences.reasoning_effort, None);
     }
 
-    /// US-169: the composer's skill map is built from `skills/list` and keeps
-    /// only user-invocable entries, so `/vibe` resolves no skill and stays an
-    /// ordinary prompt while `/skill-creator` is invocable.
     #[test]
     fn a_model_only_builtin_is_not_invocable_from_the_composer() {
         let temporary = tempfile::tempdir().expect("temporary home");
@@ -449,11 +401,6 @@ mod tests {
         );
     }
 
-    /// US-171: the banner counts the skills the operator added, read through
-    /// the same `banner_metrics_from_workspace` the startup path calls. The two
-    /// seeded builtins never count, the user's own skills do, and one withheld
-    /// by `disabled_skills` drops out because the count reads the filtered
-    /// catalog rather than the walked one.
     #[test]
     fn the_banner_counts_custom_skills_only() {
         let temporary = tempfile::tempdir().expect("temporary home");

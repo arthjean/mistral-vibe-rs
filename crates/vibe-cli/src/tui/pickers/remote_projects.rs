@@ -17,8 +17,6 @@ pub fn teleport_push_overlay(event: &Value) -> Option<Overlay> {
         .get("branchNotPushed")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    // Reference `VibeApp._ask_push_approval`: one question under a `Push`
-    // header with two choices and no free-text answer.
     let question = if branch {
         "The remote has no copy of your branch. Push to continue?".to_owned()
     } else {
@@ -196,8 +194,6 @@ pub fn remote_projects_overlay(view: &Value) -> Overlay {
         })
         .unwrap_or("main")
         .to_owned();
-    // The reference separates the project list from the actions with two blank
-    // rows and an `Actions` heading (`picker.py:_option_list_items`).
     items.push(OverlayItem::new("gap:actions:1", "", "", true));
     items.push(OverlayItem::new("gap:actions:2", "", "", true));
     items.push(OverlayItem::new("heading:actions", "Actions", "", true));
@@ -227,19 +223,12 @@ pub fn remote_projects_overlay(view: &Value) -> Overlay {
         );
     }
     let mut overlay = Overlay::new(OverlayKind::RemoteProjects, PICKER_TITLE, items);
-    // Reference `VibeCodeProjectPickerApp`: a saved link that stopped matching
-    // is cleared without a word, and the picker keeps its repository line.
     overlay.notice = Some(format!("Repository: {}", repository_label(repo_url)));
     overlay
 }
 
-/// `app.py:2992` mounts the reference picker under this title, whether or not
-/// the selection feeds Teleport.
 const PICKER_TITLE: &str = "Vibe Code project";
 
-/// Mirrors `vibe/utils/repository.repo_url_label`: an SSH remote collapses to
-/// `host/path`, a URL keeps its authority and path, and `.git` is dropped. Case
-/// is preserved, unlike `normalize_repo_url`.
 fn repository_label(repo_url: &str) -> String {
     let value = repo_url.trim().trim_end_matches('/');
     let label = value

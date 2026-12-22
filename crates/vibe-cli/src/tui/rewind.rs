@@ -1,23 +1,12 @@
-//! The rewind panel: which earlier message to go back to, what to do with the
-//! files, and whether to stay in the session or fork it.
-//!
-//! Reference `RewindApp` (`vibe/cli/textual_ui/widgets/rewind_app.py`): a
-//! two-step flow, the edit action first and the persistence choice second,
-//! with `Esc` stepping back from the second to the first.
-
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RewindTarget {
-    /// The stable history identity the server resolves the rewind against.
     pub entry_id: String,
     pub message: String,
     pub has_file_changes: bool,
 }
 
-/// One option the panel offers. The first two belong to the action step, the
-/// last two to the persistence step; the names match the reference's choices
-/// so a trace reads the same on both sides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RewindChoice {
     EditAndRestore,
@@ -78,8 +67,6 @@ impl RewindState {
         (self.target.saturating_add(1), self.targets.len())
     }
 
-    /// Whether the panel is asking where the rewind should land rather than
-    /// what it should do to the files.
     #[must_use]
     pub fn choosing_persistence(&self) -> bool {
         self.step == RewindStep::Persistence
@@ -110,19 +97,12 @@ impl RewindState {
         self.error = Some(error.into());
     }
 
-    /// Records whether the selected point would change files.
-    ///
-    /// The panel shows one point at a time, so this is asked per selection
-    /// rather than for the whole list: the answer costs a read of the stored
-    /// session and of every path a restore to that point would touch.
     pub fn set_target_file_changes(&mut self, has_file_changes: bool) {
         if let Some(target) = self.targets.get_mut(self.target) {
             target.has_file_changes = has_file_changes;
         }
     }
 
-    /// Selects the point at `index`, starting over from the action step, which
-    /// is what the reference does whenever the highlighted message changes.
     pub fn select_target(&mut self, index: usize) {
         self.target = index.min(self.targets.len().saturating_sub(1));
         self.reset_to_action_step();
@@ -151,8 +131,6 @@ impl RewindState {
         self.error = None;
     }
 
-    /// Reference `RewindApp._handle_selection`: an action advances to the
-    /// persistence step, and a persistence choice confirms.
     fn choose(&mut self, option: usize) -> RewindEffect {
         let Some(choice) = self.actions().get(option).copied() else {
             return RewindEffect::None;
@@ -180,8 +158,6 @@ impl RewindState {
 pub fn reduce_key(state: &mut RewindState, key: KeyEvent) -> RewindEffect {
     match key.code {
         KeyCode::Char('q') if key.modifiers.is_empty() => RewindEffect::Cancel,
-        // Reference `_handle_rewind_app_escape`: the persistence step goes
-        // back to the action step, and otherwise `Esc` is `←`.
         KeyCode::Esc if key.modifiers.is_empty() && state.choosing_persistence() => {
             state.reset_to_action_step();
             RewindEffect::None

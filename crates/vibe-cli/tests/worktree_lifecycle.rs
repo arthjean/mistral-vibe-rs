@@ -1,10 +1,3 @@
-//! Which stream a launch narrates its worktree on.
-//!
-//! The reference writes both progress lines to standard error and the one
-//! preparation failure to standard output, and the split only exists at the
-//! process boundary: a unit test on the writer cannot tell the two streams
-//! apart. So this drives the `vibe` binary and reads its captured streams.
-
 #![allow(
     clippy::expect_used,
     clippy::panic,
@@ -18,8 +11,6 @@ use std::process::{Command, Output, Stdio};
 mod support;
 use support::FixtureEnvironment;
 
-/// Preparation narrates the requested name, then the resolved path, both on
-/// standard error, leaving standard output for the run's own result.
 #[test]
 fn preparation_narrates_on_standard_error_in_the_reference_order() {
     let Some(root) = scripted_repository() else {
@@ -46,8 +37,6 @@ fn preparation_narrates_on_standard_error_in_the_reference_order() {
     );
 }
 
-/// A preparation that fails reports on standard output and exits 1, which is
-/// the one place the reference leaves standard error.
 #[test]
 fn a_preparation_failure_is_reported_on_standard_output_and_exits_one() {
     let root = support::test_root::tempdir().expect("fixture root");
@@ -73,10 +62,6 @@ fn a_preparation_failure_is_reported_on_standard_output_and_exits_one() {
     );
 }
 
-/// The flag documents itself the way the reference's does: one optional
-/// placeholder called `NAME`, and help covering where the worktree lives, the
-/// branch it checks out with and without a name, the trust it grants, and the
-/// two flags that ignore it.
 #[test]
 fn the_worktree_flag_names_its_placeholder_and_documents_its_effects() {
     let output = Command::new(env!("CARGO_BIN_EXE_vibe"))
@@ -103,8 +88,6 @@ fn the_worktree_flag_names_its_placeholder_and_documents_its_effects() {
     }
 }
 
-/// One `--worktree probe` launch, with the environment reduced to what
-/// preparation reads and no provider credential in reach.
 fn launch(home_root: &Path, workspace: &Path) -> Output {
     let home = home_root.join("home");
     fs::create_dir_all(&home).expect("home directory");
@@ -121,7 +104,6 @@ fn launch(home_root: &Path, workspace: &Path) -> Output {
         .expect("vibe launched")
 }
 
-/// A single-commit repository, or `None` when git cannot build one here.
 fn scripted_repository() -> Option<support::test_root::TestRoot> {
     let root = support::test_root::tempdir().expect("fixture root");
     let repository = root.path().join("repository");

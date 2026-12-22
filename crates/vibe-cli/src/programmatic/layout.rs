@@ -1,16 +1,5 @@
-//! The key order an effect's input and output are dumped in.
-//!
-//! The reference projects a call's arguments and result through one pydantic
-//! model per effect kind (`vibe/app_server/_effect_models.py`), so the keys of
-//! `detail.input` and `state.output` come out in the order those models
-//! declare them. This port carries both documents as JSON values, whose keys
-//! keep the order this port wrote them in, so the programmatic writer puts
-//! them back in the declared order before it prints them. A kind with no
-//! model, and a key a model does not declare, keep the order they arrived in.
-
 use serde_json::{Map, Value};
 
-/// One model's keys, and the models of the lists it holds.
 struct Model {
     keys: &'static [&'static str],
     lists: &'static [(&'static str, &'static Model)],
@@ -28,7 +17,6 @@ const QUESTION: Model = Model {
 };
 const EDIT_CHANGE: Model = flat(&["oldString", "newString", "replaceAll"]);
 
-/// Reference `*EffectInput`, by the kind's wire name.
 fn input_model(kind: &str) -> Option<&'static Model> {
     const SHELL: Model = flat(&["command"]);
     const FILE_EDIT: Model = Model {
@@ -74,7 +62,6 @@ fn input_model(kind: &str) -> Option<&'static Model> {
     })
 }
 
-/// Reference `*EffectOutput`, by the kind's wire name.
 fn output_model(kind: &str) -> Option<&'static Model> {
     const SHELL: Model = flat(&["stdout", "stderr", "output", "truncated"]);
     const OCCURRENCE: Model = flat(&["startLine", "oldText", "newText"]);
@@ -131,8 +118,6 @@ fn output_model(kind: &str) -> Option<&'static Model> {
     })
 }
 
-/// Puts an entry's effect documents in their declared order: an effect's own
-/// input and output, and the input of the effect an approval gates.
 pub(super) fn arrange(entry: &mut Value) {
     let Some(entry_type) = entry.get("type").and_then(Value::as_str) else {
         return;
@@ -190,8 +175,6 @@ fn apply(value: &mut Value, model: &Model) {
     let Value::Object(fields) = value else {
         return;
     };
-    // A key the model does not declare keeps its place after the declared
-    // ones, in the order it arrived.
     let mut entries = std::mem::take(fields).into_iter().collect::<Vec<_>>();
     entries.sort_by_key(|(name, _)| {
         model
@@ -210,9 +193,6 @@ fn apply(value: &mut Value, model: &Model) {
     }
 }
 
-/// Moves `key` right after `anchor` in `value`, which is where a pydantic
-/// model that inherits its base fields declares a discriminator serde writes
-/// first; after the last key when `anchor` is missing.
 pub(super) fn move_after(value: &mut Value, key: &str, anchor: &str) {
     let Value::Object(fields) = value else {
         return;

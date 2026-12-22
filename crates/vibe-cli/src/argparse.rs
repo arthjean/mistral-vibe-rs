@@ -1,14 +1,3 @@
-//! CPython `argparse`'s refusal grammar and help render, for every argv this
-//! port reads over a clap declaration.
-//!
-//! The reference builds its parsers on argparse's default handler, which
-//! prints a usage block, one `{prog}: error: {message}` line and exits 2. The
-//! sentences are CPython's own templates rather than anything the reference
-//! wrote, so they are reproduced exactly, once, here, together with the one
-//! reading of a clap failure as the refusal it is ([`refusal`]) that the
-//! interactive parser ([`crate::argv`]) and `vibe mcp` ([`crate::mcp_command`])
-//! share.
-
 use std::fmt;
 use std::io::Write;
 
@@ -16,25 +5,18 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Arg, ArgAction, Command};
 use vibe_core::pycompat;
 
-/// The exit code an argument refusal carries, which is argparse's own.
 pub(crate) const USAGE_EXIT: u8 = 2;
 
-/// argparse's help column: two past the widest invocation, capped.
 const MAX_HELP_POSITION: usize = 24;
 
-/// One refusal argparse raises, rendered as the sentence it prints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Refusal {
-    /// What no parser consumed, joined by spaces.
     Unrecognized(String),
-    /// The required arguments that were not given.
     Required(Vec<String>),
-    /// An abbreviation that names more than one option.
     Ambiguous {
         token: String,
         matches: Vec<String>,
     },
-    /// A flag given `=value`, which argparse refuses rather than strips.
     IgnoredExplicit {
         argument: String,
         value: String,
@@ -47,13 +29,11 @@ pub(crate) enum Refusal {
         value: String,
         choices: Vec<String>,
     },
-    /// A value the `type=` callable named `kind` refused.
     InvalidValue {
         argument: String,
         kind: &'static str,
         value: String,
     },
-    /// Two arguments of one mutually exclusive group.
     NotAllowed {
         argument: String,
         prior: String,
@@ -109,16 +89,10 @@ impl fmt::Display for Refusal {
     }
 }
 
-/// argparse's `parser.error` block: the usage, then the one line naming what
-/// went wrong, newline-terminated.
 pub(crate) fn error_block(usage: &str, prog: &str, message: &str) -> String {
     format!("{usage}\n{prog}: error: {message}\n")
 }
 
-/// The argparse refusal one clap failure is, where clap reports enough to
-/// rebuild it. `command` is the parser that failed, and `type_name` names the
-/// Python callable an argument's `type=` converts with, the word an
-/// `invalid <type> value` line prints.
 pub(crate) fn refusal(
     error: &clap::Error,
     command: &Command,
@@ -137,8 +111,6 @@ pub(crate) fn refusal(
         )),
         ErrorKind::InvalidValue => {
             let argument = argument_name(command, &reported(ContextKind::InvalidArg)?);
-            // clap reports an absent value and a rejected one under the same
-            // kind, and tells them apart only by the value it carries.
             let value = strings(error, ContextKind::InvalidValue).join(", ");
             if value.is_empty() {
                 return Some(Refusal::ExpectedOne { argument });
@@ -157,21 +129,14 @@ pub(crate) fn refusal(
                 value: strings(error, ContextKind::InvalidValue).join(", "),
             })
         }
-        ErrorKind::ArgumentConflict => {
-            // argparse reports the pair from the argument it was reading when
-            // it found the conflict, which is the later of the two; clap names
-            // the earlier one first, so the two halves are read the other way
-            // round here.
-            Some(Refusal::NotAllowed {
-                argument: argument_name(command, &reported(ContextKind::PriorArg)?),
-                prior: spellings(command, &reported(ContextKind::InvalidArg)?),
-            })
-        }
+        ErrorKind::ArgumentConflict => Some(Refusal::NotAllowed {
+            argument: argument_name(command, &reported(ContextKind::PriorArg)?),
+            prior: spellings(command, &reported(ContextKind::InvalidArg)?),
+        }),
         _ => None,
     }
 }
 
-/// The strings a clap failure carries under `kind`.
 fn strings(error: &clap::Error, kind: ContextKind) -> Vec<String> {
     match error.get(kind) {
         Some(ContextValue::String(value)) => vec![value.clone()],
@@ -181,8 +146,6 @@ fn strings(error: &clap::Error, kind: ContextKind) -> Vec<String> {
     }
 }
 
-/// The argument clap names in `--output <{text,json,streaming}>`, without the
-/// value name argparse leaves out of its error lines.
 fn declared<'a>(command: &'a Command, reported: &str) -> Option<&'a Arg> {
     let spelling = reported.split_whitespace().next()?;
     command.get_arguments().find(|argument| {
@@ -195,10 +158,6 @@ fn declared<'a>(command: &'a Command, reported: &str) -> Option<&'a Arg> {
     })
 }
 
-/// The name argparse prints for one argument: the long spelling where there is
-/// one, which is what `_get_action_name` returns for every flag these parsers
-/// declare, and otherwise the positional's name, which clap wraps in angle
-/// brackets and argparse does not.
 fn argument_name(command: &Command, reported: &str) -> String {
     declared(command, reported)
         .and_then(Arg::get_long)
@@ -215,8 +174,6 @@ fn argument_name(command: &Command, reported: &str) -> String {
         )
 }
 
-/// Every spelling of one argument, joined the way argparse joins
-/// `option_strings` when it names the argument a conflict was found against.
 fn spellings(command: &Command, reported: &str) -> String {
     let Some(argument) = declared(command, reported) else {
         return reported.to_owned();
@@ -234,10 +191,6 @@ fn spellings(command: &Command, reported: &str) -> String {
     names.join("/")
 }
 
-// --------------------------------------------------------------------------
-// The help render
-// --------------------------------------------------------------------------
-
 pub(crate) fn subcommand_names(command: &Command) -> Vec<String> {
     command
         .get_subcommands()
@@ -252,7 +205,6 @@ fn prog_of(command: &Command) -> String {
         .to_owned()
 }
 
-/// The value a flag or a positional takes, as argparse renders it.
 fn value_display(argument: &Arg) -> Option<String> {
     if matches!(
         argument.get_action(),
@@ -266,8 +218,6 @@ fn value_display(argument: &Arg) -> Option<String> {
         .map(|name| name.as_str().to_owned())
 }
 
-/// One argument as argparse spells it in a usage line: its first spelling and
-/// the value it takes.
 fn usage_form(argument: &Arg) -> String {
     let head = match (argument.get_short(), argument.get_long()) {
         (Some(short), _) => format!("-{short}"),
@@ -280,7 +230,6 @@ fn usage_form(argument: &Arg) -> String {
     }
 }
 
-/// Every spelling of one argument, joined the way a help block lists them.
 fn help_form(argument: &Arg) -> String {
     if argument.is_positional() {
         return value_display(argument).unwrap_or_else(|| argument.get_id().to_string());
@@ -306,7 +255,6 @@ fn help_form(argument: &Arg) -> String {
         .join(", ")
 }
 
-/// The options of `command`, with the help flag first as argparse orders it.
 fn options_of(command: &Command) -> Vec<&Arg> {
     let mut options: Vec<&Arg> = command
         .get_arguments()
@@ -316,11 +264,6 @@ fn options_of(command: &Command) -> Vec<&Arg> {
     options
 }
 
-/// argparse's usage line, on one line.
-///
-/// The reference wraps it at the terminal width; this port does not, because
-/// nothing reads the wrapped shape and the wrapping rule is argparse's own
-/// rather than a contract the two surfaces share.
 pub(crate) fn usage_line(command: &Command) -> String {
     let mut parts = vec![format!("usage: {}", prog_of(command))];
     for argument in options_of(command) {
@@ -341,7 +284,6 @@ pub(crate) fn usage_line(command: &Command) -> String {
     parts.join(" ")
 }
 
-/// argparse's help column: two past the widest invocation, capped at 24.
 fn help_position(entries: &[(usize, String, Option<String>)]) -> usize {
     let widest = entries
         .iter()
@@ -372,8 +314,6 @@ fn render_entry(
     }
 }
 
-/// argparse's help render: the usage line, the description, the positional
-/// block and the options block.
 pub(crate) fn print_help(command: &Command, stdout: &mut dyn Write) {
     let _ = writeln!(stdout, "{}", usage_line(command));
     if let Some(description) = command.get_long_about() {

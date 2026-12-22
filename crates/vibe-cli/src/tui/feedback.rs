@@ -1,5 +1,3 @@
-//! Feedback prompt persistence and rating telemetry.
-
 use serde_json::{Value, json};
 
 use super::InteractiveRuntime;
@@ -123,8 +121,6 @@ mod tests {
         let mut input = ChatInputState::default();
         let mut state = TuiState::new("feedback-session");
 
-        // A session without three user messages is never asked (reference
-        // `MIN_USER_MESSAGES_FOR_FEEDBACK`), and the check itself succeeds.
         maybe_activate(&mut runtime, &mut input, &mut state).await;
         assert!(
             !input.feedback_active(),
@@ -137,7 +133,6 @@ mod tests {
             state.diagnostics().collect::<Vec<_>>()
         );
 
-        // A prompt that is showing records its answer through the service.
         let _ = input.apply(InputEvent::Feedback { active: true });
         let effects = input.apply(InputEvent::Key {
             key: chat_input::KeyName::Char,

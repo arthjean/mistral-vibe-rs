@@ -20,8 +20,6 @@ fn cache_store_survives_corruption_and_preserves_other_sections() {
     assert!(text.contains("kept = true"));
 }
 
-/// Reference `_read_section`'s migration, whose null filter is what keeps an
-/// unset optional key out of the file it writes.
 #[test]
 fn a_legacy_json_cache_migrates_into_the_section_without_its_null_keys() {
     let directory = tempfile::tempdir().expect("temporary vibe home");
@@ -47,8 +45,6 @@ fn a_legacy_json_cache_migrates_into_the_section_without_its_null_keys() {
         !migrated.contains("seen_whats_new_version"),
         "a null legacy key is never written into the section"
     );
-    // The section now answers on its own, which is what makes the migration
-    // one-directional.
     fs::remove_file(store.legacy_path()).expect("drop the legacy file");
     assert_eq!(
         store.load().map(|cache| cache.latest_version),
@@ -79,9 +75,6 @@ fn a_populated_section_answers_before_the_legacy_file_is_read() {
     );
 }
 
-/// The reference reaches `_parse` with whatever the legacy file held and
-/// raises on anything but an object. This port answers absent instead, which
-/// is the one place its cache store is deliberately more defensive.
 #[test]
 fn a_legacy_file_that_is_not_an_object_reads_as_absent_and_writes_nothing() {
     let directory = tempfile::tempdir().expect("temporary vibe home");
@@ -96,15 +89,10 @@ fn a_legacy_file_that_is_not_an_object_reads_as_absent_and_writes_nothing() {
     }
 }
 
-/// Reference `_read_section` returns the legacy payload it just tried to
-/// write, and `write_section` swallows its own failure, so a home nothing
-/// can be written into still answers with the state it holds.
 #[test]
 fn a_migration_whose_write_fails_still_returns_the_legacy_values() {
     let directory = tempfile::tempdir().expect("temporary vibe home");
     let store = UpdateCacheStore::new(directory.path());
-    // A directory where the cache file belongs fails every write on every
-    // platform, without depending on file permissions.
     fs::create_dir(store.path()).expect("block the cache file");
     fs::write(
         store.legacy_path(),
@@ -115,8 +103,6 @@ fn a_migration_whose_write_fails_still_returns_the_legacy_values() {
     assert!(store.path().is_dir(), "the failed write staged nothing");
 }
 
-/// Reference `write_section`, which updates the section in place instead of
-/// rebuilding it, so nothing the payload omits is dropped.
 #[test]
 fn a_write_merges_into_the_section_and_keeps_every_key_it_does_not_carry() {
     let directory = tempfile::tempdir().expect("temporary vibe home");
@@ -135,8 +121,6 @@ fn a_write_merges_into_the_section_and_keeps_every_key_it_does_not_carry() {
         text.contains("custom = \"unmodeled\""),
         "a key this port does not model survives"
     );
-    // The disk carries the merge, while the store that wrote remembers the
-    // value it was given, as the reference repository does.
     assert_eq!(store.load(), Some(UpdateCache::new("2.24.0", 42)));
     assert_eq!(
         UpdateCacheStore::new(directory.path()).load(),
@@ -144,15 +128,11 @@ fn a_write_merges_into_the_section_and_keeps_every_key_it_does_not_carry() {
             latest_version: "2.24.0".to_owned(),
             stored_at_timestamp: 42,
             seen_whats_new_version: None,
-            // The merge never removes a key, so a dismissal the payload
-            // omits outlives the write.
             dismissed_version: Some("1.0.0".to_owned()),
         })
     );
 }
 
-/// Reference `write_section`'s `isinstance` guard: a section that is not a
-/// table is replaced rather than merged into.
 #[test]
 fn a_section_that_is_not_a_table_is_replaced_by_the_written_keys() {
     let directory = tempfile::tempdir().expect("temporary vibe home");
@@ -168,9 +148,6 @@ fn a_section_that_is_not_a_table_is_replaced_by_the_written_keys() {
     );
 }
 
-/// The reference reads the file whatever its size, so a document padded
-/// past a megabyte still answers and keeps its other tables on the next
-/// write.
 #[test]
 fn a_large_cache_is_read_whole_and_keeps_its_other_tables() {
     let directory = tempfile::tempdir().expect("temporary vibe home");
@@ -193,9 +170,6 @@ fn a_large_cache_is_read_whole_and_keeps_its_other_tables() {
     );
 }
 
-/// Reference `FileSystemCacheStore.write_section` logs a failed write and
-/// returns, and the repository remembers the value it was given, so the
-/// same store answers with it while the disk keeps the previous entry.
 #[cfg(unix)]
 #[test]
 fn a_failed_write_is_remembered_and_leaves_the_previous_file_intact() {
@@ -217,13 +191,9 @@ fn a_failed_write_is_remembered_and_leaves_the_previous_file_intact() {
     let ignores_permissions = fs::write(directory.path().join("probe"), b"").is_ok();
     let next = UpdateCache::new("2.25.0", 43);
     store.store(&next);
-    // Restored before any assertion, so a failure still leaves a removable
-    // temporary directory behind.
     seal(0o700);
 
     if ignores_permissions {
-        // A process the mode bits do not bind cannot fail this write, so
-        // only the sealed run proves anything.
         return;
     }
     assert_eq!(
@@ -238,8 +208,6 @@ fn a_failed_write_is_remembered_and_leaves_the_previous_file_intact() {
     );
 }
 
-/// Reference `get`: the disk is read once per repository, so an edit made
-/// by another process after the first read is not seen by that repository.
 #[test]
 fn a_store_reads_the_disk_once_and_clones_share_what_it_read() {
     let directory = tempfile::tempdir().expect("temporary vibe home");

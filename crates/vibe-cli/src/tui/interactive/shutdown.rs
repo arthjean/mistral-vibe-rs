@@ -1,6 +1,3 @@
-//! Ending an interactive session: the terminal handed back, every worker the
-//! session started settled, and the session closed.
-
 use std::time::Duration;
 
 use vibe_core::telemetry::TelemetryRecord;
@@ -10,12 +7,6 @@ use super::super::shell::{finish_shell, interrupt_shell};
 use super::super::{CliError, exit};
 use super::{InteractiveExit, Session};
 
-/// Restores the terminal, settles every worker the session started, and closes
-/// the session itself.
-///
-/// Every step runs whatever the loop answered, and the first failure among them
-/// is what the launch reports: a session that ended badly still restores the
-/// terminal it took over.
 pub(super) async fn shut_down(
     session: Session,
     event_loop: Result<(), CliError>,
@@ -60,25 +51,18 @@ pub(super) async fn shut_down(
         .await
         .map_err(CliError::Terminal);
     path_normalization.shutdown();
-    // A discovery still in flight never delays the exit the operator asked for.
     if let Some(update_check) = update_check {
         update_check.abort();
     }
     let telemetry = runtime
         .as_ref()
         .and_then(|runtime| runtime.telemetry.clone());
-    // Reference `exit_summary`, read before the session closes.
     let summary = runtime.as_mut().map(session_exit_summary);
     let (close_result, shutdown_result) = if let Some(mut runtime) = runtime {
         let session_id = runtime.session_id.clone();
-        // Reference `aclose` cancels the experiments task before it closes
-        // anything else, so a session that quits mid-lookup never waits on the
-        // request the lookup is holding.
         if let Some(experiments) = runtime.experiments.take() {
             experiments.close().await;
         }
-        // Reference `emit_session_closed_telemetry`, raised before the session
-        // is closed so the census still names it.
         runtime.report(&TelemetryRecord::SessionClosed);
         let close = runtime
             .service
@@ -106,8 +90,6 @@ pub(super) async fn shut_down(
     })
 }
 
-/// Reference `AppServerSession.exit_summary`: the session identity plus the
-/// tokens spent since the session baseline.
 fn session_exit_summary(runtime: &mut InteractiveRuntime) -> exit::SessionExitSummary {
     let stats = runtime.session_stats();
     exit::SessionExitSummary {

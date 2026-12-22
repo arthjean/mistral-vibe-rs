@@ -1,31 +1,17 @@
-//! Live paginated debug console.
-//!
-//! The reference keeps the newest log lines on screen, polls for new ones, and
-//! loads older pages when the operator scrolls to the top. This state machine
-//! reproduces that contract over the bounded `diagnostics/logs/read` window:
-//! entries are absorbed once by identity, the visible page grows only on an
-//! explicit request, and a refresh never disturbs the selection.
-
 use serde::Deserialize;
 use vibe_core::time::UtcTimestamp;
 
 use super::diagnostics::{debug_log_line, log_level_color};
 use super::interaction::{Overlay, OverlayItem, OverlayKind};
 
-/// Reference `DEFAULT_LOG_PAGE_SIZE`.
 pub const PAGE_SIZE: usize = 30;
-/// Reference `LOG_POLL_INTERVAL`, in milliseconds.
 pub const POLL_INTERVAL_MS: u64 = 500;
 
-/// The whole seconds an entry's timestamp names, which is what a rendered line
-/// shows. The page carries the stamp the log line carried, which the reference
-/// publishes as a `datetime` and this port as the text it parsed.
 fn epoch_seconds(timestamp: &str) -> Option<u64> {
     let micros = UtcTimestamp::parse_iso8601(timestamp)?.micros_since_epoch();
     u64::try_from(micros.div_euclid(1_000_000)).ok()
 }
 
-/// One page `diagnostics/logs/read` answers.
 #[derive(Debug, Deserialize)]
 pub struct LogPage {
     logs: LogWindow,
@@ -38,7 +24,6 @@ struct LogWindow {
     has_more: bool,
 }
 
-/// One published log entry, by the fields a rendered line shows.
 #[derive(Debug, Deserialize)]
 struct LogEntry {
     id: String,
@@ -57,13 +42,9 @@ struct LogLine {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DebugConsole {
     lines: Vec<LogLine>,
-    /// Where the next read starts, so a poll never re-reads what it has.
     next_offset: usize,
-    /// First visible line: older pages are loaded on request only.
     visible_from: usize,
-    /// Set once the server reports it has nothing newer to hand over.
     drained: bool,
-    /// Set once the operator paged back, so polling stops chasing the tail.
     pinned: bool,
     polled_at_ms: u64,
 }
@@ -79,8 +60,6 @@ impl DebugConsole {
         self.visible_from > 0
     }
 
-    /// Reference `_try_load_previous`: the operator asked for the page above
-    /// the current window.
     pub fn load_older(&mut self) -> bool {
         if self.visible_from == 0 {
             return false;
@@ -90,16 +69,11 @@ impl DebugConsole {
         true
     }
 
-    /// Whether a poll is due. The console never polls faster than the
-    /// reference interval, so a busy loop cannot flood the resource.
     #[must_use]
     pub fn poll_due(&self, now_ms: u64) -> bool {
         !self.drained || now_ms.saturating_sub(self.polled_at_ms) >= POLL_INTERVAL_MS
     }
 
-    /// Absorbs one page. Entries already seen are dropped, so a repeated or
-    /// overlapping read cannot duplicate a line, and the visible window follows
-    /// the newest entries unless the operator paged back.
     pub fn absorb(&mut self, page: LogPage, now_ms: u64) {
         self.polled_at_ms = now_ms;
         let LogWindow { entries, has_more } = page.logs;
@@ -126,8 +100,6 @@ impl DebugConsole {
         }
     }
 
-    /// Rebuilds the overlay, restoring the highlighted row when it survived the
-    /// refresh so polling never moves the operator's place.
     #[must_use]
     pub fn overlay(&self, selected: Option<&str>) -> Overlay {
         let mut items = self
@@ -168,9 +140,6 @@ mod tests {
         );
     }
 
-    /// One page in the shape `diagnostics/logs/read` publishes: the timestamp
-    /// is the stamp the log line carried, which the reference sends as a
-    /// `datetime` and this port as the text it parsed.
     fn page(ids: &[usize], has_more: bool) -> serde_json::Value {
         json!({"logs": {
             "entries": ids.iter().map(|index| json!({
@@ -191,7 +160,6 @@ mod tests {
         let mut console = DebugConsole::default();
         absorb(&mut console, page(&[0, 1], true), 0);
         assert_eq!(console.next_offset(), 2);
-        // A poll that re-delivers what it already has must change nothing.
         absorb(&mut console, page(&[0, 1], false), POLL_INTERVAL_MS);
         assert_eq!(console.overlay(None).items.len(), 2);
         absorb(&mut console, page(&[2], false), POLL_INTERVAL_MS * 2);
@@ -213,7 +181,6 @@ mod tests {
         assert!(console.load_older());
         assert!(!console.has_older());
         assert_eq!(console.overlay(None).items.len(), PAGE_SIZE + 5);
-        // With an older page pinned, a poll must not scroll the view away.
         absorb(&mut console, page(&[100], false), POLL_INTERVAL_MS);
         assert_eq!(console.overlay(None).items.len(), PAGE_SIZE + 6);
         assert!(!console.load_older());

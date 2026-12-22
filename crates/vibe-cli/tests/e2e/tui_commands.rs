@@ -1,6 +1,3 @@
-//! US-029: every slash command of the TUI registry after a model turn, the
-//! configuration editor, the model picker, the composer, and onboarding.
-
 use std::time::Duration;
 
 use vibe_cli::tui::commands::{COMMANDS, CommandDefinition};
@@ -9,18 +6,14 @@ use vibe_e2e::{Ctx, Key, Outcome, Reply, Scenario, Setup, Tui, World, ensure};
 use crate::cli::last_user;
 use crate::tui::{READY, STEP, exit, launch, prompt, textual, tui_world, turn_count, turns};
 
-/// What a failed app-server call prints in the transcript.
 const SERVER_ERROR: &str = "app-server error";
 
-/// `/copy` on windows-2022, where the TUI stops repainting after it.
 const COPY_ON_WINDOWS: &str =
     "windows: E2E-D59 `/copy` blocks the event loop on its PowerShell clipboard command (US-034)";
 
-/// A Ctrl+J typed through ConPTY between two lines.
 const CTRL_J_ON_WINDOWS: &str =
     "windows: E2E-D61 a Ctrl+J typed through ConPTY inserts no line break (US-034)";
 
-/// How long a command gets to fail asynchronously once its echo is on screen.
 const SETTLE: Duration = Duration::from_millis(1500);
 
 pub fn scenarios() -> Vec<Scenario> {
@@ -110,7 +103,6 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// A Mistral world whose TUI has completed one turn.
 fn after_turn(ctx: &mut Ctx, setup: Setup) -> Outcome<(World, Tui)> {
     let world = tui_world(ctx, setup)?;
     world.platform().reply(Reply::text("warm-up answer"));
@@ -120,7 +112,6 @@ fn after_turn(ctx: &mut Ctx, setup: Setup) -> Outcome<(World, Tui)> {
     Ok((world, tui))
 }
 
-/// Fails when an app-server error is on screen.
 fn no_server_error(tui: &Tui, after: &str) -> Outcome {
     let screen = tui.screen();
     ensure(!screen.contains(SERVER_ERROR), || {
@@ -131,19 +122,10 @@ fn no_server_error(tui: &Tui, after: &str) -> Outcome {
     })
 }
 
-/// Commands that refuse in a world with no GitHub remote and no key the
-/// console verifies, as the reference refuses them
-/// (`ServiceTeleportNotSupportedError` in vibe/core/teleport/git.py): their
-/// refusal is the expected outcome, not a failure.
 const REFUSED_HERE: [&str; 2] = ["teleport", "remote-project"];
 
-/// One registry command after a completed turn: it opens, Esc (`q` for the
-/// rewind panel, `quit_rewind` in rewind_app.py) closes what it opened, no
-/// app-server error reaches the screen, and the TUI still takes `/exit`; a
-/// command that ends the session ends it cleanly.
 fn command(ctx: &mut Ctx, definition: &'static CommandDefinition) -> Outcome {
     let (world, mut tui) = after_turn(ctx, Setup::mistral())?;
-    // `/compact` asks for a summary and `/retry` for another answer.
     world
         .platform()
         .utility(Reply::text("Summary of the conversation."));
@@ -182,7 +164,6 @@ fn command(ctx: &mut Ctx, definition: &'static CommandDefinition) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// The log entries `/debug` lists, with `LOG_LEVEL=DEBUG`.
 fn debug_lists_entries(ctx: &mut Ctx) -> Outcome {
     let (_, mut tui) = after_turn(ctx, Setup::mistral().env("LOG_LEVEL", "DEBUG"))?;
     prompt(&mut tui, "/debug")?;
@@ -196,7 +177,6 @@ fn debug_lists_entries(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// `/log` names the session log, a file that exists.
 fn log_shows_a_path(ctx: &mut Ctx) -> Outcome {
     let (world, mut tui) = after_turn(ctx, Setup::mistral().env("LOG_LEVEL", "DEBUG"))?;
     prompt(&mut tui, "/log")?;
@@ -221,11 +201,6 @@ fn log_shows_a_path(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// `/config`: filtering to `disable_welcome_banner_animation`, Enter opens the
-/// choice screen on the current `False`, Up and Enter pick `True`, and Esc
-/// closes the browser; `config.toml` then holds the new value
-/// (`ConfigScreen` and `prompt_field_value` in
-/// vibe/cli/textual_ui/screens/config/).
 fn config_edit(ctx: &mut Ctx) -> Outcome {
     let (world, mut tui) = after_turn(ctx, Setup::mistral())?;
     prompt(&mut tui, "/config")?;
@@ -256,14 +231,11 @@ fn config_edit(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// A second model on the world's Mistral provider.
 fn second_model() -> &'static str {
     "[[models]]\nname = \"mistral-small-latest\"\nprovider = \"mistral\"\nalias = \"e2e-other\"\n\
      input_price = 0.0\noutput_price = 0.0\n"
 }
 
-/// `/model` with two models: the active one is preselected, and Esc leaves it
-/// active for the next turn.
 fn model_picker(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     crate::cli::edit_config(&world, |text| format!("{text}\n{}", second_model()))?;
@@ -298,8 +270,6 @@ fn model_picker(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// Two lines entered with Ctrl+J reach the platform as the composer showed
-/// them.
 fn multiline(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().reply(Reply::text("got both lines"));
@@ -324,8 +294,6 @@ fn chat_free(world: &World) -> bool {
     turns(world).is_empty()
 }
 
-/// A bracketed paste of three lines lands whole in the composer and submits
-/// nothing; Enter then sends it as shown.
 fn paste(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().reply(Reply::text("pasted text received"));
@@ -348,8 +316,6 @@ fn paste(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// A prompt submitted in one session comes back with Up in the next, and
-/// Enter sends it again.
 fn history_across_sessions(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world
@@ -362,8 +328,6 @@ fn history_across_sessions(ctx: &mut Ctx) -> Outcome {
     drop(tui);
     world.platform().utility(Reply::text("E2E second title"));
     let mut tui = launch(&world, &[])?;
-    // Every submitted line is history, `/exit` included (`HistoryManager.add`
-    // in vibe/cli/history_manager.py), so the prompt is two entries back.
     tui.send(&[Key::Up])?;
     tui.wait_text("/ exit", STEP)?;
     tui.send(&[Key::Up])?;
@@ -377,8 +341,6 @@ fn history_across_sessions(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// `@not` completes to the work tree's `notes-e2e.md` with Tab, and the
-/// mention reaches the platform as the composer showed it.
 fn path_completion(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.write("work/notes-e2e.md", "mentioned file\n")?;
@@ -397,13 +359,10 @@ fn path_completion(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// `/hel` completes to `/help` with Tab, and Enter runs it: the help lists
-/// the commands and nothing reaches the platform.
 fn command_completion(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     let mut tui = launch(&world, &[])?;
     tui.type_text("/hel")?;
-    // Tab completes what the popup offers, so it waits for the command mode.
     tui.wait_screen(
         "\"/ hel\" in the composer",
         |screen| screen.rows().iter().any(|row| row.trim_end() == "/ hel"),
@@ -420,10 +379,6 @@ fn command_completion(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// Onboarding with no key: the key, pasted or typed, lands in
-/// `VIBE_HOME/.env`, owner only (`_save_api_key_to_env_file` in
-/// vibe/setup/auth/api_key_persistence.py creates it 0600), and the next turn
-/// carries it.
 fn onboarding(ctx: &mut Ctx, paste: bool) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().reply(Reply::text("onboarded answer"));
@@ -431,7 +386,6 @@ fn onboarding(ctx: &mut Ctx, paste: bool) -> Outcome {
         .command("vibe")?
         .env_remove("MISTRAL_API_KEY")
         .spawn_tui(crate::tui::COLS, crate::tui::ROWS)?;
-    // The welcome takes Enter once its greeting has finished typing.
     tui.wait_text("Press Enter to start", STEP)?;
     tui.send(&[Key::Enter])?;
     tui.wait_text("Pick the colors you want to work in", STEP)?;
@@ -471,16 +425,12 @@ fn onboarding(ctx: &mut Ctx, paste: bool) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// An unknown slash command is neither a command nor a skill, so it goes to
-/// the model as a prompt and leaves the composer empty (`classify` in
-/// vibe/cli/textual_ui/widgets/chat_input/input_kinds.py).
 fn unknown_command(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().reply(Reply::text("answered the slash"));
     let mut tui = launch(&world, &[])?;
     prompt(&mut tui, "/nosuchcommand please")?;
     tui.wait_text("answered the slash", STEP)?;
-    // A key typed now shows alone only in an empty composer.
     tui.type_text("x")?;
     tui.wait_text("> x", STEP)?;
     tui.send(&[Key::Backspace])?;

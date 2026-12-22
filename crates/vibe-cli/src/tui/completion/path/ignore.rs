@@ -1,6 +1,3 @@
-//! The index outside a git work tree: the workspace walk and the ignore rules
-//! it skips entries by, reference `IgnoreRules`.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -37,8 +34,6 @@ pub(super) fn walk_workspace(
             continue;
         }
         output.insert(rel.clone(), indexed_path(rel.clone(), name, is_directory));
-        // Never follow symlinks. This includes the link as a file-like entry
-        // while making cycles impossible, matching `follow_symlinks=False`.
         if is_directory && !file_type.is_symlink() {
             walk_workspace(&entry.path(), &rel, rules, output);
         }
@@ -109,8 +104,6 @@ impl std::fmt::Debug for IgnoreRules {
 }
 
 impl IgnoreRules {
-    /// Compiles the defaults and the root's `.gitignore` once per root, the way
-    /// the reference's `ensure_for_root` does.
     pub(super) fn ensure_for_root(&mut self, root: &Path) {
         if self.root.as_deref() == Some(root) {
             return;
@@ -126,9 +119,6 @@ impl IgnoreRules {
         self.root = None;
     }
 
-    /// Reference `IgnoreRules._build_patterns`: the defaults, then the root's
-    /// `.gitignore` decoded as `read_safe` decodes it and split where
-    /// `str.splitlines` splits, each line stripped of what `str.strip` strips.
     pub(super) fn load(root: &Path) -> Self {
         let mut rules = DEFAULT_IGNORE_PATTERNS
             .iter()

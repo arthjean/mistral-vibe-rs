@@ -1,14 +1,5 @@
-//! Focus-aware attention effects pinned to the reference
-//! `TextualNotificationAdapter`
-//! (`vibe/cli/textual_ui/notifications/adapters/textual_notification_adapter.py`).
-//!
-//! The reducer decides; a terminal port writes. Nothing here performs I/O, so
-//! notification order, throttling, focus and the tab state stay replayable.
-//! Every transition renders the terminal title, as the reference does.
-
 use std::io::Write;
 
-/// Reference `NotificationContext`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationContext {
     ActionRequired,
@@ -16,7 +7,6 @@ pub enum NotificationContext {
 }
 
 impl NotificationContext {
-    /// Reference `NOTIFICATION_TITLE_SUFFIXES`.
     #[must_use]
     pub const fn title_suffix(self) -> &'static str {
         match self {
@@ -26,17 +16,13 @@ impl NotificationContext {
     }
 }
 
-/// Reference `default_title="Vibe"`, also what a blank session title resets to.
 pub const DEFAULT_TITLE: &str = "Vibe";
 
-/// Reference `NOTIFICATION_THROTTLE_SECONDS`.
 pub const THROTTLE_MS: u64 = 1_000;
 
-/// Reference `_RUNNING_INDICATOR` and `_WAITING_INDICATOR`.
 const RUNNING_INDICATOR: &str = ">>";
 const WAITING_INDICATOR: &str = "?";
 
-/// Reference `_TabState`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TabState {
     Idle,
@@ -44,7 +30,6 @@ enum TabState {
     Waiting,
 }
 
-/// One terminal write: the reference rings the bell, then sets the title.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttentionEffect {
     pub bell: bool,
@@ -59,22 +44,15 @@ impl AttentionEffect {
     }
 }
 
-/// Reference `TextualNotificationAdapter`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttentionNotifier {
-    /// Reference `get_enabled`: `enable_notifications`.
     enabled: bool,
-    /// Reference `get_title_enabled`: `experimental_enable_tab_status`.
     title_enabled: bool,
     has_focus: bool,
-    /// Starts at zero like the reference's monotonic `0.0`.
     last_notification_ms: u64,
     state: TabState,
-    /// The context of the bell that rang while blurred, whose suffix the title
-    /// carries until focus acknowledges it.
     bell_context: Option<NotificationContext>,
     default_title: String,
-    /// The busy state last reported through [`Self::sync_busy`].
     reported_busy: bool,
 }
 
@@ -83,8 +61,6 @@ impl Default for AttentionNotifier {
         Self {
             enabled: true,
             title_enabled: true,
-            // The reference starts focused, so a turn that completes before the
-            // first focus event never rings.
             has_focus: true,
             last_notification_ms: 0,
             state: TabState::Idle,
@@ -96,12 +72,10 @@ impl Default for AttentionNotifier {
 }
 
 impl AttentionNotifier {
-    /// Reference `get_enabled`, read on every notification.
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
 
-    /// Reference `get_title_enabled`, read on every render.
     pub fn set_title_enabled(&mut self, enabled: bool) {
         self.title_enabled = enabled;
     }
@@ -111,17 +85,13 @@ impl AttentionNotifier {
         self.has_focus
     }
 
-    /// Reference `_on_busy_state_changed`: reports a busy transition of the
-    /// client, and nothing while the busy state holds.
     pub fn sync_busy(&mut self, busy: bool) -> Option<AttentionEffect> {
         (busy != self.reported_busy).then(|| self.set_running(busy))
     }
 
-    /// Reference `notify`.
     pub fn notify(&mut self, context: NotificationContext, now_ms: u64) -> AttentionEffect {
         self.state = match context {
             NotificationContext::ActionRequired => TabState::Waiting,
-            // A completion is terminal: whatever ran or waited is over.
             NotificationContext::Complete => TabState::Idle,
         };
         if !self.enabled {
@@ -134,7 +104,6 @@ impl AttentionNotifier {
         self.render(bell)
     }
 
-    /// Reference `set_running`.
     pub fn set_running(&mut self, active: bool) -> AttentionEffect {
         self.reported_busy = active;
         self.state = if active {
@@ -146,20 +115,17 @@ impl AttentionNotifier {
         self.render(false)
     }
 
-    /// Reference `on_focus`: focus acknowledges the current bell episode.
     pub fn on_focus(&mut self) -> AttentionEffect {
         self.has_focus = true;
         self.bell_context = None;
         self.render(false)
     }
 
-    /// Reference `on_blur`.
     pub fn on_blur(&mut self) -> AttentionEffect {
         self.has_focus = false;
         self.render(false)
     }
 
-    /// Reference `clear_waiting`: only a waiting tab returns to idle.
     pub fn clear_waiting(&mut self) -> AttentionEffect {
         if self.state == TabState::Waiting {
             self.state = TabState::Idle;
@@ -168,8 +134,6 @@ impl AttentionNotifier {
         self.render(false)
     }
 
-    /// Reference `set_default_title`: the session title, with a blank one
-    /// resetting to the product name. An unchanged title renders nothing.
     pub fn set_default_title(&mut self, title: &str) -> Option<AttentionEffect> {
         let trimmed = title.trim();
         let normalized = if trimmed.is_empty() {
@@ -184,7 +148,6 @@ impl AttentionNotifier {
         Some(self.render(false))
     }
 
-    /// Reference `_fire_bell`: only while blurred, at most once a second.
     fn fire_bell(&mut self, now_ms: u64) -> bool {
         if self.has_focus || now_ms.saturating_sub(self.last_notification_ms) < THROTTLE_MS {
             return false;
@@ -193,9 +156,6 @@ impl AttentionNotifier {
         true
     }
 
-    /// Reference `_render`: the suffix wins while blurred, the indicator
-    /// shows when tab status is on, and control characters never reach the
-    /// OSC sequence.
     fn render(&self, bell: bool) -> AttentionEffect {
         let title = match self.bell_context {
             Some(context) if !self.has_focus => {
@@ -218,8 +178,6 @@ impl AttentionNotifier {
     }
 }
 
-/// Writes an attention effect to the terminal. A failing terminal never fails a
-/// turn: the caller keeps the scoped error and continues.
 pub fn write_attention(writer: &mut impl Write, effect: &AttentionEffect) -> Result<(), String> {
     writer
         .write_all(effect.sequence().as_bytes())

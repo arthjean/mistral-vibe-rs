@@ -1,6 +1,3 @@
-//! The floating panels the frame paints over the transcript: the callback
-//! prompt and the generic selection overlay here, the rewind picker beside.
-
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -58,8 +55,6 @@ pub(super) fn draw_overlay(
 ) {
     let (width, inner_width) = panel_width(frame.area(), 86);
     let visible = overlay.visible_items();
-    // Rows, plus the optional filter and notice blocks, the blank separator, the
-    // help line, and the border. Under-counting silently drops the help line.
     let content_height = u16::try_from(visible.len())
         .unwrap_or(u16::MAX)
         .saturating_add(4)
@@ -118,7 +113,6 @@ pub(super) fn draw_overlay(
         OverlayKind::RemoteProjectCreate => {
             "↑↓/Tab Field  Type Edit  Enter Next/Create  Esc Cancel"
         }
-        // The skills list is read-only here: it has nothing to select.
         OverlayKind::Skills => "↑↓/jk Navigate  Esc Close",
         _ => "↑↓/jk Navigate  Enter Select  Esc Close",
     });
@@ -126,17 +120,11 @@ pub(super) fn draw_overlay(
     draw_panel(frame, area, &overlay.title, lines, theme);
 }
 
-/// How wide a floating panel is: at most `max_width`, two columns clear of
-/// each edge of the frame. The second value is the width its bordered,
-/// padded content wraps at.
 pub(super) fn panel_width(outer: Rect, max_width: u16) -> (u16, usize) {
     let width = outer.width.saturating_sub(4).clamp(1, max_width);
     (width, usize::from(width.saturating_sub(4).max(1)))
 }
 
-/// Where a panel `width` columns wide lands for `content_height` rows,
-/// borders included: centered over the frame, one row clear of its top and
-/// bottom edges.
 pub(super) fn panel_area(outer: Rect, width: u16, content_height: u16) -> Rect {
     let height = content_height.min(outer.height.saturating_sub(2).max(1));
     Rect::new(
@@ -151,8 +139,6 @@ pub(super) fn panel_area(outer: Rect, width: u16, content_height: u16) -> Rect {
     )
 }
 
-/// Paints `lines` in a bordered panel titled `title` over whatever the frame
-/// already painted in `area`.
 pub(super) fn draw_panel(
     frame: &mut Frame<'_>,
     area: Rect,

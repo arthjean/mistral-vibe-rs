@@ -1,6 +1,3 @@
-//! The narrator's effects reach the session and the speech transport, and
-//! their answers drive the same state machine back to idle.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -17,7 +14,6 @@ use crate::tui::state::TuiState;
 
 const FIXTURE_SUMMARY: &str = "wrote the parser";
 
-/// A short mono WAV, which is what a speech response carries.
 fn fixture_wav() -> Vec<u8> {
     let data: Vec<u8> = (0..64_i16)
         .flat_map(|index| (index * 100).to_le_bytes())
@@ -40,7 +36,6 @@ fn fixture_wav() -> Vec<u8> {
     container
 }
 
-/// A device that plays every buffer to its end at once.
 struct InstantOutput;
 
 impl AudioOutput for InstantOutput {
@@ -50,7 +45,6 @@ impl AudioOutput for InstantOutput {
     }
 }
 
-/// An endpoint that answers every summary with the fixture and records it.
 #[derive(Default)]
 struct RecordingClient {
     spoken: Mutex<Vec<String>>,
@@ -123,8 +117,6 @@ async fn a_summary_is_spoken_and_its_playback_drives_the_state_machine() {
     );
 }
 
-/// Reference `_on_turn_summary`: only `None` returns to idle, so an empty
-/// summary is still spoken, and a failed call is no summary.
 #[tokio::test]
 async fn an_empty_summary_is_spoken_and_a_failed_one_is_not() {
     let mut runtime = interactive_test_runtime("speech-empty");
@@ -156,9 +148,6 @@ async fn an_empty_summary_is_spoken_and_a_failed_one_is_not() {
     assert_eq!(absent.narrator.state(), NarratorState::Idle);
 }
 
-/// Reference `_speak_summary`'s failure path: the turn settles, the class of
-/// the failure is what `vibe.read_aloud.ended` reports, and the operator is
-/// told nothing.
 #[test]
 fn a_speech_failure_settles_the_turn_silently() {
     let (mut state, generation) = summarizing_state("speech-failure");
@@ -184,7 +173,6 @@ fn a_speech_failure_settles_the_turn_silently() {
     assert_eq!(ended, Some(Some("NoAudioOutputDeviceError".to_owned())));
 }
 
-/// A late answer whose generation has been superseded settles nothing.
 #[test]
 fn a_late_answer_from_a_superseded_generation_is_discarded() {
     let mut state = TuiState::new("speech-late");

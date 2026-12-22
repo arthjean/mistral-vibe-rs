@@ -1,10 +1,3 @@
-//! Terminal event routing: every key, mouse, paste, resize, and focus event the
-//! session reacts to.
-//!
-//! The handlers share one [`KeyContext`] instead of threading sixteen borrows
-//! through each other, so a new dependency is a field rather than another
-//! parameter on four signatures.
-
 use std::path::Path;
 
 use crossterm::event::{
@@ -47,12 +40,6 @@ use super::{
     suspend_session, unix_millis,
 };
 
-/// The global chords the help document advertises.
-///
-/// Every one of them is routed by [`chord_of`] rather than by an inline key
-/// test, so `crates/vibe-cli/src/tui/help.rs` can declare the key events each of
-/// its eight lines names and a test can hold the two together: a help line
-/// naming a key this function does not resolve fails the suite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Chord {
     Submit,
@@ -64,18 +51,10 @@ pub(super) enum Chord {
     CycleAgent,
 }
 
-/// Which global chord a key names, if any.
-///
-/// [`handle_key`], [`control_chord`] and [`navigate`] route by this, and the
-/// answer comes out of [`help::SHORTCUTS`], the table the help document is
-/// printed from. Binding and documentation are therefore the same declaration:
-/// a line advertising a key resolves that key, and a key no line declares is
-/// left to the composer.
 pub(super) fn chord_of(key: KeyEvent) -> Option<Chord> {
     help::chord_for(key)
 }
 
-/// Everything a terminal event may read or mutate.
 pub(super) struct KeyContext<'a> {
     pub arguments: &'a Arguments,
     pub working_directory: &'a Path,
@@ -90,28 +69,23 @@ pub(super) struct KeyContext<'a> {
     pub terminal: &'a mut Terminal<CrosstermBackend<std::io::Stdout>>,
     pub clipboard_images: &'a mut ClipboardImageManager,
     pub path_normalization: &'a mut PathNormalizationManager,
-    /// A submission held back until path normalization settles.
     pub deferred_enter: &'a mut Option<KeyEvent>,
 }
 
 impl KeyContext<'_> {
-    /// Feeds one event to the composer and returns what it asks of the session.
     fn compose(&mut self, event: InputEvent) -> Vec<InputEffect> {
         apply_composer_event(self.input, event, self.working_directory, self.state)
     }
 
-    /// Feeds the key to the composer, if the key maps to a composer event at all.
     fn compose_key(&mut self, key: KeyEvent) -> Vec<InputEffect> {
         normalized_input_event(key).map_or_else(Vec::new, |event| self.compose(event))
     }
 
-    /// Republishes composer state after something outside the composer changed it.
     fn refresh_composer(&mut self) {
         let effects = self.input.refresh_after_adapter_mutation();
         apply_composer_effects(self.input, effects, self.working_directory, self.state);
     }
 
-    /// Drops images no queued prompt still references.
     async fn discard_unreferenced_images(&mut self) {
         let protected = self.state.prompt_queue.transient_images();
         self.clipboard_images
@@ -126,7 +100,6 @@ impl KeyContext<'_> {
     }
 }
 
-/// Routes one terminal event. `Ok(true)` ends the session.
 pub(super) async fn handle_terminal_event(
     event: Event,
     context: &mut KeyContext<'_>,
@@ -153,7 +126,6 @@ pub(super) async fn handle_terminal_event(
             }
             return handle_key(key, context).await;
         }
-        // Reference `on_app_focus` and `on_app_blur`.
         Event::FocusGained => {
             let effect = context.state.notifier.on_focus();
             context.state.attend(effect);
@@ -176,7 +148,6 @@ async fn handle_mouse(kind: MouseEventKind, column: u16, row: u16, context: &mut
         MouseEventKind::ScrollDown => {
             context.state.scroll_down(3);
         }
-        // Reference `SubagentList`: a click selects the row under it.
         MouseEventKind::Down(MouseButton::Left)
             if context.state.overlay.is_none()
                 && context.state.subagent_rows.is_some_and(|(area, _)| {
@@ -189,7 +160,6 @@ async fn handle_mouse(kind: MouseEventKind, column: u16, row: u16, context: &mut
                 context.state.subagents.select_row(target);
             }
         }
-        // Reference `TodoStatusRow.on_click`, which opens the todo overlay.
         MouseEventKind::Down(MouseButton::Left)
             if context.state.overlay.is_none()
                 && context.state.todo_row.is_some_and(|area| {
@@ -229,7 +199,6 @@ async fn handle_mouse(kind: MouseEventKind, column: u16, row: u16, context: &mut
         }
         MouseEventKind::Up(MouseButton::Left) => {
             settle_transcript_pointer(context.runtime.as_mut(), context.state, column, row).await;
-            // Reference `on_mouse_up`: every release copies what is selected.
             if context.state.autocopy_to_clipboard {
                 copy_selection(context);
             }
@@ -242,13 +211,6 @@ pub(super) const fn accepts_key_event(kind: KeyEventKind) -> bool {
     matches!(kind, KeyEventKind::Press | KeyEventKind::Repeat)
 }
 
-/// The key as the operator typed it.
-///
-/// Windows reports AltGr as `Ctrl+Alt` beside the character the layout
-/// produced, so `AltGr+0` on French AZERTY arrives as `Ctrl+Alt+@`. Left as a
-/// chord it is swallowed with every other unclaimed `Ctrl` chord; read through
-/// [`altgr_text`] it is the `@` that was typed. Other platforms deliver AltGr
-/// characters without modifiers and keep their keys as they come.
 pub(super) fn typed_key(key: KeyEvent) -> KeyEvent {
     if cfg!(windows) {
         altgr_text(key).unwrap_or(key)
@@ -257,11 +219,6 @@ pub(super) fn typed_key(key: KeyEvent) -> KeyEvent {
     }
 }
 
-/// A `Ctrl+Alt` key that carries a printable character, as text.
-///
-/// An ASCII letter is the exception: `Ctrl+Alt+A` reports its own unshifted
-/// key, `a`, and no AZERTY, QWERTZ or US AltGr position produces one, so it
-/// stays a chord.
 pub(super) fn altgr_text(key: KeyEvent) -> Option<KeyEvent> {
     let KeyCode::Char(character) = key.code else {
         return None;
@@ -278,10 +235,6 @@ pub(super) fn should_defer_submission(key: KeyEvent, normalization_pending: bool
     normalization_pending && key.code == KeyCode::Enter && key.modifiers.is_empty()
 }
 
-/// Routes one key press. `Ok(true)` ends the session.
-///
-/// Ordering is deliberate: modal consumers (callback, overlay, voice, feedback)
-/// claim the key before any global chord, and the composer is the last resort.
 pub(super) async fn handle_key(
     key: KeyEvent,
     context: &mut KeyContext<'_>,
@@ -289,8 +242,6 @@ pub(super) async fn handle_key(
     context
         .input
         .set_command_context(command_context(context.runtime.as_ref()));
-    // Reference priority bindings `ctrl+y` and `ctrl+shift+c`: a copy reaches
-    // past every prompt and picker.
     if is_copy_chord(key) {
         copy_selection(context);
         return Ok(false);
@@ -313,7 +264,6 @@ pub(super) async fn handle_key(
     if handle_modal_key(key, context).await {
         return Ok(false);
     }
-    // Reference `SubagentList` holds the keyboard while it has the focus.
     if context.state.subagents.handle_key(key) != super::subagents::ListKey::Ignored {
         return Ok(false);
     }
@@ -339,7 +289,6 @@ pub(super) async fn handle_key(
         return Ok(false);
     }
     if key.modifiers.contains(KeyModifiers::CONTROL) {
-        // An unclaimed `Ctrl` chord is swallowed rather than typed.
         return match control_chord(key, context).await? {
             Some(exit) => Ok(exit),
             None => {
@@ -353,8 +302,6 @@ pub(super) async fn handle_key(
     navigate(key, context).await
 }
 
-/// Overlays, voice capture, and the feedback prompt each swallow the key whole.
-/// Returns whether one of them claimed it.
 async fn handle_modal_key(key: KeyEvent, context: &mut KeyContext<'_>) -> bool {
     match handle_overlay_key(
         key,
@@ -409,13 +356,10 @@ async fn handle_modal_key(key: KeyEvent, context: &mut KeyContext<'_>) -> bool {
     false
 }
 
-/// The `Ctrl`-modified chords. `Ok(None)` leaves the key to the composer.
 async fn control_chord(
     key: KeyEvent,
     context: &mut KeyContext<'_>,
 ) -> Result<Option<bool>, CliError> {
-    // Reference `action_copy_selection`: the transcript selection wins when one
-    // exists, otherwise the composer keeps the shortcut.
     if matches!(key.code, KeyCode::Char('c' | 'C')) && key.modifiers.contains(KeyModifiers::SHIFT) {
         copy_selection(context);
         return Ok(Some(false));
@@ -436,8 +380,6 @@ async fn control_chord(
                 unix_millis(),
             )));
         }
-        // Reference `action_toggle_tool`: every section and group takes the new
-        // state, whatever it was folded to one at a time, and nothing is said.
         Some(Chord::ToggleTools) => {
             let collapsed = !context.state.tools_collapsed;
             context.state.tools_collapsed = collapsed;
@@ -448,10 +390,8 @@ async fn control_chord(
             }
         }
         Some(Chord::ExternalEditor) => open_external_editor(key, context)?,
-        // `Ctrl+J` is the newline chord, and the composer is what inserts it.
         Some(Chord::Newline) => return Ok(None),
         Some(Chord::Submit | Chord::Escape | Chord::CycleAgent) | None => match key.code {
-            // Reference `action_suspend_with_message`.
             KeyCode::Char('z') => {
                 suspend_session(context.terminal_guard, context.terminal, context.state)?;
             }
@@ -478,11 +418,7 @@ fn copy_selection(context: &mut KeyContext<'_>) {
     );
 }
 
-/// Reference `action_interrupt_or_quit`: an active turn, then a shell, then a
-/// draft, then narration, then queued intent, and only an idle session quits.
 async fn interrupt_or_quit(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<bool, CliError> {
-    // Reference `action_interrupt_or_quit`: a child's transcript is read only,
-    // so Ctrl+C says so and asks to be pressed again to quit.
     if context.state.subagents.is_viewing() {
         let quit = exit::resolve_quit(
             "Ctrl+C",
@@ -553,9 +489,6 @@ fn open_external_editor(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<(
         .restore()
         .map_err(|error| CliError::Terminal(error.to_string()))?;
     let mut external = SystemExternalEditor::from_environment();
-    // Reference `ExternalEditor.edit`: an editor that fails or changes nothing
-    // leaves the prompt as it was, without a word. One that cannot start, as
-    // the `nano` fallback on a stock Windows, is named here instead.
     let edited = match ExternalEditorPort::edit(&mut external, &text) {
         Ok(edited) => edited.filter(|edited| *edited != text),
         Err(error) => {
@@ -575,7 +508,6 @@ fn open_external_editor(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<(
     Ok(())
 }
 
-/// The unmodified keys: submission, scrolling, selection, and plain editing.
 async fn navigate(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<bool, CliError> {
     match chord_of(key) {
         Some(Chord::Escape) => {
@@ -590,8 +522,6 @@ async fn navigate(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<bool, C
         _ => {}
     }
     match key.code {
-        // Transcript selection stays reachable without a pointer, so copying
-        // history never requires mouse reporting.
         KeyCode::Up if key.modifiers.contains(KeyModifiers::ALT) => {
             context.state.transcript_view.move_selection(1);
         }
@@ -639,7 +569,6 @@ async fn navigate(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<bool, C
             {
                 enter_queue_selection(context.input, context.state);
             }
-            // Reference `on_chat_text_area_navigate_below`.
             if effects
                 .iter()
                 .any(|effect| matches!(effect, InputEffect::NavigateBelow))
@@ -658,13 +587,10 @@ async fn navigate(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<bool, C
 }
 
 async fn escape(key: KeyEvent, context: &mut KeyContext<'_>) {
-    // Reference `_try_interrupt`: Esc first leaves a subagent's transcript.
     if context.state.subagents.is_viewing() {
         context.state.subagents.show_main(true);
         return;
     }
-    // Reference `check_action`: queue mode turns the interrupt off, and Esc
-    // drops the edit instead.
     if leave_queue_edit(context.input, context.state) {
         return;
     }
@@ -706,8 +632,6 @@ async fn escape(key: KeyEvent, context: &mut KeyContext<'_>) {
     }
 }
 
-/// `Enter`: save a panel field, resume a paused queue, or route one submitted
-/// line.
 async fn submit(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<bool, CliError> {
     if context.state.value_edit.is_some() {
         let value = take_submission(key, context).unwrap_or_default();
@@ -717,8 +641,6 @@ async fn submit(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<bool, Cli
         context.refresh_composer();
         return Ok(false);
     }
-    // Reference `ChatTextArea._on_key`: an open completion takes Enter before
-    // the queue edit does.
     let input = &mut *context.input;
     if input.completion().view().is_none()
         && submit_queue_edit(
@@ -740,8 +662,6 @@ async fn submit(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<bool, Cli
     if resume_paused_queue(context.input.editor(), context.state) {
         return Ok(false);
     }
-    // Reference `_dispatch_submitted_value`: an empty Enter steers what is
-    // queued into the running turn, except in queue mode (`_steer_queued_now`).
     if context.input.editor().text().trim().is_empty()
         && !context.state.prompt_queue.is_empty()
         && context.state.queue_selection.is_none()
@@ -760,11 +680,7 @@ async fn submit(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<bool, Cli
     let Some(submitted) = take_submission(key, context) else {
         return Ok(false);
     };
-    // Reference `_dispatch_submitted_value`: the first line sent stills the
-    // banner's cat.
     context.state.banner_cat.freeze();
-    // Reference `_dispatch_submitted_value` strips the line once, and every
-    // route below reads the stripped value.
     let value = submitted.trim().to_owned();
     let command_context = context.input.command_context().clone();
     let occupancy = Occupancy {
@@ -773,8 +689,6 @@ async fn submit(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<bool, Cli
         paused: context.state.prompt_queue.is_paused(),
     };
     let kind = classify(&value, &command_context, context.runtime.as_ref());
-    // Commands run to completion before the next key is read, so the side
-    // channel is always free when a line reaches it.
     let route = route(kind, occupancy, true);
     if route != Route::Command {
         context.refresh_composer();
@@ -846,7 +760,6 @@ async fn submit(key: KeyEvent, context: &mut KeyContext<'_>) -> Result<bool, Cli
     Ok(false)
 }
 
-/// Takes the submitted line out of the composer.
 fn take_submission(key: KeyEvent, context: &mut KeyContext<'_>) -> Option<String> {
     let effects = context.compose_key(key);
     for entry in effects.iter().filter_map(|effect| match effect {
@@ -890,8 +803,6 @@ mod tests {
 
     #[test]
     fn altgr_characters_of_azerty_and_qwertz_are_text() {
-        // French AZERTY AltGr with `0 3 4 5 6 8 = ) 2 E`, then German QWERTZ
-        // AltGr with `Q 7 0`, as Windows reports them.
         for character in "@#{[|\\}]~€@{}".chars() {
             let key = KeyEvent::new(KeyCode::Char(character), ALTGR);
             assert_eq!(
@@ -922,8 +833,6 @@ mod tests {
             return;
         }
         let mut input = ChatInputState::new();
-        // The composer's own effects, before the session dispatches the
-        // completion request they carry.
         let effects = input.apply(normalized_input_event(typed).expect("a composer key"));
         assert_eq!(input.editor().text(), "@");
         assert!(

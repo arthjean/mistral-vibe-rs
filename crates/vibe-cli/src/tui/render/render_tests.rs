@@ -1,7 +1,3 @@
-//! Frame-level rendering tests: the banner, the transcript regions, the
-//! overlays, the composer and the terminal-safety guards, all painted through
-//! a `TestBackend` so a regression shows up as a changed frame.
-
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
@@ -57,7 +53,6 @@ fn test_context(secret_input: bool) -> UiContext<'static> {
     }
 }
 
-/// What `Ctrl+O` does to the folds, as `shortcuts::ToggleTools` applies it.
 fn toggle_tools(state: &mut TuiState) {
     state.tools_collapsed = !state.tools_collapsed;
     let collapsed = state.tools_collapsed;
@@ -190,7 +185,6 @@ fn rewind_overlay_preserves_target_actions_and_help_at_fixed_widths() {
     }
 }
 
-/// A message entry, which every region test needs and none of them varies.
 fn message(id: &str, role: &str, text: &str) -> TranscriptEntry {
     published(
         id,
@@ -281,8 +275,6 @@ fn every_semantic_region_renders_at_the_reference_widths() {
         let mut state = TuiState::new("session");
         state.ready = true;
         state.entries.clone_from(&entries);
-        // Reference `ToolGroup`, folded by default: the calls, the reasoning
-        // and the hook between the prompt and the answer read as one summary.
         let folded = paint(&mut state, width);
         for expected in [
             "deploy the service",
@@ -297,8 +289,6 @@ fn every_semantic_region_renders_at_the_reference_widths() {
             "group unfolded at {width}"
         );
 
-        // `Ctrl+O` unfolds the group and every section in it, but not the
-        // reasoning, which reference `action_toggle_tool` never reaches.
         toggle_tools(&mut state);
         let unfolded = paint(&mut state, width);
         assert!(
@@ -328,8 +318,6 @@ fn every_semantic_region_renders_at_the_reference_widths() {
     }
 }
 
-/// Reference `CollapsibleSection.on_click` and `ToolGroupHeader.on_click`: a
-/// click folds or unfolds one group or section, and `Ctrl+O` resets them all.
 #[test]
 fn a_header_click_folds_one_section_and_ctrl_o_resets_every_fold() {
     let mut state = TuiState::new("session");
@@ -383,7 +371,6 @@ fn a_header_click_folds_one_section_and_ctrl_o_resets_every_fold() {
     assert!(row(&state, "⏷ Ran cargo test").is_some());
     assert!(row(&state, "all green").is_some());
 
-    // `Ctrl+O` twice: everything unfolds, then everything folds again.
     toggle_tools(&mut state);
     toggle_tools(&mut state);
     paint(&mut state);
@@ -433,8 +420,6 @@ fn failed_effects_render_the_error_indicator_and_never_a_success_header() {
         .iter()
         .map(|cell| cell.symbol())
         .collect::<String>();
-    // Reference `ToolGroupHeader`: the group settles with its last call's
-    // outcome.
     assert!(text.contains("⏵ Edited files"), "{text}");
     let glyph = |terminal: &Terminal<TestBackend>| {
         terminal
@@ -450,8 +435,6 @@ fn failed_effects_render_the_error_indicator_and_never_a_success_header() {
         Some(theme(true).error().fg.expect("error color"))
     );
 
-    // Unfolded, the failure nothing recovered from reads red once the turn
-    // has ended, and its error is the body.
     toggle_tools(&mut state);
     terminal
         .draw(|frame| colored(frame, &mut state))
@@ -463,7 +446,6 @@ fn failed_effects_render_the_error_indicator_and_never_a_success_header() {
         .iter()
         .map(|cell| cell.symbol())
         .collect::<String>();
-    // The reference displays a relative path with the host separator.
     let edited = format!(
         "⏵ Edited {}",
         std::path::Path::new("src").join("lib.rs").display()
@@ -579,9 +561,6 @@ fn composer_uses_upstream_chrome_modes_completion_and_footer() {
     );
 }
 
-/// A new session waiting on the rollout that may route its model shows a
-/// spinner frame in the model slot, reference `SpinnerText` set pending, and
-/// the frame advances every tenth of a second through the braille cycle.
 #[test]
 fn the_banner_spins_in_place_of_a_model_the_rollout_may_route() {
     let backend = TestBackend::new(84, 30);
@@ -1251,8 +1230,6 @@ fn overflowing_queue_rows_are_keyboard_scrollable() {
     assert!(tail.contains("queued item 9"));
 }
 
-/// Reference `WebSearchResultWidget`: a source reads as its title, and
-/// clicking the title opens the address it names.
 #[test]
 fn a_web_search_source_links_its_title_to_its_address() {
     let mut terminal = Terminal::new(TestBackend::new(60, 16)).expect("test terminal");
@@ -1319,9 +1296,6 @@ fn a_web_search_source_links_its_title_to_its_address() {
     );
 }
 
-/// Reference `_render_result_expanded` and `ReasoningMessage`: a failed `!`
-/// command shows what it printed and folds its error behind a line count, and
-/// finished reasoning reads "Thought" until a click unfolds it.
 #[test]
 fn a_failed_manual_command_folds_its_error_and_reasoning_unfolds_on_click() {
     let mut state = TuiState::new("session");
@@ -1408,8 +1382,6 @@ fn a_failed_manual_command_folds_its_error_and_reasoning_unfolds_on_click() {
     assert!(frame.contains("the makefile is missing"), "{frame}");
 }
 
-/// The mid-prompt skill ghost is drawn dim after the caret, as Textual draws
-/// the `text-area--suggestion` component in an ANSI theme.
 #[test]
 fn a_mid_prompt_skill_ghost_is_drawn_dim_after_the_caret() {
     let backend = TestBackend::new(80, 24);

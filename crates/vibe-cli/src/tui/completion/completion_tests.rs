@@ -229,8 +229,6 @@ fn a_path_popup_keeps_every_ranked_candidate() {
     assert_eq!(engine.view().expect("path popup").candidates.len(), 15);
 }
 
-/// Reference `PathCompletionController.on_key` since v2.25.7: a mention
-/// query in flight owns Tab and Enter, so neither submits the prompt.
 #[test]
 fn tab_and_enter_wait_for_a_mention_query_in_flight() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -272,9 +270,6 @@ fn tab_and_enter_wait_for_a_mention_query_in_flight() {
     );
 }
 
-/// A mention query is answered either on the completion worker or through
-/// the synchronous adapter. Both read the same index, so an unchanged root
-/// is walked once however many queries arrive on either path.
 #[test]
 fn both_query_paths_share_one_walk_of_the_workspace() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -313,11 +308,6 @@ fn both_query_paths_share_one_walk_of_the_workspace() {
     );
 }
 
-/// The head word the popup searches for, measured at the boundary the
-/// reference measures it at: `CommandCompleter._head_word` reads
-/// `head[1:min(cursor, len(head))]` and `_fuzzy_filter` reads
-/// `search_str[1:]`, so a command line loses exactly one marker no matter
-/// how many it carries, and a caret before the marker searches for nothing.
 #[test]
 fn one_marker_is_stripped_and_the_caret_bounds_the_head_word() {
     assert_eq!(
@@ -346,9 +336,6 @@ fn one_marker_is_stripped_and_the_caret_bounds_the_head_word() {
     assert_eq!(slash_token("help", 4), None, "a bare line is not a command");
 }
 
-/// Reference `SlashCommandController.on_text_changed`: a re-query that
-/// answers the same list keeps the highlighted row, and one that answers
-/// another list starts over at the top.
 #[test]
 fn a_requery_with_the_same_list_keeps_the_highlight() {
     let workspace = Path::new("/workspace");
@@ -372,7 +359,6 @@ fn a_requery_with_the_same_list_keeps_the_highlight() {
     assert_eq!(engine.view().map(|view| view.selected), Some(0));
 }
 
-/// `ChatInputContainer._format_insertion`, branch by branch.
 #[test]
 fn an_accepted_candidate_takes_a_separator_only_when_a_tail_follows_it() {
     assert_eq!(insertion_separator("/mcp", ""), "");
@@ -388,7 +374,6 @@ fn an_accepted_candidate_takes_a_separator_only_when_a_tail_follows_it() {
     assert_eq!(insertion_separator("@src/main.rs", " tail"), "");
 }
 
-/// What those head words rank to, read from the engine the composer drives.
 #[test]
 fn the_slash_popup_answers_the_reference_edges_of_a_command_line() {
     let temporary = tempfile::tempdir().expect("temporary workspace");

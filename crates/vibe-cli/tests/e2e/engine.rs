@@ -1,7 +1,3 @@
-//! US-012: what a long session depends on, measured at the binary boundary:
-//! reasoning replay, subagents, compaction, project context, wire metadata,
-//! and paced streaming.
-
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -121,8 +117,6 @@ fn reasoning(ctx: &mut Ctx, mistral: bool, legacy: bool) -> Outcome {
     }
     let output = vibe(&world, &arguments)?;
     exits(&output, 0)?;
-    // shared_with_reference: whether text output shows reasoning is the
-    // reference's behavior, not a contract (PRD shared-defect list).
     ensure(output.stdout == "final\n", || {
         format!("the text output is {:?}", output.stdout)
     })?;
@@ -132,8 +126,6 @@ fn reasoning(ctx: &mut Ctx, mistral: bool, legacy: bool) -> Outcome {
         .map(|m| (*m).clone())
         .ok_or("the second turn replays no assistant message")?;
     if mistral {
-        // The Unified Harness replays the thinking chunk as content; the legacy
-        // loop drops it.
         let replayed = assistant.to_string().contains("E2E-THINK-MARK");
         ensure(replayed != legacy, || {
             format!("thinking replayed: {replayed}, on the legacy harness: {legacy}: {assistant}")
@@ -148,9 +140,6 @@ fn reasoning(ctx: &mut Ctx, mistral: bool, legacy: bool) -> Outcome {
 
 const SUBAGENT_MARK: &str = "E2E-SUBAGENT-MARK";
 
-/// A parent turn that spawns the custom `scout` subagent from code mode and
-/// waits for it. The child's answer is routed by the marker its prompt file
-/// carries.
 fn subagent_world(ctx: &mut Ctx) -> Outcome<(World, vibe_e2e::Output)> {
     let world = ctx.world()?;
     world.write(
@@ -219,8 +208,6 @@ const COMPACTION_SETUP: &str = "auto_compact_threshold = 20000\n\n[compaction_mo
                                 name = \"e2e-compact-v1\"\nprovider = \"e2e-provider\"\n\
                                 alias = \"compact\"\ntemperature = 0.7\n";
 
-/// A first turn whose usage crosses the threshold, so compaction runs before
-/// the next request.
 fn crossing() -> Reply {
     Reply::tool_call("bash", json!({"command": "echo hi"})).usage(30_000, 5)
 }
@@ -317,8 +304,6 @@ const CONTEXT_CASES: [ContextCase; 7] = [
         cwd: "sub",
         markers: &[],
     },
-    // The other `include_*` settings gate sections of their own, never the
-    // AGENTS.md docs (`vibe/core/system_prompt.py`, `vibe/app_server/_runtime.py`).
     ContextCase {
         name: "include_prompt_detail_off_keeps_the_docs",
         trusted: true,
@@ -344,7 +329,6 @@ const CONTEXT_CASES: [ContextCase; 7] = [
 
 const DOC_MARKERS: [&str; 3] = ["E2E-USER-DOC", "E2E-PROJECT-DOC", "E2E-NESTED-DOC"];
 
-/// Asserted by marker, never by length: the prompt names the weekday.
 fn project_context(ctx: &mut Ctx, case: &ContextCase) -> Outcome {
     let world = ctx.world_with(Setup::default().config(case.config))?;
     world.write("vibe-home/AGENTS.md", "User guidance E2E-USER-DOC\n")?;
@@ -396,7 +380,6 @@ fn tool_choice(ctx: &mut Ctx) -> Outcome {
     )
 }
 
-/// The metadata keys a Mistral-backend turn carries.
 const METADATA_KEYS: [&str; 14] = [
     "agent_entrypoint",
     "agent_version",
@@ -473,8 +456,6 @@ fn metadata(ctx: &mut Ctx, legacy: bool) -> Outcome {
         },
     )?;
     let agent = turn.header("user-agent").unwrap_or_default();
-    // The reference's Unified Harness sends its SDK's default user agent,
-    // which carries no Vibe version (US-008); the legacy loop stamps it.
     let stamped = agent.contains(&format!("Mistral-Vibe/{version}"));
     ensure(
         agent.starts_with("mistral-client-python/") && (stamped || !legacy),
@@ -482,10 +463,6 @@ fn metadata(ctx: &mut Ctx, legacy: bool) -> Outcome {
     )
 }
 
-/// `--output streaming` writes whole entries, never deltas, in both
-/// implementations (shared_with_reference, measured on 2026-10-28): the user
-/// message reaches stdout before the model streams, and the assistant message
-/// only once its stream ends. The run is interrupted after three pieces.
 fn interrupted_paced_run(ctx: &mut Ctx) -> Outcome<Output> {
     let world = ctx.world()?;
     let pieces: Vec<String> = (1..=10).map(|n| format!("piece {n} ")).collect();
@@ -495,14 +472,12 @@ fn interrupted_paced_run(ctx: &mut Ctx) -> Outcome<Output> {
         .args(["-p", "go", "--output", "streaming"])
         .spawn()?;
     let first: Value = serde_json::from_str(&child.next_line(Duration::from_secs(30))?)?;
-    // The role chunk, ten pieces, the finish chunk, and `[DONE]`.
     let total = 13;
     let served = world.platform().events_served(1);
     ensure(
         first.get("role").and_then(Value::as_str) == Some("user") && served < total,
         || format!("after {served} of {total} events, the first entry is {first}"),
     )?;
-    // The role chunk and three pieces.
     world
         .platform()
         .await_events(1, 4, Duration::from_secs(30))?;

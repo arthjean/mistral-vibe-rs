@@ -1,11 +1,5 @@
 use std::collections::BTreeSet;
 
-/// Every identifier a submitted line can parse into.
-///
-/// The variants and [`COMMANDS`] are one closed set: a variant absent from the
-/// table can never be produced by [`parse_command_in`], so its handlers would be
-/// unreachable. [`CommandId::ALL`] and `command_ids_and_definitions_agree` keep
-/// the two in step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CommandId {
     Help,
@@ -45,8 +39,6 @@ pub enum CommandId {
 }
 
 impl CommandId {
-    /// Every variant, in declaration order. Adding a variant without extending
-    /// this list fails `command_ids_and_definitions_agree`.
     pub const ALL: &'static [Self] = &[
         Self::Help,
         Self::Config,
@@ -85,29 +77,14 @@ impl CommandId {
     ];
 }
 
-/// What decides whether a command is offered, one variant per predicate the
-/// reference registry declares (`vibe/cli/commands.py`, `is_available`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandGate {
-    /// No predicate: offered unless excluded.
     Always,
-    /// `/paste-image`, offered on the one platform whose clipboard the
-    /// reference reads images from.
     ClipboardImage,
-    /// `/skills`, offered while `experimental_enable_registry_skills` is set.
     RegistrySkills,
-    /// `/plugins`, `/reload-plugins` and `/todo`, offered only when the session
-    /// runs on the Unified harness backend.
     ExperimentalHarness,
 }
 
-/// Reference `CommandContext` (`vibe/cli/commands.py:10-13`), plus the two
-/// inputs the reference reads from elsewhere: the host platform and the
-/// excluded keys.
-///
-/// `experimental_harness` is the reference's backend selection: true when the
-/// session runs the unified mode (`--experimental-harness`, or the unified
-/// rollout), as its `runtime/read` publishes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandContext {
     pub registry_skills_enabled: bool,
@@ -154,17 +131,11 @@ impl CommandContext {
         definition(id).is_some_and(|command| command_available_in(command, self))
     }
 
-    /// Reference `Command.forwards_to_model` (`vibe/cli/commands.py:232-242`):
-    /// under the Unified Harness `/loop` is a prompt the unified core reads,
-    /// which wraps it in loop instructions and offers the model its `cron`
-    /// tool, rather than a command the client schedules.
     #[must_use]
     pub fn forwards_to_model(&self, id: CommandId) -> bool {
         id == CommandId::Loop && self.experimental_harness
     }
 
-    /// The description the registry publishes for `command` in this context,
-    /// which differs from the table's only for the `/loop` the model reads.
     #[must_use]
     pub fn description(&self, command: &CommandDefinition) -> &'static str {
         if self.forwards_to_model(command.id) {
@@ -175,7 +146,6 @@ impl CommandContext {
     }
 }
 
-/// What `/loop` says of itself when the model reads it.
 const UNIFIED_LOOP_DESCRIPTION: &str =
     "Schedule a recurring prompt in natural language: `/loop [schedule] [prompt]`";
 
@@ -185,10 +155,7 @@ pub struct CommandDefinition {
     pub name: &'static str,
     pub aliases: &'static [&'static str],
     pub description: &'static str,
-    /// Reference `Command.side_channel`: the command runs at once while a turn
-    /// or a paused queue holds the composer, instead of being refused.
     pub side_channel: bool,
-    /// Reference `Command.exits`: running the command ends the session.
     pub exits: bool,
     pub gate: CommandGate,
 }
@@ -200,9 +167,6 @@ pub struct ParsedCommand<'a> {
     pub arguments: &'a str,
 }
 
-/// Commands exposed by the pinned Python reference, in the reference's
-/// declaration order, and the sole source of parseable aliases. Every
-/// [`CommandId`] appears here exactly once.
 pub const COMMANDS: &[CommandDefinition] = &[
     command(CommandId::Help, "help", &["/help"], "Show help message").side_channel(),
     command(
@@ -449,8 +413,6 @@ impl CommandDefinition {
     }
 }
 
-/// The table row for `id`. [`COMMANDS`] carries every identifier, which
-/// `command_ids_and_definitions_agree` holds, so `None` is unreachable.
 #[must_use]
 pub fn definition(id: CommandId) -> Option<&'static CommandDefinition> {
     COMMANDS.iter().find(|command| command.id == id)
@@ -470,11 +432,6 @@ pub fn parse_command_in<'a>(input: &'a str, context: &CommandContext) -> Option<
     if !alias.starts_with('/') && !arguments.is_empty() {
         return None;
     }
-    // The reference resolves an alias through `user_input.lower()`, which is
-    // Unicode-aware: `/THIN\u{212A}ING`, spelled with the Kelvin sign, folds
-    // onto `/thinking` there, as the retired v2.26.0 command corpus measured.
-    // Every declared alias is lowercase, so lowercasing the head word once is
-    // the whole comparison.
     let lowered = alias.to_lowercase();
     COMMANDS
         .iter()
@@ -491,23 +448,11 @@ pub fn parse_command_in<'a>(input: &'a str, context: &CommandContext) -> Option<
         })
 }
 
-/// The registry key a parsed command answers under.
-///
-/// Reference `parse_command` answers with the key rather than with the alias
-/// typed, which is what `_handle_command` reports to telemetry and what it
-/// displays for a bare alias: `/connectors` is `mcp`, `/new` is `clear` and
-/// `:q` is `exit`. `command_ids_and_definitions_agree` keeps every identifier
-/// in [`COMMANDS`], so the fallback is unreachable rather than a silent name.
 #[must_use]
 pub fn command_name(id: CommandId) -> &'static str {
     definition(id).map_or("", |command| command.name)
 }
 
-/// What reference `_handle_command` shows above a command's own output.
-///
-/// A slash line keeps its arguments and its case and loses exactly one leading
-/// slash, so `/HELP` reads as `HELP`; a bare alias is replaced by the key it
-/// resolved to, so `:q` reads as `exit`.
 #[must_use]
 pub fn command_echo(input: &str, id: CommandId) -> String {
     let trimmed = input.trim();
@@ -556,8 +501,6 @@ pub fn command_available_in(command: &CommandDefinition, context: &CommandContex
 mod tests {
     use super::*;
 
-    /// A [`CommandId`] absent from [`COMMANDS`] can never be parsed, so every
-    /// handler behind it would be dead code.
     #[test]
     fn command_ids_and_definitions_agree() {
         for id in CommandId::ALL {

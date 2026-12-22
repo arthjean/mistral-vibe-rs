@@ -1,10 +1,3 @@
-//! The single construction path for the driver, the app server, and the session
-//! options, shared by programmatic runs and the interactive TUI.
-//!
-//! Both entry points used to build these three values independently, so the two
-//! modes could drift apart silently. Keeping them here means a provider, backend,
-//! or session-intent change lands in one place.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -25,15 +18,8 @@ use url::Url;
 
 use crate::{Arguments, CliError, price_per_million_micros};
 
-/// What the driver sends when a reservation carries no composed prompt. Every
-/// session turn the server reserves carries one (`vibe/core/system_prompt.py`).
 const SYSTEM_PROMPT: &str = "You are Mistral Vibe.";
 
-/// The variables `{vibe_home}/.env` declares for this invocation.
-///
-/// The reference loads that file into the process environment at startup; this
-/// port resolves through it instead, because mutating the environment is
-/// `unsafe` under edition 2024 and forbidden workspace-wide.
 pub(crate) fn dotenv_values(arguments: &Arguments) -> DotenvValues {
     let working_directory = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     DotenvValues::global(&crate::tui::startup::vibe_home_directory(
@@ -42,8 +28,6 @@ pub(crate) fn dotenv_values(arguments: &Arguments) -> DotenvValues {
     ))
 }
 
-/// The provider this launch sends turns to. See
-/// [`ModelRouting::launch_provider`].
 pub(crate) fn launch_provider(
     arguments: &Arguments,
     routing: &ModelRouting,
@@ -60,8 +44,6 @@ pub(crate) fn launch_provider(
                 arguments.provider_style()
             ))
         })?;
-    // Reference `get_provider_for_model`: a launch that names no endpoint of
-    // its own reaches the one the active model's provider configures.
     if !provider_arguments_given(arguments)
         && let Some(configured) = routing
             .model(None)
@@ -74,7 +56,6 @@ pub(crate) fn launch_provider(
     Ok(provider)
 }
 
-/// The providers and models the merged configuration declares.
 pub(crate) fn model_routing(workspace: &WorkspaceService) -> Result<ModelRouting, CliError> {
     let snapshot = workspace
         .layered_config()
@@ -86,34 +67,21 @@ pub(crate) fn model_routing(workspace: &WorkspaceService) -> Result<ModelRouting
     ))
 }
 
-/// What the port-only launch arguments resolve to when a launch leaves them
-/// out (see [`Arguments::provider_style`] and its siblings).
 pub(crate) const DEFAULT_PROVIDER_STYLE: &str = "mistral";
 pub(crate) const DEFAULT_API_BASE: &str = "https://api.mistral.ai/v1";
 pub(crate) const DEFAULT_CREDENTIAL_ENVIRONMENT: &str = "MISTRAL_API_KEY";
 pub(crate) const DEFAULT_INPUT_PRICE: f64 = 1.5;
 pub(crate) const DEFAULT_OUTPUT_PRICE: f64 = 7.5;
 
-/// What a programmatic launch runs on.
-///
-/// Reference `get_active_model` and `get_provider_for_model`: the model is
-/// `active_model`, the provider is the entry that model names, and the prices
-/// the price budget counts in are the model's own. The port-only launch
-/// arguments still win when they are given, which is what the integration
-/// tests and the composite action's self-test point at a stand-in with.
 #[derive(Debug, Clone)]
 pub(crate) struct ProgrammaticRoute {
     pub(crate) model: String,
     pub(crate) provider: ProviderConfig,
     pub(crate) input_price: f64,
     pub(crate) output_price: f64,
-    /// Reference `get_mistral_provider`: the active provider if Mistral
-    /// serves it, else the first Mistral provider configured. `web_search`
-    /// reaches the conversations API through it.
     pub(crate) mistral: Option<ProviderConfig>,
 }
 
-/// Whether the launch named its provider through the port-only arguments.
 fn provider_arguments_given(arguments: &Arguments) -> bool {
     arguments.provider_style.is_some()
         || arguments.api_base.is_some()
@@ -170,8 +138,6 @@ pub(crate) fn programmatic_route(
     })
 }
 
-/// The per-million prices a configured model declares, which default to zero
-/// as `ModelConfig.input_price` and `output_price` do.
 fn model_prices(effective: &toml::Table, alias: &str) -> Option<(f64, f64)> {
     let entry = match effective.get("models")? {
         toml::Value::Table(models) => models.get(alias)?.as_table()?,
@@ -202,14 +168,6 @@ fn model_prices(effective: &toml::Table, alias: &str) -> Option<(f64, f64)> {
     Some((price("input_price"), price("output_price")))
 }
 
-/// The provider's key, from the process environment, the global dotenv file,
-/// then the OS keyring, as reference `resolve_api_key` reads it after
-/// `load_dotenv_values`. A provider that names no variable needs none.
-///
-/// # Errors
-///
-/// Reference `require_active_provider_api_key`: a key none of the three
-/// holds refuses the launch.
 pub(crate) fn programmatic_credential(
     arguments: &Arguments,
     provider: &ProviderConfig,
@@ -228,7 +186,6 @@ pub(crate) fn programmatic_credential(
     })
 }
 
-/// The driver a programmatic route runs turns through.
 pub(crate) fn route_driver_config(
     route: &ProgrammaticRoute,
     workspace: &WorkspaceService,
@@ -242,7 +199,6 @@ pub(crate) fn route_driver_config(
     )
 }
 
-/// [`resource_server`] over the endpoint a programmatic route resolved.
 pub(crate) fn route_resource_server(
     arguments: &Arguments,
     workspace: WorkspaceService,
@@ -252,8 +208,6 @@ pub(crate) fn route_resource_server(
 ) -> Result<AppServer, CliError> {
     let mut launch = arguments.clone();
     launch.api_base = Some(route.provider.api_base.clone());
-    // Reference `WebSearch.is_available`: the tool is published when the
-    // Mistral provider's key resolves, whichever provider runs the turns.
     let web_search = match &route.mistral {
         Some(mistral) if *mistral == route.provider => Some((mistral, credential.clone())),
         Some(mistral) => programmatic_credential(arguments, mistral)
@@ -287,7 +241,6 @@ pub(crate) fn live_driver_config(
     )
 }
 
-/// The driver over `provider` and `model`, priced per million tokens.
 fn driver_config(
     workspace: &WorkspaceService,
     routing: ModelRouting,
@@ -311,19 +264,12 @@ fn driver_config(
     })
 }
 
-/// The app server with the production resource backend attached. Cloud support
-/// is not attached here: each entry point decides whether it needs it, because
-/// requiring a usable cloud configuration where none is used would fail a run
-/// that never touches the cloud.
 pub(crate) fn resource_server(
     arguments: &Arguments,
     workspace: WorkspaceService,
     credential: String,
     sampling: Option<Arc<dyn SamplingHandler>>,
 ) -> Result<AppServer, CliError> {
-    // The sampling handler is what turns an entry's `sampling_enabled` into a
-    // capability: it carries the provider the driver already runs turns on, so
-    // a server that asks for a completion is answered by the active model.
     let resource_backend = CoreResourceBackend::default()
         .with_config(workspace.layered_config())
         .with_mcp_factory(production_mcp_factory(sampling))
@@ -337,14 +283,7 @@ pub(crate) fn resource_server(
         .using_harness_selection(harness))
 }
 
-/// The credential and endpoint `web_search` reaches the conversations API with.
-///
-/// The reference resolves the key from the environment or the OS keyring; the
-/// CLI has already done both by the time it builds the server, so it hands the
-/// resolved key down rather than letting the server retry only the environment.
 fn web_search_access(arguments: &Arguments, credential: String) -> WebSearchAccess {
-    // `api_base` is the chat-completions URL, and the conversations endpoint
-    // sits at the same origin, which is what the reference derives too.
     let endpoint = Url::parse(arguments.api_base())
         .ok()
         .map(|url| url.origin().ascii_serialization())
@@ -355,25 +294,14 @@ fn web_search_access(arguments: &Arguments, credential: String) -> WebSearchAcce
     }
 }
 
-/// Which of the two launches is building the options.
-///
-/// The reference builds them in two places rather than one, and the
-/// programmatic branch is the only one that declares the session headless and
-/// withholds the two tools a human would have to answer
-/// (`vibe/cli/cli.py:151-192` against `:209-272`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Launch {
     Interactive,
     Programmatic,
 }
 
-/// The tools a run with nobody behind it withholds, whatever the user asked
-/// for: both of them exist to put a question to a human
-/// (`vibe/cli/cli.py:174-178`).
 const HEADLESS_WITHHELD_TOOLS: [&str; 2] = ["ask_user_question", "exit_plan_mode"];
 
-/// Session options for one run. `thinking` is derived from `reasoning_effort`
-/// rather than passed alongside it, so the two can never disagree.
 pub(crate) fn session_options(
     arguments: &Arguments,
     working_directory: &Path,
@@ -383,8 +311,6 @@ pub(crate) fn session_options(
     launch: Launch,
 ) -> SessionOptions {
     let headless = launch == Launch::Programmatic;
-    // Only a programmatic launch carries the budgets: the reference's
-    // interactive session options name none of them (`vibe/cli/cli.py:271-279`).
     let budgets = if headless {
         Budgets::of(arguments)
     } else {
@@ -419,8 +345,6 @@ pub(crate) fn session_options(
     }
 }
 
-/// Reference `_agent_selection`: `--auto-approve` without `--agent` selects
-/// the `auto-approve` profile rather than approving under the default one.
 fn agent_selection(arguments: &Arguments) -> (Option<String>, bool) {
     if arguments.auto_approve && arguments.agent.is_none() {
         return (Some("auto-approve".to_owned()), false);
@@ -428,7 +352,6 @@ fn agent_selection(arguments: &Arguments) -> (Option<String>, bool) {
     (arguments.agent.clone(), arguments.auto_approve)
 }
 
-/// The three programmatic budgets, in the units the engine counts in.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Budgets {
     pub(crate) max_turns: Option<i64>,
@@ -437,11 +360,6 @@ pub(crate) struct Budgets {
 }
 
 impl Budgets {
-    /// Reads the flags the way the reference's middleware compares them
-    /// (`vibe/core/middleware.py:48-96`): signed, so a budget below zero is
-    /// one the session has spent before it starts. A price that is not a
-    /// number never compares greater, so it sets no budget, and an infinite
-    /// one saturates into the value that means none.
     pub(crate) fn of(arguments: &Arguments) -> Self {
         Self {
             max_turns: arguments.max_turns,
@@ -454,11 +372,6 @@ impl Budgets {
     }
 }
 
-/// What the user asked to withhold, plus the two names a headless run adds.
-///
-/// The reference appends them unconditionally; this port skips a name the user
-/// already wrote, because the two lists meet in one `disabled_tools` and a
-/// repeated entry would only be matched twice.
 fn disabled_tools(requested: &[String], headless: bool) -> Vec<String> {
     let mut names = requested.to_vec();
     if headless {

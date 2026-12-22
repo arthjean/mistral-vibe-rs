@@ -28,8 +28,6 @@ pub enum CallbackChoice {
     Approve {
         scope: ApprovalScope,
     },
-    /// An approval of outside paths, granted for the session or kept, under
-    /// one of the path scopes the server offered.
     ApprovePath {
         scope: ApprovalScope,
         path_scope: PathGrantScope,
@@ -381,7 +379,6 @@ impl ControlState {
         self.notifications.push(message.into());
     }
 
-    /// Starts the input grace over, for a callback shown only now.
     pub fn rearm_input_grace(&mut self, now_ms: u64) {
         if self.activated_at_ms.is_some() {
             self.activated_at_ms = Some(now_ms);
@@ -619,8 +616,6 @@ mod tests {
         }
     }
 
-    /// Reference `ApprovalApp._handle_selection`: a row granting outside
-    /// paths submits its decision with the scope it names.
     #[test]
     fn a_path_scoped_answer_carries_the_scope_it_names() {
         let mut state = ControlState::new("session");

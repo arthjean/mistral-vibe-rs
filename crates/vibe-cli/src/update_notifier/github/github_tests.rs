@@ -1,8 +1,5 @@
 use super::*;
 
-/// A one-shot HTTP server on loopback. Update discovery must never leave
-/// the machine during tests, and the returned string is the request the
-/// gateway actually sent.
 fn serve(response: String) -> (String, std::thread::JoinHandle<String>) {
     use std::io::Write as _;
 
@@ -57,20 +54,17 @@ fn github_selection_takes_the_newest_published_release() {
         Some("2.25.0"),
         "a draft and a prerelease are skipped even when published later"
     );
-    // The newest release carrying no usable tag falls through to the next.
     let tagless = serde_json::json!([
         {"tag_name": "  ", "published_at": "2026-05-01T00:00:00Z"},
         {"tag_name": "v", "published_at": "2026-04-01T00:00:00Z"},
         {"tag_name": "2.24.0", "published_at": "2026-02-01T00:00:00Z"},
     ]);
     assert_eq!(select_latest_release(&tagless).as_deref(), Some("2.24.0"));
-    // A release with no publication date sorts last, not first.
     let undated = serde_json::json!([
         {"tag_name": "v9.9.9"},
         {"tag_name": "v2.24.0", "published_at": "2026-02-01T00:00:00Z"},
     ]);
     assert_eq!(select_latest_release(&undated).as_deref(), Some("2.24.0"));
-    // An empty list is no update rather than an error.
     assert_eq!(select_latest_release(&serde_json::json!([])), None);
     assert_eq!(
         select_latest_release(&serde_json::json!([
@@ -131,11 +125,6 @@ fn github_causes_follow_the_reference_branch_order() {
 
 #[test]
 fn the_not_found_sentence_is_this_port_s_own() {
-    // `NOTICE`: the reference sentence is never committed as text. It is
-    // recorded as a length plus a SHA-256 measured from
-    // `vibe/cli/update_notifier/adapters/github_update_gateway.py` at
-    // `vibe_core::parity::REFERENCE_COMMIT`, so this port's own sentence can be
-    // held permanently unequal to it.
     const REFERENCE_LENGTH: usize = 88;
     const REFERENCE_DIGEST: &str =
         "db0a0fb435e9d4b4c3100840ef7749c9810fc581102d3e67de0f9ab084e9f630";
@@ -179,8 +168,6 @@ async fn the_github_gateway_asks_for_the_repository_releases_and_selects_one() {
     assert!(request.contains("user-agent: mistral-vibe-rs-update-notifier/"));
     assert!(request.contains("authorization: bearer token-value"));
 
-    // An empty token is no token, which is what keeps an unauthenticated
-    // check anonymous rather than sending `Bearer `.
     let (base_url, served) = serve(http_response("200 OK", "", "[]"));
     let anonymous = github_gateway(&base_url).with_token(Some(String::new()));
     assert_eq!(anonymous.fetch_update().await.expect("fetch"), None);
@@ -237,7 +224,6 @@ async fn the_github_gateway_maps_every_failure_the_reference_maps() {
         let _ = served.join();
     }
 
-    // A refused connection is a transport failure, not a status.
     let refused =
         GitHubUpdateGateway::with_base_url("arthjean", "mistral-vibe-rs", "http://127.0.0.1:9")
             .expect("gateway");

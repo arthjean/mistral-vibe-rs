@@ -1,22 +1,3 @@
-//! `vibe mcp`: the sub-command surface, its help renders and its error grammar.
-//!
-//! Reference `vibe/cli/mcp_command.py`. The reference builds three argparse
-//! parsers, dispatches on the sub-command name, and funnels every post-parse
-//! failure back through `parser.error`, which prints the usage line, one
-//! `{prog}: error: {message}` line, and exits 2. This module reproduces that
-//! shape over a clap declaration: clap owns the argument surface, so
-//! `crate::cli_surface_parity_tests` can read it back and compare it against
-//! the recorded argparse actions, while the usage line, the help render and the
-//! error grammar are written here because clap spells all three differently.
-//!
-//! The intercept runs before the top-level parser (`crates/vibe-cli/src/main.rs`),
-//! which is where the reference puts its own (`vibe/cli/entrypoint.py:258`), so
-//! `mcp` is never read as a positional prompt.
-//!
-//! Every persistence path opens a user-scope store, matching the user-only
-//! harness the reference builds for this command (`mcp_command.py:383-390`):
-//! `vibe mcp remove` never edits a project configuration.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::io::Write;
@@ -41,39 +22,20 @@ use vibe_core::mcp::{
 
 use crate::argparse::{self, Refusal, USAGE_EXIT};
 
-/// The program name every usage line and every error line carries.
 const PROG: &str = "vibe mcp";
 
-/// The transport an invocation that names none asks for.
 const DEFAULT_TRANSPORT: &str = "streamable-http";
 
-/// Whether `arguments` is a `vibe mcp` invocation, which is decided before the
-/// interactive parser sees them because `mcp` is not a prompt.
 #[must_use]
 pub fn intercepts(arguments: &[String]) -> bool {
     arguments.first().map(String::as_str) == Some("mcp")
 }
 
-// --------------------------------------------------------------------------
-// The declaration
-// --------------------------------------------------------------------------
-
-/// The `vibe mcp` parser, its two sub-commands and their arguments.
-///
-/// The value names are the ones argparse renders: a declared `metavar` where
-/// the reference declares one, the choice set where it declares choices, and
-/// the uppercased destination otherwise.
 #[must_use]
 pub(crate) fn declaration() -> Command {
     let mut command = Command::new(PROG)
-        // The description is the block a help render prints under its usage
-        // line. Only the root parser declares one: the reference passes
-        // `description` to `ArgumentParser` and only `help` to `add_parser`,
-        // so a sub-command's blurb is listed by its parent and never printed
-        // again as its own description.
         .long_about("Configure the MCP servers a session may reach.")
         .disable_help_subcommand(true)
-        // argparse keeps the last occurrence of an option given twice.
         .args_override_self(true)
         .subcommand(add_declaration())
         .subcommand(remove_declaration());
@@ -81,11 +43,6 @@ pub(crate) fn declaration() -> Command {
     command
 }
 
-/// The help flag argparse adds before anything else.
-///
-/// clap appends its own at the end of the list, and a help render lists its
-/// arguments in declaration order, so a sub-command that wants `-h` first has
-/// to declare it itself.
 fn help_argument() -> Arg {
     Arg::new("help")
         .short('h')
@@ -209,18 +166,9 @@ fn remove_declaration() -> Command {
         )
 }
 
-// --------------------------------------------------------------------------
-// The OAuth login a remote add performs
-// --------------------------------------------------------------------------
-
 pub(crate) type LoginFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + 'a>>;
 
-/// The browser login a remote `add` runs, injected for the same reason the
-/// credential store is: a replay that drove the real one would open a browser
-/// and reach a live authorization server.
 pub(crate) trait McpOAuthLogin {
-    /// Runs the login for the bound server `name`, handing the URL that
-    /// authorizes it to `on_url`, and returns once the exchange settles.
     fn login<'a>(
         &'a self,
         authentication: &'a McpAuthenticationService,
@@ -228,12 +176,9 @@ pub(crate) trait McpOAuthLogin {
         on_url: AuthUrlSink,
     ) -> LoginFuture<'a, ()>;
 
-    /// Hands `url` to the host's browser.
     fn open(&self, url: &str) -> Result<(), String>;
 }
 
-/// The login the installed binary runs, over the shared authentication
-/// service.
 struct ProcessOAuthLogin;
 
 impl McpOAuthLogin for ProcessOAuthLogin {
@@ -253,32 +198,19 @@ impl McpOAuthLogin for ProcessOAuthLogin {
     }
 
     fn open(&self, url: &str) -> Result<(), String> {
-        // Reference `webbrowser.open` reports a host with no launcher by
-        // answering false, which the command does not read.
         let _ = open_system_browser(url);
         Ok(())
     }
 }
 
-// --------------------------------------------------------------------------
-// The environment a run resolves against
-// --------------------------------------------------------------------------
-
-/// Everything `vibe mcp` touches outside its own argument vector.
-///
-/// Both halves are injected rather than resolved inside the command, because a
-/// replay that drove the real ones would read, and on a hit rewrite, the
-/// developer's own configuration and credential store.
 pub struct McpEnvironment {
     vibe_home: PathBuf,
     working_directory: PathBuf,
-    /// One service per run, reference `create_sessionless_mcp_catalog`.
     authentication: McpAuthenticationService,
     login: Box<dyn McpOAuthLogin>,
 }
 
 impl McpEnvironment {
-    /// The environment the installed binary runs against.
     #[must_use]
     pub fn from_process() -> Self {
         let working_directory = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -292,12 +224,6 @@ impl McpEnvironment {
         }
     }
 
-    /// An environment over a named home and credential store, for the replay
-    /// and the unit tests.
-    ///
-    /// Only a test builds one: the binary always resolves the real home, and a
-    /// replay that did the same would read, and on a hit rewrite, the
-    /// developer's own configuration.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn for_home(
@@ -316,7 +242,6 @@ impl McpEnvironment {
         }
     }
 
-    /// The user-scope store every persistence path here writes through.
     fn store(&self) -> LayeredConfig {
         LayeredConfig::new(
             ConfigPaths {
@@ -328,8 +253,6 @@ impl McpEnvironment {
         .with_sources(BTreeSet::from([ConfigSource::User]))
     }
 
-    /// Binds the user configuration's servers under the anonymous owner, as
-    /// the reference does before every sessionless login or removal.
     async fn bind(&self, store: &LayeredConfig) -> Result<(), String> {
         let servers = store
             .load()
@@ -340,15 +263,6 @@ impl McpEnvironment {
     }
 }
 
-// --------------------------------------------------------------------------
-// The run
-// --------------------------------------------------------------------------
-
-/// Runs `vibe mcp <subcommand>` and answers with the process exit code.
-///
-/// The dispatch is argparse's: the first token names the sub-command, a token
-/// the parser does not declare is a choice failure against `mcp_command`, and
-/// anything the sub-command could not place is reported by the root parser.
 #[must_use]
 pub async fn run(
     arguments: &[String],
@@ -359,8 +273,6 @@ pub async fn run(
     let root = declaration();
     match arguments.split_first() {
         None => print_help(&root, stdout),
-        // argparse resolves an abbreviated `--help` too, and the root parser
-        // declares no other long option for a prefix to be ambiguous with.
         Some((first, _))
             if first == "-h" || (first.len() > 2 && "--help".starts_with(first.as_str())) =>
         {
@@ -391,7 +303,6 @@ pub async fn run(
     }
 }
 
-/// The sub-commands `vibe mcp` dispatches on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Subcommand {
     Add,
@@ -422,8 +333,6 @@ async fn dispatch(
         .chain(rest.iter().cloned())
         .map(std::ffi::OsString::from)
         .collect();
-    // The sub-command reads its tokens the way argparse does, abbreviations
-    // and hyphen-led values included, before clap sees them.
     let reading = crate::argv::reading::read(sub, argv, &[]);
     let parsed = sub.clone().try_get_matches_from(reading.argv);
     if let (Ok(_), Some(refusal)) = (&parsed, &reading.refusal) {
@@ -453,9 +362,6 @@ async fn dispatch(
                 Err(message) => fail(sub, &prog, &message, stderr),
             }
         }
-        // A post-parse failure is reported by the root parser, not by the one
-        // that was running: the reference funnels every one of them back
-        // through `parser.error` on the parser it built first.
         Subcommand::Add => match add(&matches, environment, stdout, stderr).await {
             Ok(code) => code,
             Err(message) => fail(root, PROG, &message, stderr),
@@ -463,19 +369,11 @@ async fn dispatch(
     }
 }
 
-/// One `add` invocation, reduced to the entry it asks for and whether it also
-/// asks for a login.
 struct AddCommand {
     config: McpServerConfig,
     login: bool,
 }
 
-/// Stores the requested server, then logs in when the entry asks for OAuth and
-/// the invocation did not decline it.
-///
-/// Reference `_add_mcp_server`. The entry is on disk before the browser opens,
-/// which is what makes a login failure recoverable: the server is configured,
-/// and `/mcp login` can finish the exchange later.
 async fn add(
     matches: &ArgMatches,
     environment: &McpEnvironment,
@@ -508,15 +406,10 @@ async fn add(
             ),
         ));
     }
-    // With a login to run, the reference reports the entry as soon as it is
-    // written rather than at the end, so the narration reaches the terminal
-    // before the wait does.
     let _ = writeln!(stdout, "{message}");
     match authenticate(&addition.server.alias, environment, stdout, stderr).await {
         Ok(()) => Ok(write_line(stdout, "OAuth login completed.")),
         Err(error) => {
-            // The server is persisted; the login is best effort and can be
-            // retried.
             let _ = writeln!(stderr, "{PROG} add: OAuth login failed: {error}");
             let _ = writeln!(
                 stderr,
@@ -528,20 +421,12 @@ async fn add(
     }
 }
 
-/// Runs the login, narrating each authorization URL as the service publishes
-/// it and offering it to the browser.
-///
-/// Reference `show_oauth_url`: the URL is printed before the browser is
-/// asked, so a host that cannot open one can still finish the login by hand.
 async fn authenticate(
     name: &str,
     environment: &McpEnvironment,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Result<(), String> {
-    // The streams are not the sink's to hold, so each URL crosses to this
-    // task, and the sink waits until it has been shown: the reference awaits
-    // `on_oauth_url` before it starts waiting on the callback.
     let (sender, mut urls) =
         tokio::sync::mpsc::unbounded_channel::<(String, tokio::sync::oneshot::Sender<()>)>();
     let on_url: AuthUrlSink = Arc::new(move |url| {
@@ -572,10 +457,6 @@ async fn authenticate(
     }
 }
 
-/// Reads the argument vector as the entry it describes.
-///
-/// Reference `_parse_add_args`: the transport picks the branch, and each branch
-/// refuses the other's flags before it reads its own.
 fn parse_add(matches: &ArgMatches) -> Result<AddCommand, String> {
     let alias = vibe_core::config::mcp::normalize_mcp_server_name(
         matches.get_one::<String>("name").map_or("", String::as_str),
@@ -619,8 +500,6 @@ fn stdio_add(matches: &ArgMatches, alias: String) -> Result<McpServerConfig, Str
     };
     Ok(server(
         alias,
-        // The launch directory is left for a reader to resolve, as the
-        // reference stores no `cwd` for an entry the command line built.
         McpTransportConfig::Stdio {
             command: command.to_owned(),
             arguments: texts(matches, "arg")
@@ -651,8 +530,6 @@ fn remote_add(matches: &ArgMatches, alias: String, transport: &str) -> Result<Ad
     let api_key_env = text(matches, "api_key_env");
     let api_key_header = text(matches, "api_key_header");
     let api_key_format = text(matches, "api_key_format");
-    // Naming any part of a static scheme selects it, which is what makes the
-    // OAuth default the answer to an invocation that names none of them.
     let statics = !headers.is_empty()
         || api_key_env.is_some()
         || api_key_header.is_some()
@@ -674,8 +551,6 @@ fn remote_add(matches: &ArgMatches, alias: String, transport: &str) -> Result<Ad
     } else {
         McpAuthConfig::Oauth(McpOAuthConfig::default())
     };
-    // Reference `_parse_mcp_server_url`: the flag lifts only the plaintext
-    // refusal, and only for the URL this invocation stores.
     let normalized =
         normalize_mcp_server_url_with(requested, matches.get_flag("allow_insecure_http"))
             .map_err(mcp_failure)?;
@@ -693,10 +568,6 @@ fn remote_add(matches: &ArgMatches, alias: String, transport: &str) -> Result<Ad
     })
 }
 
-/// Reference `_build_static_auth`: the two carrier options describe a key the
-/// environment holds, so neither means anything without the variable that
-/// holds it, and the carrier a `--header` already spells is a conflict rather
-/// than an override.
 fn static_auth(
     headers: &BTreeMap<String, String>,
     api_key_env: Option<&str>,
@@ -728,16 +599,12 @@ fn static_auth(
     })
 }
 
-/// Whether a repeated collection reads two names as one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Case {
     Sensitive,
     Insensitive,
 }
 
-/// One repeated `NAME=VALUE` option, in the grammar the reference parses:
-/// the first `=` separates, both halves are trimmed, and a name the collection
-/// already carries is refused rather than overwritten.
 fn pairs(values: &[&str], flag: &str, case: Case) -> Result<BTreeMap<String, String>, String> {
     let mut parsed = BTreeMap::new();
     let mut seen = BTreeSet::new();
@@ -782,18 +649,12 @@ fn server(
     }
 }
 
-/// A declared timeout in the milliseconds an entry stores.
-///
-/// A value the conversion cannot carry saturates to zero or beyond the range,
-/// and the configuration decoder refuses both: the bound belongs there, where
-/// every reader of an entry meets the same one.
 fn milliseconds(matches: &ArgMatches, id: &str, default_ms: u64) -> u64 {
     matches
         .get_one::<f64>(id)
         .map_or(default_ms, |seconds| (seconds * 1_000.0) as u64)
 }
 
-/// The flags of `flags` that were given, in the order they are declared.
 fn named(flags: &[(&str, bool)]) -> String {
     flags
         .iter()
@@ -803,8 +664,6 @@ fn named(flags: &[(&str, bool)]) -> String {
         .join(", ")
 }
 
-/// One optional string option, absent when it was not given and when it was
-/// given empty: every check the reference makes reads an empty value as unset.
 fn text<'a>(matches: &'a ArgMatches, id: &str) -> Option<&'a str> {
     matches
         .get_one::<String>(id)
@@ -819,8 +678,6 @@ fn texts<'a>(matches: &'a ArgMatches, id: &str) -> Vec<&'a str> {
         .unwrap_or_default()
 }
 
-/// A configuration failure as the one line an error grammar prints, without
-/// the prefix the store's own display adds for a caller that keeps the type.
 fn mcp_failure(error: ConfigError) -> String {
     match error {
         ConfigError::InvalidMcp(message) => message,
@@ -828,12 +685,6 @@ fn mcp_failure(error: ConfigError) -> String {
     }
 }
 
-/// Deletes the credentials first and the configuration entry second.
-///
-/// Reference `remove_mcp_server_and_credentials` and the reason it states: a
-/// credential deletion can fail on a locked keyring, so doing it first leaves
-/// the configuration untouched and needs no restore, and the write that races
-/// other writers happens last.
 async fn remove(name: &str, environment: &McpEnvironment) -> Result<String, String> {
     let store = environment.store();
     environment.bind(&store).await?;
@@ -857,30 +708,18 @@ async fn remove(name: &str, environment: &McpEnvironment) -> Result<String, Stri
     })
 }
 
-// --------------------------------------------------------------------------
-// The error grammar
-// --------------------------------------------------------------------------
-
-/// Which parser reports a failure, which is what decides the prog it carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
     Root,
     Sub,
 }
 
-/// Reads one clap failure of the `sub` parser as the argparse message the
-/// reference prints.
 fn translate(error: &clap::Error, sub: &Command) -> (Scope, String) {
-    // argparse places what no parser could consume on the root parser, which
-    // is why an extra positional names `vibe mcp` and not the sub-command that
-    // was actually running.
     let scope = if error.kind() == ErrorKind::UnknownArgument {
         Scope::Root
     } else {
         Scope::Sub
     };
-    // Only the two timeout options parse a value, so a value this port
-    // accepted the shape of but could not read is always a float.
     let message = argparse::refusal(error, sub, |_| Some("float")).map_or_else(
         || {
             error
@@ -896,7 +735,6 @@ fn translate(error: &clap::Error, sub: &Command) -> (Scope, String) {
     (scope, message)
 }
 
-/// argparse's `parser.error`: the usage line, one message line, exit 2.
 fn fail(command: &Command, prog: &str, message: &str, stderr: &mut dyn Write) -> u8 {
     let _ = write!(
         stderr,

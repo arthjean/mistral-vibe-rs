@@ -1,18 +1,3 @@
-//! Replays the committed CLI surface corpus against this port's own parsers.
-//!
-//! The corpus is captured by `tests/runtime-parity/cli-surface-oracle.py` from
-//! the pinned reference's `vibe` binary, a black box since v3.0.0 moved the
-//! client to Rust: every help render decomposed into its usage line,
-//! subcommands, arguments and options, and every refused argument vector with
-//! its exit code, its streams and the first line of each. The replay builds
-//! the same views from this port's clap declarations and from driving each
-//! vector through the reading the binary itself does, and ledgers every
-//! difference under the bounded, typed rules of `vibe_core::parity::replay`.
-//!
-//! The startup vectors fail on the directories they name, which only a
-//! process boundary shows, so `tests/startup_directory_failures.rs` replays
-//! them against the binary and this module leaves them out.
-
 use std::path::PathBuf;
 
 use clap::{Arg, Command, CommandFactory};
@@ -23,10 +8,8 @@ use vibe_core::parity::{REFERENCE_COMMIT, REFERENCE_VERSION, is_pin_commit};
 
 use crate::{Arguments, mcp_command};
 
-/// The corpus, compiled in so the replay reads no path at run time.
 const CORPUS: &str = include_str!("../tests/runtime-parity/cli-surface.json");
 
-/// The corpus as `scripts/parity/manifest.json` lists it.
 const LISTED: &str = "crates/vibe-cli/tests/runtime-parity/cli-surface.json";
 
 const CAPTURE: Capture = Capture {
@@ -35,11 +18,8 @@ const CAPTURE: Capture = Capture {
     arguments: &[],
 };
 
-/// The accepted divergences the entries below stand on.
 const OWN_DESCRIPTIONS: &str = "The CLI help's descriptions are this port's own";
 
-/// This port's own descriptions, under every option, argument and command the
-/// reference describes, within half to twice the reference's length.
 const PROSE: &[OwnProse] = &[
     OwnProse {
         scenarios: &["help/*"],
@@ -63,13 +43,6 @@ const PROSE: &[OwnProse] = &[
     },
 ];
 
-// --------------------------------------------------------------------------
-// The views both sides are compared in
-// --------------------------------------------------------------------------
-
-/// The reference's help record as the replay compares it: every list keyed by
-/// the name it is found under, so a reordered or an added entry is one
-/// difference and not a shift of all those after it.
 fn reference_help(observed: &Value) -> Value {
     let keyed = |list: &Value, key: &dyn Fn(&Map<String, Value>) -> String| -> Value {
         Value::Object(
@@ -111,10 +84,6 @@ fn described(text: Option<String>) -> Value {
         .map_or(Value::Null, |text| prose(&text))
 }
 
-/// A text this binary words itself, as the oracle records the reference's
-/// (`prose` in `crates/vibe-cli/tests/runtime-parity/cli-surface-oracle.py`):
-/// its length in code points and the SHA-256 of its UTF-8 bytes, under the
-/// key an own-words entry reads as prose.
 fn prose(text: &str) -> Value {
     json!({
         "prose": text.chars().count(),
@@ -129,8 +98,6 @@ fn help_text(argument: &Arg) -> Option<String> {
         .map(ToString::to_string)
 }
 
-/// How clap spells a value in a help entry: `<NAME>`, `[<NAME>]` when it may
-/// be left out, `...` after it when it repeats.
 fn value_spelling(argument: &Arg) -> (Value, bool) {
     if !argument.get_action().takes_values() {
         return (Value::Null, false);
@@ -162,9 +129,6 @@ fn option_view(argument: &Arg) -> (String, Value) {
     view.insert("long".to_owned(), json!(long));
     view.insert("value".to_owned(), value.clone());
     view.insert("optionalValue".to_owned(), json!(optional));
-    // This port builds clap without its `env` feature, so no option of its
-    // declaration reads a variable: where the reference annotates one, the
-    // view differs by that key.
     if !value.is_null() && !argument.is_hide_default_value_set() {
         let defaults: Vec<String> = argument
             .get_default_values()
@@ -200,8 +164,6 @@ fn option_view(argument: &Arg) -> (String, Value) {
     (key, Value::Object(view))
 }
 
-/// The declaration this port answers a command path with, built, so clap has
-/// resolved its implicit help flag and help subcommand.
 fn port_command(path: &[String]) -> Option<Command> {
     let words: Vec<&str> = path.iter().map(String::as_str).collect();
     let mut command = match words.first() {
@@ -295,11 +257,6 @@ fn port_help(path: &[String]) -> Value {
     })
 }
 
-// --------------------------------------------------------------------------
-// Driving a vector
-// --------------------------------------------------------------------------
-
-/// The error lines clap words itself, which the corpus keeps in cleartext.
 fn clap_templates() -> Vec<Regex> {
     [
         r"^error: unexpected argument '[^']*' found$",
@@ -330,10 +287,6 @@ fn line_record(templates: &[Regex], line: Option<&str>) -> Value {
     }
 }
 
-/// One root vector, read the way the binary reads it
-/// (`crates/vibe-cli/src/main.rs`): a vector that parses would start a session,
-/// which the reference refuses without a terminal, so it is recorded as
-/// parsed and writing nothing.
 fn drive_root(argv: &[String]) -> (i32, String, String) {
     let full: Vec<String> = std::iter::once("vibe".to_owned())
         .chain(argv.iter().cloned())
@@ -347,8 +300,6 @@ fn drive_root(argv: &[String]) -> (i32, String, String) {
     }
 }
 
-/// A credential store that answers every deletion, so a replayed `remove`
-/// never reaches the developer's own keyring.
 struct AbsentKeyring;
 
 impl vibe_core::auth::KeyringBackend for AbsentKeyring {
@@ -378,8 +329,6 @@ impl vibe_core::auth::KeyringBackend for AbsentKeyring {
     }
 }
 
-/// A login the replay never lets run: every recorded `add` vector fails
-/// before one could start.
 struct RefusingLogin;
 
 impl mcp_command::McpOAuthLogin for RefusingLogin {
@@ -397,8 +346,6 @@ impl mcp_command::McpOAuthLogin for RefusingLogin {
     }
 }
 
-/// One `vibe mcp` vector, against a temporary home so the developer's own
-/// configuration is never read.
 fn drive_mcp(argv: &[String]) -> (i32, String, String) {
     let root = tempfile::tempdir().expect("a temporary home for the replay");
     let vibe_home: PathBuf = root.path().join("vibe-home");
@@ -458,9 +405,6 @@ fn words(value: &Value) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
-// --------------------------------------------------------------------------
-// The replay
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_committed_corpus_records_the_pinned_binary() {
@@ -489,7 +433,6 @@ fn the_port_answers_every_surface_scenario_as_the_corpus_records_or_as_the_ledge
     let templates = clap_templates();
     let mut tally = Tally::new(CORPUS, entries(PROSE));
     for (name, scenario) in scenarios(&corpus) {
-        // Replayed at the process boundary by `tests/startup_directory_failures.rs`.
         if name.starts_with("case/startup/") {
             continue;
         }
@@ -506,8 +449,6 @@ fn the_port_answers_every_surface_scenario_as_the_corpus_records_or_as_the_ledge
     tally.conclude("cli surface parity:");
 }
 
-/// Recaptures the pinned reference and asserts the committed corpus is still
-/// what it answers. The replay above runs regardless.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     CAPTURE.probe("cli surface");

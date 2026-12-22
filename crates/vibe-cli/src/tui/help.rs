@@ -1,34 +1,8 @@
-//! The document `/help` writes into the transcript, and the chord table it is
-//! built from.
-//!
-//! Reference `CommandRegistry.get_help_text` (`vibe/cli/commands.py:268`) builds
-//! three `###` sections in one fixed order: the keyboard shortcuts, the input
-//! prefixes, then one line per command sorted by registry key, each line listing
-//! every alias of that command as a code span with the canonical `/name` first.
-//! `_show_help` (`vibe/cli/textual_ui/app.py:2452`) mounts the result as a
-//! Markdown message rather than opening a modal, which is what
-//! [`TranscriptKind::Document`](crate::tui::state::TranscriptKind) reproduces.
-//!
-//! The structure is the contract; the prose is not. Every heading, shortcut line
-//! and prefix line upstream is authored prose `NOTICE` forbids reproducing, so
-//! the lines below are this port's own, covering the same directives, and the
-//! clean-room guard (`crates/vibe-core/src/parity/licensing_tests.rs`) keeps
-//! any run of them shared with the reference out of the repository. The
-//! `startup/help` script of the black-box `tui startup parity:` replay measures
-//! what `/help` renders.
-//!
-//! [`SHORTCUTS`] is not documentation about the key handler: it *is* the key
-//! handler's binding table, since [`super::shortcuts::chord_of`] resolves every
-//! global chord by looking a key event up in it. A help line therefore cannot
-//! advertise a key this binary ignores, because the line's own key strokes are
-//! what routes that key.
-
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::commands::{COMMANDS, CommandContext, CommandDefinition, command_available_in};
 use super::shortcuts::Chord;
 
-/// One key event a help line advertises, and the name that line gives it.
 pub(super) struct KeyStroke {
     code: KeyCode,
     modifiers: KeyModifiers,
@@ -44,27 +18,17 @@ impl KeyStroke {
         }
     }
 
-    /// Whether this stroke is the key that arrived.
-    ///
-    /// Only `Ctrl` and `Shift` are compared, because they are the two modifiers
-    /// that tell two slots of this table apart: `Ctrl+J` from `j`, `Shift+Enter`
-    /// from `Enter`, `Shift+Tab` from `Tab`. Every other bit a terminal reports
-    /// rides along without unbinding the key, which is what keeps `Alt+Enter`
-    /// submitting the way it did before this table became the router.
     fn binds(&self, key: KeyEvent) -> bool {
         const SIGNIFICANT: KeyModifiers = KeyModifiers::CONTROL.union(KeyModifiers::SHIFT);
         self.code == key.code && self.modifiers == key.modifiers.intersection(SIGNIFICANT)
     }
 
-    /// The event this stroke names, which is what a test presses.
     #[cfg(test)]
     pub(super) fn event(&self) -> KeyEvent {
         KeyEvent::new(self.code, self.modifiers)
     }
 }
 
-/// One advertised shortcut: the keys it names, the chord they route to, and
-/// what the line says they do.
 pub(super) struct Shortcut {
     pub keys: &'static [KeyStroke],
     pub chord: Chord,
@@ -72,8 +36,6 @@ pub(super) struct Shortcut {
 }
 
 impl Shortcut {
-    /// The published line: every distinct key name as a code span, then the
-    /// directive.
     pub(super) fn line(&self) -> String {
         let mut names: Vec<&str> = Vec::new();
         for stroke in self.keys {
@@ -98,13 +60,6 @@ const CONTROL: KeyModifiers = KeyModifiers::CONTROL;
 const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
 const NONE: KeyModifiers = KeyModifiers::NONE;
 
-/// The eight shortcut slots, in the reference's order.
-///
-/// Two of them say something the reference's do not, because this binary binds
-/// something the reference does not: `Ctrl+D` rides on the quit line rather than
-/// adding a ninth slot, and the rewind line states the empty-prompt condition
-/// `super::shortcuts::escape` actually applies. Both are rows in the
-/// accepted-divergence table of `docs/parity.md`.
 pub(super) const SHORTCUTS: &[Shortcut] = &[
     Shortcut {
         keys: &[KeyStroke::new(KeyCode::Enter, NONE, "Enter")],
@@ -143,9 +98,6 @@ pub(super) const SHORTCUTS: &[Shortcut] = &[
         text: "Fold and unfold tool output",
     },
     Shortcut {
-        // A terminal reports the chord as `BackTab`, with or without the shift
-        // bit, and a few send a shifted `Tab` instead. All three are the one
-        // key the line names.
         keys: &[
             KeyStroke::new(KeyCode::BackTab, SHIFT, "Shift+Tab"),
             KeyStroke::new(KeyCode::BackTab, NONE, "Shift+Tab"),
@@ -161,8 +113,6 @@ pub(super) const SHORTCUTS: &[Shortcut] = &[
     },
 ];
 
-/// Which chord a key event names, if any. [`super::shortcuts::chord_of`] is the
-/// caller, and the running session routes by its answer.
 pub(super) fn chord_for(key: KeyEvent) -> Option<Chord> {
     SHORTCUTS
         .iter()
@@ -170,22 +120,17 @@ pub(super) fn chord_for(key: KeyEvent) -> Option<Chord> {
         .map(|shortcut| shortcut.chord)
 }
 
-/// The two prefix lines, naming what `super::submission::classify` and the path
-/// completer actually accept.
 pub(super) const FEATURES: &[&str] = &[
     "- `!<command>` Run a shell command without the agent",
     "- `@path/to/file` Complete a path from the workspace",
 ];
 
-/// The three section headings, at the heading level the reference publishes.
 pub(super) const HEADINGS: [&str; 3] = [
     "### Key Bindings",
     "### Input Prefixes",
     "### Available Commands",
 ];
 
-/// One command's line: every alias as a code span, the canonical `/name` first
-/// and the rest sorted, then the description the registry publishes.
 pub(super) fn command_line(command: &CommandDefinition, context: &CommandContext) -> String {
     let canonical = format!("/{}", command.name);
     let mut aliases = command.aliases.to_vec();
@@ -200,10 +145,6 @@ pub(super) fn command_line(command: &CommandDefinition, context: &CommandContext
     format!("- {spans}: {}", context.description(command))
 }
 
-/// The whole document, built once per invocation.
-///
-/// A context that leaves no command available still publishes the three
-/// headings; only the command section shrinks.
 pub(super) fn document(context: &CommandContext) -> String {
     let mut commands = COMMANDS
         .iter()

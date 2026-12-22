@@ -1,8 +1,3 @@
-//! The interactive loop that hosts the onboarding model: it owns the
-//! terminal, feeds keys and timers into the machine, and executes the
-//! machine's effects with real services, chiefly the sign-in worker built
-//! from the working provider entry.
-
 use std::time::Duration;
 
 use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
@@ -22,14 +17,11 @@ use crate::CliError;
 use crate::tui::clipboard::{SystemClipboard, SystemClipboardPort};
 use crate::tui::terminal::FullScreen;
 
-/// What one full drive of the screens produced.
 pub struct OnboardingRun {
     pub outcome: OnboardingOutcome,
     pub selected_theme: &'static str,
 }
 
-/// A running sign-in worker: dropping the sender cancels it, and the worker
-/// closes its service on either path out.
 struct SignInWorker {
     cancel: oneshot::Sender<()>,
 }
@@ -44,7 +36,6 @@ fn terminal_error(error: impl std::fmt::Display) -> CliError {
     CliError::Terminal(error.to_string())
 }
 
-/// Runs the screens until the machine exits, then restores the terminal.
 pub async fn run_flow(
     context: super::context::OnboardingContext,
     ports: &mut dyn OnboardingPorts,
@@ -70,10 +61,6 @@ pub async fn run_flow(
         let event = tokio::select! {
             _ = ticker.tick() => {
                 let typing_finished = animation.advance();
-                // A tick only redraws a screen that is animating: the welcome
-                // typing and the gradient it keeps cycling, and the sign-in
-                // confirm step's animated detail. Idle screens repaint on
-                // input alone.
                 needs_redraw = render::animates(&model);
                 (typing_finished && !model.typing_done())
                     .then_some(ModelEvent::WelcomeTypingFinished)
@@ -141,7 +128,6 @@ pub async fn run_flow(
     })
 }
 
-/// One terminal key as the machine's vocabulary; anything else is inert.
 fn key_press(code: KeyCode, modifiers: KeyModifiers) -> Option<KeyPress> {
     if modifiers.contains(KeyModifiers::CONTROL) {
         return matches!(code, KeyCode::Char('c')).then_some(KeyPress::CtrlC);
@@ -159,10 +145,6 @@ fn key_press(code: KeyCode, modifiers: KeyModifiers) -> Option<KeyPress> {
     }
 }
 
-/// Spawns the sign-in worker for `attempt`. The worker forwards service
-/// events tagged with its attempt number, closes the service whether it
-/// finished or was cancelled, and reports its end afterward, matching the
-/// reference worker whose `finally` closes before the outcome is handled.
 fn spawn_sign_in(
     attempt: u64,
     provider: &Table,

@@ -1,9 +1,3 @@
-//! `/mcp` argument parsing: the subcommand split and the `/mcp add` grammar.
-//!
-//! Reference `vibe/cli/textual_ui/mcp_commands.py`. The usage and help lines are
-//! the operator-facing contract of the command and are reproduced as observed.
-
-/// The subcommands `/mcp` routes before it opens the browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Subcommand {
     Add,
@@ -26,8 +20,6 @@ pub(super) fn add_help() -> String {
     )
 }
 
-/// Reference `parse_mcp_subcommand`: the first whitespace-separated word names
-/// the subcommand, and everything after it, trimmed, is its argument string.
 pub(super) fn parse_subcommand(arguments: &str) -> Option<(Subcommand, &str)> {
     let trimmed = arguments.trim();
     let split = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
@@ -41,7 +33,6 @@ pub(super) fn parse_subcommand(arguments: &str) -> Option<(Subcommand, &str)> {
     Some((subcommand, trimmed[split..].trim()))
 }
 
-/// Reference `is_mcp_add_help_request`.
 pub(super) fn is_add_help_request(arguments: &str) -> bool {
     matches!(arguments.trim(), "--help" | "-h")
 }
@@ -56,7 +47,6 @@ pub(in crate::tui) struct AddArguments {
     pub allow_insecure_http: bool,
 }
 
-/// Reference `parse_mcp_add_args`.
 pub(super) fn parse_add(arguments: &str) -> Result<AddArguments, String> {
     let tokens =
         split_posix(arguments).map_err(|error| format!("Invalid /mcp add arguments: {error}"))?;
@@ -142,9 +132,6 @@ fn option_value(
     }
 }
 
-/// POSIX word splitting with Python `shlex.split`'s rules and error messages:
-/// single quotes are literal, a backslash inside double quotes escapes only a
-/// double quote or a backslash, and an empty quoted word is a word.
 pub(super) fn split_posix(input: &str) -> Result<Vec<String>, &'static str> {
     const UNTERMINATED: &str = "No closing quotation";
     const DANGLING_ESCAPE: &str = "No escaped character";

@@ -64,24 +64,14 @@ import host_env  # noqa: E402
 
 SCHEMA_VERSION = 2
 
-#: The corpus the Rust replay reads, beside this script.
 DEFAULT_CORPUS = Path(__file__).resolve().with_name("cli-surface.json")
 
-#: How long one vector may run. A vector that parses stops on the missing
-#: terminal at once, so a run this long is a vector that started something.
 TIMEOUT_SECONDS = 30
 
-#: Flags no command declares, driven against each command.
 UNKNOWN_FLAGS = ("--no-such-flag",)
 
-#: A value no option with choices accepts.
 NOT_A_CHOICE = "not-a-choice"
 
-#: Vectors that parse and then fail on the directories they name, before a
-#: session starts. ``present`` exists in the workspace and ``missing`` does
-#: not; the last one runs from a working directory removed under it.
-#: ``tests/startup_directory_failures.rs`` replays them against this port's
-#: binary, at the process boundary where the stream a report lands on exists.
 STARTUP = (
     ("workdir-missing", ["--workdir", "missing", "-p", "hi"]),
     ("add-dir-missing", ["--add-dir", "missing", "-p", "hi"]),
@@ -91,17 +81,12 @@ STARTUP = (
     ("working-directory-deleted", ["-p", "hi"]),
 )
 
-#: A section heading of a clap help render.
 HEADING = re.compile(r"^([A-Z][A-Za-z ]*):$")
 
-#: Where an entry's spelling ends and its description begins on one line.
 GAP = re.compile(r"\s{2,}")
 
-#: The annotations clap appends to a description, in the order it renders them.
 ANNOTATION = re.compile(r"\s*\[(env|default|possible values|aliases?|short aliases?): ([^\]]*)\]\s*$")
 
-#: The error lines clap words itself. Each names only what the vector supplied
-#: and what the declaration spells, so it is committed in cleartext.
 CLAP_TEMPLATES = (
     re.compile(r"^error: unexpected argument '[^']*' found$"),
     re.compile(r"^error: a value is required for '[^']*' but none was supplied$"),
@@ -117,14 +102,10 @@ CLAP_TEMPLATES = (
 
 
 def prose(text: str) -> dict[str, Any]:
-    """A sentence the reference wrote, as its length and digest."""
-
     return {"prose": len(text), "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
 
 
 def line_record(text: str | None) -> Any:
-    """A stream's first line: cleartext when clap worded it, else a digest."""
-
     if text is None:
         return None
     if any(template.match(text) for template in CLAP_TEMPLATES):
@@ -132,14 +113,7 @@ def line_record(text: str | None) -> Any:
     return prose(text)
 
 
-# --------------------------------------------------------------------------
-# Running the binary
-# --------------------------------------------------------------------------
-
-
 class Binary:
-    """The reference's ``vibe``, run in a home and a workspace of its own."""
-
     def __init__(self, command: list[str], root: Path) -> None:
         self.command = command
         self.home = root / "home"
@@ -149,8 +123,6 @@ class Binary:
             directory.mkdir(parents=True, exist_ok=True)
 
     def run(self, argv: list[str], *, deleted_cwd: bool = False) -> tuple[int, str, str]:
-        # An update check that got past its validation must not reach the
-        # real release index.
         environment = host_env.isolated(
             self.home, self.vibe_home, VIBE_UPDATE_BASE_URL="http://127.0.0.1:9"
         )
@@ -179,14 +151,7 @@ class Binary:
         )
 
 
-# --------------------------------------------------------------------------
-# Help renders
-# --------------------------------------------------------------------------
-
-
 def split_annotations(text: str) -> tuple[str, dict[str, Any]]:
-    """A description without its trailing clap annotations, and those."""
-
     found: dict[str, Any] = {}
     while True:
         match = ANNOTATION.search(text)
@@ -205,8 +170,6 @@ def split_annotations(text: str) -> tuple[str, dict[str, Any]]:
 
 
 def option_entry(spelling: str) -> dict[str, Any]:
-    """An option's spellings and value from its help entry, ``-v, --x <X>``."""
-
     value = None
     optional = False
     head = spelling
@@ -226,8 +189,6 @@ def option_entry(spelling: str) -> dict[str, Any]:
 
 
 def parse_help(text: str) -> dict[str, Any]:
-    """A clap help render decomposed into what the replay compares."""
-
     lines = text.split("\n")
     description: list[str] = []
     usage = None
@@ -240,8 +201,6 @@ def parse_help(text: str) -> dict[str, Any]:
             continue
         heading = HEADING.match(line)
         if heading is not None:
-            # A heading that comes back is the reference's own text after the
-            # generated help (the root lists `update` that way), kept apart.
             title = heading.group(1)
             while title in sections:
                 title += " (again)"
@@ -256,10 +215,6 @@ def parse_help(text: str) -> dict[str, Any]:
             continue
         current = sections[title]
         indent = len(line) - len(line.lstrip(" "))
-        # An option entry starts with its first spelling two columns in, or
-        # six when it has no short form; any other entry starts two in.
-        # Anything deeper continues the description of the entry above, which
-        # clap sets below it when it lays the help out long.
         if title == "Options":
             starts = indent <= 6 and stripped.startswith("-")
         else:
@@ -307,14 +262,7 @@ def parse_help(text: str) -> dict[str, Any]:
     }
 
 
-# --------------------------------------------------------------------------
-# Scenarios
-# --------------------------------------------------------------------------
-
-
 def discover(binary: Binary) -> dict[tuple[str, ...], dict[str, Any]]:
-    """Every command the help reaches, with its decomposed help."""
-
     found: dict[tuple[str, ...], dict[str, Any]] = {}
     pending: list[tuple[str, ...]] = [()]
     while pending:
@@ -331,8 +279,6 @@ def discover(binary: Binary) -> dict[tuple[str, ...], dict[str, Any]]:
 
 
 def vectors(commands: dict[tuple[str, ...], dict[str, Any]]) -> list[tuple[str, list[str]]]:
-    """The argument vectors driven, each under a stable name."""
-
     out: list[tuple[str, list[str]]] = [("version-long", ["--version"]), ("version-short", ["-v"])]
     for path, record in commands.items():
         prefix = "-".join(path) or "root"
@@ -375,8 +321,6 @@ def capture(binary: Binary) -> list[dict[str, Any]]:
         driven += [(f"case/startup/{name}", argv, False) for name, argv in STARTUP if name != "working-directory-deleted"]
     for name, argv, deleted_cwd in driven:
         code, stdout, stderr = binary.run(argv, deleted_cwd=deleted_cwd)
-        # A help render is the help scenarios' subject; here only which
-        # stream carried it counts.
         renders_help = argv[-1] in ("--help", "-h")
         scenarios.append({
             "name": name,

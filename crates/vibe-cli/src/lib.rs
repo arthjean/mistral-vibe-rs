@@ -46,18 +46,11 @@ use vibe_core::{engine::EventObserver, events::EventEnvelope};
     version,
     disable_help_flag = true,
     disable_version_flag = true,
-    // argparse keeps the last occurrence of an option given twice, flags
-    // included, where clap refuses the second one.
     args_override_self = true,
     about = "Run the Mistral Vibe interactive CLI",
     after_help = EPILOG
 )]
 pub struct Arguments {
-    // The declaration order below is the reference's own
-    // (`vibe/cli/entrypoint.py:41-179`), because both parsers render their
-    // options in the order they were declared: `-h` is first upstream only
-    // because argparse adds it before anything else, which is why this port
-    // declares it rather than letting clap append its own at the end.
     #[arg(
         short = 'h',
         long = "help",
@@ -87,8 +80,6 @@ pub struct Arguments {
                 is read from standard input."
     )]
     pub prompt: Option<String>,
-    /// Read as Python's `int()` reads it, sign included, because the
-    /// reference declares `type=int` (`vibe/cli/entrypoint.py:74-80`).
     #[arg(
         long,
         value_name = "N",
@@ -139,9 +130,6 @@ pub struct Arguments {
         help = "Start the session under the agent called NAME"
     )]
     pub agent: Option<String>,
-    /// Reference `add_experimental_harness_argument`
-    /// (`vibe/_experimental_harness.py`): the Unified Harness is already the
-    /// default, so the flag only restates it.
     #[arg(
         long,
         conflicts_with = "legacy_harness",
@@ -181,10 +169,6 @@ pub struct Arguments {
         help = "Change to DIR before the session starts"
     )]
     pub workdir: Option<PathBuf>,
-    /// Absent, bare, or naming the worktree. A bare `--worktree` is `Some(None)`
-    /// and leaves the name to Vibe, which is argparse's `nargs="?"` with a
-    /// `const` of `True` (`vibe/cli/entrypoint.py:158-169`); a value is read as
-    /// the reference reads it, so an empty one asks for no worktree at all.
     #[arg(
         long,
         value_name = "NAME",
@@ -225,11 +209,6 @@ pub struct Arguments {
                 launch opens the session picker."
     )]
     pub resume: Option<String>,
-    // Below this line are the arguments this port declares and the reference
-    // does not. Every one of them is hidden, and the ledger names them. The
-    // provider and price arguments default nowhere here: one left out lets the
-    // configuration decide, which a value equal to the default does not, and
-    // the accessors below answer the value a launch runs with.
     #[arg(long = "allowed-tool", hide = true)]
     pub tool_filters: Vec<String>,
     #[arg(long, hide = true)]
@@ -251,7 +230,6 @@ pub struct Arguments {
 }
 
 impl Arguments {
-    /// `--provider-style`, or the Mistral style a launch that names none speaks.
     #[must_use]
     pub fn provider_style(&self) -> &str {
         self.provider_style
@@ -259,25 +237,21 @@ impl Arguments {
             .unwrap_or(bootstrap::DEFAULT_PROVIDER_STYLE)
     }
 
-    /// `--model`, or the model a launch that names none starts from.
     #[must_use]
     pub fn model(&self) -> &str {
         self.model.as_deref().unwrap_or(tui::DEFAULT_MODEL)
     }
 
-    /// `--input-price`, per million tokens.
     #[must_use]
     pub fn input_price(&self) -> f64 {
         self.input_price.unwrap_or(bootstrap::DEFAULT_INPUT_PRICE)
     }
 
-    /// `--output-price`, per million tokens.
     #[must_use]
     pub fn output_price(&self) -> f64 {
         self.output_price.unwrap_or(bootstrap::DEFAULT_OUTPUT_PRICE)
     }
 
-    /// `--api-base`, or the Mistral endpoint.
     #[must_use]
     pub fn api_base(&self) -> &str {
         self.api_base
@@ -285,7 +259,6 @@ impl Arguments {
             .unwrap_or(bootstrap::DEFAULT_API_BASE)
     }
 
-    /// `--credential-environment`, or the variable the Mistral key is read from.
     #[must_use]
     pub fn credential_environment(&self) -> &str {
         self.credential_environment
@@ -294,9 +267,6 @@ impl Arguments {
     }
 }
 
-/// The block the help closes with, carrying the reference's two headings and
-/// the same names in the same order (`vibe/cli/entrypoint.py:26-40`). The
-/// sentences are this repository's own.
 const EPILOG: &str = "\
 Commands:
   update   Look for a newer release now, as --check-upgrade does.
@@ -316,7 +286,6 @@ pub enum OutputMode {
     Streaming,
 }
 
-/// Programmatic mode: `vibe -p`. See [`programmatic`].
 pub async fn run(
     arguments: Arguments,
     stdout: &mut impl Write,
@@ -325,7 +294,6 @@ pub async fn run(
     programmatic::run(arguments, stdout, stderr).await
 }
 
-/// Runs one programmatic launch with `driver` in place of a provider.
 pub async fn execute<D>(
     arguments: Arguments,
     driver: D,
@@ -349,12 +317,6 @@ where
     .await
 }
 
-/// Serves the app-server protocol over stdio, composed as `vibe -p` composes
-/// the server its session runs on: the provider, model, and key of
-/// `config.toml`, and the resource backend of [`bootstrap::resource_server`].
-/// Only the e2e battery's `vibe-app-server-e2e` binary calls it
-/// (`tasks/prd-e2e-test-battery.md`, US-020); the distribution ships no app
-/// server.
 #[cfg(feature = "test-fixtures")]
 #[doc(hidden)]
 pub async fn serve_app_server_stdio(
@@ -368,8 +330,6 @@ pub async fn serve_app_server_stdio(
         .migrate_configuration()
         .map_err(|error| CliError::Configuration(error.to_string()))?;
     let route = bootstrap::programmatic_route(&arguments, &workspace)?;
-    // Reference `vibe-app-server` starts without a key; the turn that needs
-    // one reports it.
     let credential =
         bootstrap::programmatic_credential(&arguments, &route.provider).unwrap_or_default();
     let config = bootstrap::route_driver_config(&route, &workspace)?;
@@ -382,8 +342,6 @@ pub async fn serve_app_server_stdio(
         credential,
         Some(driver.sampling_handler(&route.model)),
     )?
-    // What `HeadlessService` attaches for `vibe`: the provider the unified
-    // harness and a Teleport summary call besides the turn itself.
     .using_secondary_provider(driver.summary_provider());
     serve_stdio(
         server,
@@ -394,8 +352,6 @@ pub async fn serve_app_server_stdio(
     Ok(())
 }
 
-/// The price arguments only this port declares, which the reference would
-/// have refused as unknown before anything else ran.
 fn validate_launch_prices(arguments: &Arguments) -> Result<(), CliError> {
     for (name, price) in [
         ("input-price", arguments.input_price()),
@@ -411,8 +367,6 @@ fn validate_launch_prices(arguments: &Arguments) -> Result<(), CliError> {
 }
 
 fn validate_arguments(arguments: &Arguments) -> Result<(), CliError> {
-    // Reference `args.prompt or stdin_prompt`: an empty prompt is refused,
-    // and a prompt of blanks is a prompt like any other.
     if arguments.prompt.as_deref() == Some("") {
         return Err(CliError::InvalidArguments(
             "No prompt provided for programmatic mode".to_owned(),
@@ -437,9 +391,6 @@ fn price_per_million_micros(price: f64) -> Result<u64, CliError> {
 
 #[derive(Debug, Error)]
 pub enum CliError {
-    /// The reference prefixes every post-parse refusal with `Error: ` and
-    /// exits 1, which is the exit code a wrapper reads to tell a usage error
-    /// from a run that started and failed (`vibe/cli/cli.py:147-150`).
     #[error("Error: {0}")]
     InvalidArguments(String),
     #[error("cannot resolve current directory: {0}")]
@@ -448,23 +399,14 @@ pub enum CliError {
     Stdout(std::io::Error),
     #[error("stderr write failed: {0}")]
     Stderr(std::io::Error),
-    /// Reference `ProgrammaticLimitError`: the last thing the assistant said,
-    /// alone on stderr.
     #[error("{0}")]
     Limit(String),
-    /// Reference `AppServerTurnError`, caught as a `RuntimeError`.
     #[error("Error: {0}")]
     TurnFailed(String),
-    /// Reference `ProgrammaticTeleportError`.
     #[error("Teleport error: {0}")]
     Teleport(String),
-    /// Reference `AppServerResponseError`: the server refused the session or
-    /// the turn.
     #[error("Error: {0}")]
     Session(String),
-    /// Reference `MissingAPIKeyError`, reported by `require_api_key_or_onboard`
-    /// for a launch that cannot onboard. The guidance after the first sentence
-    /// is this port's own.
     #[error(
         "Error: Missing {variable} environment variable for {provider} provider. Export it, \
          add it to the .env file in your Vibe home, or store it once with `vibe --setup`."
@@ -525,8 +467,6 @@ pub(crate) fn arguments_for_test() -> Arguments {
     }
 }
 
-/// The census `vibe.new_session` reports for a session opened in
-/// `working_directory`.
 pub(crate) fn session_census(
     workspace: &WorkspaceService,
     working_directory: &Path,
@@ -535,19 +475,13 @@ pub(crate) fn session_census(
     workspace.session_census(working_directory, trust)
 }
 
-/// Reference `PROCESS_START_MONOTONIC`: what the startup durations are
-/// measured from. `mark_process_start` fixes it at the top of `main`; a caller
-/// that never marks it reads it at the first measurement, which is the same
-/// reading the reference takes when its module is imported late.
 static PROCESS_START: std::sync::LazyLock<std::time::Instant> =
     std::sync::LazyLock::new(std::time::Instant::now);
 
-/// Fixes the process start reading. Idempotent.
 pub fn mark_process_start() {
     let _ = *PROCESS_START;
 }
 
-/// How long ago the process started, in milliseconds.
 #[must_use]
 pub(crate) fn since_process_start_ms() -> u64 {
     u64::try_from(PROCESS_START.elapsed().as_millis()).unwrap_or(u64::MAX)
@@ -555,31 +489,18 @@ pub(crate) fn since_process_start_ms() -> u64 {
 
 pub(crate) struct CliTelemetryObserver {
     events: TelemetryEventObserver<ReqwestTelemetryTransport>,
-    /// The exposures every census reads, shared with the session that resolves
-    /// them. Reference builds its client with a getter closed over the
-    /// experiment manager; this is the same reading, through a handle.
     exposures: ExperimentExposures,
 }
 
 impl CliTelemetryObserver {
-    /// The handle a resolved rollout publishes its confirmed exposures into.
     pub(crate) fn exposures(&self) -> ExperimentExposures {
         self.exposures.clone()
     }
 
-    /// The census every event carries, which every request reports too.
     pub(crate) fn context(&self) -> vibe_core::telemetry::TelemetryContext {
         self.events.context().clone()
     }
 
-    /// Queues best-effort telemetry for the rating prompt. Delivery errors
-    /// follow the same intentionally silent policy as engine telemetry, the
-    /// gate is re-read on the send, and all queued work is joined by
-    /// [`Self::flush`].
-    ///
-    /// The session travels with it: the reference sends this event through the
-    /// agent loop's own client, whose census reports the session every event is
-    /// recorded on.
     pub(crate) fn enqueue_feedback(
         &self,
         rating: u8,
@@ -595,13 +516,6 @@ impl CliTelemetryObserver {
         )
     }
 
-    /// Queues one event a client surface raised: a slash command, a copied
-    /// selection, a cancelled action, an inserted mention, the voice toggle,
-    /// the audio managers or the teleport tracker.
-    ///
-    /// The reference hands each of these to the agent loop's own telemetry
-    /// client, so they carry the same census and the same gate as an event the
-    /// turn itself produced.
     pub(crate) fn enqueue(
         &self,
         record: &TelemetryRecord,
@@ -623,9 +537,6 @@ impl EventObserver for CliTelemetryObserver {
     }
 }
 
-/// The same client every terminal-side event travels through also carries the
-/// ones a client recorded on the app server, which is what the reference does
-/// by handing `telemetry/record` to the agent loop's own client.
 impl ClientTelemetry for CliTelemetryObserver {
     fn record_client_event(
         &self,
@@ -643,8 +554,6 @@ impl ClientTelemetry for CliTelemetryObserver {
     }
 }
 
-/// What this binary reports about itself on every event. Reference
-/// `_build_cli_launch_context`.
 pub(crate) fn cli_launch_context() -> LaunchContext {
     LaunchContext {
         agent_entrypoint: "cli".to_owned(),
@@ -655,11 +564,6 @@ pub(crate) fn cli_launch_context() -> LaunchContext {
     }
 }
 
-/// What the interactive client reports about itself once its session runs.
-/// Reference `run_cli` declares the `vibe_tui` client to the harness, and the
-/// census reads the client descriptor (`_build_launch_context_from_services`);
-/// [`cli_launch_context`] stays what onboarding reports, as the reference's
-/// own `_build_cli_launch_context` does.
 pub(crate) fn tui_launch_context() -> LaunchContext {
     LaunchContext {
         client_name: "vibe_tui".to_owned(),
@@ -667,9 +571,6 @@ pub(crate) fn tui_launch_context() -> LaunchContext {
     }
 }
 
-/// What a programmatic launch reports about itself. Reference
-/// `_build_launch_context_from_services`, which reads the `ClientInfo`
-/// `_run_programmatic_mode` declared.
 pub(crate) fn programmatic_launch_context() -> LaunchContext {
     LaunchContext {
         agent_entrypoint: "programmatic".to_owned(),
@@ -693,9 +594,6 @@ fn cli_telemetry_context(
     }
 }
 
-/// How a variable becomes a credential for everything this binary resolves off
-/// a provider: the same lookup telemetry uses, as the handle a detached task
-/// can carry.
 pub(crate) fn cli_credentials(arguments: &Arguments) -> vibe_app_server::experiments::Credentials {
     let resolve = telemetry_credentials(
         bootstrap::dotenv_values(arguments).environment(),
@@ -704,13 +602,6 @@ pub(crate) fn cli_credentials(arguments: &Arguments) -> vibe_app_server::experim
     Arc::new(resolve)
 }
 
-/// How the variable a Mistral provider names becomes a credential.
-///
-/// Reference `resolve_api_key`, reached from `get_mistral_provider_and_api_key`:
-/// the process environment the dotenv load leaves behind first, then the OS
-/// keyring under the shared service names. Reading the environment alone would
-/// silence telemetry on every install whose key lives only in the keyring,
-/// which is where onboarding puts it when the store accepts the write.
 fn telemetry_credentials(
     environment: BTreeMap<String, String>,
     store: KeyringStore,
@@ -718,16 +609,6 @@ fn telemetry_credentials(
     move |name| vibe_core::auth::resolve_api_key(name, &environment, &store)
 }
 
-/// Opens the log file this process writes to, at the reference path under the
-/// home the invocation resolves.
-///
-/// Reference initializes file logging in its entrypoint before anything else
-/// runs, so a failure that happens before the app server attaches still leaves
-/// a line on disk. The degradation is reported once and the binary starts
-/// anyway: an operator who cannot write a log still gets a session.
-/// Reference `load_dotenv_values`, run at startup by `vibe/cli/entrypoint.py`:
-/// the variables `{vibe_home}/.env` declares become part of the environment
-/// every child process inherits.
 pub fn publish_dotenv(arguments: &Arguments) {
     bootstrap::dotenv_values(arguments).publish_to_children();
 }
@@ -745,14 +626,6 @@ pub fn install_file_logging(arguments: &Arguments) {
     }
 }
 
-/// Installs the span exporter this process exports through, when the merged
-/// configuration asks for one.
-///
-/// Reference installs it once per process from the app-server runtime; this
-/// port has no such latch because the guard is the lifetime: held here for the
-/// whole run, it flushes what a batch is still holding when the binary exits.
-/// An unreadable configuration installs nothing, matching the way telemetry
-/// itself reads one.
 #[must_use]
 pub fn install_tracing(arguments: &Arguments) -> Option<TracingGuard> {
     let credentials = cli_credentials(arguments);
@@ -769,7 +642,6 @@ pub fn install_tracing(arguments: &Arguments) -> Option<TracingGuard> {
             None
         }
         TracingSetup::MissingCredential { variable } => {
-            // Reference logs the same warning and starts anyway.
             report_degradation(&format!(
                 "OTEL tracing is enabled but {variable} is not set; skipping."
             ));
@@ -779,21 +651,11 @@ pub fn install_tracing(arguments: &Arguments) -> Option<TracingGuard> {
     }
 }
 
-/// A startup degradation, told to the operator on the terminal and left on disk
-/// for the one who reads the log afterward. Reference warns through the same
-/// logger the file handler is attached to.
 fn report_degradation(message: &str) {
     eprintln!("{message}");
     observability::log(observability::LogLevel::Warning, message);
 }
 
-/// The observer every engine event reaches.
-///
-/// Nothing here decides whether telemetry is on: [`TelemetryConfig::resolve`]
-/// re-reads `enable_telemetry` and the Mistral provider from the merged
-/// configuration on every send, which is what makes a document edited
-/// mid-session decide the next event and an unreadable one silence telemetry
-/// rather than fail the run.
 pub(crate) fn telemetry_observer(
     arguments: &Arguments,
     workspace: &WorkspaceService,
@@ -801,7 +663,6 @@ pub(crate) fn telemetry_observer(
     telemetry_observer_for(arguments, workspace, cli_launch_context())
 }
 
-/// [`telemetry_observer`] for a launch that reports itself as `launch`.
 pub(crate) fn telemetry_observer_for(
     arguments: &Arguments,
     workspace: &WorkspaceService,

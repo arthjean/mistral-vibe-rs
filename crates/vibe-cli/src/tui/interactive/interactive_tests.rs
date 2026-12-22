@@ -1,6 +1,3 @@
-//! Loop-level tests: the stale input a failed launch must never let answer its
-//! own acknowledgment prompt.
-
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
@@ -89,15 +86,6 @@ fn stale_inputs_are_drained_before_fatal_acknowledgment_arms() {
     ));
 }
 
-/// A launch a startup gate refused still carries the exit code that gate chose,
-/// which is what decides whether the worktree it prepared is offered for
-/// cleanup.
-///
-/// The two gates that end at zero or none are the update prompt the operator
-/// quits (`UpdatePromptResult::Quit`) and every cancellation, Ctrl-C included,
-/// which preflight breaks out of with no code at all
-/// (`crates/vibe-cli/src/tui/startup/preflight.rs:51`). A gate that failed
-/// keeps the worktree.
 #[test]
 fn a_refused_startup_carries_the_exit_code_the_cleanup_gate_reads() {
     let owned = startup::PreparedWorktree {

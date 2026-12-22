@@ -1,32 +1,20 @@
-//! `/log-level`: the picker's draft state and what applying it does.
-//!
-//! Reference `LogLevelPickerApp` (`vibe/cli/textual_ui/widgets/log_level_picker.py`)
-//! and `on_log_level_picker_app_applied` (`vibe/cli/textual_ui/app.py`). The
-//! level a record needs is the first of: this session's override, the
-//! environment, `log_level` in `config.toml`, and `WARNING`.
-
 use vibe_core::observability::{LogLevel, LogLevelChain};
 
 use super::Effect;
 
-/// The two things a picker row can carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::tui) enum Badge {
     Session,
     Config,
 }
 
-/// What the picker hands back when it closes. Reference
-/// `LogLevelPickerApp.Applied`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::tui) struct Applied {
     pub session: Option<LogLevel>,
     pub config: Option<LogLevel>,
-    /// The operator removed a level `config.toml` carried.
     pub config_cleared: bool,
 }
 
-/// The picker's draft. Reference `LogLevelPickerApp`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::tui) struct Picker {
     chain: LogLevelChain,
@@ -72,8 +60,6 @@ impl Picker {
         self.focused = badge;
     }
 
-    /// Reference `_toggle_badge`: the focused badge moves onto the highlighted
-    /// level, or comes off it when it was already there.
     pub(in crate::tui) fn toggle(&mut self) {
         let level = Some(self.highlighted);
         let slot = match self.focused {
@@ -83,7 +69,6 @@ impl Picker {
         *slot = if *slot == level { None } else { level };
     }
 
-    /// Reference `_effective_level`, recomputed against the draft.
     #[must_use]
     pub(in crate::tui) fn effective(&self) -> LogLevel {
         self.session
@@ -92,7 +77,6 @@ impl Picker {
             .unwrap_or(LogLevel::DEFAULT)
     }
 
-    /// Reference `_subtitle_text`.
     #[must_use]
     pub(in crate::tui) fn subtitle(&self) -> String {
         let source = if let Some(session) = self.session {
@@ -107,7 +91,6 @@ impl Picker {
         format!("Effective: {}  ({source})", self.effective().as_str())
     }
 
-    /// Reference `action_apply`.
     #[must_use]
     pub(in crate::tui) fn applied(&self) -> Applied {
         Applied {
@@ -118,20 +101,13 @@ impl Picker {
     }
 }
 
-/// Where applying the picker reads the chain and writes the two levels.
 pub(in crate::tui) trait LogLevelBackend {
     fn chain(&self) -> LogLevelChain;
     fn set_session_override(&mut self, level: Option<LogLevel>);
-    /// Writes `log_level` to `config.toml`, or removes it when `level` is none.
     fn persist(&mut self, level: Option<LogLevel>) -> Result<(), String>;
     fn emit(&mut self, effect: Effect);
 }
 
-/// Reference `on_log_level_picker_app_applied`.
-///
-/// The session override applies at once. The configured level is written to
-/// the file and takes effect when the configuration is next read, so the
-/// effective level reported here is computed before it does.
 pub(in crate::tui) fn apply(applied: Applied, backend: &mut impl LogLevelBackend) {
     let mut parts = Vec::new();
     let previous = backend.chain();

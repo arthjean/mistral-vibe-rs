@@ -209,8 +209,6 @@ pub(super) fn reset_config_value_at(
         return;
     };
     let field = path.join(".");
-    // A value the target file does not carry has nothing to clear in the
-    // target the write would go to.
     let target_layer = format!("{target}-toml");
     if !written_in_layer(&surface, &field, &target_layer) {
         match top_config_origin(&surface, &field) {
@@ -237,11 +235,6 @@ pub(super) fn reset_config_value_at(
     }
 }
 
-/// The published configuration surface, as `config/fields/read` answers it.
-///
-/// Every read a settings command makes goes through this: the field's effective
-/// value, the layer it comes from and the files a write may land in are all on
-/// this one answer, and none of them is on `ConfigReadResponse`.
 pub(super) fn field_surface(
     runtime: &mut InteractiveRuntime,
     state: &mut TuiState,
@@ -250,9 +243,6 @@ pub(super) fn field_surface(
     Some(map_value(result))
 }
 
-/// The published fields as an effective document, keyed by field name.
-///
-/// The pickers render values rather than layers, so they read this shape.
 pub(super) fn published_fields(
     runtime: &mut InteractiveRuntime,
     state: &mut TuiState,
@@ -280,8 +270,6 @@ fn field_of<'a>(surface: &'a Value, name: &str) -> Option<&'a Value> {
     fields_of(surface).find(|field| field.get("name").and_then(Value::as_str) == Some(name))
 }
 
-/// Whether the configuration file behind `layer` carries the field, which is
-/// what a reset would remove.
 fn written_in_layer(surface: &Value, name: &str, layer: &str) -> bool {
     field_of(surface, name)
         .and_then(|field| field.get("layerValues"))
@@ -297,8 +285,6 @@ pub(super) fn selected_config_target(runtime: &mut InteractiveRuntime) -> Option
     if let Some(target) = runtime.config_target {
         return Some(target.as_str().to_owned());
     }
-    // The writable targets are published with the selected one first, which is
-    // the file an unrouted write lands in.
     quiet_surface(runtime)?
         .get("targets")?
         .get(0)?
@@ -306,11 +292,6 @@ pub(super) fn selected_config_target(runtime: &mut InteractiveRuntime) -> Option
         .map(ToOwned::to_owned)
 }
 
-/// The theme the operator persisted, or the automatic entry the catalog opens
-/// with when none is.
-///
-/// The picker highlights this name and cancelling restores it, so the two
-/// paths read the same value rather than defaulting differently.
 pub(super) fn persisted_theme(runtime: &mut InteractiveRuntime) -> String {
     configured_value(runtime, "theme")
         .and_then(|value| value.as_str().map(ToOwned::to_owned))
@@ -321,8 +302,6 @@ pub(super) fn configured_value(runtime: &mut InteractiveRuntime, key: &str) -> O
     field_value(&quiet_surface(runtime)?, key).cloned()
 }
 
-/// The published configuration surface for a read that keeps its default when
-/// the surface cannot be read, so the failure is not reported.
 fn quiet_surface(runtime: &mut InteractiveRuntime) -> Option<Value> {
     let result = runtime
         .service
@@ -354,7 +333,6 @@ pub(in crate::tui) fn apply_render_preferences(
     runtime: &mut InteractiveRuntime,
     state: &mut TuiState,
 ) {
-    // One read serves every preference; one the surface lacks keeps its default.
     let surface = quiet_surface(runtime).unwrap_or(Value::Null);
     let flag = |key: &str, default: bool| {
         field_value(&surface, key)
@@ -362,38 +340,25 @@ pub(in crate::tui) fn apply_render_preferences(
             .unwrap_or(default)
     };
     state.show_reasoning = flag("show_thinking_nodes", true);
-    // Reference `WelcomeBanner.__init__`: the cat keeps still under this key.
     if flag("disable_welcome_banner_animation", false) {
         state.banner_cat.stop();
     }
     state.subagents.enabled = flag("show_subagent_status_list", true);
     state.autocopy_to_clipboard = flag("autocopy_to_clipboard", false);
     state.ask_confirmation_on_exit = flag("ask_confirmation_on_exit", true);
-    // Reference `_normalize_log_level`: the configured level, case-insensitive,
-    // sits under the session override and the environment.
     vibe_core::observability::set_config_log_level(
         field_value(&surface, "log_level")
             .and_then(Value::as_str)
             .and_then(|level| vibe_core::observability::LogLevel::parse(level.trim())),
     );
-    // Reference `_is_file_watcher_enabled`: the completion index watches the
-    // workspace only while this key is on, and stops watching when it goes off.
     state.file_watcher_for_autocomplete = flag("file_watcher_for_autocomplete", true);
-    // Reference `get_enabled` and `get_title_enabled`, both on by default.
     state
         .notifier
         .set_enabled(flag("enable_notifications", true));
     state
         .notifier
         .set_title_enabled(flag("experimental_enable_tab_status", true));
-    // Reference `_refresh_config_from_disk`: a preference change cancels live
-    // narration before the new preference applies.
     let narrator_enabled = flag("narrator_enabled", false);
-    // Reference `NarratorManager.sync`: the speech client is rebuilt from the
-    // configuration as it stands, so an edited active model, provider or
-    // credential variable reaches the next turn. `tts_client is not None` is
-    // what gates the speaking state, so a configuration that resolves to no
-    // client keeps the turn silent instead of failing it.
     if let Some(view) = runtime.published_config() {
         runtime.speech.resync(&view);
     }
@@ -411,10 +376,6 @@ fn config_schema_at<'a>(schema: &'a Value, path: &[&str]) -> Option<&'a Value> {
     Some(current)
 }
 
-/// The layer a field's effective value comes from.
-///
-/// The published layers are ordered highest priority first, so the first one is
-/// what a client would have to change to move the value.
 fn top_config_origin<'a>(surface: &'a Value, name: &str) -> Option<&'a str> {
     field_of(surface, name)?
         .get("layerValues")?
@@ -483,8 +444,6 @@ mod tests {
         assert!(parse_typed_config_value("[]", &json!({"type": "mystery"})).is_err());
     }
 
-    /// US-091: the published surface orders a field's layers highest first, so
-    /// the origin is read off the front rather than searched for.
     #[test]
     fn reset_origin_prefers_the_highest_layer() {
         let surface = json!({
@@ -505,9 +464,6 @@ mod tests {
         assert!(!written_in_layer(&surface, "missing", "user-toml"));
     }
 
-    /// US-202: `file_watcher_for_autocomplete` is read from the published
-    /// surface with the rest of the preferences, so a misspelled key would
-    /// resolve to nothing here rather than silently leaving the watcher off.
     #[test]
     fn the_file_watcher_preference_is_read_from_the_published_surface() {
         use crate::tui::runtime::interactive_test_runtime;
@@ -529,21 +485,12 @@ mod tests {
         );
     }
 
-    /// US-213: the preferences pass is where the reference rebuilds its speech
-    /// client and where `tts_client is not None` becomes the gate on the
-    /// speaking state, so both are read from the published configuration rather
-    /// than kept from process start.
     #[test]
     fn the_narrator_gate_follows_the_preference_and_the_resolved_speech_client() {
         use crate::tui::runtime::interactive_test_runtime;
         use crate::tui::voice::SpeechManager;
 
         let mut runtime = interactive_test_runtime("narrator-gate");
-        // The shipped speech provider names `MISTRAL_API_KEY`, so a rebuilt
-        // client reads its credential off the machine. The manager is pointed at
-        // a dotenv that declares one, and starts with no client at all, so what
-        // this observes is the preferences pass rebuilding it from the published
-        // configuration rather than an exported key or a keyring entry.
         let vibe_home = tempfile::tempdir().expect("a writable vibe home");
         std::fs::write(
             vibe_home.path().join(".env"),

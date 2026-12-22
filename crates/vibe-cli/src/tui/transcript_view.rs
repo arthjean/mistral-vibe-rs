@@ -1,15 +1,6 @@
-//! Transcript interaction: what the last frame painted, what the operator
-//! selected in it, and which of its links may be activated.
-//!
-//! The reference selects text with the mouse, copies it explicitly or
-//! automatically on release, and opens only validated links. This view keeps
-//! the same contract without any I/O: the renderer publishes the visible lines,
-//! and every action resolves against them.
-
 use super::click_chain::{ClickChain, Granularity, is_word_character, word_span};
 use super::diagnostics::safe_link_spans;
 
-/// A cell in the painted transcript: the visible line and the column inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Cell {
     pub line: usize,
@@ -23,28 +14,19 @@ pub struct TranscriptView {
     anchor: Option<Cell>,
     head: Option<Cell>,
     dragged: bool,
-    /// The painted line holding "Load more messages", when one is on screen.
     load_more_line: Option<usize>,
-    /// What activating a painted row does, by the row it sits on.
     row_actions: Vec<(usize, RowAction)>,
-    /// Presses by screen cell, and the cell the last one landed on.
     chain: ClickChain<(u16, u16)>,
     pressed: Option<Cell>,
 }
 
-/// What activating a painted transcript row does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowAction {
-    /// Opens `url` from a label that does not spell it out, when the click
-    /// lands at or past `column`. Reference `link_content`.
     Link { column: usize, url: String },
-    /// Folds or unfolds the section or tool group `key` names. Reference
-    /// `CollapsibleSection.on_click` and `ToolGroupHeader.on_click`.
     Toggle(String),
 }
 
 impl RowAction {
-    /// The same action on a row shifted right by `columns`.
     #[must_use]
     pub fn indented(self, columns: usize) -> Self {
         match self {
@@ -58,8 +40,6 @@ impl RowAction {
 }
 
 impl TranscriptView {
-    /// Publishes what the frame painted. An in-flight selection is dropped when
-    /// the transcript reflows, because its anchor no longer describes anything.
     pub fn publish(&mut self, origin_row: u16, lines: Vec<String>) {
         if self.lines != lines {
             let reflowed = self.lines.len() != lines.len();
@@ -80,12 +60,10 @@ impl TranscriptView {
         self.load_more_line = line;
     }
 
-    /// Publishes what activating each painted row does.
     pub fn set_row_actions(&mut self, actions: Vec<(usize, RowAction)>) {
         self.row_actions = actions;
     }
 
-    /// The section or tool group a click on `cell` folds or unfolds.
     #[must_use]
     pub fn toggle_at(&self, cell: Cell) -> Option<&str> {
         self.row_actions
@@ -96,7 +74,6 @@ impl TranscriptView {
             })
     }
 
-    /// Whether a click on `cell` presses the load-more row.
     #[must_use]
     pub fn is_load_more(&self, cell: Cell) -> bool {
         self.load_more_line == Some(cell.line)
@@ -113,8 +90,6 @@ impl TranscriptView {
         self.selected_text().is_some()
     }
 
-    /// Maps a terminal coordinate onto a painted cell. Coordinates outside the
-    /// transcript return `None` rather than inventing a nearest target.
     #[must_use]
     pub fn cell_at(&self, column: u16, row: u16) -> Option<Cell> {
         let line = usize::from(row.checked_sub(self.origin_row)?);
@@ -131,9 +106,6 @@ impl TranscriptView {
         self.dragged = false;
     }
 
-    /// Reference `WordSelectScreen.on_mouse_down`: a press at screen `spot`
-    /// begins a selection at `cell`, and the second and third presses of a
-    /// chain select the word under it and then its whole painted line.
     pub fn press(&mut self, cell: Cell, spot: (u16, u16), now_ms: u64) {
         let granularity = self.chain.press(spot, now_ms);
         self.pressed = Some(cell);
@@ -147,7 +119,6 @@ impl TranscriptView {
         }
     }
 
-    /// What the press that started the current gesture selects.
     #[must_use]
     pub const fn granularity(&self) -> Granularity {
         self.chain.granularity()
@@ -176,8 +147,6 @@ impl TranscriptView {
         }
         let granularity = self.chain.granularity();
         if let (Some(pressed), false) = (self.pressed, granularity == Granularity::Character) {
-            // Reference `WordSelectScreen._snap_drag`: both ends snap outward
-            // to the word or line they reach.
             let (low, high) = (pressed.min(cell), pressed.max(cell));
             let start = self.span_at(low, granularity).map_or(low, |span| span.0);
             let end = self.span_at(high, granularity).map_or(high, |span| span.1);
@@ -195,16 +164,11 @@ impl TranscriptView {
         self.head = Some(cell);
     }
 
-    /// A press and release on the same cell is a click, not a selection: the
-    /// reference treats that as link activation.
     #[must_use]
     pub fn is_click(&self) -> bool {
         !self.dragged
     }
 
-    /// Grows or shrinks the selection by whole lines from the bottom of the
-    /// transcript, so selecting and copying never require a pointer. Bringing
-    /// the head back to its anchor clears the selection.
     pub fn move_selection(&mut self, lines: isize) -> bool {
         let Some(last) = self.lines.len().checked_sub(1) else {
             return false;
@@ -214,8 +178,6 @@ impl TranscriptView {
             column: self.lines.get(last).map_or(0, |text| text.chars().count()),
         });
         let head = self.head.unwrap_or(anchor);
-        // How many whole lines are selected above the anchor, so one step of
-        // the first move selects the line the anchor sits on.
         let selected = if head == anchor {
             0
         } else {
@@ -264,8 +226,6 @@ impl TranscriptView {
         (!selected.trim().is_empty()).then_some(selected)
     }
 
-    /// The selected column range of every touched line, so the frame can show
-    /// exactly what a copy would take.
     #[must_use]
     pub fn selection_ranges(&self) -> Vec<(usize, usize, usize)> {
         let Some((start, end)) = self.ordered_bounds() else {
@@ -285,8 +245,6 @@ impl TranscriptView {
             .collect()
     }
 
-    /// The validated link under a cell, if any. Unsafe schemes never resolve,
-    /// so activation cannot reach the system opener with one.
     #[must_use]
     pub fn link_at(&self, cell: Cell) -> Option<String> {
         let text = self.lines.get(cell.line)?;
@@ -363,8 +321,6 @@ mod tests {
         assert!(!view.is_click());
     }
 
-    /// Reference `WebSearchResultWidget._source_content`: the title is the
-    /// link, and the gutter before it is not.
     #[test]
     fn a_labeled_link_resolves_only_over_its_label() {
         let mut view = view();
@@ -395,7 +351,6 @@ mod tests {
         assert_eq!(view.cell_at(0, 1), None);
         assert_eq!(view.cell_at(0, 5), None);
         assert_eq!(view.cell_at(2, 2), Some(Cell { line: 0, column: 2 }));
-        // A column past the painted text clamps to the end of that line.
         assert_eq!(
             view.cell_at(200, 2),
             Some(Cell {
@@ -419,7 +374,6 @@ mod tests {
             Some("deploy the service\nSee")
         );
 
-        // Selecting backward yields the same text.
         let mut backward = view.clone();
         backward.begin_selection(Cell { line: 1, column: 3 });
         backward.extend_selection(Cell { line: 0, column: 2 });
@@ -442,11 +396,9 @@ mod tests {
             view.selected_text().as_deref(),
             Some("See https://ratatui.rs for details\nand file:///etc/passwd is not a link")
         );
-        // The top of the transcript bounds the selection.
         assert!(view.move_selection(9));
         assert!(!view.move_selection(9));
         assert_eq!(view.selected_text().unwrap().lines().count(), 3);
-        // Returning to the anchor leaves nothing selected.
         view.move_selection(-9);
         assert_eq!(view.selected_text(), None);
 
@@ -478,7 +430,6 @@ mod tests {
         view.extend_selection(Cell { line: 1, column: 3 });
         assert!(view.has_selection());
 
-        // Same height: streaming rewrote a line, the anchor still means something.
         view.publish(
             2,
             vec![
@@ -489,7 +440,6 @@ mod tests {
         );
         assert!(view.has_selection());
 
-        // A resize changed the line count, so the selection cannot survive.
         view.publish(2, vec!["> deploy the".to_owned()]);
         assert!(!view.has_selection());
         assert_eq!(view.cell_at(2, 3), None);

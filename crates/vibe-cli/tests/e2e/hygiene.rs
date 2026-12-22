@@ -1,7 +1,3 @@
-//! US-016: code-mode deadlines, the process API, large tool outputs, the
-//! processes a turn leaves behind, and text that is not valid UTF-8, on the
-//! default harness.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -43,9 +39,6 @@ pub fn scenarios() -> Vec<Scenario> {
         );
     }
     scenarios.extend([
-        // The reference leaves a detached job running once `vibe -p` exits,
-        // which contradicts this story's contract; the trial keeps the
-        // contract for the port.
         Scenario::new(
             "hygiene::processes::a_background_command_leaves_no_process",
             |ctx| leftovers(ctx, &json!({"command": "sleep 300 > /dev/null 2>&1 &"})),
@@ -86,8 +79,6 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// Runs `calls` then a final answer under `vibe -p --auto-approve`, and
-/// returns the world's last turn request's tool messages in call order.
 fn run(world: &World, calls: Vec<Reply>) -> Outcome<Vec<String>> {
     let count = calls.len();
     world.platform().replies(calls);
@@ -107,8 +98,6 @@ fn typescript(code: &str) -> Reply {
     Reply::tool_call("run_typescript", json!({ "code": code }))
 }
 
-/// The error a tool message reports: a `run_typescript` failure's name, or
-/// the name of a structured tool error.
 fn error_name(message: &str) -> String {
     serde_json::from_str::<Value>(message)
         .ok()
@@ -133,8 +122,6 @@ fn runaway(ctx: &mut Ctx, code: &str, expected: &str) -> Outcome {
     })
 }
 
-/// Starts a command that prints twice, reads its output until it exits, and
-/// returns what the model would read.
 const PROCESS_PROGRAM: &str = "\
 const started = await tools.process.start({command: \"printf 'one\\\\n'; sleep 0.3; printf 'two\\\\n'\"});
 let read = await tools.process.output({processId: started.processId, from: 'start', waitMs: 5000});
@@ -154,12 +141,9 @@ fn process_api(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// What the reference returns for [`PROCESS_PROGRAM`].
 const PROCESS_RESULT: &str =
     r#"{"started":"running","status":"completed","exitCode":0,"output":"one\r\ntwo\r\n"}"#;
 
-/// A call of `tool` producing more than 40,000 characters: `bash` keeps a
-/// bounded stdout, so its case prints bytes JSON escapes six times over.
 fn large_call(tool: &str) -> Reply {
     match tool {
         "read_file" => Reply::tool_call("read_file", json!({"path": "wide.txt"})),
@@ -170,7 +154,6 @@ fn large_call(tool: &str) -> Reply {
 
 fn large_output(ctx: &mut Ctx, tool: &str) -> Outcome {
     let world = ctx.world()?;
-    // 1,000 lines of 60 characters stay within `read_file`'s line limit.
     world.write(
         "work/wide.txt",
         format!("{}\n", "w".repeat(59)).repeat(1000),
@@ -249,10 +232,6 @@ fn interrupted(ctx: &mut Ctx) -> Outcome {
     ensure(survivors.is_empty(), || survivors.join("\n"))
 }
 
-/// Valid UTF-8, then two bytes that are not, then valid UTF-8 again.
-/// shared_with_reference: `read_file` decodes such a file as Latin-1 in both
-/// implementations, valid sequences included, while `bash` replaces only the
-/// invalid bytes.
 const MIXED: &[u8] = b"caf\xc3\xa9 ok \xff\xfe end \xe2\x82\xac\n";
 
 fn encoding(ctx: &mut Ctx, tool: &str) -> Outcome {
@@ -275,7 +254,6 @@ fn encoding(ctx: &mut Ctx, tool: &str) -> Outcome {
     })
 }
 
-/// `(tool, fingerprint of the normalized tool message)`.
 const ENCODINGS: &[(&str, &str)] = &[
     ("read_file", "a9e4eec3ba3abffe"),
     ("bash", "10f747b84065197b"),

@@ -1,8 +1,3 @@
-//! What `/help` publishes, proved from the document builder, from the key
-//! router that [`super::SHORTCUTS`] is the table of, and from
-//! [`crate::tui::workflow::run_command`], which is the entry point a submitted
-//! `/help` reaches.
-
 use super::{FEATURES, HEADINGS, SHORTCUTS, Shortcut, document};
 use crate::Arguments;
 use crate::tui::chat_input::ChatInputState;
@@ -20,12 +15,10 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// The widest command context: every command available, nothing excluded.
 fn full_context() -> CommandContext {
     CommandContext::new(true, true).with_clipboard_image_supported(true)
 }
 
-/// Runs `/help` through the live command path with no session behind it.
 async fn submit_help(state: &mut TuiState) -> bool {
     let arguments =
         <Arguments as clap::Parser>::try_parse_from(["vibe"]).expect("interactive arguments");
@@ -59,7 +52,6 @@ fn heading_level(line: &str) -> usize {
         .count()
 }
 
-/// The section bodies, in order: the lines between one heading and the next.
 fn sections(lines: &[&str]) -> Vec<Vec<String>> {
     let mut sections: Vec<Vec<String>> = Vec::new();
     for line in lines {
@@ -199,9 +191,6 @@ fn an_unavailable_command_loses_its_line_while_the_headings_stand() {
     assert_eq!(sections(&lines)[1].len(), FEATURES.len());
 }
 
-/// Every key a shortcut line advertises reaches the key router and comes back
-/// as the chord that line names. A line naming a chord nothing binds fails
-/// here, because the router resolves by this very table.
 #[test]
 fn every_advertised_key_routes_to_the_chord_its_line_names() {
     for shortcut in SHORTCUTS {
@@ -229,10 +218,6 @@ fn a_key_no_line_advertises_names_no_chord() {
     );
 }
 
-/// A modifier the terminal reports but no chord distinguishes must not unbind
-/// an advertised key. `Alt+Enter` is the case that matters: a terminal sends it
-/// as an escape-prefixed `\r`, which crossterm reports as `Enter` carrying
-/// `Alt`, and it submitted before this table became the router.
 #[test]
 fn an_advertised_key_still_routes_under_an_insignificant_modifier() {
     for modifier in [
@@ -259,7 +244,6 @@ fn an_advertised_key_still_routes_under_an_insignificant_modifier() {
     );
 }
 
-/// The two modifiers that do tell one slot from another still do.
 #[test]
 fn the_two_distinguishing_modifiers_still_separate_the_slots() {
     assert_eq!(
@@ -277,8 +261,6 @@ fn the_two_distinguishing_modifiers_still_separate_the_slots() {
     );
 }
 
-/// The two divergences the shortcut section carries, both rows of the
-/// accepted-divergence table in `docs/parity.md`.
 #[test]
 fn the_shortcut_lines_state_what_this_binary_actually_binds() {
     let quit = SHORTCUTS
@@ -305,8 +287,6 @@ fn the_shortcut_lines_state_what_this_binary_actually_binds() {
     );
 }
 
-/// The prefix lines name what the submission path and the completer accept, not
-/// what the help wishes they accepted.
 #[test]
 fn the_prefix_lines_name_what_the_input_path_accepts() {
     let shell = FEATURES

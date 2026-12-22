@@ -59,7 +59,6 @@ fn valid_question_answer(question: &CallbackQuestion, answer: &UserInputChoice) 
     }
 }
 
-/// Whether `ids` names options of `question`, each at most once.
 fn distinct_options(question: &CallbackQuestion, ids: &[String]) -> bool {
     !ids.iter()
         .enumerate()
@@ -67,7 +66,6 @@ fn distinct_options(question: &CallbackQuestion, ids: &[String]) -> bool {
         && ids.iter().all(|id| option_label(question, id).is_some())
 }
 
-/// The label of the option of `question` that `id` names.
 fn option_label<'a>(question: &'a CallbackQuestion, id: &str) -> Option<&'a str> {
     question
         .options
@@ -76,8 +74,6 @@ fn option_label<'a>(question: &'a CallbackQuestion, id: &str) -> Option<&'a str>
         .map(|option| option.label.as_str())
 }
 
-/// The answer a choice made for a lone question gives, in the shape one
-/// answer of a multi-question choice takes.
 fn single_answer(choice: &CallbackChoice) -> Option<UserInputChoice> {
     match choice {
         CallbackChoice::Option { id } => Some(UserInputChoice::Option { id: id.clone() }),

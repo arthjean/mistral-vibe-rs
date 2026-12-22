@@ -1,13 +1,3 @@
-//! The todo list a Unified Harness session pins under the composer.
-//!
-//! Reference `TodoTracker` (`vibe/cli/textual_ui/todo_tracker.py`) and
-//! `TodoStatusRow` (`vibe/cli/textual_ui/widgets/todo_status.py`): only the
-//! unified core publishes todo effects a client can follow, so the tracker
-//! exists only on that backend. It follows each settled `todo` result as it
-//! arrives, the one-line row under the composer summarizes the latest list,
-//! and every todo result's header names what changed since the previous one
-//! instead of the body restating the list.
-
 use std::collections::BTreeMap;
 
 use serde_json::Value;
@@ -15,7 +5,6 @@ use vibe_core::events::{PublicEffectState, PublicHistoryEntry, ToolEffectKind};
 
 use super::state::TranscriptEntry;
 
-/// Reference `TodoEffectStatus`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum TodoStatus {
     Pending,
@@ -35,7 +24,6 @@ impl TodoStatus {
         }
     }
 
-    /// Reference `status_icon`.
     pub(super) const fn icon(self) -> &'static str {
         match self {
             Self::Pending => "☐",
@@ -55,7 +43,6 @@ impl TodoStatus {
     }
 }
 
-/// The order transitions are counted in, and the order the overlay groups by.
 const TRANSITION_ORDER: [TodoStatus; 4] = [
     TodoStatus::InProgress,
     TodoStatus::Completed,
@@ -63,7 +50,6 @@ const TRANSITION_ORDER: [TodoStatus; 4] = [
     TodoStatus::Pending,
 ];
 
-/// Reference `TodoOverlayScreen._STATUS_ORDER`.
 pub(super) const OVERLAY_ORDER: [TodoStatus; 4] = [
     TodoStatus::InProgress,
     TodoStatus::Pending,
@@ -71,7 +57,6 @@ pub(super) const OVERLAY_ORDER: [TodoStatus; 4] = [
     TodoStatus::Cancelled,
 ];
 
-/// Reference `TodoEffectItem`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TodoItem {
     pub(super) id: String,
@@ -79,7 +64,6 @@ pub(super) struct TodoItem {
     pub(super) status: TodoStatus,
 }
 
-/// Reference `TodoTracker`: the list the last settled todo result held.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct TodoTracker {
     todos: Vec<TodoItem>,
@@ -90,19 +74,16 @@ impl TodoTracker {
         &self.todos
     }
 
-    /// The text the pinned row shows, or `None` to hide it.
     pub(super) fn summary(&self) -> Option<String> {
         summary_line(&self.todos)
     }
 
-    /// Adopts `todos`, answering how they differ from the list they replace.
     pub(super) fn record(&mut self, todos: Vec<TodoItem>) -> String {
         let delta = summarize_change(&self.todos, &todos);
         self.todos = todos;
         delta
     }
 
-    /// Follows `entry` when it is a settled todo result.
     pub(super) fn follow(&mut self, entry: &TranscriptEntry) {
         if let Some(todos) = entry_todos(entry) {
             self.record(todos);
@@ -110,7 +91,6 @@ impl TodoTracker {
     }
 }
 
-/// Reference `progress_label`: a cancelled item leaves the denominator.
 pub(super) fn progress_label(todos: &[TodoItem]) -> String {
     let countable = todos
         .iter()
@@ -122,7 +102,6 @@ pub(super) fn progress_label(todos: &[TodoItem]) -> String {
     format!("{done}/{total}")
 }
 
-/// Reference `summary_line`.
 fn summary_line(todos: &[TodoItem]) -> Option<String> {
     if todos.is_empty() {
         return None;
@@ -150,7 +129,6 @@ fn summary_line(todos: &[TodoItem]) -> Option<String> {
     })
 }
 
-/// Reference `summarize_change`.
 fn summarize_change(previous: &[TodoItem], current: &[TodoItem]) -> String {
     if current.is_empty() {
         return if previous.is_empty() {
@@ -198,8 +176,6 @@ fn summarize_change(previous: &[TodoItem], current: &[TodoItem]) -> String {
     format!("{} · {} done", parts.join(" · "), progress_label(current))
 }
 
-/// Reference `_entry_todos`: the list a settled todo result carries, when its
-/// output validates as `TodoEffectOutput`.
 fn entry_todos(entry: &TranscriptEntry) -> Option<Vec<TodoItem>> {
     let Some(PublicHistoryEntry::Effect {
         detail,
@@ -215,8 +191,6 @@ fn entry_todos(entry: &TranscriptEntry) -> Option<Vec<TodoItem>> {
     parse_output(output)
 }
 
-/// `TodoEffectOutput` validation: an object holding at most `todos`, each item
-/// holding an `id` and a `content`, with a known status and priority when set.
 fn parse_output(output: &Value) -> Option<Vec<TodoItem>> {
     let fields = output.as_object()?;
     if fields.keys().any(|key| key != "todos") {
@@ -252,8 +226,6 @@ fn parse_item(item: &Value) -> Option<TodoItem> {
     })
 }
 
-/// Reference `todo_deltas`: each todo result's change, keyed by entry, replayed
-/// over the whole history so a result reads the same live and once restored.
 pub(super) fn todo_deltas(entries: &[TranscriptEntry]) -> BTreeMap<String, String> {
     let mut tracker = TodoTracker::default();
     entries

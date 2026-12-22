@@ -7,34 +7,23 @@ use super::super::interaction::{
     OverlayItem, OverlayKind, QueryFilter,
 };
 
-/// One source of the published MCP state, servers and connectors in one list
-/// as `mcp/read` answers it (reference `MCPSourceSummary`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct McpSource {
     pub name: String,
-    /// The label a row and a detail title show, `name` staying the key every
-    /// toggle and row id uses. A producer that publishes none labels the
-    /// source by its name, as the reference model's validator does.
     #[serde(rename = "displayName", default)]
     pub display_name: String,
     pub kind: IntegrationKind,
     pub transport: String,
     pub status: McpSourceStatus,
     pub tools: Vec<McpTool>,
-    /// Why the source failed to bootstrap, which its detail view shows in
-    /// place of its tools.
     #[serde(default)]
     pub error: Option<String>,
-    /// The plugin that ships the source, which its row names.
     #[serde(rename = "pluginName", default)]
     pub plugin_name: Option<String>,
-    /// What the last discovery of the source reported, read off the state's
-    /// `discoveryErrors` (reference `MCPState.discovery_errors`).
     #[serde(skip)]
     pub discovery_error: Option<String>,
 }
 
-/// Reference `MCPToolSummary`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct McpTool {
     pub name: String,
@@ -42,8 +31,6 @@ pub struct McpTool {
     pub enabled: bool,
 }
 
-/// One source of a session's accepted connector catalog (reference
-/// `SessionConnectorSourceView`).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CatalogSource {
@@ -55,7 +42,6 @@ struct CatalogSource {
     error: Option<String>,
 }
 
-/// Reference `SessionConnectorToolView`.
 #[derive(Deserialize)]
 struct CatalogTool {
     name: String,
@@ -63,8 +49,6 @@ struct CatalogTool {
     enabled: bool,
 }
 
-/// Reference `mcp_app._source_status`: an unavailable server points at its
-/// configuration and an unavailable connector at a refresh.
 fn status_label(status: McpSourceStatus, kind: IntegrationKind) -> &'static str {
     match status {
         McpSourceStatus::Disabled => "disabled",
@@ -80,13 +64,6 @@ fn status_label(status: McpSourceStatus, kind: IntegrationKind) -> &'static str 
 }
 
 impl McpSource {
-    /// The sources of a published MCP state: `mcp/read` answers it at the top
-    /// level and `connectors/refresh` under `runtime`. A payload without the
-    /// list publishes no source.
-    ///
-    /// # Errors
-    ///
-    /// Returns the decoding error when the list does not have the published shape.
     pub fn published(state: &Value) -> Result<Vec<Self>, String> {
         let mut sources = state
             .pointer("/mcp/sources")
@@ -105,16 +82,6 @@ impl McpSource {
         Ok(sources)
     }
 
-    /// Reference `MCPResource.read`: the servers of `sources` and, in place of
-    /// its connectors, the ones `connector_catalog/read` answered for the
-    /// session, each labeled by the display name its catalog bootstrapped. A
-    /// catalog read that failed (`None`) keeps the published connectors, and
-    /// an answer without a session lists none.
-    ///
-    /// # Errors
-    ///
-    /// Returns the decoding error when the session's sources do not have the
-    /// published shape.
     pub fn with_catalog_connectors(
         mut sources: Vec<Self>,
         catalog: Option<&Value>,
@@ -151,8 +118,6 @@ impl McpSource {
         Ok(sources)
     }
 
-    /// Reference `_awaits_auth`: a source that failed to bootstrap opens on
-    /// its error rather than on the sign-in.
     fn awaits_auth(&self) -> bool {
         self.status == McpSourceStatus::NeedsAuth && self.error.is_none()
     }
@@ -195,8 +160,6 @@ pub fn mcp_overlay(sources: &[McpSource]) -> Overlay {
     overlay
 }
 
-/// Reference `MCPApp._show_detail_view`: a source's tools, or the one
-/// instruction a source that needs setup gives instead.
 #[must_use]
 pub fn mcp_detail_overlay(sources: &[McpSource], target: &IntegrationTarget) -> Overlay {
     let prefix = match target.kind {
@@ -223,7 +186,6 @@ pub fn mcp_detail_overlay(sources: &[McpSource], target: &IntegrationTarget) -> 
             row("mcp-detail:error", error, ""),
         ]
     } else if status == McpSourceStatus::NeedsSetup {
-        // The browser's `r` binding performs the refresh the instruction names.
         vec![row(
             "mcp-detail:setup",
             "Press r to refresh once the Mistral dashboard holds your credentials.",
@@ -269,8 +231,6 @@ pub fn mcp_detail_overlay(sources: &[McpSource], target: &IntegrationTarget) -> 
     Overlay::new(OverlayKind::McpDetail, title, items)
 }
 
-/// The sources of one kind, the ones with tools first and each group by the
-/// label it shows, its name breaking ties (reference `_sort_sources_for_menu`).
 fn sorted_sources(sources: &[McpSource], kind: IntegrationKind) -> Vec<&McpSource> {
     let mut sources = sources
         .iter()
@@ -286,16 +246,12 @@ fn sorted_sources(sources: &[McpSource], kind: IntegrationKind) -> Vec<&McpSourc
     sources
 }
 
-/// A server that is unavailable without a tool, which reference
-/// `_add_source_group` and `_show_detail_view` report as a failed discovery.
 fn failed_discovery(source: &McpSource) -> bool {
     source.kind == IntegrationKind::McpServer
         && source.status == McpSourceStatus::Unavailable
         && source.tools.is_empty()
 }
 
-/// Reference `_add_source_group`: the transport, the plugin owning the source
-/// when there is one, the tools, and the status.
 fn source_item(source: &McpSource) -> OverlayItem {
     let tools = if failed_discovery(source) {
         "tool discovery failed".to_owned()
@@ -334,8 +290,6 @@ fn tool_count_text(enabled: usize, total: usize) -> String {
     }
 }
 
-/// The reference marks a disabled tool with a trailing `(disabled)` tag instead of
-/// a leading state token, so both surfaces present the same sentence.
 fn tool_description(description: &str, enabled: bool) -> String {
     match (enabled, description.is_empty()) {
         (true, _) => description.to_owned(),
@@ -372,10 +326,6 @@ fn integration_item(
     ))
 }
 
-/// Reference `MCPOAuthApp` once its login published a URL, and
-/// `ConnectorAuthApp` once it fetched one: a heading row, a spacer, the three
-/// URL rows, and the instruction below them, which carries the URL itself
-/// while "Manually show the URL" has it shown.
 #[must_use]
 pub fn mcp_auth_overlay(
     kind: IntegrationKind,
@@ -428,8 +378,6 @@ pub fn mcp_auth_overlay(
     overlay
 }
 
-/// Reference `MCPOAuthApp._on_login_failed`: the rows give way to one
-/// instruction, and `r` starts the login again.
 #[must_use]
 pub fn mcp_auth_failed_overlay(source: &str, enable_on_complete: bool) -> Overlay {
     Overlay::new(

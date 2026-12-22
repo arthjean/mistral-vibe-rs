@@ -107,8 +107,6 @@ const INITIAL_HISTORY_LIMIT: usize = 200;
 pub(crate) const DEFAULT_MODEL: &str = "mistral-medium-3.5";
 const DEFAULT_CONTEXT_WINDOW: u64 = 200_000;
 
-/// Performs the attention writes queued since the last frame, after reporting
-/// a busy transition the way reference `_on_busy_state_changed` does.
 fn flush_attention(state: &mut TuiState) {
     if let Some(effect) = state.notifier.sync_busy(state.waiting) {
         state.attend(effect);
@@ -120,7 +118,6 @@ fn flush_attention(state: &mut TuiState) {
     }
 }
 
-/// Reference `_terminal_notifier.notify`.
 fn notify_attention(state: &mut TuiState, context: attention::NotificationContext, now_ms: u64) {
     let effect = state.notifier.notify(context, now_ms);
     state.attend(effect);
@@ -139,10 +136,6 @@ fn apply_path_normalization_event(
         .map_err(CliError::Terminal)
 }
 
-/// Executes one narrator effect. Summaries come from the existing narration
-/// resource, and a spoken summary is posted to the configured speech model and
-/// played through the default output device by [`SpeechManager`], which answers
-/// asynchronously with the two events the same state machine settles on.
 fn call_runtime(
     runtime: &mut InteractiveRuntime,
     method: &str,
@@ -172,8 +165,6 @@ fn configured_theme(runtime: Option<&mut InteractiveRuntime>) -> Option<Theme> {
         .and_then(themes::theme_polarity)
 }
 
-/// Reference `ThemePreviewed`: a highlighted theme applies before acceptance and
-/// is never persisted.
 pub(in crate::tui) fn preview_theme(value: &str, theme: &mut ResolvedTheme) {
     if let Some(preference) = themes::theme_polarity(value) {
         *theme = resolve_theme(
@@ -230,9 +221,6 @@ pub(in crate::tui) fn persist_setting(
     remove: bool,
     state: &mut TuiState,
 ) -> bool {
-    // The write names no fingerprint: the service takes the one on disk inside
-    // the transaction that compares it, which is a narrower window than reading
-    // it here one call earlier.
     let mutation = if remove {
         json!({"path": path, "remove": true})
     } else {
@@ -336,8 +324,6 @@ fn active_agent_safety(
 fn parse_safety(value: &str) -> Safety {
     match value {
         "safe" | "read_only" => Safety::Safe,
-        // Smart approve borders the composer as a destructive profile does
-        // (`vibe/cli/textual_ui/widgets/chat_input/container.py:29-34`).
         "destructive" | "smart" | "approval_required" => Safety::Destructive,
         "yolo" | "unsafe" => Safety::Yolo,
         _ => Safety::Neutral,
@@ -348,10 +334,6 @@ fn compact_json(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned())
 }
 
-/// Releasing the pointer over the transcript either activates the link under a
-/// plain click or settles a drag selection, auto-copying it when the reference
-/// preference is on. Every external effect is scoped: a failure is reported and
-/// the selection survives it.
 async fn settle_transcript_pointer(
     runtime: Option<&mut InteractiveRuntime>,
     state: &mut TuiState,
@@ -364,9 +346,6 @@ async fn settle_transcript_pointer(
     if state.transcript_view.is_click()
         && state.transcript_view.granularity() != click_chain::Granularity::Character
     {
-        // Reference `WordSelectScreen._forward_event`: a chained click still
-        // folds the header it lands on, and elsewhere keeps the word or line
-        // its press selected.
         if let Some(key) = state.transcript_view.toggle_at(cell).map(ToOwned::to_owned) {
             state.transcript_view.clear_selection();
             let folded = state.folds.entry(key).or_insert(true);
@@ -376,13 +355,10 @@ async fn settle_transcript_pointer(
     }
     if state.transcript_view.is_click() {
         state.transcript_view.clear_selection();
-        // Reference `HistoryLoadMoreMessage.on_button_pressed`.
         if state.transcript_view.is_load_more(cell) {
             hydration::load_more_history(runtime, state);
             return;
         }
-        // Reference `CollapsibleSection.on_click`: a click on a header folds or
-        // unfolds that one section or group.
         if let Some(key) = state.transcript_view.toggle_at(cell).map(ToOwned::to_owned) {
             let folded = state.folds.entry(key).or_insert(true);
             *folded = !*folded;
@@ -401,8 +377,6 @@ async fn settle_transcript_pointer(
     state.transcript_view.extend_selection(cell);
 }
 
-/// Reference `_get_selected_texts`: the transcript selection, then the
-/// composer's, in the order the screen shows them.
 fn selected_text(state: &TuiState, editor: &input::PromptEditor) -> Option<String> {
     let parts = [
         state.transcript_view.selected_text(),
@@ -416,9 +390,6 @@ fn selected_text(state: &TuiState, editor: &input::PromptEditor) -> Option<Strin
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
-/// Reference `action_copy_selection`, which the autocopy in `on_mouse_up`
-/// repeats on every release: every selection is copied, a notice says so,
-/// and only the copied length reaches telemetry.
 fn copy_selection(
     runtime: Option<&InteractiveRuntime>,
     state: &mut TuiState,
@@ -431,8 +402,6 @@ fn copy_selection(
     report_copied_text(runtime, &text);
 }
 
-/// Reference `_try_load_previous`: reveals the page above the debug window and
-/// leaves it pinned there until the console is reopened.
 fn page_older_debug_logs(runtime: Option<&mut InteractiveRuntime>, state: &mut TuiState) {
     let Some(console) = state.debug_console.as_mut() else {
         return;
@@ -463,9 +432,6 @@ fn suspend_session(
     terminal_guard
         .resume()
         .map_err(|error| CliError::Terminal(error.to_string()))?;
-    // Reference `_on_driver_signal_resume` forces a full repaint. Resizing to
-    // the current size clears the viewport and both buffers without asking the
-    // terminal for its cursor, which a resumed session may never answer.
     let area = terminal
         .size()
         .map_err(|error| CliError::Terminal(error.to_string()))?;
@@ -478,11 +444,7 @@ fn suspend_session(
     Ok(())
 }
 
-/// Reference `_try_interrupt_no_job_steps`: `Esc` and `Ctrl+C` stop narration
-/// before they mean anything else.
 fn stop_narration(runtime: &mut Option<InteractiveRuntime>, state: &mut TuiState) -> bool {
-    // The reference only cancels when narration is live, so an idle narrator
-    // keeps tracking the turn the operator is interrupting for another reason.
     if state.narrator.state() == narrator::NarratorState::Idle {
         return false;
     }
@@ -495,11 +457,6 @@ fn stop_narration(runtime: &mut Option<InteractiveRuntime>, state: &mut TuiState
     true
 }
 
-/// Reference `_track_narrator_event`: the narrator follows the canonical stream,
-/// and a streamed assistant entry contributes only its new text.
-/// Appends a Markdown document a command produced and answers the transcript id
-/// it was filed under. It is a local entry like any other, so a canonical resync
-/// reinserts it at its anchor rather than dropping or duplicating it.
 fn push_local_document(state: &mut TuiState, message: String) -> String {
     state.append_local(TranscriptEntry {
         id: String::new(),
@@ -511,10 +468,6 @@ fn push_local_document(state: &mut TuiState, message: String) -> String {
     })
 }
 
-/// Appends the command line a submission ran, the way reference
-/// `_handle_command` mounts a `SlashCommandMessage` above the handler's own
-/// output. It runs only once the command is known to run: a refused command
-/// echoes nothing.
 fn push_command_echo(state: &mut TuiState, message: String) -> String {
     state.append_local(TranscriptEntry {
         id: String::new(),
@@ -526,9 +479,6 @@ fn push_command_echo(state: &mut TuiState, message: String) -> String {
     })
 }
 
-/// Appends a notice this client wrote itself and answers the transcript id it
-/// was filed under, which is what a later settlement addresses it by.
-/// Reference `ErrorMessage` mounted by the client itself.
 fn push_local_error(state: &mut TuiState, message: String) {
     state.append_local(TranscriptEntry {
         id: String::new(),
@@ -540,7 +490,6 @@ fn push_local_error(state: &mut TuiState, message: String) {
     });
 }
 
-/// Reference `WarningMessage` mounted by the client itself.
 fn push_local_warning(state: &mut TuiState, message: String) {
     state.append_local(TranscriptEntry {
         id: String::new(),
@@ -552,12 +501,10 @@ fn push_local_warning(state: &mut TuiState, message: String) {
     });
 }
 
-/// A method's answer as one JSON document, which is how the views read it.
 fn map_value(map: std::collections::BTreeMap<String, Value>) -> Value {
     Value::Object(map.into_iter().collect())
 }
 
-/// Moves the highlight of the open picker, if one is open.
 fn move_overlay_selection(state: &mut TuiState, delta: isize) {
     if let Some(overlay) = state.overlay.as_mut() {
         overlay.move_selection(delta);
@@ -581,8 +528,6 @@ mod tests {
 
     use super::*;
 
-    /// US-008: the session census is read off the services a session is built
-    /// from rather than from the banner.
     #[test]
     fn the_session_census_counts_what_the_configuration_declares() {
         let temporary = tempfile::tempdir().expect("temporary home");

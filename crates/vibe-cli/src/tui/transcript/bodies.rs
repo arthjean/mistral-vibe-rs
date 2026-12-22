@@ -1,7 +1,3 @@
-//! The body under an effect's header: the error or skip line of an unsettled
-//! call, and the settled output laid out the way the reference result widget
-//! of its kind declares (`vibe/cli/textual_ui/widgets/tool_widgets.py`).
-
 use serde_json::Value;
 use vibe_app_server::client::{EffectResultDisplay, PublicEffectState};
 
@@ -32,8 +28,6 @@ pub(super) fn effect_body(
             output_text,
             ..
         } => {
-            // Reference `ToolResultMessage`: a hook that replaced the result
-            // leaves no structured output, so its text stands in for the body.
             if output.is_null() {
                 let fallback = clean_output(output_text);
                 let fallback = fallback.trim();
@@ -52,8 +46,6 @@ pub(super) fn effect_body(
     }
 }
 
-/// Which result widgets open with their advisories: the todo, question and
-/// web widgets never do, and the read and edit widgets only above a result.
 fn shows_advisories(kind: EffectKind, output: &Value) -> bool {
     match kind {
         EffectKind::Todo
@@ -66,8 +58,6 @@ fn shows_advisories(kind: EffectKind, output: &Value) -> bool {
     }
 }
 
-/// Reference `ToolResultWidget._advisories`: the approval note, which says the
-/// call was allowed and so carries no glyph, then each warning.
 fn advisories(settled: Option<&EffectResultDisplay>) -> Vec<BodyLine> {
     let Some(display) = settled else {
         return Vec::new();
@@ -86,20 +76,12 @@ fn advisories(settled: Option<&EffectResultDisplay>) -> Vec<BodyLine> {
         .collect()
 }
 
-/// The settled output an effect produced, laid out the way its kind's result
-/// widget declares (`vibe/cli/textual_ui/widgets/tool_widgets.py`). A widget
-/// given no output draws nothing but the todo widget's empty line.
-///
-/// The output itself stays a [`Value`]: its shape is the tool's own, and the
-/// wire contract publishes it as one.
 fn completed_body(kind: EffectKind, output: &Value) -> Vec<BodyLine> {
     let text = |key: &str| output.get(key).and_then(Value::as_str).unwrap_or_default();
     if output.is_null() && kind != EffectKind::Todo {
         return Vec::new();
     }
     match kind {
-        // Reference `BashResultWidget`: the arrival-ordered transcript, or the
-        // two captures joined without fabricating a line.
         EffectKind::Shell => {
             let transcript = shell_transcript(output);
             let transcript = transcript.trim_matches('\n');
@@ -120,8 +102,6 @@ fn completed_body(kind: EffectKind, output: &Value) -> Vec<BodyLine> {
         EffectKind::WebSearch => web_search_lines(output),
         EffectKind::WebFetch => detail_lines(text("content")),
         EffectKind::Process => process_lines(output),
-        // A worktree entry settles with no output of its own, and the
-        // reference terminal has no result widget for a scratchpad call.
         EffectKind::Skill
         | EffectKind::Subagent
         | EffectKind::Tool
@@ -130,9 +110,6 @@ fn completed_body(kind: EffectKind, output: &Value) -> Vec<BodyLine> {
     }
 }
 
-/// Reference `ProcessResultWidget`: one layout per `process.*` operation, read
-/// off the envelope's `tool_name`. Only the Unified harness publishes the kind;
-/// the layout is kept so a transcript carrying one still reads as it did.
 pub(super) fn process_lines(output: &Value) -> Vec<BodyLine> {
     let field = |key: &str| output.get(key).filter(|value| !value.is_null());
     let text = |key: &str| field(key).and_then(Value::as_str).unwrap_or_default();
@@ -206,7 +183,6 @@ pub(super) fn process_lines(output: &Value) -> Vec<BodyLine> {
     }
 }
 
-/// Reference `_short_pid`: the last eight characters of a longer id.
 fn short_process_id(id: &str) -> &str {
     let count = id.chars().count();
     if count > 8 {
@@ -218,8 +194,6 @@ fn short_process_id(id: &str) -> &str {
     }
 }
 
-/// Reference `GenericToolResultWidget`: `key: value` per populated field, and
-/// the raw value otherwise.
 fn generic_lines(output: &Value) -> Vec<BodyLine> {
     match output {
         Value::Object(fields) => detail_lines(
@@ -260,8 +234,6 @@ fn search_lines(output: &Value) -> Vec<BodyLine> {
         .collect()
 }
 
-/// Reference `TodoResultWidget`: grouped by status, in reference order, with
-/// the reference glyphs.
 fn todo_lines(output: &Value) -> Vec<BodyLine> {
     let todos = todo_items(output);
     if todos.is_empty() {
@@ -296,7 +268,6 @@ fn todo_items(output: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// Reference `WebSearchResultWidget`.
 fn web_search_lines(output: &Value) -> Vec<BodyLine> {
     let mut lines = vec![BodyLine::plain(format!(
         "query: {}",
@@ -331,7 +302,6 @@ fn web_search_lines(output: &Value) -> Vec<BodyLine> {
                 .filter(|title| !title.is_empty())
                 .unwrap_or(url);
             let mut line = BodyLine::plain(format!("  • {label}"));
-            // Reference `_is_safe_url`: only a web address becomes clickable.
             line.link = is_safe_link(url).then(|| url.to_owned());
             lines.push(line);
         }
@@ -339,26 +309,18 @@ fn web_search_lines(output: &Value) -> Vec<BodyLine> {
     lines
 }
 
-/// Reference `_SAFE_SCHEMES` (`vibe/cli/textual_ui/widgets/links.py`).
 fn is_safe_link(url: &str) -> bool {
     url.split_once(':').is_some_and(|(scheme, _)| {
         scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
     })
 }
 
-/// Reference `EditResultWidget` over `render_edit_diff`
-/// (`vibe/cli/textual_ui/widgets/diff_rendering.py`): each occurrence is its
-/// own unified diff with two lines of context, numbered from the line it starts
-/// on, with a gap row between occurrences and between hunks. The output is
-/// keyed by its model's aliases (`vibe_core::events::detail::project_output`).
 fn occurrence_diff_lines(output: &Value) -> Vec<BodyLine> {
     let mut occurrences = output
         .get("occurrences")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    // Reference `EditResultWidget.__init__`: without occurrences, the bare
-    // replacement is the one occurrence, anchored nowhere.
     if occurrences.is_empty()
         && let (Some(old), Some(new)) = (
             output.get("oldString").and_then(Value::as_str),
@@ -394,13 +356,10 @@ fn occurrence_diff_lines(output: &Value) -> Vec<BodyLine> {
     lines
 }
 
-/// Reference `_gap_line`.
 fn diff_gap() -> BodyLine {
     BodyLine::styled("⋯", BodyStyle::Muted)
 }
 
-/// Reference `_render_occurrence`: the hunk headers become line numbers in the
-/// gutter, and every hunk after the first is announced by a gap row.
 fn occurrence_rows(diff: &[String], start_line: Option<u64>, lines: &mut Vec<BodyLine>) {
     let offset = start_line.map_or(0, |line| line - 1);
     let (mut old_line, mut new_line) = (0u64, 0u64);
@@ -442,7 +401,6 @@ fn occurrence_rows(diff: &[String], start_line: Option<u64>, lines: &mut Vec<Bod
     }
 }
 
-/// The old and new start lines of an `@@ -a,b +c,d @@` header.
 fn hunk_starts(header: &str) -> Option<(u64, u64)> {
     let ranges = header.strip_prefix("@@ -")?;
     let (old, rest) = ranges.split_once(" +")?;
@@ -451,7 +409,6 @@ fn hunk_starts(header: &str) -> Option<(u64, u64)> {
     Some((start(old)?, start(new)?))
 }
 
-/// Reference `ShellEffectOutput.transcript`.
 fn shell_transcript(output: &Value) -> String {
     let field = |key: &str| {
         output
@@ -471,8 +428,6 @@ fn shell_transcript(output: &Value) -> String {
     stdout + stderr.as_str()
 }
 
-/// Reference `ToolResultWidget._yield_text`: captured output is cleaned for
-/// display, and nothing is shown when nothing is left.
 pub(super) fn detail_lines(text: &str) -> Vec<BodyLine> {
     let cleaned = clean_output(text.trim_matches('\n'));
     if cleaned.is_empty() {
@@ -489,8 +444,6 @@ pub(super) fn text_lines(text: &str) -> Vec<BodyLine> {
     trimmed.lines().map(BodyLine::plain).collect()
 }
 
-/// Reference `_strip_line_numbers`, extended to the `12|` form the Rust
-/// workspace reader emits.
 fn strip_line_numbers(content: &str) -> String {
     content
         .lines()

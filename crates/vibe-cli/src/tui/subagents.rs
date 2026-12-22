@@ -1,14 +1,3 @@
-//! The subagent list under the composer and the child transcripts it opens.
-//!
-//! Reference `SubagentList` (`vibe/cli/textual_ui/widgets/chat_input/subagent_list.py`),
-//! `SubagentTranscripts` (`vibe/cli/textual_ui/widgets/subagent_transcripts.py`)
-//! and the `VibeApp` methods that drive them (`_refresh_subagent_list`,
-//! `_show_main_chat`, `_show_subagent_chat`, `_refresh_subagent_transcript`).
-//! Only the unified core runs child sessions, so on any other backend the
-//! list never has a row to show. The list names the main conversation and the
-//! children of the current batch; opening a child swaps the transcript for its
-//! own, read only, until Esc or the main row brings the conversation back.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
@@ -19,16 +8,11 @@ use vibe_core::events::{
 
 use super::state::{EntrySource, EntryStatus, TranscriptEntry, TranscriptKind};
 
-/// Reference `MAX_CACHED_SUBAGENT_TRANSCRIPTS`.
 const CACHED_TRANSCRIPTS: usize = 5;
-/// Reference `HISTORY_RESUME_TAIL_MESSAGES`: the tail a child is first read with.
 const HISTORY_TAIL: usize = 20;
-/// The page size the rest of a child's history is read in.
 const HISTORY_PAGE: usize = 500;
-/// Reference `#subagent-list { max-height: 7 }`.
 pub(super) const MAX_LIST_HEIGHT: usize = 7;
 
-/// What a child session reports about itself. Reference `PublicSessionStatus`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChildStatus {
     Idle,
@@ -51,7 +35,6 @@ impl ChildStatus {
         }
     }
 
-    /// Reference `_status`: the label a row brackets.
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Running => "running",
@@ -63,13 +46,10 @@ impl ChildStatus {
         }
     }
 
-    /// Reference `_is_active`.
     const fn is_active(self) -> bool {
         matches!(self, Self::Running | Self::Blocked)
     }
 
-    /// Reference `subagent_loading_status`: what the loading line says while a
-    /// viewed child works.
     pub(super) const fn loading_status(self) -> Option<&'static str> {
         match self {
             Self::Running => Some("Running"),
@@ -79,7 +59,6 @@ impl ChildStatus {
     }
 }
 
-/// Reference `PublicChildSession`, as much of it as the terminal shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ChildSession {
     pub(super) id: String,
@@ -88,7 +67,6 @@ pub(super) struct ChildSession {
     pub(super) status: ChildStatus,
     pub(super) context_tokens: u64,
     created_at: i64,
-    /// The record as published, which is what a change is detected on.
     raw: Value,
 }
 
@@ -109,8 +87,6 @@ impl ChildSession {
     }
 }
 
-/// The children a published session state names, in the reference's order:
-/// by creation time, then by identifier (`vibe/app_server/events.py`).
 pub(super) fn children_of(state: &Value) -> Vec<ChildSession> {
     let mut children = state
         .get("childSessions")
@@ -123,7 +99,6 @@ pub(super) fn children_of(state: &Value) -> Vec<ChildSession> {
     children
 }
 
-/// Reference `_display_name`: a single identifier reads as capitalized words.
 pub(super) fn display_name(value: &str) -> String {
     if value.contains(' ') {
         return value.to_owned();
@@ -171,54 +146,36 @@ pub(super) fn display_name(value: &str) -> String {
         .join(" ")
 }
 
-/// One child's transcript as the terminal last read it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ChildTranscript {
-    /// `None` until the first read lands.
     history: Option<Vec<TranscriptEntry>>,
-    /// Whether `history` reaches the child's first entry.
     complete: bool,
-    /// Lines this terminal wrote under the child's history.
     local: Vec<TranscriptEntry>,
-    /// The child could not be read and nothing was read before.
     closed: bool,
 }
 
-/// What a key did to the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ListKey {
-    /// The list did not take the key.
     Ignored,
-    /// The list took the key.
     Handled,
-    /// The list gave the keyboard back to the composer.
     FocusInput,
 }
 
-/// Reference `SubagentList` with the parts of `VibeApp` that own its views.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::tui) struct Subagents {
-    /// Reference `show_subagent_status_list`.
     pub(super) enabled: bool,
-    /// Every child the session publishes, as last seen.
     all: Vec<ChildSession>,
-    /// The children the list shows.
     shown: Vec<ChildSession>,
     known: BTreeSet<String>,
     batch: BTreeSet<String>,
     viewed: Option<String>,
     focused: bool,
-    /// The highlighted row: 0 is the main conversation.
     highlighted: usize,
-    /// Least recently viewed first.
     transcripts: Vec<(String, ChildTranscript)>,
     parent_instructions: BTreeMap<String, TranscriptEntry>,
     active: BTreeSet<String>,
-    /// The viewed child's transcript must be read again.
     refresh: bool,
-    /// Each view's scroll position, kept while another is shown.
     scrolls: BTreeMap<Option<String>, usize>,
-    /// The view the last frame painted.
     painted_view: Option<String>,
 }
 
@@ -244,12 +201,10 @@ impl Default for Subagents {
 }
 
 impl Subagents {
-    /// The children the list shows, after the main conversation's row.
     pub(super) fn shown(&self) -> &[ChildSession] {
         &self.shown
     }
 
-    /// Whether the list has rows to paint.
     pub(super) fn visible(&self) -> bool {
         !self.shown.is_empty()
     }
@@ -262,7 +217,6 @@ impl Subagents {
         self.highlighted
     }
 
-    /// The child whose transcript replaces the conversation, if one does.
     pub(super) fn viewed(&self) -> Option<&ChildSession> {
         let id = self.viewed.as_deref()?;
         self.all.iter().find(|child| child.id == id)
@@ -272,8 +226,6 @@ impl Subagents {
         self.viewed.is_some()
     }
 
-    /// Adopts what the session now publishes. Reference `_on_app_server_event`
-    /// for `ChildSessionUpdated`, then `_refresh_subagent_list`.
     pub(super) fn sync(&mut self, children: Vec<ChildSession>) {
         for child in &children {
             let changed = self
@@ -293,7 +245,6 @@ impl Subagents {
         self.refresh_list();
     }
 
-    /// Reference `_refresh_subagent_list`.
     fn refresh_list(&mut self) {
         if !self.enabled {
             if self.viewed.is_some() {
@@ -314,7 +265,6 @@ impl Subagents {
         self.update_sessions(&all, viewed.as_deref());
     }
 
-    /// Reference `SubagentList.update_sessions`.
     fn update_sessions(&mut self, sessions: &[ChildSession], selected: Option<&str>) {
         let previous_selected = self.viewed_row_id();
         let highlighted_id = self.row_id(self.highlighted);
@@ -336,8 +286,6 @@ impl Subagents {
         self.highlighted = rows.iter().position(|row| *row == preferred).unwrap_or(0);
     }
 
-    /// Reference `_active_batch`: while any child works, the list keeps every
-    /// child of that batch; once all are done, only the ready ones stay.
     fn active_batch(
         &mut self,
         sessions: &[ChildSession],
@@ -378,8 +326,6 @@ impl Subagents {
         self.viewed.clone()
     }
 
-    /// Reference `ChatTextArea.NavigateBelow` reaching `focus_first`: Down on
-    /// the composer's last line moves onto the main row, when there is a list.
     pub(super) fn focus_first(&mut self) -> bool {
         if !self.visible() {
             return false;
@@ -389,7 +335,6 @@ impl Subagents {
         true
     }
 
-    /// The keys the list takes while it holds the keyboard.
     pub(super) fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> ListKey {
         use crossterm::event::{KeyCode, KeyModifiers};
         if !self.focused {
@@ -402,8 +347,6 @@ impl Subagents {
             return ListKey::Ignored;
         }
         match key.code {
-            // Reference `action_cursor_up`: past the main row, a list beside
-            // the conversation hands the keyboard back.
             KeyCode::Up => {
                 if self.highlighted == 0 {
                     if self.viewed.is_none() {
@@ -429,14 +372,11 @@ impl Subagents {
                     ListKey::FocusInput
                 }
             }
-            // Esc belongs to the interrupt ladder, which returns from a view.
             KeyCode::Esc => ListKey::Ignored,
-            // Reference: the list holds the focus, so typing reaches nothing.
             _ => ListKey::Handled,
         }
     }
 
-    /// Reference `on_option_list_option_selected` then `on_subagent_list_selected`.
     pub(super) fn select_row(&mut self, row: usize) {
         let target = self.row_id(row);
         self.highlighted = row.min(self.shown.len());
@@ -450,7 +390,6 @@ impl Subagents {
         }
     }
 
-    /// Reference `_show_main_chat`. `focus_input` hands the keyboard back.
     pub(super) fn show_main(&mut self, focus_input: bool) {
         if let Some(previous) = self.viewed.take()
             && let Some(transcript) = self.transcript_mut(&previous)
@@ -468,7 +407,6 @@ impl Subagents {
         self.update_sessions(&shown, None);
     }
 
-    /// Reference `_show_subagent_chat`.
     fn show_child(&mut self, id: String) {
         if !self.enabled {
             return;
@@ -486,9 +424,6 @@ impl Subagents {
         self.update_sessions(&all, Some(&id));
     }
 
-    /// Reference `_remember_transcript_scroll` and `_restore_transcript_scroll`:
-    /// once the view changes, the scroll position it left is kept and the one
-    /// it shows is restored, or anchored at the bottom when it has none.
     pub(super) fn settle_scroll(&mut self, scroll: usize) -> usize {
         if self.painted_view == self.viewed {
             return scroll;
@@ -498,7 +433,6 @@ impl Subagents {
         self.scrolls.get(&self.viewed).copied().unwrap_or(0)
     }
 
-    /// Takes the request to read the viewed child again.
     pub(super) fn take_refresh(&mut self) -> Option<String> {
         if !std::mem::take(&mut self.refresh) {
             return None;
@@ -514,7 +448,6 @@ impl Subagents {
         }
         self.transcripts
             .push((id.to_owned(), ChildTranscript::default()));
-        // Reference `_evict_overflow`: the viewed transcript is never evicted.
         while self.transcripts.len() > CACHED_TRANSCRIPTS {
             let Some(index) = self
                 .transcripts
@@ -541,8 +474,6 @@ impl Subagents {
             .map(|(_, transcript)| transcript)
     }
 
-    /// Reference `needs_complete_history`: a tail that shares nothing with what
-    /// was shown, or a transcript never read whole, is read from its start.
     fn needs_complete_history(&self, id: &str, latest: &[TranscriptEntry]) -> bool {
         let Some(transcript) = self.transcript(id).filter(|transcript| transcript.complete) else {
             return true;
@@ -557,7 +488,6 @@ impl Subagents {
         !latest.iter().any(|entry| known.contains(entry.id.as_str()))
     }
 
-    /// Reference `replace_history`.
     fn replace_history(&mut self, id: &str, latest: Vec<TranscriptEntry>, complete: bool) {
         self.prepare(id);
         if let Some(instruction) = latest.iter().find(|entry| is_turn_start(entry)) {
@@ -582,7 +512,6 @@ impl Subagents {
         transcript.closed = false;
     }
 
-    /// Reference `show_error`: a child that cannot be read, and was never read.
     fn show_error(&mut self, id: &str) {
         self.prepare(id);
         if let Some(transcript) = self.transcript_mut(id)
@@ -592,8 +521,6 @@ impl Subagents {
         }
     }
 
-    /// Reference `_remember_subagent_instruction`: the task a spawn handed its
-    /// child opens the child's transcript, as the child never records it.
     pub(super) fn remember_parent_instruction(&mut self, entry: &TranscriptEntry) {
         let Some(PublicHistoryEntry::Effect { detail, .. }) = entry.source.server() else {
             return;
@@ -619,8 +546,6 @@ impl Subagents {
             });
     }
 
-    /// Reference `announce_ready_transition`: a child that worked and is now
-    /// ready says so once under its transcript.
     fn announce_ready_transition(&mut self, child: &ChildSession) {
         if child.status.is_active() {
             self.active.insert(child.id.clone());
@@ -635,7 +560,6 @@ impl Subagents {
         }
     }
 
-    /// Reference `_show_subagent_read_only_message`.
     pub(super) fn refuse_input(&mut self) {
         if let Some(id) = self.viewed.clone() {
             self.append_local(&id, READ_ONLY_MESSAGE, PublicNoticeLevel::Error);
@@ -657,7 +581,6 @@ impl Subagents {
         }
     }
 
-    /// What the transcript area shows while `id` is viewed.
     pub(super) fn view_entries(&self) -> Option<Vec<TranscriptEntry>> {
         let id = self.viewed.as_deref()?;
         let line = |text: &str| TranscriptEntry {
@@ -688,8 +611,6 @@ impl Subagents {
     }
 }
 
-/// Follows the session's children once per loop turn, and reads the viewed
-/// child again when it changed.
 pub(super) fn poll(
     runtime: &mut super::runtime::InteractiveRuntime,
     state: &mut super::state::TuiState,
@@ -711,8 +632,6 @@ pub(super) fn poll(
     }
 }
 
-/// Reference `_refresh_subagent_transcript`: the child's latest tail, and its
-/// whole history when the tail no longer meets what was shown.
 pub(super) fn refresh_transcript(
     subagents: &mut Subagents,
     id: &str,
@@ -779,7 +698,6 @@ fn entries_at(result: &Value, pointer: &str) -> Result<Vec<TranscriptEntry>, Str
         .map_err(|error| error.to_string())
 }
 
-/// A user message that opened a turn: the instruction a child was given.
 fn is_turn_start(entry: &TranscriptEntry) -> bool {
     matches!(
         entry.source.server(),
@@ -791,8 +709,6 @@ fn is_turn_start(entry: &TranscriptEntry) -> bool {
     )
 }
 
-/// Reference `_merge_history_tail`: what was shown up to where the tail starts,
-/// then the tail.
 fn merge_tail(history: &[TranscriptEntry], latest: Vec<TranscriptEntry>) -> Vec<TranscriptEntry> {
     if latest.is_empty() {
         return Vec::new();
@@ -804,10 +720,8 @@ fn merge_tail(history: &[TranscriptEntry], latest: Vec<TranscriptEntry>) -> Vec<
     history[..overlap].iter().cloned().chain(latest).collect()
 }
 
-/// Said in a child's transcript when the operator tries to write to it.
 const READ_ONLY_MESSAGE: &str = "Only the main agent can direct a subagent. Return to Main \
      conversation and have the main agent stop it.";
-/// Said in a child's transcript once it finishes its work.
 const READY_MESSAGE: &str = "This subagent is done and idle. Return to Main conversation and \
      have the main agent hand it a new goal or stop it.";
 const LOADING_MESSAGE: &str = "Reading the subagent's transcript…";

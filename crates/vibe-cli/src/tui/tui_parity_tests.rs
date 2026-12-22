@@ -26,8 +26,6 @@ use std::path::Path;
 
 #[test]
 fn official_textual_commands_are_all_registered_with_their_aliases() {
-    // This port's default registry: the reference's under a context that opens
-    // neither the registry-skills nor the experimental-harness gate.
     let aliases = command_aliases().collect::<Vec<_>>();
     let mut expected = vec![
         "/branch",
@@ -312,8 +310,6 @@ fn system_clipboard_reports_image_support_by_platform() {
     assert_eq!(clipboard.supports_images(), cfg!(target_os = "macos"));
 }
 
-/// The transcript as it lands in an 80-column buffer of the requested height,
-/// which is what a reader sees rather than what the entry carries.
 fn rendered_transcript(state: &mut TuiState, height: u16) -> String {
     let backend = TestBackend::new(80, height);
     let mut terminal = Terminal::new(backend).expect("terminal");
@@ -367,8 +363,6 @@ fn rendered_transcript(state: &mut TuiState, height: u16) -> String {
         .collect()
 }
 
-/// The rows of an 80-column frame, which is how a reader tells one entry's
-/// prompt character from another's.
 fn transcript_rows(state: &mut TuiState, height: u16) -> Vec<String> {
     rendered_transcript(state, height)
         .chars()
@@ -378,10 +372,6 @@ fn transcript_rows(state: &mut TuiState, height: u16) -> Vec<String> {
         .collect()
 }
 
-/// US-233: the echoed line is its own kind of entry, so a frame tells it from
-/// the operator's own message. Reference `SlashCommandMessage` overrides
-/// `UserMessage` with `PROMPT_CHAR = "/"` and `SHOW_SEPARATOR = False`, which is
-/// what these rows show.
 #[tokio::test]
 async fn a_submitted_command_renders_under_the_slash_prompt_and_writes_no_user_message() {
     let arguments =
@@ -421,8 +411,6 @@ async fn a_submitted_command_renders_under_the_slash_prompt_and_writes_no_user_m
         "the echo is not an operator message: {rows:?}"
     );
 
-    // The operator's own line still renders under `>`, with the separator the
-    // slash form suppresses.
     state.entries.push(TranscriptEntry {
         id: "typed".to_owned(),
         revision: 1,
@@ -462,10 +450,6 @@ fn assistant_markdown_is_rendered_semantically_instead_of_literally() {
     assert!(!text.contains("`cargo test`"));
 }
 
-/// Reference `_show_help` mounts the help as a Markdown message, so the
-/// transcript has to render it as Markdown rather than as literal text:
-/// headings lose their hashes, the bullets become bullets, and the code spans
-/// naming keys and commands lose their backticks.
 #[test]
 fn the_help_document_renders_as_markdown_in_the_transcript() {
     let context = CommandContext::new(true, true).with_clipboard_image_supported(true);
@@ -478,8 +462,6 @@ fn the_help_document_renders_as_markdown_in_the_transcript() {
         status: EntryStatus::Completed,
         source: EntrySource::Restored,
     });
-    // The document is 52 lines: a viewport that only shows its tail cannot say
-    // whether the headings render.
     let text = rendered_transcript(&mut state, 80);
 
     assert!(text.contains("Key Bindings"));
@@ -713,8 +695,6 @@ fn public_server_payloads_build_searchable_config_session_and_mcp_pickers() {
         "git": {"defaultBranch": "main", "branch": "feature/parity"}
     }));
     assert_eq!(projects.kind, OverlayKind::RemoteProjects);
-    // The reference mounts one picker title and heads it with the repository,
-    // whether or not the selection feeds Teleport (`app.py:2992`).
     assert_eq!(projects.title, "Vibe Code project");
     assert_eq!(
         projects.notice.as_deref(),
@@ -759,9 +739,6 @@ fn public_server_payloads_build_searchable_config_session_and_mcp_pickers() {
             .any(|item| item.id == "voice_mode_enabled")
     );
 
-    // The picker lists the stored transcript, so a rewind point is a user
-    // message addressed by its history identity rather than by a position in a
-    // list the next compaction renumbers.
     let mut targets = rewind_targets(
         &serde_json::json!({
             "history": [
@@ -776,8 +753,6 @@ fn public_server_payloads_build_searchable_config_session_and_mcp_pickers() {
     assert_eq!(targets.len(), 2, "only user messages are rewindable");
     targets[1].has_file_changes = true;
     let rewind = RewindState::new(targets).expect("rewind targets");
-    // The stored list leaves the system prompt out, so a position counts one
-    // further, as the reference numbers the list that opens with it.
     assert_eq!(rewind.target().entry_id, "history:4:user");
     assert!(rewind.target().message.contains("prompt to edit"));
     assert_eq!(

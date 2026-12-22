@@ -1,8 +1,3 @@
-//! The machine's edges: the corpus replay drives the full screen graph, so
-//! these tests hold the behaviors the corpus does not script, chiefly the
-//! Ctrl+C paths, the URL help, the copy action, stale attempt events, and
-//! the exit-path map.
-
 use std::path::Path;
 
 use toml::{Table, Value};
@@ -18,7 +13,6 @@ use super::model::{
 };
 use super::{ExitPlan, exit_plan};
 
-/// Records every persistence call and answers with a scripted outcome.
 #[derive(Default)]
 struct RecorderPorts {
     persist_calls: Vec<(String, String, bool)>,
@@ -98,8 +92,6 @@ fn key(
     model.handle(ModelEvent::Key(press), ports)
 }
 
-/// Walks a browser-capable model onto the browser sign-in screen with one
-/// running attempt.
 fn onto_browser_sign_in(ports: &mut RecorderPorts) -> OnboardingModel {
     let mut model = OnboardingModel::new(browser_context());
     model.handle(ModelEvent::WelcomeTypingFinished, ports);
@@ -159,7 +151,6 @@ fn the_url_help_appears_only_after_the_delay_and_for_the_active_attempt() {
     );
     assert_eq!(effects, vec![ModelEffect::ScheduleUrlHelp { attempt: 1 }]);
     assert!(!model.sign_in_view().show_url_help);
-    // A stale attempt's timer reveals nothing.
     model.handle(ModelEvent::UrlHelpElapsed { attempt: 7 }, &mut ports);
     assert!(!model.sign_in_view().show_url_help);
     model.handle(ModelEvent::UrlHelpElapsed { attempt: 1 }, &mut ports);
@@ -206,7 +197,6 @@ fn events_from_a_previous_attempt_are_ignored_after_a_retry() {
     assert_eq!(model.sign_in_view().variant, SignInVariant::Error);
     let effects = key(&mut model, &mut ports, KeyPress::Char('r'));
     assert_eq!(effects, vec![ModelEffect::StartSignIn { attempt: 2 }]);
-    // The first attempt's late completion must not persist anything.
     let effects = model.handle(
         ModelEvent::SignInCompleted {
             attempt: 1,
@@ -216,7 +206,6 @@ fn events_from_a_previous_attempt_are_ignored_after_a_retry() {
     );
     assert!(effects.is_empty());
     assert!(ports.persist_calls.is_empty());
-    // The active attempt's status still lands.
     model.handle(
         ModelEvent::SignInStatus {
             attempt: 2,
@@ -413,8 +402,6 @@ fn the_exit_plan_maps_the_five_values_onto_the_reference_exit_paths() {
 #[test]
 fn the_retired_setup_steps_stay_reachable_from_their_existing_commands() {
     use crate::tui::commands::{COMMANDS, CommandId};
-    // The onboarding never asks for a proxy, a certificate path or a model;
-    // each stays reachable where it already lives.
     assert!(
         COMMANDS
             .iter()

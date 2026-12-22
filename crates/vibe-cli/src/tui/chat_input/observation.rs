@@ -53,7 +53,6 @@ pub struct RenderObservation {
 }
 
 impl ChatInputState {
-    /// Projects state onto the schema shared with the reference traces.
     #[must_use]
     pub fn observe(&self) -> StateObservation {
         let completion = self.completion.view().map_or_else(
@@ -98,7 +97,6 @@ impl ChatInputState {
         }
     }
 
-    /// Projects the normalized composer render contract recorded by the oracle.
     #[must_use]
     pub fn observe_render(&self) -> RenderObservation {
         let layout = self.composer_layout();

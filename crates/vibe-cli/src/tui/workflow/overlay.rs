@@ -167,7 +167,6 @@ pub(super) async fn select_overlay_item(
             }
             return Some(OverlayEffect::Mcp(McpEffect::ShowDetail { target }));
         }
-        // A tool row toggles through `e` and `d`, not `Enter`.
         OverlayKind::McpDetail => {}
         OverlayKind::McpAuth => {
             let OverlayAction::Authenticate(action) = item.action else {
@@ -177,8 +176,6 @@ pub(super) async fn select_overlay_item(
             return reduce_auth_action(&action).map(OverlayEffect::Mcp);
         }
         OverlayKind::Voice => {
-            // The two active-model fields open their own choice list; every
-            // other entry of this overlay is a toggle.
             if VOICE_MODEL_FIELDS
                 .into_iter()
                 .any(|(field, _, _)| field == item.id)
@@ -191,10 +188,6 @@ pub(super) async fn select_overlay_item(
                 .unwrap_or(false);
             if persist_user_setting(runtime, &[&item.id], json!(!current), false, state) {
                 sync_voice_preference(runtime, composer);
-                // Reference `_handle_voice_settings_closed`: the narrator is
-                // synced where the voice settings are saved, so toggling
-                // `narrator_enabled` here rebuilds the speech client and moves
-                // the gate on the next turn rather than at the next start.
                 super::config::apply_render_preferences(runtime, state);
                 show_voice(runtime, state);
             }
@@ -206,17 +199,9 @@ pub(super) async fn select_overlay_item(
             };
             let target = selected_config_target(runtime).unwrap_or_else(|| "user".to_owned());
             if persist_setting(runtime, &target, &[path.as_str()], value, false, state) {
-                // Both audio surfaces are resolved again where the write
-                // landed: `sync_voice_preference` rebuilds the transcription
-                // session and `apply_render_preferences` the speech client, so
-                // the next recording and the next narrated turn address the
-                // model that was just chosen.
                 sync_voice_preference(runtime, composer);
                 super::config::apply_render_preferences(runtime, state);
             }
-            // A write that failed already reported why; reopening the settings
-            // from the configuration as it stands leaves the previous value
-            // selected rather than showing one that never landed.
             show_voice(runtime, state);
         }
         OverlayKind::Proxy => {

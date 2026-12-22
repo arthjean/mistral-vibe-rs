@@ -1,19 +1,9 @@
-//! The two answers read off the disk rather than the index: a bare `@` lists
-//! the working directory, and a partial that starts with `..` lists the
-//! directory it names outside the root.
-
 use std::fs;
 use std::path::Path;
 
 use super::super::CompletionCandidate;
 use super::{MAX_PATH_MATCHES, mention_candidate};
 
-/// Reference `PathCompleter._list_current_directory`
-/// (`vibe/cli/autocompletion/completers.py`): a bare `@` lists the working
-/// directory as it is on disk, without the index or its ignore rules. Hidden
-/// entries are skipped, names sort case-insensitively (ties keep the directory
-/// order), directories carry a trailing slash, and the list stops at the
-/// completer's target count.
 pub(super) fn list_current_directory(workspace: &Path) -> Vec<CompletionCandidate> {
     let Ok(entries) = fs::read_dir(workspace) else {
         return Vec::new();
@@ -34,9 +24,6 @@ pub(super) fn list_current_directory(workspace: &Path) -> Vec<CompletionCandidat
         .collect()
 }
 
-/// Reference `PathCompleter._collect_filesystem_matches`: a partial whose first
-/// segment is `..` and whose directory resolves outside `root` lists that
-/// directory's children, or [`None`] when the query belongs to the index.
 pub(super) fn collect_filesystem_matches(
     root: &Path,
     partial: &str,
@@ -67,8 +54,6 @@ pub(super) fn collect_filesystem_matches(
     ))
 }
 
-/// Reference `PathCompleter._split_outside_root_dir`: the directory part and the
-/// name prefix of a partial that starts with `..`.
 fn split_outside_root_dir(partial: &str) -> Option<(String, String)> {
     if partial.is_empty() || partial.split('/').next() != Some("..") {
         return None;
@@ -86,9 +71,6 @@ fn split_outside_root_dir(partial: &str) -> Option<(String, String)> {
     Some((directory.to_owned(), suffix.to_owned()))
 }
 
-/// Reference `PathCompleter._list_outside_root_children`: the visible children
-/// of `directory` whose name starts with `suffix` regardless of case, sorted
-/// case-insensitively, labeled under the directory part as typed.
 fn list_outside_root_children(
     directory: &Path,
     dir_portion: &str,
@@ -115,8 +97,6 @@ fn list_outside_root_children(
         .collect()
 }
 
-/// `Path(value).parent.as_posix()` for a relative POSIX path: empty and `.`
-/// segments are dropped, and a single segment's parent is `.`.
 fn posix_parent(value: &str) -> String {
     let segments = value
         .split('/')

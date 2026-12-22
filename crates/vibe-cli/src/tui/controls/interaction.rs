@@ -56,7 +56,6 @@ pub(super) fn approval_input(
 
 fn approval_choice(options: &[CallbackOption], index: usize) -> Option<CallbackChoice> {
     let id = options.get(index)?.id.as_str();
-    // An option granting outside paths names its decision and its scope.
     if let Some((decision, path_scope)) = id.split_once(':') {
         let scope = match decision {
             "approve_for_session" => ApprovalScope::Session,

@@ -73,8 +73,6 @@ fn only_supported_images_become_attachments() {
     };
     assert_eq!(attachment["alias"], "image.png");
     assert_eq!(attachment["mimeType"], "image/png");
-    // A mentioned image travels inline, as the reference sends it without a
-    // session directory; the server snapshots it when one exists.
     assert_eq!(attachment["source"]["kind"], "inline");
     assert_eq!(
         attachment["source"]["data"],
@@ -142,8 +140,6 @@ fn pasted_workspace_images_become_quoted_mentions() {
     let mixed = format!("{}\n{}", text.to_string_lossy(), missing.to_string_lossy());
     assert_eq!(normalize_pasted_text(&mixed), mixed);
 
-    // A POSIX terminal escapes the space of a dropped path; a Windows one
-    // quotes the path instead, and only POSIX unescapes.
     let dropped = if cfg!(windows) {
         format!("\"{}\"", image.to_string_lossy())
     } else {
@@ -246,7 +242,6 @@ fn external_images_attach_but_unsupported_models_and_oversize_files_fail_atomica
     fs::write(&image, b"image").expect("external image");
     let prompt = draft(
         temporary.path(),
-        // An unquoted mention stops at a drive colon, so Windows quotes it.
         if cfg!(windows) {
             format!("inspect @'{}'", image.to_string_lossy())
         } else {

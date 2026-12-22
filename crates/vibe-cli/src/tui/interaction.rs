@@ -7,7 +7,6 @@ use serde_json::Value;
 use super::attachments::{PreparedSubmission, PromptDraft};
 use super::completion::fuzzy_match_score;
 
-/// Reference `QUIT_CONFIRM_DELAY`.
 pub const QUIT_CONFIRMATION_WINDOW_MS: u64 = 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,15 +33,9 @@ pub enum OverlayKind {
     LogLevel,
     Skills,
     Todos,
-    /// Reference `PluginsApp`, which owns its keys (see `plugins.rs`).
     Plugins,
 }
 
-/// A settings field whose new value the operator is typing into the composer.
-///
-/// The reference edits these inline in its settings screens. This client's
-/// panels are lists, so the value is typed where every other line is typed,
-/// and `Enter` saves it rather than submitting it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValueEdit {
     Config { target: String, key: String },
@@ -58,8 +51,6 @@ impl ValueEdit {
     }
 }
 
-/// Which family a published MCP source belongs to; its wire word is the
-/// source's `kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 pub enum IntegrationKind {
     #[serde(rename = "server")]
@@ -84,8 +75,6 @@ impl ConfigLayerTarget {
     }
 
     #[must_use]
-    /// The layer a write lands in, from the target the published field surface
-    /// names first.
     pub fn from_selected_target(target: Option<&str>) -> Self {
         if target == Some("project") {
             Self::Project
@@ -103,15 +92,9 @@ pub struct IntegrationTarget {
     pub enabled: bool,
     pub requires_auth: bool,
     pub requires_setup: bool,
-    /// The plugin that ships the source, whose configuration no toggle can
-    /// write (reference `MCPApp._reject_plugin_toggle`).
     pub plugin_name: Option<String>,
 }
 
-/// What a row or key of the authentication panel does. Reference
-/// `MCPOAuthApp` and `ConnectorAuthApp` offer three rows (open, copy, show)
-/// and two keys: `r` (retry a failed login, or check a connector) and
-/// `Escape`/`Backspace` (back to the MCP browser).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthActionKind {
     Open,
@@ -125,11 +108,9 @@ pub enum AuthActionKind {
 pub struct AuthAction {
     pub kind: IntegrationKind,
     pub source: String,
-    /// Empty once a server login failed: the panel then only retries.
     pub url: String,
     pub action: AuthActionKind,
     pub enable_on_complete: bool,
-    /// Whether the panel currently prints the URL above its instruction.
     pub url_visible: bool,
 }
 
@@ -147,10 +128,6 @@ pub enum RemoteProjectAction {
     Cancel,
 }
 
-/// The rows the remote-project form is made of.
-///
-/// The reducer edits the draft field a row names, so a row added here has to be
-/// given an edit rather than silently swallowing every keystroke typed on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteProjectField {
     Name,
@@ -159,7 +136,6 @@ pub enum RemoteProjectField {
 }
 
 impl RemoteProjectField {
-    /// The overlay item id this row is addressed by.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -176,7 +152,6 @@ impl RemoteProjectField {
             .find(|field| field.id() == id)
     }
 
-    /// The draft text this row edits, or `None` for a row that is a button.
     pub const fn edited(self, draft: &mut RemoteProjectDraft) -> Option<&mut String> {
         match self {
             Self::Name => Some(&mut draft.name),
@@ -244,16 +219,10 @@ impl OverlayItem {
     }
 }
 
-/// How an overlay's typed query picks and orders its rows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum QueryFilter {
-    /// The rows whose label or description contains the query, in place.
     #[default]
     Substring,
-    /// Reference `mcp_app._filter_sources`: in each group a heading row
-    /// opens, the selectable rows whose label fuzzy-matches the query, best
-    /// score first. A group left empty drops its heading and the gap row
-    /// before it.
     FuzzyGroups,
 }
 
@@ -265,14 +234,10 @@ pub struct Overlay {
     pub query: String,
     pub filter: QueryFilter,
     pub notice: Option<String>,
-    /// The help line, for a panel whose keys change with its view; `None`
-    /// shows the one its kind declares.
     pub help: Option<&'static str>,
     selected: Option<usize>,
 }
 
-/// One group of a [`QueryFilter::FuzzyGroups`] overlay: the gap row and the
-/// heading that open it, and its matching rows by descending score.
 #[derive(Default)]
 struct MatchGroup {
     gap: Option<usize>,
@@ -297,8 +262,6 @@ impl Overlay {
     }
 
     pub fn set_query(&mut self, query: impl Into<String>) {
-        // Reference `MCPApp.on_input_changed` rebuilds the list, which lands
-        // on its first row, best match first.
         let selected_id = (self.filter == QueryFilter::Substring)
             .then(|| self.selected_item().map(|item| item.id.clone()))
             .flatten();
@@ -354,8 +317,6 @@ impl Overlay {
         self.selected = visible.get(next).copied();
     }
 
-    /// Moves the selection onto the item `id` names, when the query shows it
-    /// and it is selectable.
     pub fn select_by_id(&mut self, id: &str) {
         if let Some(selected) = self
             .visible_indexes()
@@ -382,7 +343,6 @@ impl Overlay {
             .collect()
     }
 
-    /// The rows the query shows, in the order they show.
     fn visible_indexes(&self) -> Vec<usize> {
         let query = self.query.trim();
         if query.is_empty() {
@@ -405,8 +365,6 @@ impl Overlay {
         }
     }
 
-    /// [`QueryFilter::FuzzyGroups`]: a disabled row with a label is a heading,
-    /// one without is the gap before the next heading.
     fn fuzzy_groups(&self, query: &str) -> Vec<usize> {
         let mut groups = Vec::<MatchGroup>::new();
         let mut gap = None;
@@ -436,7 +394,6 @@ impl Overlay {
                 visible.extend(group.gap);
             }
             visible.extend(group.heading);
-            // Equal scores keep the menu's order, as Python's stable sort does.
             group.matches.sort_unstable();
             visible.extend(group.matches.into_iter().map(|(_, index)| index));
         }
@@ -444,7 +401,6 @@ impl Overlay {
     }
 }
 
-/// One prompt submitted while the session was busy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedIntent {
     pub id: String,
@@ -452,11 +408,6 @@ pub struct QueuedIntent {
     pub prepared: Option<PreparedSubmission>,
 }
 
-/// Reference `QueueController` (`vibe/cli/textual_ui/message_queue.py`): every
-/// prompt submitted while busy folds into one pending item that promotes as a
-/// single turn, each prompt staying individually removable until then. Only
-/// prompts queue: the dispatcher refuses shell lines, slash commands and
-/// teleports while busy, as `_handle_queue_submit` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptQueue {
     items: VecDeque<QueuedIntent>,
@@ -476,8 +427,6 @@ impl Default for PromptQueue {
     }
 }
 
-/// Reference `QueueHeaderMessage.DEFAULT_LABEL`, and this port's own wording
-/// for its `PAUSED_LABEL`, which names the same two remedies.
 pub const QUEUE_HEADER: &str = "» Queued";
 pub const PAUSED_QUEUE_HEADER: &str = "» Queued (paused): Enter sends, typing adds";
 
@@ -503,8 +452,6 @@ impl PromptQueue {
         });
     }
 
-    /// Every queued prompt, which the reference server promotes together as
-    /// the one merged item (`message_queue.py` `_MergedTurn`).
     pub fn take_next_batch(&mut self) -> Option<Vec<QueuedIntent>> {
         if self.paused || self.items.is_empty() {
             return None;
@@ -513,8 +460,6 @@ impl PromptQueue {
         Some(self.items.drain(..).collect())
     }
 
-    /// Every queued prompt regardless of the pause, which is what a steer
-    /// sends into the running turn.
     pub fn take_all(&mut self) -> Vec<QueuedIntent> {
         self.scroll_offset = 0;
         self.items.drain(..).collect()
@@ -541,7 +486,6 @@ impl PromptQueue {
         cancelled
     }
 
-    /// Reference `queue_item_texts`, newest first: the order Up walks it in.
     #[must_use]
     pub fn newest_first(&self) -> Vec<(&str, &str)> {
         self.items
@@ -556,7 +500,6 @@ impl PromptQueue {
         self.items.iter().position(|intent| intent.id == id)
     }
 
-    /// Reference `pop_at`: removes one queued prompt before it starts.
     pub fn remove(&mut self, id: &str) -> Option<QueuedIntent> {
         let removed = self.items.remove(self.index_of(id)?);
         if self.items.is_empty() {
@@ -566,8 +509,6 @@ impl PromptQueue {
         removed
     }
 
-    /// Reference `update_prompt`: rewrites a queued prompt in place, which
-    /// fails once it started.
     pub fn replace(&mut self, id: &str, draft: PromptDraft, prepared: PreparedSubmission) -> bool {
         let Some(index) = self.index_of(id) else {
             return false;
@@ -578,8 +519,6 @@ impl PromptQueue {
         true
     }
 
-    /// Scrolls the queue so the prompt `id` heads it, as the reference
-    /// scrolls the selected widget to the top.
     pub fn reveal(&mut self, id: &str) {
         if let Some(index) = self.index_of(id) {
             self.scroll_offset = index;
@@ -623,7 +562,6 @@ impl PromptQueue {
         self.paused
     }
 
-    /// Reference `QueueHeaderMessage` above the pending `UserMessage` widgets.
     #[must_use]
     pub fn presentation_lines(&self) -> Vec<String> {
         if self.items.is_empty() {
@@ -678,7 +616,6 @@ impl QuitConfirmation {
         self.requested_at_ms = None;
     }
 
-    /// Reference `QuitManager` clears its prompt once the window closes.
     pub fn expire(&mut self, now_ms: u64) {
         if self.requested_at_ms.is_some_and(|requested| {
             now_ms.saturating_sub(requested) >= QUIT_CONFIRMATION_WINDOW_MS

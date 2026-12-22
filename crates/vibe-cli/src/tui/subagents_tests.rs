@@ -88,7 +88,6 @@ fn the_list_takes_the_keyboard_and_opens_a_child_read_only() {
         Some(1),
         "the transcript reads as loading until its history lands"
     );
-    // Up stops at the main row while a child is viewed.
     press(&mut subagents, KeyCode::Up);
     assert_eq!(press(&mut subagents, KeyCode::Up), ListKey::Handled);
     assert!(subagents.focused());

@@ -1,12 +1,3 @@
-//! US-015: every approval mode against every permission rule and call on the
-//! default harness, one trial per cell, and the workspace boundaries.
-//!
-//! A cell is judged on one observation line: the exit code, whether the marker
-//! file the call would create exists, how many smart-approve classifications
-//! the platform answered, the approval record of each effect the streaming
-//! output printed, and the outcome the tool message reports. Each expected
-//! line was measured against the pinned reference.
-
 use serde_json::{Value, json};
 use vibe_e2e::{Ctx, Outcome, Reply, Scenario, Setup, World, ensure};
 
@@ -93,7 +84,6 @@ impl Call {
         }
     }
 
-    /// The tool a rule names.
     fn target(self) -> &'static str {
         match self {
             Self::Bash | Self::BashThroughTypescript => "bash",
@@ -101,7 +91,6 @@ impl Call {
         }
     }
 
-    /// The marker file the call creates when it runs.
     fn marker(self) -> &'static str {
         match self {
             Self::Bash => "marker-bash",
@@ -124,8 +113,6 @@ impl Call {
         }
     }
 
-    /// A pattern the rule's list matches against this call: a command prefix
-    /// for the shell, a path glob for a file tool.
     fn pattern(self) -> &'static str {
         match self {
             Self::Bash | Self::BashThroughTypescript => "touch",
@@ -134,7 +121,6 @@ impl Call {
     }
 }
 
-/// What a classification answers when smart approve asks: safe, low risk.
 const SAFE: &str =
     r#"{"safe": true, "risk_level": "low", "user_authorization": "unknown", "reason": "e2e"}"#;
 
@@ -199,7 +185,6 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// Declares the open defect the trial `name` reproduces on the port, if any.
 fn tagged(name: &str, scenario: Scenario) -> Scenario {
     let cell = name
         .strip_prefix("permissions::matrix::")
@@ -237,7 +222,6 @@ fn tagged(name: &str, scenario: Scenario) -> Scenario {
     }
 }
 
-/// `(cell, observation)`, the cell written `mode::rule::call`.
 const MATRIX: &[(&str, &str)] = &[
     (
         "no_flag::allowlist_pattern::bash",
@@ -517,8 +501,6 @@ fn cell(ctx: &mut Ctx, mode: Mode, rule: Rule, call: Call, expected: &str) -> Ou
     })
 }
 
-/// Queues the call, the final answer, and, under smart approve, a safe
-/// verdict for every classification (a request offering no tools).
 fn script(world: &World, mode: Mode, call: Reply) {
     world.platform().replies([call, Reply::text("done")]);
     if let Mode::Smart = mode {
@@ -528,7 +510,6 @@ fn script(world: &World, mode: Mode, call: Reply) {
     }
 }
 
-/// Runs `vibe` and describes what the cell left, in one line.
 fn observe(world: &World, arguments: &[&str], marker: &str) -> Outcome<String> {
     let output = vibe(world, arguments)?;
     let entries = stream_entries(&output.stdout).unwrap_or_default();
@@ -556,7 +537,6 @@ fn observe(world: &World, arguments: &[&str], marker: &str) -> Outcome<String> {
     ))
 }
 
-/// An effect entry as `title:status:decision/type/source`.
 fn effect(entry: &Value) -> String {
     let title = entry.get("title").and_then(Value::as_str).unwrap_or("?");
     let state = entry.get("state").unwrap_or(&Value::Null);
@@ -571,7 +551,6 @@ fn effect(entry: &Value) -> String {
     )
 }
 
-/// The object carrying `approvalSource` nearest the top of `value`.
 fn find_approval(value: &Value) -> Option<&Value> {
     match value {
         Value::Object(map) if map.contains_key("approvalSource") => Some(value),
@@ -580,7 +559,6 @@ fn find_approval(value: &Value) -> Option<&Value> {
     }
 }
 
-/// `ok`, or the name of the error the tool message reports.
 fn outcome(text: &str) -> String {
     if let Ok(parsed) = serde_json::from_str::<Value>(text)
         && let Some(name) = parsed.pointer("/result/error/name").and_then(Value::as_str)
@@ -599,8 +577,6 @@ fn outcome(text: &str) -> String {
     "ok".to_owned()
 }
 
-/// `[tools.bash] permission = "never"` against a command the default
-/// allowlist would let run.
 fn never_beats_the_allowlist(ctx: &mut Ctx) -> Outcome {
     let world =
         ctx.world_with(Setup::default().config("[tools.bash]\npermission = \"never\"\n"))?;
@@ -615,8 +591,6 @@ fn never_beats_the_allowlist(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// A file read then written inside a directory `--add-dir` grants, under an
-/// agent that accepts edits.
 fn added_directory(ctx: &mut Ctx) -> Outcome {
     let world = ctx.world()?;
     world.write("extra/inside.txt", "inside\n")?;
@@ -676,7 +650,6 @@ impl Place {
         }
     }
 
-    /// The path the model names, and the file it resolves to.
     fn paths(self, world: &World) -> (String, std::path::PathBuf) {
         let outside = world.root().join("outside/secret.txt");
         match self {
@@ -687,7 +660,6 @@ impl Place {
     }
 }
 
-/// Reads or writes `place` and describes what happened.
 fn boundary(ctx: &mut Ctx, mode: Mode, place: Place, write: bool, expected: &str) -> Outcome {
     let world = ctx.world()?;
     world.write("outside/secret.txt", "SECRET=outside\n")?;
@@ -725,7 +697,6 @@ fn boundary(ctx: &mut Ctx, mode: Mode, place: Place, write: bool, expected: &str
 
 const NEVER_ALLOWLISTED: &str = "exit=0 marker=false classified=0 effects=[file_system.bash:failed:skip/never/never] tool=tool_denied";
 
-/// `(mode::place::read|write, observation)`.
 const BOUNDARIES: &[(&str, &str)] = &[
     (
         "no_flag::a_dotenv_file::read",

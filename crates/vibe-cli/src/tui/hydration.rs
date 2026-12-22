@@ -1,9 +1,3 @@
-//! Building the local transcript projection from canonical server state.
-//!
-//! Every path that replaces or extends the projection lives here: the first
-//! hydration, adopting a new session id, paging older history, and the saved
-//! history fallback used when the canonical read comes back empty.
-
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
@@ -66,8 +60,6 @@ pub(super) fn adopt_hydrated_session(
     };
     replacement.resize(state.viewport.0, state.viewport.1);
     runtime.session_id.clone_from(&session_id);
-    // Reference `resume` and `_reset_session` rebind the loop's parent, which
-    // every later event's census reads: what the adopted session recorded.
     if let Some(telemetry) = runtime.telemetry.as_ref() {
         let parent = runtime
             .workspace
@@ -82,8 +74,6 @@ pub(super) fn adopt_hydrated_session(
     }
     lock(&runtime.audio_session_id).clone_from(&session_id);
     sync_runtime_intent(runtime, None);
-    // Reference `_reset_subagent_views`: the list and its views start over
-    // with the session, under the preference already read.
     replacement.subagents.enabled = state.subagents.enabled;
     *state = replacement;
     *controls = ControlState::new(session_id);
@@ -98,8 +88,6 @@ pub(super) fn hydrate_initial_state(
     let session_id = runtime.session_id.clone();
     match canonical_session_projection(runtime, &session_id, true) {
         Ok(mut state) => {
-            // Reference `_auto_resume_on_startup`: a launch that resumed a
-            // session ends its rebuilt transcript by naming it.
             if arguments.continue_session
                 || arguments.resume.as_deref().is_some_and(|id| !id.is_empty())
             {
@@ -118,7 +106,6 @@ pub(super) fn hydrate_initial_state(
     }
 }
 
-/// Reference `_resume_local_session`.
 pub(super) fn resumed_session_notice(session_id: &str) -> String {
     format!("Resumed session `{}`", short_session_id(session_id))
 }
@@ -131,12 +118,7 @@ pub(super) fn canonical_session_projection(
     let mut state = tui_state_from_snapshot(canonical_snapshot(runtime, session_id)?)?;
     let tail = include_saved_history.then_some(INITIAL_HISTORY_LIMIT);
     match runtime.service.opening_history(session_id, tail)? {
-        // A unified session's saved history is its canonical state already;
-        // the legacy transcript beside it is not its own.
         OpeningHistory::Published => {
-            // Reference `_reset_todo_presentation`: a session the terminal
-            // opens starts with an empty list, which only its next todo
-            // write fills.
             state.todos = Some(super::todos::TodoTracker::default());
         }
         OpeningHistory::Stored(Some(stored)) => {
@@ -150,7 +132,6 @@ pub(super) fn canonical_session_projection(
     Ok(state)
 }
 
-/// What `session/read` publishes for `session_id`, as one snapshot.
 fn canonical_snapshot(
     runtime: &mut InteractiveRuntime,
     session_id: &str,
@@ -168,8 +149,6 @@ fn canonical_snapshot(
     Ok(snapshot)
 }
 
-/// Lays the tail of a legacy session's stored transcript over the projection,
-/// keeping what is still streaming or waiting on an answer.
 fn overlay_latest_saved_history(
     runtime: &mut InteractiveRuntime,
     state: &mut TuiState,
@@ -206,17 +185,12 @@ fn overlay_latest_saved_history(
     Ok(())
 }
 
-/// Reveals the page above the oldest entry once the operator scrolls past it,
-/// leaving the projection ordered oldest-first.
 pub(super) fn page_older_history(runtime: Option<&mut InteractiveRuntime>, state: &mut TuiState) {
-    // A child's transcript is read whole; the conversation's pages wait.
     if state.needs_older_history() && !state.subagents.is_viewing() {
         load_more_history(runtime, state);
     }
 }
 
-/// Reference `on_history_load_more_requested`: the next batch of entries held
-/// back locally, or else the next page the server holds, which is shown whole.
 pub(super) fn load_more_history(runtime: Option<&mut InteractiveRuntime>, state: &mut TuiState) {
     if state.reveal_older_history() {
         return;
@@ -252,8 +226,6 @@ pub(super) fn load_more_history(runtime: Option<&mut InteractiveRuntime>, state:
     }
 }
 
-/// The page of a legacy session's stored transcript that starts at `offset`,
-/// shown above the oldest entry.
 fn prepend_stored_history(state: &mut TuiState, offset: usize, page: BTreeMap<String, Value>) {
     let history = match decode_public_result::<PublicHistoryList>(page) {
         Ok(history) => history,
@@ -270,8 +242,6 @@ fn prepend_stored_history(state: &mut TuiState, offset: usize, page: BTreeMap<St
     state.scroll_to_oldest();
 }
 
-/// Reference `SessionResources.load_more_history`: a unified session's page
-/// of history above the oldest entry shown.
 fn prepend_unified_history(state: &mut TuiState, page: BTreeMap<String, Value>) {
     let entries = match serde_json::from_value::<Vec<PublicHistoryEntry>>(
         page.get("items").cloned().unwrap_or_else(|| json!([])),
@@ -359,7 +329,6 @@ pub(super) fn recoverable_initial_state(
     state
 }
 
-/// The snapshot a public session state carries.
 fn snapshot_from_public_session(
     session_id: &str,
     public_state: &Value,
@@ -414,15 +383,12 @@ fn snapshot_from_public_session(
             .and_then(Value::as_u64)
             .unwrap_or_default(),
         entries,
-        // Older saved history is paged through `history/list` offsets,
-        // which a public state's entry cursor does not name.
         cursor_before: None,
         cursor_after: None,
         waiting,
     })
 }
 
-/// A fresh, ready projection of `snapshot`.
 fn tui_state_from_snapshot(snapshot: TuiSnapshot) -> Result<TuiState, CliError> {
     let mut state = TuiState::new(snapshot.session_id.clone());
     state
@@ -445,11 +411,6 @@ pub(super) fn resync_current_projection(runtime: &mut InteractiveRuntime, state:
     }
 }
 
-/// Projects one canonical entry onto the transcript.
-///
-/// The entry itself is kept, not a JSON rendering of it: `kind`, `text` and
-/// `status` are the only three facts the frame needs eagerly, and every other
-/// projection reads the typed source through [`super::transcript`].
 pub(super) fn history_entry(entry: PublicHistoryEntry) -> TranscriptEntry {
     let metadata = entry.metadata().clone();
     let kind = entry_kind(&entry);
@@ -487,7 +448,6 @@ fn entry_kind(entry: &PublicHistoryEntry) -> TranscriptKind {
     }
 }
 
-/// The plain text a search, a copy and a fallback render read off the entry.
 fn entry_text(entry: &PublicHistoryEntry) -> String {
     match entry {
         PublicHistoryEntry::Message { content, .. } => content_text(content),
@@ -513,9 +473,6 @@ fn entry_text(entry: &PublicHistoryEntry) -> String {
     }
 }
 
-/// The nested effect or callback state is authoritative: a completed generation
-/// whose effect failed, was cancelled, or was skipped must never settle as a
-/// success.
 fn entry_status(entry: &PublicHistoryEntry) -> EntryStatus {
     let nested = match entry {
         PublicHistoryEntry::Effect { state, .. } => Some(EntryStatus::of_effect(state)),
@@ -534,8 +491,6 @@ fn entry_status(entry: &PublicHistoryEntry) -> EntryStatus {
     })
 }
 
-/// The streamed output an effect has produced so far, in every state that
-/// carries one.
 fn effect_output_text(state: &PublicEffectState) -> &str {
     match state {
         PublicEffectState::Running { output_text }
@@ -547,12 +502,6 @@ fn effect_output_text(state: &PublicEffectState) -> &str {
     }
 }
 
-/// Projects a fixture written in the wire form a client receives.
-///
-/// Tests name only the fields the projection under test reads; the metadata
-/// every variant carries is filled in here. A fixture the server could not
-/// publish fails to deserialize rather than reaching the projection, so a
-/// corpus can never assert on a payload that does not exist.
 #[cfg(test)]
 pub(in crate::tui) fn published_fixture(id: &str, mut entry: Value) -> TranscriptEntry {
     let object = entry

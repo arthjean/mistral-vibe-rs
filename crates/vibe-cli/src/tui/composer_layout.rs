@@ -7,7 +7,6 @@ pub(crate) const PROMPT_WIDTH: u16 = 2;
 const MIN_BODY_HEIGHT: u16 = 3;
 const SCROLLBAR_WIDTH: usize = 2;
 
-/// Canonical geometry shared by reducer observations, rendering and mouse input.
 pub(crate) struct ComposerLayout {
     width: usize,
     input_height: u16,

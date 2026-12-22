@@ -1,10 +1,3 @@
-//! `vibe update` and `vibe --check-upgrade` driven at the process boundary.
-//!
-//! The reference rewrites a first argument of `update` into `--check-upgrade`
-//! (`vibe/cli/entrypoint.py:206-208`) and loads the configuration before it
-//! looks for a release (`vibe/cli/cli.py:433-439`). Each launch here points the
-//! gateway at a local server or at a closed port, so nothing reaches GitHub.
-
 #![allow(
     clippy::expect_used,
     reason = "an integration failure must terminate with the output the launch produced"
@@ -41,13 +34,8 @@ fn launch(root: &Path, base_url: &str, arguments: &[&str]) -> Output {
         .expect("vibe launched")
 }
 
-/// How long the release server waits for the binary to connect. A launch that
-/// never reaches it (a child environment Winsock cannot start in, a route that
-/// skipped the gateway) fails the test after this, instead of blocking it.
 const CONNECTION_DEADLINE: Duration = Duration::from_secs(30);
 
-/// Serves one GitHub releases answer naming `tag`, then stops. The handle
-/// yields an error naming the server when no connection arrived in time.
 fn serve_release(tag: &str) -> (String, JoinHandle<Result<(), String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
     let address = listener.local_addr().expect("local address");
@@ -72,7 +60,6 @@ fn serve_release(tag: &str) -> (String, JoinHandle<Result<(), String>>) {
                 Err(error) => return Err(format!("the release server failed to accept: {error}")),
             }
         };
-        // An accepted socket inherits the listener's mode on some platforms.
         stream
             .set_nonblocking(false)
             .map_err(|error| format!("the accepted connection stays non-blocking: {error}"))?;
@@ -142,8 +129,6 @@ fn a_configuration_no_session_could_load_fails_the_check_first() {
     );
 }
 
-/// `update` is a command only in first position: after a separator it is the
-/// prompt of an ordinary launch.
 #[test]
 fn update_elsewhere_is_a_prompt() {
     let root = tempfile::tempdir().expect("fixture root");

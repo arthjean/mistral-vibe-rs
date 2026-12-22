@@ -1,9 +1,3 @@
-//! What the terminal client reports about a session.
-//!
-//! Every record goes through `InteractiveRuntime::report`, so a session with
-//! telemetry disabled and one whose delivery failed are handled in one place
-//! rather than at each site.
-
 use std::path::Path;
 
 use vibe_core::telemetry::TelemetryRecord;
@@ -22,8 +16,6 @@ pub(super) fn report_session_opened(
         working_directory,
         arguments.trust,
     ));
-    // Reference `wait_until_ready`: `vibe.ready` and then `vibe.new_session`
-    // once the experiments task settles, so both carry what it resolved.
     report_when_ready(runtime, move || {
         vec![
             TelemetryRecord::Ready {
@@ -34,9 +26,6 @@ pub(super) fn report_session_opened(
     });
 }
 
-/// Reference `_complete_post_ready_startup`: once the session is ready, the
-/// account and the identity are read side by side, the account's answer
-/// reconciles the telemetry census, and its plan title reaches the banner.
 pub(super) fn refresh_account_when_ready(
     runtime: &InteractiveRuntime,
 ) -> Option<tokio::sync::oneshot::Receiver<Option<String>>> {
@@ -63,9 +52,6 @@ pub(super) fn refresh_account_when_ready(
     Some(receiver)
 }
 
-/// Reports what `records` builds once the session's experiments task has
-/// settled, beside the interface rather than in front of it. A runtime with
-/// no lookup to wait on reports at once.
 fn report_when_ready(
     runtime: &InteractiveRuntime,
     records: impl FnOnce() -> Vec<TelemetryRecord> + Send + 'static,
@@ -88,10 +74,6 @@ fn report_when_ready(
     }
 }
 
-/// Reference `_send_startup_telemetry_once`: the three durations, once per
-/// process, and how the launch was asked to start
-/// (`vibe/cli/cli.py:288-299`). The first frame is measured by the caller,
-/// where it has just been drawn.
 pub(super) fn report_startup(
     runtime: &InteractiveRuntime,
     arguments: &Arguments,
@@ -111,8 +93,6 @@ pub(super) fn report_startup(
         is_resuming_session: arguments.continue_session
             || arguments.resume.as_deref().is_some_and(|id| !id.is_empty()),
         prompt_for_workspace_trust: !(arguments.trust || arguments.worktree.is_some()),
-        // Reference `_is_cold_start` answers nothing for a frozen build, and a
-        // compiled binary has no bytecode cache to compare against.
         is_cold_start: None,
         harness_selection_source: Some(
             vibe_app_server::harness::HarnessSelection::resolve(
@@ -124,8 +104,6 @@ pub(super) fn report_startup(
             .to_owned(),
         ),
     };
-    // Reference `_show_post_init_notices_once` sends it once the agent is
-    // ready, which is what the second duration measures.
     report_when_ready(runtime, move || {
         vec![TelemetryRecord::Startup(Startup {
             agent_ready_duration_ms: Some(crate::since_process_start_ms()),
@@ -134,8 +112,6 @@ pub(super) fn report_startup(
     });
 }
 
-/// Reference `_handle_command` and `_send_skill_telemetry`: one event, whose
-/// type tells a built-in command from a skill invocation.
 pub(super) fn report_slash_command(
     runtime: &InteractiveRuntime,
     command_line: &str,
@@ -150,14 +126,10 @@ pub(super) fn report_slash_command(
     });
 }
 
-/// Reference `action_toggle_voice_mode`.
 pub(super) fn report_voice_mode_toggled(runtime: &InteractiveRuntime, enabled: bool) {
     runtime.report(&TelemetryRecord::VoiceModeToggled { enabled });
 }
 
-/// Reference `send_user_copied_text`, which the pinned reference publishes on
-/// its client without a live call site. The copy shortcut is where this port
-/// raises it, and the text itself never travels: only its length does.
 pub(super) fn report_copied_text(runtime: Option<&InteractiveRuntime>, copied: &str) {
     if let Some(runtime) = runtime {
         runtime.report(&TelemetryRecord::UserCopiedText {
@@ -166,9 +138,6 @@ pub(super) fn report_copied_text(runtime: Option<&InteractiveRuntime>, copied: &
     }
 }
 
-/// Reference `vibe.user_cancelled_action`, raised at the three sites the
-/// reference raises it: an interrupted agent, a refused approval and a
-/// cancelled question.
 pub(super) fn report_cancelled_action(
     runtime: Option<&InteractiveRuntime>,
     action: CancelledAction,
@@ -181,7 +150,6 @@ pub(super) fn report_cancelled_action(
     }
 }
 
-/// The three actions the reference names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CancelledAction {
     InterruptAgent,

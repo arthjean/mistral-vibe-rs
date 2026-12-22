@@ -1,11 +1,3 @@
-//! What the binary exits with, and where it writes, when the argv is refused.
-//!
-//! The two failures a script has to tell apart only exist at the process
-//! boundary: argparse exits 2 for an argv it cannot parse and the reference
-//! exits 1 for a parse that succeeded and left the run unusable
-//! (`vibe/cli/entrypoint.py:27` for the first, `vibe/cli/cli.py:147-150` for
-//! the second). Both are read back from the binary here.
-
 #![allow(
     clippy::expect_used,
     clippy::panic,
@@ -19,8 +11,6 @@ use std::process::{Command, Output, Stdio};
 mod support;
 use support::FixtureEnvironment;
 
-/// A refusal argparse renders itself exits 2 and reports on standard error,
-/// under the usage block and the program's own name.
 #[test]
 fn a_parse_failure_exits_two_under_a_usage_block_on_standard_error() {
     let cases: &[(&[&str], &str)] = &[
@@ -61,9 +51,6 @@ fn a_parse_failure_exits_two_under_a_usage_block_on_standard_error() {
     }
 }
 
-/// A prompt the parser accepted and the run cannot use exits 1, not 2, and is
-/// prefixed the way the reference prefixes it rather than with an error-kind
-/// name of this port's own. The key is checked first, so the run has one.
 #[test]
 fn a_missing_programmatic_prompt_exits_one_under_the_reference_prefix() {
     let output = launch_with_key(&["--prompt", ""]);
@@ -82,8 +69,6 @@ fn a_missing_programmatic_prompt_exits_one_under_the_reference_prefix() {
     );
 }
 
-/// The help and the version are answers rather than failures: standard output
-/// and exit 0.
 #[test]
 fn the_help_and_the_version_exit_zero_on_standard_output() {
     for argv in [
@@ -101,12 +86,6 @@ fn the_help_and_the_version_exit_zero_on_standard_output() {
     }
 }
 
-/// On the legacy harness, a budget the reference parses and finds already
-/// spent stops the run before its first request, with the limit's stop event
-/// and exit 1: a turn budget of zero or less, or a token or price budget below
-/// zero (`vibe/core/middleware.py:48-96`, `vibe/cli/cli.py:214-216`). The
-/// provider address is a closed port, so a run that did reach the model would
-/// fail on the connection instead.
 #[test]
 fn a_budget_already_spent_stops_the_run_before_its_first_request() {
     for (budget, answer) in [
@@ -138,10 +117,6 @@ fn a_budget_already_spent_stops_the_run_before_its_first_request() {
     }
 }
 
-/// On the Unified Harness, a negative turn budget becomes the core's iteration
-/// limit, which must be positive, so `session/start` refuses it before any
-/// request (`vibe/app_server/_runtime.py:1643`, `vibe/cli/cli.py`). `0` is no
-/// budget there and reaches the model instead.
 #[test]
 fn a_negative_turn_budget_is_refused_by_the_unified_session() {
     for flags in [
@@ -170,7 +145,6 @@ fn a_negative_turn_budget_is_refused_by_the_unified_session() {
     }
 }
 
-/// `--legacy-harness` keeps the legacy loop, with or without `--smart-approve`.
 #[test]
 fn the_legacy_harness_flag_starts_a_legacy_programmatic_run() {
     for flags in [
@@ -198,14 +172,10 @@ fn the_legacy_harness_flag_starts_a_legacy_programmatic_run() {
     }
 }
 
-/// One launch, with the environment reduced to what startup reads and no
-/// provider credential in reach, so a refusal is never a credential failure.
 fn launch(argv: &[&str]) -> Output {
     launch_in(argv, None)
 }
 
-/// One launch with a placeholder credential, for a run that gets as far as
-/// the session.
 fn launch_with_key(argv: &[&str]) -> Output {
     launch_in(argv, Some("fixture"))
 }
@@ -220,7 +190,6 @@ fn launch_in(argv: &[&str], credential: Option<&str>) -> Output {
         .env_home(&home)
         .env("VIBE_HOME", home.join(".vibe"))
         .env("TERM", "dumb")
-        // No keyring either: a credential comes from the environment or not at all.
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
     if let Some(credential) = credential {
         command.env("MISTRAL_API_KEY", credential);

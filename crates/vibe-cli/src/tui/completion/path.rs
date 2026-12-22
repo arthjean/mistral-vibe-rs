@@ -25,18 +25,10 @@ use rank::{
 };
 use watch::{ChangeKind, WatchController};
 
-/// Reference `DEFAULT_TARGET_MATCHES`: how many candidates one answer keeps.
-/// Every indexed entry is ranked, as the reference's uncapped
-/// `max_entries_to_process` does since v2.25.3.
 const MAX_PATH_MATCHES: usize = 100;
 
-/// Past this many changes in one delivered batch, the reference replaces the
-/// incremental path with one full rebuild.
 const MASS_CHANGE_THRESHOLD: usize = 200;
 
-/// What the operator is told when the platform cannot watch the workspace.
-/// Completion keeps answering from the last built index, so this is a notice
-/// and never a failure.
 const WATCH_UNAVAILABLE: &str = "Filesystem watching is unavailable; completion may not reflect \
                                  new files";
 
@@ -46,57 +38,30 @@ struct IndexedPath {
     rel_lower: String,
     name: String,
     is_directory: bool,
-    /// One bit per ASCII codepoint present in `rel_lower`, which lets a query
-    /// whose own mask carries a bit this entry lacks skip the matcher.
     ascii_mask: u128,
 }
 
-/// The two counters the reference's `FileIndexStats` carries.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct IndexStats {
     pub(super) rebuilds: u64,
     pub(super) incremental_updates: u64,
 }
 
-/// The workspace file index: the reference's `FileIndexer`, its `FileIndexStore`
-/// and their shared ignore rules, held together because nothing here needs the
-/// upstream split across three objects.
-///
-/// Inside a git work tree the index is what `git ls-files` lists, as reference
-/// `FileIndexStore._list_git_entries` does since v2.25.3; elsewhere it is the
-/// ignore-rule walk. A watched change only marks a git-backed index dirty, and
-/// the next query lists the tree again.
-///
-/// The reference's background rebuild executor, its per-root cancellation tasks
-/// and its `_target_root` bookkeeping are not reproduced: this port already
-/// rebuilds off the terminal event path, on the completion worker, so the
-/// executor has no observable consequence for any caller. `docs/parity.md`
-/// records that as an accepted divergence.
 #[derive(Debug, Default)]
 pub(super) struct WorkspaceIndex {
     root: Option<PathBuf>,
     rules: IgnoreRules,
     entries: BTreeMap<String, IndexedPath>,
     stats: IndexStats,
-    /// Whether the entries came from `git ls-files` rather than the walk.
     git_backed: bool,
-    /// Set by a watched change to a git-backed index: the next query rebuilds.
     dirty: bool,
     watcher: WatchController,
-    /// Read on every query, the way the reference reads its
-    /// `should_enable_watcher` getter inside `get_index`.
     watch_gate: Arc<AtomicBool>,
-    /// A watcher failure waiting to be surfaced, taken once per session.
     notice: Option<String>,
     watch_notice_shown: bool,
 }
 
 impl WorkspaceIndex {
-    /// Reference `PathCompleter._collect_matches` for the text after `@`: a
-    /// bare `@` lists the working directory, a `..` path lists the directory
-    /// it names outside the root, and anything else is ranked against the
-    /// index, with a trailing slash that names no indexed directory retried
-    /// as a fuzzy pattern.
     pub(super) fn collect(
         &mut self,
         workspace: &Path,
@@ -134,14 +99,8 @@ impl WorkspaceIndex {
         Ok(matches)
     }
 
-    /// Reference `FileIndexer.get_index`: a new root or a dirty index is built
-    /// again, and the watcher follows the configured key. Delivered batches are
-    /// applied first, which is when the reference's watch thread would already
-    /// have applied them.
     fn ensure(&mut self, root: &Path) {
         if self.root.as_deref() != Some(root) {
-            // The previous root's watcher stops before the new root is built,
-            // so no batch can arrive against an index it does not describe.
             self.watcher.stop();
         }
         self.drain_changes();
@@ -151,8 +110,6 @@ impl WorkspaceIndex {
         self.sync_watcher(root);
     }
 
-    /// Lists `root` from scratch: through `git ls-files` inside a work tree,
-    /// through the ignore-rule walk everywhere else.
     fn rebuild(&mut self, root: &Path) {
         if let Some(entries) = list_git_entries(root) {
             self.entries = entries;
@@ -169,12 +126,6 @@ impl WorkspaceIndex {
         self.stats.rebuilds = self.stats.rebuilds.saturating_add(1);
     }
 
-    /// Drops the built index and its compiled rules, so the next query rebuilds
-    /// both. The counters survive, as they do upstream.
-    ///
-    /// The reference reaches the same code from `shutdown`, registered with
-    /// `atexit`, which is why this port runs it from [`Drop`]: the watcher is
-    /// stopped before the store is cleared rather than in field order.
     fn reset(&mut self) {
         self.watcher.stop();
         self.entries.clear();
@@ -184,7 +135,6 @@ impl WorkspaceIndex {
         self.rules.reset();
     }
 
-    /// Starts or stops the watcher for `root` under the configured key.
     fn sync_watcher(&mut self, root: &Path) {
         if !self.watch_gate.load(Ordering::Relaxed) {
             self.watcher.stop();
@@ -198,16 +148,12 @@ impl WorkspaceIndex {
         }
     }
 
-    /// Applies every batch the watcher has delivered since the last query.
     fn drain_changes(&mut self) {
         while let Some((root, changes)) = self.watcher.next_batch() {
             self.handle_batch(&root, &changes);
         }
     }
 
-    /// Reference `FileIndexer._handle_watch_changes`: an empty batch is
-    /// dropped, and a batch left over from a watcher this index has replaced
-    /// names a root the store no longer holds, which is the stale-root guard.
     fn handle_batch(&mut self, root: &Path, changes: &[(ChangeKind, PathBuf)]) {
         if changes.is_empty() || self.root.as_deref() != Some(root) {
             return;
@@ -215,9 +161,6 @@ impl WorkspaceIndex {
         self.apply_changes(changes);
     }
 
-    /// Applies one delivered batch: a git-backed index is only marked dirty,
-    /// a walked one is updated in place, or rebuilt when the batch is larger
-    /// than the reference's threshold.
     fn apply_changes(&mut self, changes: &[(ChangeKind, PathBuf)]) {
         let Some(root) = self.root.clone() else {
             return;
@@ -239,9 +182,6 @@ impl WorkspaceIndex {
                 modified |= self.remove_entry(&rel);
                 continue;
             }
-            // Upstream reads existence and directory-ness through the resolved
-            // path, so a broken link is skipped and a link to a directory is
-            // walked, even though the walk itself never follows one.
             let Ok(metadata) = fs::metadata(path) else {
                 continue;
             };
@@ -271,7 +211,6 @@ impl WorkspaceIndex {
         }
     }
 
-    /// Removes one entry and, for a directory, everything beneath it.
     fn remove_entry(&mut self, rel: &str) -> bool {
         let Some(entry) = self.entries.remove(rel) else {
             return false;
@@ -290,9 +229,6 @@ impl WorkspaceIndex {
         Some(indexed_path(rel, name, is_directory))
     }
 
-    /// Builds or refreshes the index for `workspace` and ranks `raw_query`
-    /// against it without the `_collect_matches` routing, which is what the
-    /// index tests below exercise.
     #[cfg(test)]
     fn candidates(
         &mut self,
@@ -305,8 +241,6 @@ impl WorkspaceIndex {
         Ok(rank_indexed_paths(self.entries.values(), raw_query, true))
     }
 
-    /// The two counters the corpus compares. Nothing in the running client
-    /// reads them; they exist so rebuild behavior is measurable.
     #[cfg(test)]
     pub(super) fn stats(&self) -> IndexStats {
         self.stats
@@ -324,14 +258,9 @@ impl Drop for WorkspaceIndex {
     }
 }
 
-/// The index every completion query is answered from, shared between the
-/// completion worker and the synchronous adapter so one workspace root is
-/// walked once per process rather than once per keystroke.
 #[derive(Debug, Clone)]
 pub(crate) struct PathIndex {
     inner: Arc<Mutex<WorkspaceIndex>>,
-    /// Held beside the lock rather than inside it, so the render loop can
-    /// publish a preference change while the worker is walking a tree.
     watch_enabled: Arc<AtomicBool>,
 }
 
@@ -348,8 +277,6 @@ impl Default for PathIndex {
 }
 
 impl PathIndex {
-    /// What the composer's path completer answers for the text after `@`,
-    /// reference `PathCompleter._collect_matches`.
     pub(crate) fn completer_candidates(
         &self,
         workspace: &Path,
@@ -358,9 +285,6 @@ impl PathIndex {
         lock(&self.inner).collect(workspace, raw_query)
     }
 
-    /// Publishes `file_watcher_for_autocomplete`. The index reads it on every
-    /// query, so a preference change takes effect on the next one without
-    /// rebuilding anything.
     pub(crate) fn set_watch_enabled(&self, enabled: bool) {
         self.watch_enabled.store(enabled, Ordering::Relaxed);
     }
@@ -374,16 +298,11 @@ impl PathIndex {
         lock(&self.inner).candidates(workspace, raw_query)
     }
 
-    /// How many times this index has walked a tree, which is what proves the
-    /// two code paths that answer a mention query share one walk.
     #[cfg(test)]
     pub(crate) fn rebuilds(&self) -> u64 {
         lock(&self.inner).stats().rebuilds
     }
 
-    /// Takes the watcher diagnostic, which is raised at most once per session.
-    /// A query in flight keeps the notice until the next poll rather than
-    /// blocking the caller on the walk.
     pub(crate) fn take_notice(&self) -> Option<String> {
         let mut index = match self.inner.try_lock() {
             Ok(index) => index,
@@ -394,9 +313,6 @@ impl PathIndex {
     }
 }
 
-/// The index key for `path` under `root`: its relative path in POSIX spelling,
-/// or `None` when it names the root itself or escapes it, which is the pair of
-/// cases the reference skips.
 fn relative_key(root: &Path, path: &Path) -> Option<String> {
     let relative = path.strip_prefix(root).ok()?;
     let mut segments = Vec::new();

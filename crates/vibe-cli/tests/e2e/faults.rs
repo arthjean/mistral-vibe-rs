@@ -1,14 +1,9 @@
-//! US-011: stream faults, HTTP statuses, retries, and missing credentials
-//! under `vibe -p`, against counts and exit codes measured on the reference.
-
 use vibe_e2e::{Ctx, Outcome, Reply, Scenario, Setup, ensure};
 
 use crate::cli::{chat_count, exits, vibe};
 
 const RECOVERED: &str = "recovered answer";
 
-/// A stream that ends before the model said it was done. The reference
-/// retries it on the Unified Harness and fails the run on the legacy one.
 struct Fault {
     name: &'static str,
     reply: fn() -> Reply,
@@ -35,10 +30,8 @@ const FAULTS: [Fault; 4] = [
     },
 ];
 
-/// Statuses the reference retries once and then answers through.
 const RETRIED: [u16; 8] = [408, 409, 425, 429, 500, 502, 503, 504];
 
-/// Statuses the reference reports after its first request.
 const PERMANENT: [u16; 4] = [400, 401, 404, 422];
 
 pub fn scenarios() -> Vec<Scenario> {
@@ -183,8 +176,6 @@ fn retry_after(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// With a 2.5 s retry budget, the 0.5, 1, and 2 s backoffs both
-/// implementations use leave room for four attempts.
 fn exhausted(ctx: &mut Ctx, legacy: bool) -> Outcome {
     let world = ctx.world_with(Setup::default().config("api_retry_max_elapsed_time = 2.5"))?;
     world.platform().replies((0..8).map(|_| status_reply(503)));

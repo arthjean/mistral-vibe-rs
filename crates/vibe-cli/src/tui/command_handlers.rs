@@ -1,18 +1,3 @@
-//! What each slash command does once dispatch has decided it runs.
-//!
-//! Reference `_handle_command` (`vibe/cli/textual_ui/app.py`) and the handler
-//! each registry entry names. Every handler is written once, against
-//! [`CommandBackend`], and says what it does as a sequence of [`Effect`]s and
-//! backend calls. The terminal client runs them against the live session
-//! (`workflow/live_commands.rs`), and the black-box TUI families
-//! (`crates/vibe-cli/tests/tui_blackbox_parity_tests.rs`) compare what the
-//! terminal then shows with the v3.1.0 reference client.
-//!
-//! The operator-facing lines are the command's contract and are reproduced as
-//! observed. The exceptions are prose `NOTICE` keeps out of this repository:
-//! the help document, which [`super::help`] writes, and the continuation
-//! `/retry` submits, which [`retry_prompt`] writes.
-
 use std::collections::BTreeMap;
 
 use vibe_core::storage::short_session_id;
@@ -37,7 +22,6 @@ pub(in crate::tui) use mcp_arguments::AddArguments as McpAddArguments;
 #[path = "command_handlers/command_handlers_tests.rs"]
 mod command_handlers_tests;
 
-/// A bottom panel or screen a command opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Panel {
     Config,
@@ -57,31 +41,22 @@ pub(super) enum Panel {
     Todos,
 }
 
-/// How a transient notification presents. Reference `App.notify` severities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NotifySeverity {
     Information,
     Warning,
 }
 
-/// What a handler shows the operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Effect {
-    /// The command line, mounted above what the command writes.
     Echo(String),
-    /// A Markdown message in the transcript. Reference `UserCommandMessage`.
     Message(String),
-    /// Reference `ErrorMessage`.
     Error(String),
-    /// Reference `WarningMessage`.
     Warning(String),
-    /// A progress line that settled. Reference `ReloadConfigMessage` and
-    /// `CompactMessage`, and the branch confirmation.
     Status {
         text: String,
         ok: bool,
     },
-    /// A transient notification that never enters the transcript.
     Notify {
         severity: NotifySeverity,
         text: String,
@@ -91,38 +66,28 @@ pub(super) enum Effect {
         initial: Option<String>,
     },
     ClosePanel,
-    /// Takes the command line back out of the transcript.
     RemoveEcho,
-    /// Drops every widget the transcript shows.
     ResetTranscript,
-    /// Starts a model turn with `text`.
     Submit {
         text: String,
         injected: bool,
     },
-    /// Pastes the clipboard image, saying so when there is none.
     ClipboardImage,
     Exit,
     Teleport {
         target: String,
         echo: bool,
     },
-    /// The session picker received its list.
     SessionsLoaded(usize),
-    /// The session title the header and the terminal show changed.
     Title(String),
 }
 
-/// What `/reload` reports about the configuration it reread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Reloaded {
-    /// Images earlier turns carried that the new model cannot read.
     pub stripped_images: u64,
     pub model_display_name: String,
 }
 
-/// Where the session is written, and whether it has been. Reference
-/// `SessionLogView`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SessionLog {
     pub enabled: bool,
@@ -130,7 +95,6 @@ pub(super) struct SessionLog {
     pub path: String,
 }
 
-/// The counters `/status` prints. Reference `AgentStatsSnapshot`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct Stats {
     pub steps: u64,
@@ -143,18 +107,13 @@ pub(super) struct Stats {
     pub session_cost: f64,
 }
 
-/// The active model's provider as `/status` shows it. Reference
-/// `ProviderAuthView`: already redacted by the server, so it carries no
-/// credential.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct ProviderAuth {
     pub model_display_name: String,
     pub provider_name: String,
-    /// The sanitized API base, or `None` when it cannot be shown safely.
     pub api_base: Option<String>,
 }
 
-/// The signed-in caller. Reference `IdentityView`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct Identity {
     pub name: Option<String>,
@@ -163,7 +122,6 @@ pub(super) struct Identity {
     pub organization: Option<String>,
 }
 
-/// What `/mcp` reads before it decides. Reference `MCPState`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct McpState {
     pub sources: Vec<(String, IntegrationKind)>,
@@ -171,17 +129,12 @@ pub(super) struct McpState {
     pub statuses: BTreeMap<String, String>,
 }
 
-/// How far a server login got by the time the backend answered.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct McpLogin {
-    /// The authorization URLs the login published, in order.
     pub urls: Vec<String>,
-    /// Whether the login finished. A backend whose login completes later
-    /// reports the completion itself.
     pub completed: bool,
 }
 
-/// One scheduled loop. Reference `ScheduledLoop`.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ScheduledLoop {
     pub id: String,
@@ -190,51 +143,35 @@ pub(super) struct ScheduledLoop {
     pub next_fire_at: f64,
 }
 
-/// Everything a handler reads from or asks of the session.
-///
-/// A call that fails answers the message the reference prints for it, which is
-/// the server's own error message.
 #[allow(async_fn_in_trait)]
 pub(super) trait CommandBackend {
-    /// Shows one effect.
     fn emit(&mut self, effect: Effect);
     fn report(&mut self, record: TelemetryRecord);
     fn session_id(&self) -> String;
-    /// Whether a model turn is running. Reference `_agent_job_active`.
     fn turn_active(&self) -> bool;
     fn session_log(&self) -> SessionLog;
     async fn reload(&mut self) -> Result<Reloaded, String>;
-    /// Starts a new conversation, keeping the current one resumable.
     async fn clear_history(&mut self) -> Result<(), String>;
     fn last_assistant_message(&self) -> Option<String>;
-    /// Copies `text`, answering whether the copy was verified.
     fn copy_text(&mut self, text: &str) -> bool;
     fn history_is_empty(&self) -> bool;
     async fn compact(&mut self, instructions: &str) -> Result<(), String>;
     fn stats(&mut self) -> Stats;
-    /// Whether the session runs the unified mode. Reference
-    /// `runtime.experimental_harness`, which `/status` reads apart from the
-    /// registry's context.
     fn experimental_harness(&self) -> bool;
-    /// Reference `ProviderAuthResource.read`, `providerAuth/read`.
     async fn provider_auth(&mut self) -> Result<ProviderAuth, String>;
     async fn identity(&mut self) -> Result<Option<Identity>, String>;
     async fn account_plan(&mut self) -> Result<Option<String>, String>;
     async fn open_projects(&mut self) -> Result<(), String>;
     async fn saved_sessions(&mut self) -> usize;
-    /// Renames the session, answering the title it now carries.
     async fn rename(&mut self, title: &str) -> Result<String, String>;
     async fn mcp_state(&mut self) -> McpState;
     async fn mcp_login(&mut self, alias: &str) -> Result<McpLogin, String>;
     async fn mcp_logout(&mut self, alias: &str) -> Result<(), String>;
-    /// Adds an OAuth server, answering its name and whether it is new.
     async fn mcp_add(&mut self, arguments: &McpAddArguments) -> Result<(String, bool), String>;
     fn open_url(&mut self, url: &str);
     fn has_todos(&self) -> bool;
     async fn agent_names(&mut self) -> Vec<String>;
     async fn set_agent_installed(&mut self, name: &str, installed: bool) -> Result<(), String>;
-    /// Copies the session to a new identifier without leaving it, answering
-    /// the copy's identifier.
     async fn fork(&mut self) -> Result<String, String>;
     fn retry_offered(&self) -> bool;
     fn now(&self) -> f64;
@@ -243,16 +180,11 @@ pub(super) trait CommandBackend {
     -> Result<ScheduledLoop, String>;
     async fn loops_delete(&mut self, id: &str) -> Result<ScheduledLoop, String>;
     async fn loops_clear(&mut self) -> Result<u64, String>;
-    /// The plugin catalog; a backend without plugin resolution answers `None`.
-    /// Reference `PluginCatalogResource.read`.
     fn plugin_catalog(&mut self) -> Result<Option<PluginCatalog>, String>;
-    /// Re-pins the session's plugins. Reference `plugin/reload`.
     fn reload_plugins(&mut self) -> Result<(), String>;
-    /// Opens the plugins panel on `catalog`.
     fn open_plugins(&mut self, catalog: PluginCatalog);
 }
 
-/// A handler's backend as the two calls the plugin commands make.
 struct BackendPlugins<'a, B>(&'a mut B);
 
 impl<B: CommandBackend> PluginsPort for BackendPlugins<'_, B> {
@@ -265,8 +197,6 @@ impl<B: CommandBackend> PluginsPort for BackendPlugins<'_, B> {
     }
 }
 
-/// Reference `_show_plugins`: a backend that resolves no plugins, or one
-/// with nothing installed, says so; otherwise the catalog opens.
 fn show_plugins<B: CommandBackend>(backend: &mut B) {
     match backend.plugin_catalog() {
         Err(error) => backend.emit(Effect::Error(error)),
@@ -281,7 +211,6 @@ fn show_plugins<B: CommandBackend>(backend: &mut B) {
     }
 }
 
-/// Reference `_reload_plugins`: what the re-pin moved, by digest.
 fn reload_plugins<B: CommandBackend>(backend: &mut B) {
     let outcome = plugins::reload_plugins(&mut BackendPlugins(&mut *backend));
     backend.emit(match outcome {
@@ -291,8 +220,6 @@ fn reload_plugins<B: CommandBackend>(backend: &mut B) {
     });
 }
 
-/// Reference `_handle_command`: the event is reported under the registry key,
-/// the line is echoed, and the handler runs.
 pub(super) async fn run<B: CommandBackend>(
     line: &str,
     parsed: &ParsedCommand<'_>,
@@ -326,8 +253,6 @@ pub(super) async fn run<B: CommandBackend>(
         CommandId::Exit => backend.emit(Effect::Exit),
         CommandId::Status => status::show(backend).await,
         CommandId::Whoami => status::whoami(backend).await,
-        // Reference `_teleport_command` ignores its arguments: a teleport with
-        // a prompt is typed as `&prompt`, which dispatch routes itself.
         CommandId::Teleport => backend.emit(Effect::Teleport {
             target: String::new(),
             echo: false,
@@ -386,7 +311,6 @@ You can change your data settings [here](https://chat.mistral.ai/work?profile_di
 
 const RELOADED: &str = "Configuration reloaded (includes agent instructions and skills).";
 
-/// Reference `_reload_config`.
 async fn reload<B: CommandBackend>(backend: &mut B) {
     match backend.reload().await {
         Ok(reloaded) => {
@@ -414,8 +338,6 @@ async fn reload<B: CommandBackend>(backend: &mut B) {
     }
 }
 
-/// Reference `_clear_history`: the conversation continues under a new session,
-/// and the old one is named so it can be resumed, when it can be.
 async fn clear<B: CommandBackend>(arguments: &str, backend: &mut B) {
     let previous = backend.session_id();
     let log = backend.session_log();
@@ -426,8 +348,6 @@ async fn clear<B: CommandBackend>(arguments: &str, backend: &mut B) {
         return;
     }
     backend.emit(Effect::ResetTranscript);
-    // The reset took the first echo with it, and the reference mounts the
-    // registry key again rather than the alias the operator typed.
     backend.emit(Effect::Echo(command_name(CommandId::Clear).to_owned()));
     let message = if resumable {
         let short = short_session_id(&previous);
@@ -447,11 +367,9 @@ async fn clear<B: CommandBackend>(arguments: &str, backend: &mut B) {
     }
 }
 
-/// Reference `NATIVE_COPY_HINT`, appended when the copy could not be verified.
 pub(super) const NATIVE_COPY_HINT: &str = "if paste fails, hold Shift (Option in iTerm2, Fn in Terminal.app) while selecting for native \
      copy";
 
-/// Reference `_copy_last_agent_message`.
 fn copy<B: CommandBackend>(backend: &mut B) {
     let Some(content) = backend.last_assistant_message() else {
         backend.emit(Effect::Notify {
@@ -475,7 +393,6 @@ fn copy<B: CommandBackend>(backend: &mut B) {
     });
 }
 
-/// Reference `_show_log_path`.
 fn log<B: CommandBackend>(backend: &mut B) {
     let log = backend.session_log();
     if !log.enabled {
@@ -495,7 +412,6 @@ fn log<B: CommandBackend>(backend: &mut B) {
     }
 }
 
-/// Reference `_compact_history` and `_run_compact`.
 async fn compact<B: CommandBackend>(arguments: &str, backend: &mut B) {
     if backend.turn_active() {
         backend.emit(Effect::Error(
@@ -522,8 +438,6 @@ async fn compact<B: CommandBackend>(arguments: &str, backend: &mut B) {
     backend.emit(status);
 }
 
-/// Reference `_resume_session`: the command line leaves the transcript, the
-/// picker opens while the list loads, and an empty list closes it again.
 async fn resume<B: CommandBackend>(backend: &mut B) {
     backend.emit(Effect::RemoveEcho);
     backend.emit(Effect::Panel {
@@ -545,7 +459,6 @@ async fn resume<B: CommandBackend>(backend: &mut B) {
     }
 }
 
-/// Reference `_rename_session`.
 async fn rename<B: CommandBackend>(arguments: &str, backend: &mut B) {
     let title = arguments.trim();
     if title.is_empty() {
@@ -563,7 +476,6 @@ async fn rename<B: CommandBackend>(arguments: &str, backend: &mut B) {
     }
 }
 
-/// Reference `_install_lean` and `_uninstall_lean`.
 async fn set_lean<B: CommandBackend>(backend: &mut B, install: bool) {
     let present = backend
         .agent_names()
@@ -594,7 +506,6 @@ async fn set_lean<B: CommandBackend>(backend: &mut B, install: bool) {
     ));
 }
 
-/// Reference `_branch_session`.
 async fn branch<B: CommandBackend>(backend: &mut B) {
     let source = backend.session_id();
     let copy = match backend.fork().await {
@@ -618,12 +529,6 @@ async fn branch<B: CommandBackend>(backend: &mut B) {
     });
 }
 
-/// The continuation `/retry` submits, in this port's own words.
-///
-/// The reference wraps the same three directives in the same warning tag
-/// (`vibe/cli/commands.py:18`): resume where the stream broke, do not restate
-/// what was already produced, and answer the pending request from the start when
-/// nothing was. `NOTICE` forbids shipping its sentences, so these are original.
 pub(super) fn retry_prompt(additional_instructions: &str) -> String {
     let mut message = "The previous model stream stopped before it finished. Pick the response up \
                        where it broke off, without restating anything already written. If nothing \

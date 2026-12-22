@@ -53,10 +53,6 @@ fn arguments(mode: OutputMode) -> Arguments {
     }
 }
 
-/// US-017: the binary opens the reference path under the home the
-/// invocation resolves, before anything else can fail, and a second call
-/// attaches nothing new. The installation is process-wide, so this is the
-/// one test that owns it.
 #[test]
 fn the_binary_opens_the_log_file_under_the_home_it_resolves() {
     let enclosure = tempfile::tempdir().expect("a home enclosure");
@@ -80,8 +76,6 @@ fn the_binary_opens_the_log_file_under_the_home_it_resolves() {
         "a record written through the installed logger reads back"
     );
 
-    // A second initialization attaches nothing: the file stays the one
-    // already open, which is the guard the reference keeps per path.
     install_file_logging(&invocation);
     assert_eq!(
         observability::installed_log().map(observability::FileLog::path),
@@ -126,9 +120,6 @@ fn empty_programmatic_prompt_is_rejected() {
     ));
 }
 
-/// The reference publishes no telemetry flag: the configuration key is the
-/// only control, so passing one is an unknown argument and no help output
-/// mentions it.
 #[test]
 fn the_binary_publishes_no_telemetry_flag() {
     use clap::CommandFactory;
@@ -138,9 +129,6 @@ fn the_binary_publishes_no_telemetry_flag() {
     assert!(!help.contains("--telemetry"), "{help}");
 }
 
-/// Reference `resolve_api_key`: the credential a delivery authenticates
-/// with is read from the environment first and the OS keyring second, so a
-/// key onboarding stored in the keyring alone still activates telemetry.
 #[test]
 fn the_telemetry_credential_reaches_the_keyring() {
     use vibe_core::auth::{KEYRING_SERVICE, KeyringBackend, KeyringFailure};
@@ -182,9 +170,6 @@ fn the_telemetry_credential_reaches_the_keyring() {
     );
 }
 
-/// The launch context is the reference's: the `cli` entrypoint, this
-/// build's version on both sides, and a terminal named from the published
-/// vocabulary.
 #[test]
 fn the_launch_context_reports_the_cli_entrypoint() {
     let context = cli_telemetry_context(cli_launch_context(), ExperimentExposures::default(), true);
@@ -196,10 +181,6 @@ fn the_launch_context_reports_the_cli_entrypoint() {
     assert!(launch.terminal_emulator.is_some());
 }
 
-/// The census reads the exposures through the handle rather than through a
-/// value taken at construction, which is what lets a rollout resolved after
-/// the client is built reach the next event. Reference builds its client
-/// with a getter closed over the experiment manager for the same reason.
 #[test]
 fn a_rollout_resolved_after_the_client_reaches_the_next_event() {
     let exposures = ExperimentExposures::default();
@@ -271,14 +252,6 @@ async fn text_json_and_streaming_have_deterministic_channels() {
     }
 }
 
-/// The programmatic entry point declares its session headless and
-/// withholds the two tools a question would have to reach a human through.
-///
-/// Both are read off the reservation the server hands the driver, so what
-/// is asserted is what the session actually opened with rather than what
-/// the options struct was filled with. The reference sets the same pair on
-/// this branch and neither on the interactive one
-/// (`vibe/cli/cli.py:151-192` against `:209-272`).
 #[tokio::test]
 async fn a_programmatic_run_opens_a_headless_session_without_the_interactive_tools() {
     struct IntentRecordingDriver {
@@ -293,8 +266,6 @@ async fn a_programmatic_run_opens_a_headless_session_without_the_interactive_too
         }
     }
 
-    // The allowlist names one of the two withheld tools, which is the case
-    // the denylist has to stay final for.
     let mut arguments = arguments(OutputMode::Text);
     arguments.enabled_tools = vec!["ask_user_question".to_owned(), "read_file".to_owned()];
     arguments.disabled_tools = vec!["shell".to_owned(), "exit_plan_mode".to_owned()];
@@ -357,8 +328,6 @@ async fn broken_stdout_is_typed_after_session_cleanup_is_attempted() {
     assert_eq!(error.exit_code(), 1);
 }
 
-/// The reference types `--max-price` as a plain float and compares it, so
-/// a negative budget is a budget already spent rather than a refusal.
 #[test]
 fn a_negative_price_budget_is_accepted_as_it_was_given() {
     let mut arguments = arguments(OutputMode::Text);
@@ -368,8 +337,6 @@ fn a_negative_price_budget_is_accepted_as_it_was_given() {
     assert_eq!(budgets.max_price_micros, Some(-1_000_000));
 }
 
-/// Reference `run_cli` prints a missing key after `Error: ` and exits 1,
-/// the code every other programmatic failure exits with.
 #[test]
 fn a_missing_key_is_an_error_line_and_exit_one() {
     let error = CliError::MissingApiKey {

@@ -3,8 +3,6 @@ use super::*;
 
 use std::time::{Duration, Instant};
 
-/// Waits for `probe` to hold, up to the second the watcher's own bounds
-/// allow: a 200 ms step plus the time the platform takes to report.
 fn eventually(mut probe: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
@@ -22,8 +20,6 @@ fn watching_index() -> PathIndex {
     index
 }
 
-/// Reference `max_entries_to_process` defaults to `None` since v2.25.3, so
-/// an entry past the old 32 000-entry window is still ranked.
 #[test]
 fn every_indexed_entry_is_ranked() {
     let mut entries = (0..32_000)
@@ -56,9 +52,6 @@ fn workspace_index_is_reused_across_queries() {
     assert_eq!(index.stats().incremental_updates, 0);
 }
 
-/// The first query blocks on the first walk rather than answering from an
-/// index that has not been built, which is the reference's
-/// `_wait_for_rebuild`.
 #[test]
 fn the_first_query_waits_for_the_first_build() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -76,8 +69,6 @@ fn the_first_query_waits_for_the_first_build() {
     );
 }
 
-/// A reset drops the built index and the rules compiled for its root, so
-/// the next query rebuilds both. The counters survive, as they do upstream.
 #[test]
 fn a_reset_rebuilds_and_recompiles_the_rules_for_the_root() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -92,8 +83,6 @@ fn a_reset_rebuilds_and_recompiles_the_rules_for_the_root() {
     assert!(index.entries.is_empty(), "the reset index holds nothing");
     assert!(index.rules.root.is_none(), "the rules are uncompiled");
 
-    // A file the reset index has never seen appears, so the answer can only
-    // come from a fresh walk under freshly compiled rules.
     fs::write(temporary.path().join("beta.log"), "fixture").expect("path fixture");
     fs::write(temporary.path().join("gamma.txt"), "fixture").expect("path fixture");
     let candidates = index
@@ -112,7 +101,6 @@ fn a_reset_rebuilds_and_recompiles_the_rules_for_the_root() {
     );
 }
 
-/// US-202: the key is the only thing that decides whether a watcher runs.
 #[test]
 fn the_configured_key_gates_the_watcher() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -145,8 +133,6 @@ fn the_configured_key_gates_the_watcher() {
     );
 }
 
-/// US-202: a file written during a session reaches the next query without
-/// a rebuild, which is what the whole watcher exists for.
 #[test]
 fn a_file_written_during_a_session_appears_in_the_next_query() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -176,8 +162,6 @@ fn a_file_written_during_a_session_appears_in_the_next_query() {
     assert!(stats.incremental_updates >= 1, "the change was applied");
 }
 
-/// US-202: a root change stops the previous root's watcher before the new
-/// one starts, so no batch can reach an index that does not describe it.
 #[test]
 fn a_root_change_moves_the_watcher() {
     let first = tempfile::tempdir().expect("first workspace");
@@ -208,7 +192,6 @@ fn a_root_change_moves_the_watcher() {
     );
 }
 
-/// US-202: an unwatchable root is a notice, never a failed query.
 #[test]
 fn an_unwatchable_root_reports_once_and_keeps_answering() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -218,8 +201,6 @@ fn an_unwatchable_root_reports_once_and_keeps_answering() {
         .candidates(temporary.path(), "")
         .expect("the first query is answered");
 
-    // Break the watcher the way an exhausted backend does: the controller
-    // is asked to watch a root that is not there.
     {
         let mut held = vibe_core::sync::lock(&index.inner);
         held.watcher.stop();
@@ -247,8 +228,6 @@ fn an_unwatchable_root_reports_once_and_keeps_answering() {
     );
 }
 
-/// US-202: a running watcher never outlives the index it feeds, and the
-/// drop path is bounded by the same join the reference's `shutdown` is.
 #[test]
 fn dropping_the_index_stops_the_watcher_within_the_join_bound() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -268,8 +247,6 @@ fn dropping_the_index_stops_the_watcher_within_the_join_bound() {
     );
 }
 
-/// US-203: the store's own contract, driven through the categories the
-/// watcher delivers.
 #[test]
 fn changes_are_applied_entry_by_entry() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -283,7 +260,6 @@ fn changes_are_applied_entry_by_entry() {
         .expect("the fixture root is walkable");
     let root = vibe_core::platform::canonicalize(root).expect("resolved root");
 
-    // A created file is added; a created directory brings its descendants.
     fs::write(root.join("src/added.rs"), "fixture").expect("added file");
     fs::create_dir_all(root.join("pkg/deep")).expect("added directory");
     fs::write(root.join("pkg/deep/leaf.rs"), "fixture").expect("added descendant");
@@ -300,7 +276,6 @@ fn changes_are_applied_entry_by_entry() {
         "an ignored descendant is never created: {keys:?}"
     );
 
-    // A deleted directory takes everything beneath it by prefix.
     fs::remove_dir_all(root.join("src/render")).expect("removed directory");
     index.apply_changes(&[(ChangeKind::Deleted, root.join("src/render"))]);
     let keys = index.entries.keys().cloned().collect::<Vec<_>>();
@@ -308,8 +283,6 @@ fn changes_are_applied_entry_by_entry() {
     assert!(!keys.contains(&"src/render/mod.rs".to_owned()), "{keys:?}");
     assert!(keys.contains(&"src/main.rs".to_owned()), "{keys:?}");
 
-    // A path outside the root, a path that was never written and a
-    // deletion the index never held are all skipped without an update.
     let counted = index.stats().incremental_updates;
     index.apply_changes(&[
         (ChangeKind::Added, root.join("../stranger.txt")),
@@ -324,7 +297,6 @@ fn changes_are_applied_entry_by_entry() {
     );
 }
 
-/// US-203: past the threshold, one rebuild replaces the batch.
 #[test]
 fn a_batch_past_the_threshold_rebuilds_instead() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -365,9 +337,6 @@ fn a_batch_past_the_threshold_rebuilds_instead() {
     );
 }
 
-/// US-205: every indexed entry carries the mask of its lowercased relative
-/// path, and the prefilter rejects exactly the entries missing a bit the
-/// query needs, before the matcher is asked anything.
 #[test]
 fn an_indexed_entry_carries_its_mask_and_the_prefilter_reads_it() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -394,7 +363,6 @@ fn an_indexed_entry_carries_its_mask_and_the_prefilter_reads_it() {
     );
 }
 
-/// US-205: a query the mask cannot represent filters nothing.
 #[test]
 fn a_non_ascii_query_disables_the_mask_filter() {
     let entries = [

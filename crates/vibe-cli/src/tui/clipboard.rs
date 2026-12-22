@@ -14,9 +14,6 @@ use vibe_core::platform::BackgroundCommand as _;
 
 use super::command_handlers::NATIVE_COPY_HINT;
 use super::state::{INLINE_NOTICE_MS, TuiState};
-/// Reference `copy_selection_to_clipboard(show_toast=False)` followed by
-/// `_clipboard_notice_message`: a copy is never refused, and the notice says
-/// whether the platform clipboard confirmed it.
 pub(in crate::tui) fn copy_and_notify(state: &mut TuiState, text: &str) {
     notify_copied(state, copy_text_verified(text));
 }
@@ -30,9 +27,6 @@ fn notify_copied(state: &mut TuiState, verified: bool) {
     state.show_inline_notice(notice, Some(INLINE_NOTICE_MS), super::unix_millis());
 }
 
-/// Reference `copy_to_clipboard`: outside an SSH session the platform command
-/// is tried first, and only its success counts as verified; the terminal
-/// escape is written either way, so a copy is never refused outright.
 pub(in crate::tui) fn copy_text_verified(text: &str) -> bool {
     copy_verified_through(copy_commands(), text)
 }
@@ -41,9 +35,6 @@ fn copy_verified_through(commands: &[(&str, &[&str])], text: &str) -> bool {
     !text.is_empty() && settle_copy(text, copy_natively(commands, text)).unwrap_or(false)
 }
 
-/// The rest of reference `copy_to_clipboard` once the platform commands
-/// answered whether one took the text: the OSC 52 escape is written either
-/// way, and the copy failed only when neither route took it.
 fn settle_copy(text: &str, verified: bool) -> Result<bool, ClipboardError> {
     let escape = write_osc52(text);
     if verified {
@@ -53,9 +44,6 @@ fn settle_copy(text: &str, verified: bool) -> Result<bool, ClipboardError> {
     }
 }
 
-/// The platform commands a copy tries in turn, which are none in an SSH
-/// session (reference `_is_ssh_session`): the clipboard they reach there is
-/// the remote host's, not the operator's.
 fn native_copy_commands<'a>(
     commands: &'a [(&'a str, &'a [&'a str])],
 ) -> &'a [(&'a str, &'a [&'a str])] {
@@ -65,7 +53,6 @@ fn native_copy_commands<'a>(
     if ssh { &[] } else { commands }
 }
 
-/// Whether one of `commands`, tried in turn, took `text`.
 fn copy_natively(commands: &[(&str, &[&str])], text: &str) -> bool {
     native_copy_commands(commands)
         .iter()
@@ -97,8 +84,6 @@ pub enum ClipboardError {
 }
 
 pub trait SystemClipboardPort {
-    /// Copies `text` the way [`copy_text_verified`] does, failing only when
-    /// neither a platform command nor the terminal escape took it.
     fn copy_text(&self, text: &str) -> Result<(), ClipboardError>;
     fn paste_image(&self) -> Result<Option<Vec<u8>>, ClipboardError>;
     fn supports_images(&self) -> bool;
@@ -124,8 +109,6 @@ impl SystemClipboardPort for SystemClipboard {
     }
 }
 
-/// [`SystemClipboardPort::copy_text`] with every platform command bounded in
-/// time, for a copy that must not hold the event loop.
 pub(crate) async fn copy_text_bounded(text: String) -> Result<(), ClipboardError> {
     if text.is_empty() {
         return Err(ClipboardError::Unavailable);
@@ -229,12 +212,6 @@ fn write_command(program: &str, arguments: &[&str], content: &[u8]) -> Result<()
         .ok_or(ClipboardError::Unavailable)
 }
 
-/// Reads the text as UTF-8 bytes from standard input and sets it as the
-/// clipboard's Unicode text, which is what the reference's `pyperclip` writes
-/// through the Win32 clipboard. `clip.exe` decodes its input in the console's
-/// code page, so UTF-8 arrives as mojibake, and it takes UTF-16 only when a
-/// statistical guess says so, which misreads short CJK text and emoji, or keeps
-/// the byte-order mark that settles the guess as a character of the text.
 #[cfg(target_os = "windows")]
 const WINDOWS_COPY_SCRIPT: &str = "$i = [Console]::OpenStandardInput(); $m = New-Object IO.MemoryStream; $i.CopyTo($m); Set-Clipboard -Value ([Text.UTF8Encoding]::new($false).GetString($m.ToArray()))";
 
@@ -646,8 +623,6 @@ mod tests {
         );
     }
 
-    /// The clipboard as Notepad pastes it: its Unicode text, read back through
-    /// `Get-Clipboard` and carried as Base64 so no console code page touches it.
     #[cfg(windows)]
     fn windows_clipboard_text() -> String {
         let output = Command::new("powershell.exe")
@@ -669,8 +644,6 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn unicode_text_survives_a_copy_to_the_windows_clipboard() {
-        // `clip.exe`, the helper this replaced, turned the first text into
-        // console code page mojibake and read the second as other CJK text.
         let texts = [
             "\u{e9} \u{fc} \u{6f22}\u{5b57} \u{1f642}",
             "\u{6f22}\u{5b57}\u{6f22}\u{5b57}\u{6f22}\u{5b57}\u{6f22}\u{5b57}",

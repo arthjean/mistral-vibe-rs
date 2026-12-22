@@ -1,5 +1,3 @@
-//! What each refusal reads like once it has been shaped the reference's way.
-
 use clap::error::ErrorKind;
 
 use super::{ParseFailure, parse_arguments, render};
@@ -25,8 +23,6 @@ fn last_line(rendered: &str) -> &str {
         .unwrap_or_default()
 }
 
-/// Every refusal this port reshapes carries the usage block first and one line
-/// naming what went wrong, in the sentence CPython's own `argparse` renders.
 #[test]
 fn each_reshaped_refusal_reads_the_way_argparse_reads() {
     let cases: &[(&[&str], &str)] = &[
@@ -79,8 +75,6 @@ fn each_reshaped_refusal_reads_the_way_argparse_reads() {
     }
 }
 
-/// A kind with no argparse sentence keeps clap's render rather than losing the
-/// diagnosis to a shape it cannot fill.
 #[test]
 fn a_kind_the_reshape_does_not_cover_keeps_claps_own_render() {
     let error = clap::Error::raw(
@@ -98,8 +92,6 @@ fn a_kind_the_reshape_does_not_cover_keeps_claps_own_render() {
     );
 }
 
-/// The help and the version are documents rather than refusals: they leave on
-/// standard output and exit 0, as they do upstream.
 #[test]
 fn the_help_and_the_version_leave_on_standard_output_with_nothing_to_report() {
     for argv in [["-h"], ["--help"], ["-v"], ["--version"]] {
@@ -112,8 +104,6 @@ fn the_help_and_the_version_leave_on_standard_output_with_nothing_to_report() {
     }
 }
 
-/// An argv the reference accepts is still accepted, so the reshape never
-/// stands between a working invocation and the session.
 #[test]
 fn an_argv_that_parses_still_parses() {
     let arguments = drive(&["--max-turns", "3", "--output", "json", "hello"])
@@ -122,9 +112,6 @@ fn an_argv_that_parses_still_parses() {
     assert_eq!(arguments.initial_prompt.as_deref(), Some("hello"));
 }
 
-/// `--smart-approve` asks for the Unified Harness and names its agent only
-/// when `--agent` did not, after the parse, so the exclusive pair it joins is
-/// never checked against it (`vibe/cli/entrypoint.py:210-217`).
 #[test]
 fn smart_approve_is_rewritten_after_the_parse() {
     let alone = drive(&["--smart-approve"]).unwrap_or_else(|_| panic!("refused"));
@@ -143,10 +130,6 @@ fn smart_approve_is_rewritten_after_the_parse() {
     );
 }
 
-/// The Unified Harness spawns the reference's entry point with this first
-/// argument to run its PTY helper (`vibe/cli/entrypoint.py:5-10`). This port
-/// ships no such harness, so nothing spawns it, and the argument is refused
-/// like any other it does not declare.
 #[test]
 fn the_unified_harness_pty_helper_is_not_an_entry_point_here() {
     let failure = refuse(&["--internal-posix-pty-helper"]);
@@ -157,8 +140,6 @@ fn the_unified_harness_pty_helper_is_not_an_entry_point_here() {
     );
 }
 
-/// `int()` and `float()` accept more than digits, and refuse what Python
-/// refuses; an integer past `i64` saturates rather than failing.
 #[test]
 fn budgets_convert_as_python_converts_them() {
     for (raw, expected) in [

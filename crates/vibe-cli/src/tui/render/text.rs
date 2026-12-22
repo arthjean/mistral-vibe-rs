@@ -1,10 +1,3 @@
-//! Terminal-safe text: sanitizing untrusted output, wrapping it to the
-//! viewport, and truncating a single line to a display width.
-//!
-//! Every string the transcript renders passes through here, so control
-//! sequences a tool emitted can never reach the terminal and a pathological
-//! payload can never grow the frame without bound.
-
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -143,10 +136,6 @@ pub(super) fn truncate_width(input: &str, width: usize) -> String {
     output
 }
 
-/// Reference `clean_output` (`vibe/cli/textual_ui/widgets/tool_widgets.py`):
-/// each line keeps only what its last carriage return redrew, loses its escape
-/// sequences, and loses every control character but the tab. Both the manual
-/// shell's captured output and every tool result body are cleaned this way.
 #[must_use]
 pub(in crate::tui) fn clean_output(content: &str) -> String {
     content
@@ -166,9 +155,6 @@ pub(in crate::tui) fn clean_output(content: &str) -> String {
         .join("\n")
 }
 
-/// Reference `_ANSI_ESCAPE`: an OSC ended by BEL or ST, a CSI with its final
-/// byte, or a two-byte escape. An escape that is none of those is left for the
-/// control filter, which drops the ESC alone.
 fn strip_escapes(line: &str) -> String {
     let characters = line.chars().collect::<Vec<_>>();
     let mut output = String::with_capacity(line.len());
@@ -191,7 +177,6 @@ fn strip_escapes(line: &str) -> String {
     output
 }
 
-/// Where the escape starting at `start` ends, exclusive, when it matches.
 fn escape_end(characters: &[char], start: usize) -> Option<usize> {
     let introducer = *characters.get(start + 1)?;
     if introducer == ']' {
@@ -208,7 +193,6 @@ fn escape_end(characters: &[char], start: usize) -> Option<usize> {
                 _ => cursor += 1,
             }
         }
-        // An unterminated OSC still matches as the two-byte `ESC ]`.
         return Some(start + 2);
     }
     if introducer == '[' {

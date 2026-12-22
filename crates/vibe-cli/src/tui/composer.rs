@@ -105,8 +105,6 @@ mod tests {
         let workspace = tempfile::tempdir().expect("temporary workspace");
         let image = workspace.path().join("dropped image.png");
         fs::write(&image, b"image").expect("image fixture");
-        // A POSIX terminal escapes the space of a dropped path; a Windows one
-        // quotes the path instead.
         let dropped = if cfg!(windows) {
             format!("\"{}\"", image.to_string_lossy())
         } else {
@@ -201,13 +199,6 @@ mod tests {
         assert!(external.completion().view().is_some());
     }
 
-    /// The two completer edges the reference answers differently, driven
-    /// through the adapter the interactive loop drives: a doubled marker keeps
-    /// its second slash inside the query and matches no alias, and accepting a
-    /// candidate mid-token replaces the whole command word, whatever the caret
-    /// bounded the query at, leaving the arguments after it untouched.
-    /// Reference: `CommandCompleter._fuzzy_filter` and `get_replacement_range`
-    /// in `vibe/cli/autocompletion/completers.py`.
     #[test]
     fn a_doubled_marker_shows_nothing_and_a_mid_token_accept_replaces_the_word() {
         let temporary = tempfile::tempdir().expect("workspace");

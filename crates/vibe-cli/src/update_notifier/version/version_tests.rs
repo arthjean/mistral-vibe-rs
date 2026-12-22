@@ -1,9 +1,3 @@
-//! Answers recorded from the pinned reference's `packaging` 26.2, which the
-//! update notifier parses every version with. The corpus replay in
-//! `vibe-cli`'s terminal-services parity test measures the same parser against
-//! the live reference; these cases pin the grammar where a failure is easiest
-//! to read.
-
 use super::{Version, artifact_version};
 
 fn normalized(raw: &str) -> Option<String> {
@@ -110,7 +104,6 @@ fn version_ordering_matches_the_reference_subset() {
     assert!(version("2.23.1rc1") < version("2.23.1"));
     assert!(version("2.23.1.dev4") < version("2.23.1rc1"));
     assert!(version("2.23.1.post1") > version("2.23.1"));
-    // `-` normalizes to a local segment, which outranks the bare release.
     assert!(version("2.23.1-dev") > version("2.23.1"));
     assert!(Version::parse_notifier("not-a-version").is_none());
     assert!(Version::parse_notifier("").is_none());

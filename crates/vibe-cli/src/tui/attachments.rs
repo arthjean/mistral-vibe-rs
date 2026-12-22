@@ -84,9 +84,6 @@ impl PromptDraft {
         self.text
     }
 
-    /// Reference `QueueController._server_text`: queued prompts merged into
-    /// one turn join with a blank line, and every transient image they hold
-    /// stays owned by the merged draft.
     #[must_use]
     pub fn merged<'a>(drafts: impl IntoIterator<Item = &'a Self>) -> Self {
         let mut merged = Self::text_only(String::new());
@@ -109,14 +106,8 @@ impl PromptDraft {
     }
 }
 
-/// Reference `_MERGE_SEPARATOR` (`vibe/cli/textual_ui/message_queue.py`).
 pub const QUEUE_MERGE_SEPARATOR: &str = "\n\n";
 
-/// Reference `QueueController._server_text` and `_server_images`: the prompts
-/// queued while busy promote as one turn whose text joins theirs with a blank
-/// line and which carries every image they attached, in order. The promoted
-/// turn names no mention statistics, as `session/turn/enqueue` carries none;
-/// the first prompt's statistics stay on the submission for its telemetry.
 pub fn merge_submissions(
     submissions: Vec<PreparedSubmission>,
 ) -> Result<PreparedSubmission, SubmissionError> {
@@ -234,11 +225,6 @@ pub fn prepare_submission(
             media_type: media_type.to_owned(),
             data: encoded.clone(),
         });
-        // Reference `snapshot_image` (`vibe/core/session/image_snapshot.py`)
-        // keeps the bytes inline when there is no session directory; with
-        // one, the server writes the same bytes under the session's
-        // `attachments` and the entry points there, as `snapshot_attachments`
-        // does here.
         input.push(PublicContentBlock::Image {
             attachment: json!({
                 "source": {"kind": "inline", "data": encoded},

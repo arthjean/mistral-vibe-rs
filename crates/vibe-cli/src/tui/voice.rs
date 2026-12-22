@@ -1,13 +1,3 @@
-//! Voice input between the composer and the shared voice manager.
-//!
-//! Reference `LazyVoiceManager` (`vibe/cli/lazy_audio_managers.py`): the
-//! manager, and with it its transcribe client, is built the first time voice
-//! mode is on, from the configuration as it stands then, and kept afterward.
-//! Every start reads the sample rate and the credential variable afresh. The
-//! manager's callbacks are translated into the composer's event protocol,
-//! tagged with the composer generation the recording was started under, so a
-//! late event from a cancelled recording is recognized as stale.
-
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
@@ -35,23 +25,16 @@ pub(crate) use vibe_voice::{SpeechEvent, SpeechManager};
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Reference `PEAK_BLOCKS`: how many levels the recording indicator draws.
 const PEAK_LEVELS: f32 = 8.0;
 
-/// Builds the transcribe client from a configuration view, or answers `None`
-/// when the view resolves to none, which every start then reports.
 pub(super) type ClientFactory =
     Arc<dyn Fn(&Value) -> Option<Arc<dyn TranscribeClient>> + Send + Sync>;
 
-/// The credential lookup the audio clients resolve their keys through.
 pub(super) fn audio_credentials(vibe_home: &Path) -> CredentialLookup {
     let vibe_home = vibe_home.to_path_buf();
     Arc::new(move |name: &str| persisted_credential(&vibe_home, name))
 }
 
-/// Reference `build_audio_request_metadata` for the session `session_id`
-/// holds when a request is made; the terminal runs no subagent session, so
-/// there is no parent to report.
 pub(super) fn audio_metadata(session_id: &Arc<std::sync::Mutex<String>>) -> MetadataGetter {
     let session_id = Arc::clone(session_id);
     Arc::new(move || {
@@ -62,7 +45,6 @@ pub(super) fn audio_metadata(session_id: &Arc<std::sync::Mutex<String>>) -> Meta
 
 pub(super) struct VoiceManager {
     enabled: bool,
-    /// The configuration as last published, which a start reads from.
     view: Value,
     recorder: Arc<dyn AudioRecorder>,
     client_factory: ClientFactory,
@@ -72,11 +54,7 @@ pub(super) struct VoiceManager {
     events_rx: mpsc::UnboundedReceiver<VoiceEvent>,
     replies_tx: mpsc::UnboundedSender<InputEvent>,
     replies_rx: mpsc::UnboundedReceiver<InputEvent>,
-    /// Composer events read off the channel while telemetry was drained.
     pending: VecDeque<InputEvent>,
-    /// The start that is opening the microphone; a start asked for meanwhile
-    /// waits for it, so a recording cancelled while it opened never swallows
-    /// the next one.
     starting: Option<JoinHandle<()>>,
     stopping: Vec<JoinHandle<()>>,
     telemetry: Vec<TelemetryRecord>,
@@ -128,7 +106,6 @@ impl VoiceManager {
             stopping: Vec::new(),
             telemetry: Vec::new(),
         };
-        // Reference `LazyVoiceManager.__init__`.
         if enabled {
             manager.materialize();
         }
@@ -149,9 +126,6 @@ impl VoiceManager {
         manager
     }
 
-    /// Records the configuration as it stands now. A manager already built
-    /// keeps its client, as the reference's does; a start reads its sample
-    /// rate and credential variable from this view.
     pub(super) fn resync(&mut self, config_view: &Value) {
         self.view = config_view.clone();
     }
@@ -160,7 +134,6 @@ impl VoiceManager {
         self.enabled
     }
 
-    /// Reference `apply_enabled`.
     pub(super) fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
         if self.manager.is_none() && !enabled {
@@ -236,13 +209,11 @@ impl VoiceManager {
         }));
     }
 
-    /// Reference `peak`, as the recording indicator draws it.
     pub(super) fn peak_level(&self) -> u8 {
         let peak = self
             .manager
             .as_ref()
             .map_or(0.0, vibe_voice::VoiceManager::peak);
-        // Reference `min(int(peak * len(PEAK_BLOCKS)), len(PEAK_BLOCKS) - 1)`.
         (peak * PEAK_LEVELS).clamp(0.0, PEAK_LEVELS - 1.0) as u8
     }
 
@@ -258,8 +229,6 @@ impl VoiceManager {
         self.replies_rx.try_recv().ok()
     }
 
-    /// The composer event a manager event stands for; telemetry is kept for
-    /// [`Self::take_telemetry`] instead.
     fn translate(&mut self, event: VoiceEvent) -> Option<InputEvent> {
         Some(match event {
             VoiceEvent::Telemetry(record) => {
@@ -292,9 +261,6 @@ impl VoiceManager {
         })
     }
 
-    /// The audio events produced since the last drain, in the order they
-    /// fired. The caller hands them to the session's telemetry client, which
-    /// is where `enable_telemetry` decides whether anything is sent.
     pub(crate) fn take_telemetry(&mut self) -> Vec<TelemetryRecord> {
         while let Ok(event) = self.events_rx.try_recv() {
             if let Some(event) = self.translate(event) {
@@ -304,7 +270,6 @@ impl VoiceManager {
         std::mem::take(&mut self.telemetry)
     }
 
-    /// Reference `close`.
     pub(super) async fn shutdown(&mut self) {
         if let Some(task) = self.starting.take() {
             task.abort();

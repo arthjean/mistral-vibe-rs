@@ -1,10 +1,3 @@
-//! `vibe mcp add` and `vibe mcp remove`, driven through [`run`] rather than
-//! through their parts.
-//!
-//! Every case here starts at the argument vector the intercept hands over, so
-//! what the tests observe is what the binary does: the exit code, the two
-//! streams, the user configuration file on disk and the credential store.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
@@ -16,8 +9,6 @@ use super::{LoginFuture, McpEnvironment, McpOAuthLogin, run};
 use vibe_core::auth::AuthUrlSink;
 use vibe_core::mcp::McpAuthenticationService;
 
-/// A credential store that records what it was asked to delete, and can be
-/// told to refuse.
 #[derive(Default)]
 struct RecordingKeyring {
     deletions: Mutex<Vec<(String, String)>>,
@@ -33,7 +24,6 @@ impl RecordingKeyring {
     }
 }
 
-/// The handle the tests hold, which is also the backend the command is given.
 #[derive(Clone, Default)]
 struct SharedKeyring(std::sync::Arc<RecordingKeyring>);
 
@@ -53,8 +43,6 @@ impl SharedKeyring {
 
 impl KeyringBackend for SharedKeyring {
     fn get(&self, _service: &str, _account: &str) -> Result<Option<String>, KeyringFailure> {
-        // A host with no store fails every read, which is how the reference
-        // learns there is nothing to delete.
         match &self.0.refusal {
             Some(KeyringFailure::NoBackend) => Err(KeyringFailure::NoBackend),
             _ => Ok(None),
@@ -76,17 +64,9 @@ impl KeyringBackend for SharedKeyring {
     }
 }
 
-/// What a login was asked to do, and what it answers.
-///
-/// A test that drives the OAuth path reads the log to check the ordering the
-/// reference fixes: the entry is written, the URL is narrated, the browser is
-/// offered it, and only then does the wait begin.
 struct ScriptedLogin {
-    /// The URL `begin` answers with, or the reason it refuses.
     begin: Result<String, String>,
-    /// The reason the host cannot open a browser, when it cannot.
     open: Option<String>,
-    /// The reason the exchange failed, when it did.
     finish: Option<String>,
     calls: Mutex<Vec<String>>,
 }
@@ -144,7 +124,6 @@ impl McpOAuthLogin for SharedLogin {
     }
 }
 
-/// A login no case here reaches, so reaching it is the failure.
 struct UnusedLogin;
 
 impl McpOAuthLogin for UnusedLogin {
@@ -162,7 +141,6 @@ impl McpOAuthLogin for UnusedLogin {
     }
 }
 
-/// One `vibe mcp` run over a named home, with both streams captured.
 struct Run {
     code: u8,
     stdout: String,
@@ -203,8 +181,6 @@ fn drive_with(
     );
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    // The command is async because the OAuth login is; a test drives it on a
-    // runtime of its own rather than making every case here async.
     let code = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -235,7 +211,6 @@ transport = "stdio"
 command = "echo"
 "#;
 
-/// A home holding `config.toml`, plus the workspace a run resolves against.
 fn home_with(configuration: &str) -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
     let root = tempfile::tempdir().expect("temporary directory");
     let vibe_home = root.path().join("vibe-home");
@@ -282,8 +257,6 @@ fn a_successful_removal_deletes_the_credential_before_the_entry() {
 
     assert_eq!(outcome.code, 0, "stderr was {}", outcome.stderr);
     assert_eq!(outcome.stdout, "Removed MCP server `remote`.\n");
-    // The account naming is vibe-core's, so the test asks it rather than
-    // restating it.
     let current = keyring
         .deletions()
         .into_iter()
@@ -318,8 +291,6 @@ fn a_server_that_stores_no_credential_is_removed_without_reaching_the_keyring() 
     );
 }
 
-/// Reference `delete_oauth_credentials`: a store that holds nothing and a host
-/// with no store at all both leave the removal free to proceed.
 #[test]
 fn an_unusable_credential_store_does_not_block_the_removal() {
     for failure in [KeyringFailure::NoEntry, KeyringFailure::NoBackend] {
@@ -356,8 +327,6 @@ fn removing_a_server_no_entry_carries_reports_it_and_succeeds() {
     );
 }
 
-/// A name the store refuses is still an argument failure, so it leaves through
-/// `parser.error` rather than as a bare message.
 #[test]
 fn a_name_the_store_refuses_funnels_through_the_usage_error() {
     let (_root, vibe_home, workspace) = home_with(STDIO_SERVER);
@@ -386,8 +355,6 @@ fn a_name_the_store_refuses_funnels_through_the_usage_error() {
     );
 }
 
-/// The reference builds a user-only harness for this command, so an entry of
-/// the same name in the workspace is neither read nor rewritten.
 #[test]
 fn a_project_configuration_of_the_same_name_is_left_alone() {
     let (_root, vibe_home, workspace) = home_with(STDIO_SERVER);
@@ -408,8 +375,6 @@ fn a_project_configuration_of_the_same_name_is_left_alone() {
     assert!(!user_configuration(&vibe_home).contains("name = \"local\""));
 }
 
-/// The help renders and the argument failures do not touch the store at all,
-/// which is what lets the parity replay drive them without a home.
 #[test]
 fn every_help_render_and_argument_failure_answers_the_documented_code() {
     let (_root, vibe_home, workspace) = home_with(STDIO_SERVER);
@@ -446,12 +411,6 @@ fn every_help_render_and_argument_failure_answers_the_documented_code() {
     }
 }
 
-// --------------------------------------------------------------------------
-// `vibe mcp add`
-// --------------------------------------------------------------------------
-
-/// The user configuration a home starts empty at, for the cases that only care
-/// about what `add` writes.
 const NO_SERVER: &str = "";
 
 #[test]
@@ -485,7 +444,6 @@ fn a_new_stdio_server_is_appended_and_named_in_the_message() {
     let written = user_configuration(&vibe_home);
     assert!(written.contains("name = \"local\""), "{written}");
     assert!(written.contains("command = \"/bin/true\""), "{written}");
-    // Every occurrence is kept, in the order it was given.
     assert!(written.contains("\"--verbose\""), "{written}");
     assert!(
         written.find("\"serve\"") < written.find("\"--verbose\""),
@@ -493,13 +451,9 @@ fn a_new_stdio_server_is_appended_and_named_in_the_message() {
     );
     assert!(written.contains("FIRST = \"one\""), "{written}");
     assert!(written.contains("SECOND = \"two\""), "{written}");
-    // The reference stores no launch directory for an entry the command line
-    // built, so a reader resolves it against its own workspace.
     assert!(!written.contains("cwd"), "{written}");
 }
 
-/// Reference `persist_stdio_mcp_server`: the same entry twice is a no-op that
-/// says so, which is what makes the command safe in a provisioning script.
 #[test]
 fn re_adding_the_same_stdio_server_writes_nothing_and_says_so() {
     let (_root, vibe_home, workspace) = home_with(NO_SERVER);
@@ -521,21 +475,16 @@ fn re_adding_the_same_stdio_server_writes_nothing_and_says_so() {
     );
 }
 
-/// Reference `_remote_servers_equivalent`: an entry that differs only in how
-/// its URL is spelled is the same server, so the options decide the outcome.
 #[test]
 fn an_existing_remote_entry_answers_by_what_the_options_say() {
     let keyring = SharedKeyring::default();
     let cases: [(&[&str], u8, &str); 3] = [
         (
-            // Identical, down to the OAuth block the reference defaults to.
             &["add", "remote", "--url", "https://mcp.example.com/sse"],
             0,
             "MCP server `remote` is already configured.",
         ),
         (
-            // The same endpoint, spelled with the default port, an upper-case
-            // host and a trailing slash, carrying different options.
             &[
                 "add",
                 "remote",
@@ -548,7 +497,6 @@ fn an_existing_remote_entry_answers_by_what_the_options_say() {
             "MCP server `remote` is already configured with different options",
         ),
         (
-            // A different kind of entry under a name already taken.
             &["add", "remote", "--transport", "stdio", "--command", "echo"],
             2,
             "MCP server name `remote` is already configured",
@@ -639,8 +587,6 @@ fn a_stdio_name_carrying_another_command_is_a_name_collision() {
     assert_eq!(user_configuration(&vibe_home), STDIO_SERVER);
 }
 
-/// The static scheme is stored where a reader looks for it: the headers on the
-/// entry, the carrier and its template beside the variable that fills them.
 #[test]
 fn a_static_remote_server_stores_its_carrier_and_its_headers() {
     let (_root, vibe_home, workspace) = home_with(NO_SERVER);
@@ -672,7 +618,6 @@ fn a_static_remote_server_stores_its_carrier_and_its_headers() {
     assert_eq!(outcome.stdout, "Added MCP server `notes`.\n");
     let written = user_configuration(&vibe_home);
     assert!(written.contains("transport = \"http\""), "{written}");
-    // The alias sets the destination `--api-key-env` sets.
     assert!(
         written.contains("api_key_env = \"NOTES_TOKEN\""),
         "{written}"
@@ -689,9 +634,6 @@ fn a_static_remote_server_stores_its_carrier_and_its_headers() {
     assert!(!written.contains("oauth"), "{written}");
 }
 
-/// Reference `_parse_add_args` and everything under it: every one of these
-/// refusals happens before the store is opened, so the bytes on disk are the
-/// proof that nothing was written.
 #[test]
 fn every_add_refusal_exits_two_and_leaves_the_configuration_alone() {
     let keyring = SharedKeyring::default();
@@ -849,8 +791,6 @@ fn every_add_refusal_exits_two_and_leaves_the_configuration_alone() {
         let outcome = drive(arguments, &vibe_home, &workspace, &keyring);
 
         assert_eq!(outcome.code, 2, "for {arguments:?}: {}", outcome.stdout);
-        // Every one of them leaves through the root parser, which is the
-        // funnel `parser.error` reaches from the sub-command.
         assert!(
             outcome.stderr.starts_with("usage: vibe mcp "),
             "for {arguments:?}: {}",
@@ -872,7 +812,6 @@ fn every_add_refusal_exits_two_and_leaves_the_configuration_alone() {
     }
 }
 
-/// A loopback host is the one address the reference reaches over plain HTTP.
 #[test]
 fn a_loopback_url_is_accepted_over_plain_http() {
     let (_root, vibe_home, workspace) = home_with(NO_SERVER);
@@ -899,8 +838,6 @@ fn a_loopback_url_is_accepted_over_plain_http() {
     );
 }
 
-/// A timeout the parser could read the shape of but not the value of is an
-/// argument failure, reported by the sub-command that declared it.
 #[test]
 fn a_non_numeric_timeout_leaves_through_the_argument_funnel() {
     let (_root, vibe_home, workspace) = home_with(STDIO_SERVER);
@@ -954,8 +891,6 @@ fn a_declared_timeout_reaches_the_entry_in_seconds() {
     assert!(written.contains("tool_timeout_sec = 90.0"), "{written}");
 }
 
-/// Reference `_add_mcp_server` with `--no-login`: the entry is stored and the
-/// user is told where the login lives, rather than being sent to a browser.
 #[test]
 fn an_oauth_add_that_declines_the_login_says_where_to_authenticate() {
     let (_root, vibe_home, workspace) = home_with(NO_SERVER);
@@ -987,8 +922,6 @@ fn an_oauth_add_that_declines_the_login_says_where_to_authenticate() {
     assert!(user_configuration(&vibe_home).contains("type = \"oauth\""));
 }
 
-/// Reference `add_mcp_server`: the entry is written, then reported, then the
-/// login runs. A login that never returns still leaves a configured server.
 #[test]
 fn an_oauth_add_persists_before_it_logs_in_and_narrates_the_url() {
     let (_root, vibe_home, workspace) = home_with(NO_SERVER);
@@ -1050,8 +983,6 @@ fn a_browser_that_will_not_open_is_reported_and_the_login_continues() {
         "Could not open the browser: this host has no browser launcher\n"
     );
     assert!(outcome.stdout.ends_with("OAuth login completed.\n"));
-    // The URL reached stdout before the browser was offered it, which is why
-    // a host with no launcher can still finish the login by hand.
     assert!(
         login.calls().contains(&"finish docs".to_owned()),
         "{:?}",
@@ -1059,8 +990,6 @@ fn a_browser_that_will_not_open_is_reported_and_the_login_continues() {
     );
 }
 
-/// Reference: the login is best-effort, so its failure names the session
-/// command that retries it and leaves the entry where it is.
 #[test]
 fn a_login_that_fails_keeps_the_entry_and_exits_one() {
     let (_root, vibe_home, workspace) = home_with(NO_SERVER);
@@ -1098,8 +1027,6 @@ fn a_login_that_fails_keeps_the_entry_and_exits_one() {
     );
 }
 
-/// A login that cannot even start is the same class of failure, and it too
-/// leaves the server configured.
 #[test]
 fn a_login_that_never_starts_still_leaves_the_server_configured() {
     let (_root, vibe_home, workspace) = home_with(NO_SERVER);

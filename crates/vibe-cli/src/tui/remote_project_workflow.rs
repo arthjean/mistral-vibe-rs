@@ -10,8 +10,6 @@ use super::{
     push_local_notice,
 };
 
-/// The failure code a Teleport run reports when the project its saved link
-/// named is gone; reference `_handle_teleport_failure` reopens the picker on it.
 const SAVED_PROJECT_STALE: &str = "saved_project_stale";
 
 #[derive(Debug, Clone)]
@@ -33,15 +31,11 @@ pub(in crate::tui) enum ProjectPendingOperation {
         unlink: bool,
     },
     TeleportResponse,
-    /// The answer to `vibeCode/teleport/start`; the run reports through
-    /// [`Self::TeleportEvent`] after it.
     TeleportStart,
     TeleportEvent {
         picker_id: String,
         prompt: Option<String>,
     },
-    /// Reference `recover_stale_link`, asked after a run failed because the
-    /// saved project is gone; `failure` is shown when nothing is recovered.
     Recover {
         picker_id: String,
         prompt: Option<String>,
@@ -49,9 +43,6 @@ pub(in crate::tui) enum ProjectPendingOperation {
     },
 }
 
-/// Reference `_vibe_code_project_command`: `/remote-project` opens the
-/// project picker and reads no arguments; what the picker offers is chosen in
-/// the picker.
 pub(super) fn open_project_picker(runtime: &mut InteractiveRuntime, state: &mut TuiState) {
     if let Err(message) = runtime.cloud.ensure_idle() {
         state.push_diagnostic(message);
@@ -69,7 +60,6 @@ pub(super) fn open_project_picker(runtime: &mut InteractiveRuntime, state: &mut 
     );
 }
 
-/// What a row of the open project picker asks of it.
 pub(super) fn handle_project_action(
     action: RemoteProjectAction,
     runtime: &mut InteractiveRuntime,
@@ -125,8 +115,6 @@ pub(super) fn handle_project_action(
     schedule_project_call(runtime, method, params, operation, state);
 }
 
-/// Reference `_handle_teleport_command`: `/teleport` teleports the session
-/// as it stands, and `&prompt` teleports it with `prompt` to run remotely.
 pub(super) fn handle_teleport_command(
     prompt: Option<&str>,
     runtime: &mut InteractiveRuntime,
@@ -150,9 +138,6 @@ pub(super) fn handle_teleport_push_response(
     );
 }
 
-/// Reference `_resolve_vibe_code_project_for_teleport`: the server gates the
-/// run and answers the project a saved link resolves, or a picker to choose
-/// one from.
 pub(super) fn start_teleport(
     prompt: Option<&str>,
     runtime: &mut InteractiveRuntime,
@@ -246,8 +231,6 @@ pub(in crate::tui) fn apply_pending_operation(
             runtime.remote_project_overlay = Some(overlay.clone());
             state.overlay = Some(overlay);
         }
-        // Reference `on_vibe_code_project_create_app_submitted`: a created
-        // project is then selected, which is what saves the link.
         ProjectPendingOperation::Create { requested_name } => {
             let Some(project_id) = value
                 .pointer("/project/projectId")
@@ -310,9 +293,6 @@ pub(in crate::tui) fn apply_pending_operation(
     }
 }
 
-/// One event of a running Teleport, delivered as it is published. A failure
-/// that names a stale saved project asks the picker to recover before it is
-/// shown, as reference `_handle_teleport_failure` does.
 fn apply_teleport_event(
     dispatch: &PublicDispatch,
     picker_id: String,
@@ -453,8 +433,6 @@ fn complete_project_selection(
     }
 }
 
-/// Reference `_teleport`: the start is answered first, then every event of
-/// the run arrives on its own as the server publishes it.
 fn begin_teleport(
     picker_id: String,
     project_id: String,
@@ -533,8 +511,6 @@ mod tests {
         }
     }
 
-    /// A project the saved link resolved starts the run without a picker, and
-    /// the run holds the workflow until an event ends it.
     #[tokio::test]
     async fn a_resolved_project_starts_the_run_and_a_terminal_event_ends_it() {
         let mut runtime = interactive_test_runtime("teleport-resolved");
@@ -566,9 +542,6 @@ mod tests {
         assert_eq!(runtime.cloud, CloudWorkflowState::Idle);
     }
 
-    /// Reference `_handle_teleport_failure`: a run that failed because the
-    /// saved project is gone asks the picker to recover before the failure is
-    /// shown, and a recovered picker reopens for the same prompt.
     #[tokio::test]
     async fn a_stale_saved_project_reopens_the_picker() {
         let mut runtime = interactive_test_runtime("teleport-stale");

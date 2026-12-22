@@ -1,9 +1,3 @@
-//! The interactive session runtime: the live service handle plus the mutable
-//! session intent the UI reads and writes.
-//!
-//! Interactive calls that must not block the frame loop are scheduled from here,
-//! and only one may be in flight at a time.
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -37,16 +31,7 @@ pub(super) struct RuntimeSkill {
 
 pub(super) struct InteractiveRuntime {
     pub(super) service: HeadlessService<LiveTurnDriver>,
-    /// This session's enrollment, held so the lookup it detached can be
-    /// cancelled before the session closes. Reference `AgentLoop` holds its
-    /// experiments task for the same reason.
     pub(super) experiments: Option<Arc<vibe_app_server::experiments::SessionExperiments>>,
-    /// The configuration service this process already runs on.
-    ///
-    /// `ConfigReadResponse` publishes a narrow view and declares no room for the
-    /// layers, targets and unregistered keys the settings screen renders, so the
-    /// screen reads the effective document from the same store the server writes
-    /// through rather than from a wire shape that does not carry it.
     pub(super) workspace: WorkspaceService,
     pub(super) session_id: String,
     pub(super) model: String,
@@ -59,21 +44,12 @@ pub(super) struct InteractiveRuntime {
     pub(super) context_tokens: u64,
     pub(super) context_window: u64,
     pub(super) auto_approve: bool,
-    /// Reference `experimental_enable_registry_skills`, which gates `/skills`.
-    /// Read at startup and after every configuration change, the moments the
-    /// reference calls `_refresh_command_registry`.
     pub(super) registry_skills_enabled: bool,
-    /// Reference `runtime.experimental_harness`: whether the session runs the
-    /// unified mode, as its `runtime/read` answered once it started. It gates
-    /// `/plugins`, `/reload-plugins` and `/todo`, and the startup notice.
     pub(super) experimental_harness: bool,
-    /// The open `/plugins` panel.
     pub(super) plugins_panel: Option<super::plugins::PluginsPanel>,
     pub(super) config_target: Option<interaction::ConfigLayerTarget>,
     pub(super) remote_project_overlay: Option<Overlay>,
     pub(super) remote_project_draft: Option<interaction::RemoteProjectDraft>,
-    /// Where a scheduled interactive call answers. Opened before the session
-    /// exists, so no code path has to cope with a runtime that cannot schedule.
     pub(super) ui_operation_sender: tokio::sync::mpsc::UnboundedSender<UiOperationCompletion>,
     pub(super) ui_operation_generation: u64,
     pub(super) active_ui_operation: Option<u64>,
@@ -81,29 +57,13 @@ pub(super) struct InteractiveRuntime {
     pub(super) shell: Option<ActiveShell>,
     pub(super) cloud: CloudWorkflowState,
     pub(super) pending_switch: Option<switching::SwitchRequest>,
-    /// Whether the session still owes a move onto the model its rollout may
-    /// route: set when it was built to wait on the lookup, taken once the
-    /// lookup settled, however fast that was.
     pub(super) awaiting_model: bool,
     pub(super) telemetry: Option<Arc<CliTelemetryObserver>>,
-    /// How long `session/new` took, which is one of the three durations
-    /// `vibe.startup` reports. Reference
-    /// `resources.runtime.session_init_duration_ms`.
     pub(super) session_init_duration_ms: Option<u64>,
     pub(super) voice: VoiceManager,
-    /// The read-aloud transport, resolved from the same published view the
-    /// transcription session is.
     pub(super) speech: SpeechManager,
-    /// The session the audio requests report, shared with their metadata
-    /// getters so a resume is reported from its first request.
     pub(super) audio_session_id: Arc<std::sync::Mutex<String>>,
-    /// The turn summary being generated, which a cancellation stops.
     pub(super) narration_summary: Option<tokio::task::AbortHandle>,
-    /// What [`InteractiveRuntime::report`] was handed, kept only under test.
-    ///
-    /// The production observer needs a transport and answers nothing, so a test
-    /// that has to prove which event a path raises reads this instead of the
-    /// wire.
     #[cfg(test)]
     pub(super) recorded: std::sync::Mutex<Vec<TelemetryRecord>>,
 }
@@ -112,22 +72,15 @@ pub(super) struct InteractiveRuntime {
 pub(super) enum UiOperation {
     Mcp(workflow::McpPendingOperation),
     RemoteProject(remote_project_workflow::ProjectPendingOperation),
-    /// A turn summary the narrator asked for, under its generation.
     NarrationSummary(u64),
 }
 
 pub(super) struct UiOperationCompletion {
-    /// The interactive slot the call held, or none for a call that ran beside
-    /// it (see [`schedule_ui_background`]).
     pub(super) generation: Option<u64>,
     pub(super) operation: UiOperation,
     pub(super) result: Result<PublicDispatch, String>,
 }
 
-/// The `ConfigView` a session publishes.
-///
-/// Every screen that renders a preference reads it here, so a caller never
-/// re-spells the request or the field the response wraps it in.
 pub(super) fn published_config_view(
     service: &mut HeadlessService<LiveTurnDriver>,
     session_id: &str,
@@ -162,17 +115,8 @@ pub(super) fn schedule_ui_call(
     true
 }
 
-/// How long a call run beside the interactive slot may take: past the five
-/// minutes the MCP login waits on the browser for.
 const BACKGROUND_CALL_LIMIT: Duration = Duration::from_secs(330);
 
-/// Runs `method` beside the interactive slot, for a call that waits on the
-/// operator for minutes and must not hold back every other interaction.
-///
-/// Each notification `progress` maps to an operation is delivered as it is
-/// published, carrying that one notification; the answer is delivered as
-/// `operation`. Neither goes through the generic notification rendering: the
-/// operations own what they carry.
 pub(super) fn schedule_ui_background(
     runtime: &mut InteractiveRuntime,
     method: &str,
@@ -228,8 +172,6 @@ where
     true
 }
 
-/// Whether the interactive slot, which one operation holds at a time, is
-/// free. The operator is told when it is not.
 fn ui_slot_is_free(runtime: &InteractiveRuntime, state: &mut TuiState) -> bool {
     if runtime.active_ui_operation.is_some() {
         state.push_diagnostic("An interactive operation is already in progress");
@@ -238,16 +180,12 @@ fn ui_slot_is_free(runtime: &InteractiveRuntime, state: &mut TuiState) -> bool {
     true
 }
 
-/// Claims the interactive slot under a new generation, which only the
-/// completion naming it releases.
 fn claim_ui_slot(runtime: &mut InteractiveRuntime) -> u64 {
     runtime.ui_operation_generation = runtime.ui_operation_generation.saturating_add(1);
     runtime.active_ui_operation = Some(runtime.ui_operation_generation);
     runtime.ui_operation_generation
 }
 
-/// Starts `method` on the current session, which `params` name unless they
-/// name another. The operator is told when the call cannot start.
 fn begin_session_call(
     runtime: &mut InteractiveRuntime,
     method: &str,
@@ -270,7 +208,6 @@ fn begin_session_call(
     }
 }
 
-/// What `pending` answers, unless `limit` passes first.
 async fn complete_within(
     pending: PendingPublicCall,
     limit: Duration,
@@ -281,8 +218,6 @@ async fn complete_within(
         .and_then(|result| result.map_err(|error| error.to_string()))
 }
 
-/// Delivers what `work` answers as the completion of `operation`, which the
-/// event loop applies through [`apply_ui_operation_completion`].
 fn deliver_completion(
     runtime: &InteractiveRuntime,
     generation: Option<u64>,
@@ -336,7 +271,6 @@ pub(super) fn apply_ui_operation_completion(
 }
 
 impl InteractiveRuntime {
-    /// The session's accounting, reference `runtime.stats`.
     pub(super) fn session_stats(&mut self) -> AgentStatsSnapshot {
         self.service
             .stats(&self.session_id)
@@ -344,18 +278,11 @@ impl InteractiveRuntime {
             .unwrap_or_default()
     }
 
-    /// The events this runtime was handed since the last call, oldest first.
-    ///
-    /// Draining is what lets one fixture walk a whole command registry and
-    /// assert each dispatch on its own.
     #[cfg(test)]
     pub(in crate::tui) fn take_reported(&self) -> Vec<TelemetryRecord> {
         std::mem::take(&mut *vibe_core::sync::lock(&self.recorded))
     }
 
-    /// Hands the session this runtime just adopted in place of `previous` to
-    /// the enrollment that follows it, which resolves its rollout and reports
-    /// it. Reference `_reset_session`, which `/clear` and a forking rewind run.
     pub(super) fn report_reset_session(&self, previous: &str) {
         if let Some(experiments) = self.experiments.as_ref() {
             vibe_core::telemetry::SessionReset::reset(
@@ -366,11 +293,6 @@ impl InteractiveRuntime {
         }
     }
 
-    /// Sends one telemetry record under this session.
-    ///
-    /// Telemetry is best effort on both sides, so a session that enabled none
-    /// and a delivery that failed are the same thing here: nothing is reported
-    /// to the operator, because a census failure is not news about their turn.
     pub(super) fn report(&self, record: &TelemetryRecord) {
         #[cfg(test)]
         vibe_core::sync::lock(&self.recorded).push(record.clone());
@@ -379,7 +301,6 @@ impl InteractiveRuntime {
         }
     }
 
-    /// The `ConfigView` this session publishes.
     pub(super) fn published_config(&mut self) -> Option<Value> {
         let session_id = self.session_id.clone();
         published_config_view(&mut self.service, &session_id)
@@ -421,7 +342,6 @@ impl Default for BannerMetrics {
     }
 }
 
-/// Reference `_command_context`: the gates the registry is filtered by.
 pub(super) fn command_context(runtime: Option<&InteractiveRuntime>) -> CommandContext {
     CommandContext::new(
         runtime.is_some_and(|runtime| runtime.registry_skills_enabled),
@@ -429,8 +349,6 @@ pub(super) fn command_context(runtime: Option<&InteractiveRuntime>) -> CommandCo
     )
 }
 
-/// Whether the session runs the unified mode, as `runtime/read` publishes it.
-/// A session whose runtime cannot be read is taken to run the legacy one.
 pub(super) fn published_experimental_harness(
     service: &mut HeadlessService<LiveTurnDriver>,
     session_id: &str,
@@ -447,8 +365,6 @@ pub(super) fn published_experimental_harness(
         .unwrap_or(false)
 }
 
-/// Reference `_refresh_command_registry` after a configuration change: the
-/// registry gate is re-read from the `ConfigView` the session now publishes.
 pub(super) fn registry_skills_enabled(config_view: &Value) -> bool {
     config_view
         .get("experimentalEnableRegistrySkills")
@@ -456,8 +372,6 @@ pub(super) fn registry_skills_enabled(config_view: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// A credential lookup that resolves nothing, so a test never reads the
-/// machine's environment or keyring.
 #[cfg(test)]
 pub(in crate::tui) fn no_credentials() -> vibe_voice::settings::CredentialLookup {
     Arc::new(|_: &str| None)
@@ -468,8 +382,6 @@ pub(in crate::tui) fn interactive_test_runtime(session_id: &str) -> InteractiveR
     interactive_test_runtime_with_server(session_id, vibe_app_server::server::AppServer::default())
 }
 
-/// A runtime wired to an in-process server. Tests that need a specific backend
-/// pass their own server rather than reaching into the runtime afterward.
 #[cfg(test)]
 pub(in crate::tui) fn interactive_test_runtime_with_server(
     session_id: &str,
@@ -478,11 +390,6 @@ pub(in crate::tui) fn interactive_test_runtime_with_server(
     interactive_test_runtime_with_trust(session_id, server, true)
 }
 
-/// The same runtime with the session's workspace trust chosen by the caller.
-///
-/// `config/*` is dispatched against the attached session's trust, so a test
-/// that needs a project write refused asks for an untrusted session rather than
-/// relying on a filesystem the write would fail on for another reason.
 #[cfg(test)]
 pub(in crate::tui) fn interactive_test_runtime_with_trust(
     session_id: &str,
@@ -568,8 +475,6 @@ pub(in crate::tui) fn interactive_test_runtime_with_trust(
         config_target: None,
         remote_project_overlay: None,
         remote_project_draft: None,
-        // A fixture that never observes a completion drops the receiver, which
-        // is what makes the send a no-op; one that does replaces the sender.
         ui_operation_sender: tokio::sync::mpsc::unbounded_channel().0,
         ui_operation_generation: 0,
         active_ui_operation: None,
@@ -671,10 +576,6 @@ mod tests {
         assert!(!rejected_work_ran.load(Ordering::SeqCst));
     }
 
-    /// Reference `_command_context`: the registry gate follows the
-    /// configuration, the backend gate follows the session's runtime, and
-    /// `/teleport` is offered whether or not Vibe Code is configured, as the
-    /// reference has offered it since v2.25.7.
     #[test]
     fn the_command_context_follows_the_registry_and_harness_gates_and_keeps_teleport_open() {
         use super::super::commands::CommandId;

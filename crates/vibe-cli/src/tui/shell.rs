@@ -1,8 +1,3 @@
-//! A command the operator runs with `!`: reference `ShellResource.run`, which
-//! hands it to `session/shellCommand` on either backend. The session runs it
-//! behind a `shell` entry, settles that entry, and hands the result to the
-//! model itself; the terminal draws the entry as the session publishes it.
-
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -16,17 +11,11 @@ const SHELL_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 pub(super) struct ActiveShell {
     operation_id: String,
-    /// The transcript entry the command's published entry is drawn as, once
-    /// the session published it.
     transcript_id: Option<String>,
     last_poll: Instant,
-    /// The `session/shellCommand` the command runs under, which answers once
-    /// the command settled and its result joined the conversation.
     request: tokio::task::JoinHandle<Result<PublicDispatch, ClientError>>,
 }
 
-/// Starts the command `input` names after its `!`, and answers whether the
-/// input was consumed.
 pub(super) fn start_shell(
     input: &str,
     runtime: &mut Option<InteractiveRuntime>,
@@ -72,8 +61,6 @@ pub(super) fn start_shell(
     true
 }
 
-/// Draws what the session published for the running command, and lets the
-/// command go once its request answered.
 pub(super) async fn finish_shell(runtime: Option<&mut InteractiveRuntime>, state: &mut TuiState) {
     let Some(runtime) = runtime else {
         return;
@@ -85,7 +72,6 @@ pub(super) async fn finish_shell(runtime: Option<&mut InteractiveRuntime>, state
         runtime.shell = Some(shell);
         return;
     }
-    // Read before the entry: a request that answered has settled it.
     let answered = shell.request.is_finished();
     if let Some(entry) = published_entry(runtime, &shell.operation_id) {
         draw_entry(state, &mut shell.transcript_id, entry);
@@ -102,7 +88,6 @@ pub(super) async fn finish_shell(runtime: Option<&mut InteractiveRuntime>, state
     }
 }
 
-/// Stops the running command. Its run answers once the interrupt settled it.
 pub(super) async fn interrupt_shell(runtime: &mut InteractiveRuntime, state: &mut TuiState) {
     let Some(shell) = runtime.shell.take() else {
         return;
@@ -125,8 +110,6 @@ pub(super) async fn interrupt_shell(runtime: &mut InteractiveRuntime, state: &mu
     retain_shell(&mut runtime.shell, state, shell);
 }
 
-/// The entry the session projects for the command `operation_id`, which
-/// belongs to no turn.
 fn published_entry(
     runtime: &mut InteractiveRuntime,
     operation_id: &str,
@@ -145,8 +128,6 @@ fn published_entry(
         })
 }
 
-/// Draws the command's published entry: appended the first time it is
-/// seen, replaced after that until it settled.
 pub(super) fn draw_entry(
     state: &mut TuiState,
     transcript_id: &mut Option<String>,

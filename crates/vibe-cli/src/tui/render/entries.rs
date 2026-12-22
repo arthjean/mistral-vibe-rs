@@ -1,9 +1,3 @@
-//! One transcript entry, projected to the lines the frame paints.
-//!
-//! [`super::transcript`] decides what an entry *means*; this module decides how
-//! that meaning is laid out. The split is what keeps the semantic projection
-//! free of ratatui and testable without a terminal.
-
 use std::collections::BTreeMap;
 
 use ratatui::style::{Modifier, Style};
@@ -18,8 +12,6 @@ use crate::tui::state::{EntryStatus, TranscriptEntry};
 use crate::tui::transcript::{self, Indicator};
 use crate::tui::transcript_view::RowAction;
 
-/// Renders one canonical entry into its reference semantic region. The caller
-/// owns the separation between regions, so these lines never open with a blank.
 pub(super) fn semantic_lines(
     entry: &TranscriptEntry,
     width: u16,
@@ -67,7 +59,6 @@ pub(super) fn semantic_lines(
             prefixed_lines(&message, "  ⎔ ", width, theme.muted(), theme, entry)
         }
         transcript::Region::Hook { icon, line } => {
-            // Reference `.hook-severity-*`: the icon takes the severity's color.
             let icon_style = match icon {
                 "✓" => theme.success(),
                 "✗" => theme.error(),
@@ -134,19 +125,11 @@ fn body_lines(text: &str, prefix: &str, width: u16, style: Style) -> Vec<Line<'s
         .collect()
 }
 
-/// How the tool presentation folds and animates for one frame.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Folding<'a> {
-    /// Whether each section, group and reasoning block is folded. Reference
-    /// widgets each hold their own state, so one missing here is still folded,
-    /// as every reference section starts.
     pub(super) folds: &'a BTreeMap<String, bool>,
-    /// The animation tick a running indicator reads its frame from.
     pub(super) frame: u64,
-    /// What each running effect last appended to its output.
     pub(super) streams: &'a BTreeMap<String, String>,
-    /// What each todo result changed, on a backend that pins the list
-    /// (reference `todo_deltas`); `None` prints the full list instead.
     pub(super) todo_deltas: Option<&'a BTreeMap<String, String>>,
 }
 
@@ -156,9 +139,6 @@ impl Folding<'_> {
     }
 }
 
-/// The fold keys a block paints, each with the state a new widget starts in.
-/// Reference `ToolResultMessage` sections and `ToolGroup` start folded;
-/// `ReasoningMessage` starts as `Ctrl+O` last left the tools.
 pub(super) fn fold_keys(block: &[&TranscriptEntry], tools_collapsed: bool) -> Vec<(String, bool)> {
     let mut keys = Vec::new();
     if let [first, ..] = block
@@ -181,8 +161,6 @@ pub(super) fn fold_keys(block: &[&TranscriptEntry], tools_collapsed: bool) -> Ve
     keys
 }
 
-/// Whether `Ctrl+O` sets the fold `key` names. Reference `action_toggle_tool`
-/// reaches every `CollapsibleSection` and `ToolGroup`, and no reasoning.
 #[must_use]
 pub(in crate::tui) fn follows_tool_toggle(key: &str) -> bool {
     !key.starts_with(REASONING_PREFIX)
@@ -198,8 +176,6 @@ fn error_key(entry: &TranscriptEntry) -> String {
     format!("{}:error", entry.id)
 }
 
-/// Lines painted for one block of the transcript, with what activating each
-/// row does, counted from the block's first line.
 #[derive(Debug, Default)]
 pub(super) struct Painted {
     pub(super) lines: Vec<Line<'static>>,
@@ -215,10 +191,7 @@ impl Painted {
     }
 }
 
-/// The key a tool group folds under: the entry it opens with.
 #[must_use]
-/// A group is named after its first call or reasoning: a hook line placed
-/// ahead of the call it guards joins the group without renaming it.
 pub(super) fn group_key(block: &[&TranscriptEntry]) -> String {
     let named = block
         .iter()
@@ -227,14 +200,10 @@ pub(super) fn group_key(block: &[&TranscriptEntry]) -> String {
     format!("group:{}", named.map_or("", |entry| entry.id.as_str()))
 }
 
-/// Reference `PulseSpinner`, which every running status indicator animates
-/// with: six filled frames, then four hollow ones.
 fn pulse_frame(frame: u64) -> &'static str {
     if frame % 10 < 6 { "■" } else { "□" }
 }
 
-/// Reference `ExpandingBorder`: every row but the last carries `⎢`, and the
-/// last closes the border with `⎣`, both in the muted color.
 fn bordered(painted: Painted, theme: ResolvedTheme) -> Painted {
     let last = painted.lines.len().saturating_sub(1);
     let lines = painted
@@ -258,11 +227,8 @@ fn bordered(painted: Painted, theme: ResolvedTheme) -> Painted {
     Painted { lines, actions }
 }
 
-/// Columns the `  ⎢ ` border takes before the content it carries.
 const BORDER_WIDTH: usize = 4;
 
-/// Reference `ToolGroup`: consecutive tool calls, their results and the
-/// reasoning between them fold under one summary line naming what was done.
 pub(super) fn tool_group(
     members: &[&TranscriptEntry],
     running: bool,
@@ -284,8 +250,6 @@ pub(super) fn tool_group(
                 if !kinds.contains(&effect.kind) {
                     kinds.push(effect.kind);
                 }
-                // Reference `ToolGroup.settle_indicator`: the last call to
-                // settle names the outcome the group settles with.
                 if effect.indicator != Indicator::Running {
                     settled = effect.indicator;
                 }
@@ -322,9 +286,6 @@ pub(super) fn tool_group(
     for (index, member) in members.iter().enumerate() {
         let member_painted = match transcript::region(member) {
             transcript::Region::Effect(effect) => {
-                // Reference `_resolve_pending_errors`: a failure a later
-                // success recovered from stays muted, and one nothing recovered
-                // from turns red once the group closes.
                 let recovered = members[index + 1..].iter().any(|later| {
                     matches!(
                         transcript::region(later),
@@ -363,8 +324,6 @@ pub(super) fn tool_group(
     painted
 }
 
-/// Reference `ToolGroupHeader.get_content`: one label per kind in the order
-/// the kinds arrived, then the reasoning, joined and capitalized.
 pub(in crate::tui) fn group_label(
     kinds: &[transcript::EffectKind],
     reasoning: bool,
@@ -380,7 +339,6 @@ pub(in crate::tui) fn group_label(
     capitalized(&labels.join(", "))
 }
 
-/// Reference `_TOOL_CATEGORY_LABELS` and `_TOOL_CATEGORY_RUNNING_LABELS`.
 fn category_label(kind: transcript::EffectKind, running: bool) -> &'static str {
     use transcript::EffectKind as Kind;
     match (kind, running) {
@@ -413,7 +371,6 @@ fn category_label(kind: transcript::EffectKind, running: bool) -> &'static str {
     }
 }
 
-/// Python `str.capitalize`: the first character upper, every other lower.
 fn capitalized(text: &str) -> String {
     let mut characters = text.chars();
     characters.next().map_or_else(String::new, |first| {
@@ -433,13 +390,6 @@ fn indicator_style(indicator: Indicator, theme: ResolvedTheme) -> Style {
     }
 }
 
-/// Reference `ToolCallMessage` and `ToolResultMessage`: the call's status
-/// header, its streamed line while it runs, and once it settles either a
-/// header that folds its result (`HeaderCollapsibleSection`) or, for the
-/// results that always open, the call header above the bordered result.
-///
-/// `escalated` says whether a failure reads red, which the reference decides
-/// only once the group it belongs to has closed without recovering.
 pub(super) fn effect_block(
     entry: &TranscriptEntry,
     effect: &transcript::EffectRegion,
@@ -461,14 +411,10 @@ pub(super) fn effect_block(
     } else if !effect.collapsed_by_default {
         Span::styled("⏵ ", settled_style)
     } else if !has_body {
-        // Reference `HeaderCollapsibleSection(collapsible=False)`: nothing to
-        // unfold, so a muted marker holds the disclosure slot.
         Span::styled("▪ ", theme.muted())
     } else {
         Span::styled(if collapsed { "⏵ " } else { "⏷ " }, settled_style)
     };
-    // A running call that will fold reads dimmed, as `running.collapsible-result`
-    // styles it.
     let dimmed = running && effect.collapsed_by_default;
     let mut header = vec![glyph];
     if !effect.verb.is_empty() {
@@ -489,8 +435,6 @@ pub(super) fn effect_block(
         ),
         if dimmed { theme.muted() } else { theme.base() },
     ));
-    // Reference `_header_suffix`: a todo result's change rides in its header,
-    // which stays readable while the result is folded.
     let delta = folding
         .todo_deltas
         .and_then(|deltas| deltas.get(&entry.id))
@@ -512,8 +456,6 @@ pub(super) fn effect_block(
             .actions
             .push((0, RowAction::Toggle(entry.id.clone())));
     }
-    // Reference `set_stream_message`: what the last update appended, under
-    // the call and only while it runs.
     if let Some(appended) = folding.streams.get(&entry.id).filter(|_| running) {
         let stream = format!("→ {}", appended.trim_end_matches('\n'));
         for line in wrapped_terminal_lines(&stream, max_width.saturating_sub(4).max(1)) {
@@ -530,8 +472,6 @@ pub(super) fn effect_block(
     let mut body = Painted::default();
     push_body_lines(&mut body, &effect.printed, body_width, theme);
     if effect.failed && !effect.collapsed_by_default {
-        // Reference `_render_result_expanded`: the error of a result that
-        // always opens folds behind its line count, under what it printed.
         let key = error_key(entry);
         if folding.collapsed(&key) {
             body.actions
@@ -572,7 +512,6 @@ pub(super) fn effect_block(
     painted
 }
 
-/// Reference `lines_label`.
 fn lines_label(count: usize) -> String {
     format!("{count} {}", if count == 1 { "line" } else { "lines" })
 }
@@ -612,9 +551,6 @@ fn push_body_lines(
     }
 }
 
-/// Reference `ReasoningMessage`: a pulsing "Thinking" while the model
-/// reasons, then "Thought" behind a triangle that unfolds the reasoning.
-/// `Ctrl+O` never reaches it; a click does.
 fn reasoning_block(
     entry: &TranscriptEntry,
     folding: Folding<'_>,
@@ -703,10 +639,6 @@ fn user_message_lines(
     prompt_message_lines(entry, width, theme, prompt, content)
 }
 
-/// One prompted message: the operator's own line under `>`, or the command line
-/// a submission ran under `/`, which is the prompt character reference
-/// `SlashCommandMessage` overrides `UserMessage` with. The slash form draws no
-/// separator, matching that widget's `SHOW_SEPARATOR = False`.
 fn prompt_message_lines(
     entry: &TranscriptEntry,
     width: u16,
@@ -757,9 +689,6 @@ fn prompt_message_lines(
     lines
 }
 
-/// A command's own Markdown, rendered the way an assistant message is and
-/// carried by the left border reference `UserCommandMessage` draws around it,
-/// so a scrolled-back transcript still says the document came from a command.
 fn document_lines(message: &str, width: u16, theme: ResolvedTheme) -> Vec<Line<'static>> {
     markdown_lines(message, usize::from(width.saturating_sub(1)), theme)
         .into_iter()
@@ -790,8 +719,6 @@ fn append_terminal_status(
     entry: &TranscriptEntry,
     theme: ResolvedTheme,
 ) {
-    // An effect carries its failure inside its own region; every other entry
-    // settles under a bare label, which is all the canonical entry publishes.
     let status = match entry.status {
         EntryStatus::Failed | EntryStatus::Cancelled | EntryStatus::Skipped => entry.status.label(),
         EntryStatus::Pending

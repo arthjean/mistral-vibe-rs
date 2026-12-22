@@ -1,7 +1,3 @@
-//! US-009: `vibe -p` answers through the provider `config.toml` declares, in
-//! every output format, from every prompt source, and through a tool loop on
-//! both harnesses.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -55,7 +51,6 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// The assistant text of a `--output json` history or a streaming entry.
 fn entry_text(entry: &Value) -> String {
     entry
         .get("content")
@@ -104,7 +99,6 @@ fn golden(ctx: &mut Ctx, format: &str) -> Outcome {
     check_single_turn(&world)
 }
 
-/// Exactly one turn request, naming the configured model.
 fn check_single_turn(world: &World) -> Outcome {
     let requests = chat_count(world, 1)?;
     let model = requests[0].body.get("model").and_then(Value::as_str);
@@ -132,7 +126,6 @@ fn mistral_key(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// Runs `vibe` with `arguments`, writes `stdin`, and closes it.
 fn with_stdin(world: &World, arguments: &[&str], stdin: &str) -> Outcome<vibe_e2e::Output> {
     let mut child = world
         .command("vibe")?
@@ -182,8 +175,6 @@ fn positional_after_prompt(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// A bare `-p` reads its prompt from stdin, here the null device, and leaves
-/// the positional unused.
 fn positional_with_bare_flag(ctx: &mut Ctx) -> Outcome {
     let world = ctx.world()?;
     world.platform().reply(Reply::text(ANSWER));
@@ -214,8 +205,6 @@ fn large_prompt(ctx: &mut Ctx) -> Outcome {
 
 fn tool_loop(ctx: &mut Ctx, legacy: bool) -> Outcome {
     let world = ctx.world()?;
-    // The legacy file tools take an absolute `file_path`, the Unified Harness
-    // ones a `path` relative to the work tree.
     let file = world.work().join("loop.txt");
     let (write, read) = if legacy {
         let path = file.to_string_lossy().into_owned();

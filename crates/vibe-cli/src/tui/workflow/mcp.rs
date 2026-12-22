@@ -42,17 +42,12 @@ pub(in crate::tui) enum McpEffect {
     CopyUrl {
         url: String,
     },
-    /// Reference `_toggle_url`: the panel prints the URL, or stops printing it.
     ToggleUrl {
         action: AuthAction,
     },
-    /// Reference `MCPApp.action_refresh`: re-read every source and keep the
-    /// view that was open.
     RefreshAll {
         detail: Option<IntegrationTarget>,
     },
-    /// Reference `ConnectorAuthApp.action_refresh`: ask whether the connector
-    /// signed in.
     CheckConnector {
         source: String,
     },
@@ -64,8 +59,6 @@ pub(in crate::tui) enum McpPendingOperation {
         filter: Option<String>,
         detail: Option<IntegrationTarget>,
     },
-    /// The sources `mcp/read` published, waiting on the connector catalog
-    /// whose rows replace their connectors.
     ReadConnectorCatalog {
         sources: Vec<McpSource>,
         filter: Option<String>,
@@ -89,32 +82,22 @@ pub(in crate::tui) enum McpPendingOperation {
     },
     CopyUrl,
     OpenUrl,
-    /// A server login published the URL that authorizes it.
     LoginUrl {
         source: String,
         origin: McpLoginOrigin,
     },
-    /// A server login answered: the browser came back, or the login failed.
     LoginFinished {
         source: String,
         origin: McpLoginOrigin,
     },
 }
 
-/// Who started a server login, which decides where its URL is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::tui) enum McpLoginOrigin {
-    /// `/mcp login` or `/mcp add`: the URL goes to the transcript and the
-    /// browser, reference `_mcp_login`.
     Command,
-    /// The integrations overlay: the URL goes to the authentication overlay,
-    /// reference `MCPOAuthApp`.
     Overlay { enable_on_complete: bool },
 }
 
-/// Runs a server login beside the interactive slot, reference
-/// `MCPResource.login`: the call blocks until the browser comes back, and the
-/// URL it publishes on the way reaches the operator as it is published.
 pub(in crate::tui) fn schedule_mcp_login(
     runtime: &mut InteractiveRuntime,
     source: String,
@@ -128,8 +111,6 @@ pub(in crate::tui) fn schedule_mcp_login(
         "mcp_catalog/login",
         json!({"name": source}),
         move |notification| {
-            // The catalog publishes `mcp/authUrl` beside the canonical name;
-            // reference `consume_notification` reads only the canonical one.
             (notification.method == "mcp_catalog/authUrl"
                 && notification.params.get("name").and_then(Value::as_str) == Some(&name))
             .then(|| {
@@ -159,9 +140,6 @@ impl UrlOpenerPort for SystemUrlOpener {
 }
 
 #[must_use]
-/// What one row or key of the authentication panel does, or `None` when the
-/// reference does nothing: `r` while a server login is still waiting on the
-/// browser (`MCPOAuthApp.action_refresh` ignores it then).
 pub(in crate::tui) fn reduce_auth_action(action: &AuthAction) -> Option<McpEffect> {
     match action.action {
         AuthActionKind::Open => Some(McpEffect::OpenUrl {
@@ -177,7 +155,6 @@ pub(in crate::tui) fn reduce_auth_action(action: &AuthAction) -> Option<McpEffec
             IntegrationKind::Connector => Some(McpEffect::CheckConnector {
                 source: action.source.clone(),
             }),
-            // A failed login left no URL, and `r` retries it.
             IntegrationKind::McpServer if action.url.is_empty() => Some(McpEffect::BeginAuth {
                 kind: action.kind,
                 source: action.source.clone(),
@@ -185,13 +162,10 @@ pub(in crate::tui) fn reduce_auth_action(action: &AuthAction) -> Option<McpEffec
             }),
             IntegrationKind::McpServer => None,
         },
-        // Reference `MCPOAuthClosed(refreshed=False)` and its connector twin:
-        // the browser opens again.
         AuthActionKind::Close => Some(McpEffect::Show { filter: None }),
     }
 }
 
-/// The panel's own context, which every row of it carries.
 pub(in crate::tui) fn auth_panel_context(state: &TuiState) -> Option<AuthAction> {
     let overlay = state.overlay.as_ref()?;
     if overlay.kind != OverlayKind::McpAuth {
@@ -250,8 +224,6 @@ pub(in crate::tui) fn execute_mcp_effect(
             detail,
             enabled,
         } => {
-            // Reference `MCPResource.toggle`: a connector is toggled through
-            // its catalog, a server through the MCP catalog.
             let (method, params) = match target.kind {
                 IntegrationKind::Connector => (
                     "connector_catalog/toggle",
@@ -311,8 +283,6 @@ pub(in crate::tui) fn execute_mcp_effect(
             state.overlay = Some(overlay);
         }
         McpEffect::RefreshAll { detail } => {
-            // The MCP catalog refreshes the whole session, reference
-            // `MCPRefreshParams`, which names no server.
             schedule_ui_call(
                 runtime,
                 "mcp/refresh",
@@ -333,11 +303,6 @@ pub(in crate::tui) fn execute_mcp_effect(
     }
 }
 
-/// Reads every integration in one call.
-///
-/// `MCPState` carries the servers and the connectors in one list, so the two
-/// reads this used to chain are one, and the split back into the two families a
-/// picker renders happens here rather than on the wire.
 fn schedule_read_integrations(
     runtime: &mut InteractiveRuntime,
     filter: Option<String>,
@@ -353,7 +318,6 @@ fn schedule_read_integrations(
     );
 }
 
-/// Opens the browser on `sources`, or on the detail of `detail`.
 fn show_integrations(
     sources: &[McpSource],
     filter: Option<String>,
@@ -388,8 +352,6 @@ pub(in crate::tui) fn apply_pending_operation(
     let dispatch = match result {
         Ok(dispatch) => dispatch,
         Err(error) => {
-            // Reference `MCPResource.read`: a connector catalog that cannot be
-            // read keeps the connectors `mcp/read` published.
             if let McpPendingOperation::ReadConnectorCatalog {
                 sources,
                 filter,
@@ -399,8 +361,6 @@ pub(in crate::tui) fn apply_pending_operation(
                 show_integrations(&sources, filter, detail, state);
                 return;
             }
-            // Reference `MCPOAuthApp._on_login_failed`: the panel stays, says
-            // so, and `r` retries.
             if let McpPendingOperation::LoginFinished {
                 source,
                 origin: McpLoginOrigin::Overlay { enable_on_complete },
@@ -432,8 +392,6 @@ pub(in crate::tui) fn apply_pending_operation(
                         state,
                         format!("Open this URL in your browser:\n\n  {url}"),
                     );
-                    // Reference `webbrowser.open` is fire and forget: a
-                    // browser that will not open leaves the URL printed above.
                     tokio::spawn(async move {
                         drop(open_auth_url(url).await);
                     });
@@ -455,8 +413,6 @@ pub(in crate::tui) fn apply_pending_operation(
                 McpLoginOrigin::Command => {
                     push_local_document(state, mcp_authenticated(&source));
                 }
-                // Reference `MCPOAuthClosed(refreshed=True)`: the browser
-                // refreshes and opens on the server that signed in.
                 McpLoginOrigin::Overlay { enable_on_complete } => {
                     let target = IntegrationTarget {
                         kind: IntegrationKind::McpServer,
@@ -519,7 +475,6 @@ pub(in crate::tui) fn apply_pending_operation(
             source,
             enable_on_complete,
         } => {
-            // Only a connector sign-in comes here, and it answers with the URL.
             match value
                 .get("url")
                 .and_then(Value::as_str)
@@ -534,7 +489,6 @@ pub(in crate::tui) fn apply_pending_operation(
                         false,
                     ));
                 }
-                // Reference `_on_auth_url_fetched` without a URL.
                 None => {
                     state.overlay = Some(Overlay::new(
                         OverlayKind::McpAuth,
@@ -553,8 +507,6 @@ pub(in crate::tui) fn apply_pending_operation(
             schedule_read_integrations(runtime, None, detail, state);
         }
         McpPendingOperation::CheckConnector { source } => {
-            // The refresh answers with the runtime it produced, so the
-            // connector's new state is read off the published source list.
             let sources = match McpSource::published(value.get("runtime").unwrap_or(&Value::Null)) {
                 Ok(sources) => sources,
                 Err(error) => {
@@ -568,8 +520,6 @@ pub(in crate::tui) fn apply_pending_operation(
                     && candidate.status == McpSourceStatus::Connected
             });
             if connected {
-                // Reference `ConnectorAuthClosed(refreshed=True)`: the browser
-                // opens on the connector that signed in.
                 let target = IntegrationTarget {
                     kind: IntegrationKind::Connector,
                     source,
@@ -592,10 +542,7 @@ pub(in crate::tui) fn apply_pending_operation(
         McpPendingOperation::SetEnabled { target, detail } => {
             schedule_read_integrations(runtime, None, detail.then_some(target), state);
         }
-        // Answered before the dispatch is read as a runtime.
         McpPendingOperation::LoginUrl { .. } | McpPendingOperation::LoginFinished { .. } => {}
-        // Reference `copy_text_to_clipboard(success_message=...)` and the
-        // panel's "Opened in browser." status.
         McpPendingOperation::CopyUrl => state.push_diagnostic("Auth URL copied to clipboard"),
         McpPendingOperation::OpenUrl => state.push_diagnostic("Opened in browser."),
     }
@@ -615,17 +562,10 @@ fn execute_refresh_all(
     );
 }
 
-/// Whether a published sign-in URL may be handed to the system opener.
-///
-/// The reference passes whatever the server returned to `webbrowser.open`;
-/// this port shows it the same way but opens only a web page, so a server
-/// cannot make the terminal launch a `file:` or custom-scheme handler.
 pub(in crate::tui) fn openable_auth_url(value: &str) -> bool {
     vibe_core::auth::openable_browser_url(value)
 }
 
-/// Opens an authentication URL through the shared launcher table, waiting on
-/// each candidate so one that exits in failure hands over to the next.
 pub(super) async fn open_auth_url(url: String) -> Result<(), String> {
     if !openable_auth_url(&url) {
         return Err("Only an http or https authentication URL can be opened".to_owned());
@@ -643,8 +583,6 @@ pub(super) async fn open_auth_url(url: String) -> Result<(), String> {
     Err("Authentication URL could not be opened".to_owned())
 }
 
-/// Reference `MCPApp` binding `r`: refresh every source and stay on the view
-/// that was open, the list or one source's detail.
 pub(super) fn refresh_mcp_view(state: &TuiState) -> Option<McpEffect> {
     let overlay = state.overlay.as_ref()?;
     let detail = (overlay.kind == OverlayKind::McpDetail)
@@ -666,9 +604,6 @@ pub(super) fn set_selected_mcp(state: &mut TuiState, enabled: bool) -> Option<Mc
     if detail && target.tool.is_none() {
         return None;
     }
-    // Reference `MCPApp._reject_plugin_toggle`, for the server row and its
-    // tool rows alike: no `[[mcp_servers]]` entry backs a plugin server, so
-    // there is nothing to write.
     if let Some(plugin) = &target.plugin_name {
         state.push_diagnostic(format!(
             "{} belongs to the {plugin} plugin, so it cannot be toggled from here.",
@@ -699,8 +634,6 @@ mod tests {
     use crate::tui::pickers::{McpSource, mcp_overlay};
     use crate::tui::state::TuiState;
 
-    /// Reference `MCPApp._reject_plugin_toggle`: a plugin's server is never
-    /// sent to the catalog, and the operator is told why.
     #[test]
     fn a_plugin_server_is_not_toggled() {
         let sources = McpSource::published(&serde_json::json!({"mcp": {"sources": [
@@ -754,8 +687,6 @@ mod tests {
                 source: "drive".to_owned(),
             })
         );
-        // A server login still waiting on the browser ignores `r`; a failed
-        // one, which left no URL, starts again.
         let waiting = AuthAction {
             kind: IntegrationKind::McpServer,
             ..refresh

@@ -1,10 +1,3 @@
-//! The TUI driven through a real pseudo-terminal.
-//!
-//! The file compiles to no test on Windows: it opens its terminal with
-//! `nix::pty::openpty` and installs `#!/bin/sh` editor and shell fixtures made
-//! executable by mode bits, none of which exist there. The Windows console path
-//! is a ConPTY, owned by US-017 of `tasks/prd-windows-native-support.md`.
-
 #![cfg(unix)]
 #![allow(
     clippy::expect_used,
@@ -29,24 +22,15 @@ fn interactive_tui_edits_input_and_restores_the_terminal_after_exit() {
     let baseline_termios = tui.initial_termios().clone();
     tui.wait_for(b"\x1b[?1049h", STEP);
     tui.write(b"/help\r");
-    // The help is a Markdown message in the transcript, not a modal, so the
-    // proof is a line of the document itself being painted. The command section
-    // is last and this line sits four commands from its end, so a 30-row
-    // terminal shows it.
     tui.wait_for_visible("Uninstall the Lean 4 agent", STEP);
     std::thread::sleep(Duration::from_millis(150));
     tui.write(b"!pwd\r");
-    // A `!` command shows as a call whose output follows it, in the same frame
-    // or a later one.
     let workspace_path = workspace.to_string_lossy().into_owned();
     if !visible_text(&tui.wait_for_visible("Ran pwd", STEP)).contains(&workspace_path) {
         tui.wait_for_visible(&workspace_path, STEP);
     }
     tui.write(b"/exitt\x7f\r");
     let deadline = Instant::now() + STEP;
-    // The shell output streams into the transcript before the shell is
-    // reaped, so a submission racing the final poll is rejected as busy and
-    // restored into the composer as a draft; a later Enter resubmits it.
     let mut resubmit_at = Instant::now() + Duration::from_millis(500);
     let status = loop {
         if let Some(status) = tui.try_wait() {
@@ -112,33 +96,10 @@ fn interactive_tui_edits_input_and_restores_the_terminal_after_exit() {
     }
 }
 
-/// Every line of the help's shortcut section, performed in the running client.
-///
-/// `help_tests::every_advertised_key_routes_to_the_chord_its_line_names` proves
-/// each advertised key resolves to the chord its line names. This proves the
-/// other half: that the chord does what the line claims, in the binary an
-/// operator runs rather than in a context a test assembles. A shortcut line is a
-/// statement about this program only while both halves hold.
-///
-/// One session serves all eight, since a spawn costs more than a keystroke and
-/// every step asserts on something the screen did not already carry. Assertions
-/// read what appeared, never what left: a frame carries only the cells it
-/// changed, so a phrase that scrolled away is still on the replayed screen.
-/// `Shift+Enter` is the one advertised key no assertion below presses, because a
-/// terminal reports it as a plain `Enter` unless it speaks the Kitty protocol,
-/// which leaves `Ctrl+J` to stand for that line here.
-///
-/// The escape line names two actions and gets two assertions, one for each: the
-/// overlay it dismisses, and the running operation it stops. The operation is a
-/// manual shell command rather than a model turn, since no model answers in a
-/// hermetic harness, and it is the same `escape` branch either way: the client
-/// itself offers the key for both while something is running.
 #[test]
 fn every_advertised_shortcut_performs_its_action_in_the_running_tui() {
     let (temporary, workspace, home) = tui_workspace();
-    // The rewind line needs a message to rewind to.
     seed_session(&home, &workspace, "shortcut-session", "seeded prompt", 10);
-    // The external-editor line needs an editor that answers.
     let editor = temporary.path().join("editor.sh");
     std::fs::write(
         &editor,
@@ -147,9 +108,6 @@ fn every_advertised_shortcut_performs_its_action_in_the_running_tui() {
     .expect("editor script");
     std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755))
         .expect("editor is executable");
-    // The stop half of the escape line needs an operation that keeps running
-    // until it is stopped. `tail` is on the allowlist the manual shell reads, so
-    // the command runs unattended, and `-f` is what makes it wait.
     std::fs::write(workspace.join("log.txt"), "a logged line\n").expect("log file");
     let mut process = PtyProcess::spawn_with_environment(
         &workspace,
@@ -165,16 +123,9 @@ fn every_advertised_shortcut_performs_its_action_in_the_running_tui() {
     );
     process.wait_for_visible("seeded prompt", STEP);
 
-    // `Enter` sends the prompt: a picker opens only because the line submitted.
     process.write(b"/theme\r");
     process.wait_for_visible("Select Theme", STEP);
 
-    // `Escape` dismisses the overlay, and the composer taking text again is the
-    // proof. The pause is not politeness: an escape byte immediately followed by
-    // a letter is how a terminal reports `Alt`, so the two have to arrive as
-    // separate reads to stay two presses. The column is what tells the composer
-    // apart from the picker's own filter, which would have shown the same word
-    // further right had the overlay stayed up.
     process.write(b"\x1b");
     std::thread::sleep(Duration::from_millis(150));
     process.write(b"zeta");
@@ -184,16 +135,10 @@ fn every_advertised_shortcut_performs_its_action_in_the_running_tui() {
         "Escape left the overlay holding the keyboard: {dismissed}"
     );
 
-    // `Ctrl+C` clears a non-empty prompt first and only offers to quit once the
-    // prompt is empty, so the confirmation arriving on the second press is what
-    // proves the first press cleared the composer.
     process.write(b"\x03");
     process.write(b"\x03");
     process.wait_for_visible("Press Ctrl+C again to quit", STEP);
 
-    // `Ctrl+J` starts a new line rather than submitting. The column is the
-    // assertion: the composer indents a continuation to the third cell, where a
-    // key that had done nothing would leave `beta` appended to `alpha` instead.
     process.write(b"alpha");
     process.write(b"\x0a");
     process.write(b"beta");
@@ -204,40 +149,27 @@ fn every_advertised_shortcut_performs_its_action_in_the_running_tui() {
     );
     process.write(b"\x03");
 
-    // `Ctrl+O` folds and unfolds tool output without a word, as reference
-    // `action_toggle_tool` does; the chord below still being served is what
-    // proves the two presses were consumed rather than wedging the loop.
     process.write(b"\x0f");
     process.write(b"\x0f");
 
-    // `Shift+Tab` switches to the next agent, which a terminal sends as
-    // `BackTab`.
     process.write(b"\x1b[Z");
     process.wait_for_visible("Switched to agent", STEP);
 
-    // `Esc Esc` on an empty prompt rewinds. The two presses travel separately
-    // because a terminal sending them in one packet is reporting one
-    // escape-prefixed key, not two presses.
     process.write(b"\x1b");
     std::thread::sleep(Duration::from_millis(150));
     process.write(b"\x1b");
     process.wait_for_visible("Edit an earlier message", STEP);
     process.write(b"q");
 
-    // `Ctrl+G` hands the prompt to the external editor and keeps what came back.
     process.write(b"\x07");
     process.wait_for_visible("edited by the external editor", STEP);
 
-    // `Escape` also stops what is running, which is the other half of its line.
-    // The command prints its file and then waits, so its own output is what says
-    // the operation is under way; the key is pressed only once it is.
     process.write(b"\x03");
     process.write(b"!tail -f log.txt\r");
     process.wait_for_visible("a logged line", STEP);
     process.write(b"\x1b");
     process.wait_for_visible("Command interrupted", STEP);
 
-    // `Ctrl+D` quits, once the prompt the editor filled is out of its way.
     process.write(b"\x04");
     process.wait_for_visible("Press Ctrl+D again to quit", STEP);
     process.write(b"\x04");
@@ -245,10 +177,6 @@ fn every_advertised_shortcut_performs_its_action_in_the_running_tui() {
     assert!(status.success(), "Ctrl+D did not quit cleanly: {status}");
 }
 
-/// US-233: a submitted command line is echoed into the running transcript,
-/// under the `/` prompt reference `SlashCommandMessage` paints it with, before
-/// the command's own output. `/copy` is the cheapest command that both echoes
-/// and answers without a session behind it.
 #[test]
 fn a_submitted_command_line_is_echoed_in_the_running_tui() {
     let (_temporary, workspace, home) = tui_workspace();
@@ -283,10 +211,6 @@ fn a_submitted_command_line_is_echoed_in_the_running_tui() {
     assert!(status.success(), "the TUI did not quit cleanly: {status}");
 }
 
-/// US-026: a bracketed paste reaches the composer whole off Windows, where the
-/// key-burst reader of US-019 stays disabled. The external editor receives the
-/// prompt as it stands, so the copy it writes is the composer's exact text, and
-/// a line break that had submitted would have left it holding the last line.
 #[test]
 fn a_bracketed_paste_keeps_its_lines_and_submits_nothing() {
     let (temporary, workspace, home) = tui_workspace();
@@ -322,8 +246,6 @@ fn a_bracketed_paste_keeps_its_lines_and_submits_nothing() {
         std::thread::sleep(Duration::from_millis(10));
     };
     assert_eq!(composer, "first\nsecond\nthird");
-    // The editor writes the file before it exits; keys sent before the TUI
-    // takes the terminal back meet the cooked line discipline and are lost.
     process.wait_for(b"\x1b[?1049h", STEP);
     process.wait_for_visible("Type /help for more information", STEP);
 
@@ -371,8 +293,6 @@ fn trust_abort_restores_terminal_without_starting_session_discovery() {
 
     assert!(status.success(), "trust cancellation exited with {status}");
     assert!(!home.join(".vibe/logs/session").exists());
-    // Reference `trusted_folders_manager` creates the file empty at import,
-    // so an aborted prompt leaves it holding no decision.
     assert_eq!(
         std::fs::read_to_string(home.join(".vibe/trusted_folders.toml")).expect("trust file"),
         "trusted = []\nuntrusted = []\n"
@@ -536,9 +456,6 @@ fn direct_resume_and_continue_hydrate_the_requested_saved_session() {
             ],
             "continue marker",
         ),
-        // The Unified Harness continues only the sessions it saved itself
-        // (reference `_sweep_unified_sessions`), so a legacy transcript is
-        // passed over and the fresh session stays open.
         (
             vec![
                 "--trust",
@@ -628,8 +545,6 @@ fn ctrl_z_suspends_the_session_and_resumes_a_restored_terminal() {
     );
     process.wait_for(b"\x1b[?1049h", STEP);
     process.write(b"\x1a");
-    // The reference restores the terminal, prints the resume hint, and only
-    // then stops, so both observations precede the stop.
     let suspended = process.wait_for(
         b"Mistral Vibe is now suspended. Type fg to bring Mistral Vibe back.",
         STEP,
@@ -707,8 +622,6 @@ fn focus_events_restore_the_reference_terminal_title() {
         &["--trust", "--api-base", "http://127.0.0.1:9/v1"],
     );
     process.wait_for(b"\x1b[?1049h", STEP);
-    // Reference `on_app_blur` records focus silently; `on_app_focus` restores
-    // the default title, which is the observable half of the contract.
     process.write(b"\x1b[O");
     process.write(b"\x1b[I");
     process.wait_for(b"\x1b]0;Vibe\x07", STEP);
@@ -725,17 +638,12 @@ fn focus_events_restore_the_reference_terminal_title() {
 #[test]
 fn setup_shows_the_trust_dialog_then_the_onboarding_screens_and_a_cancel_exits_cleanly() {
     let (_temporary, workspace, home) = tui_workspace();
-    // An AGENTS.md is what makes the workspace worth a trust decision.
     std::fs::write(workspace.join("AGENTS.md"), "# workspace instructions\n")
         .expect("workspace instructions");
     let mut process = PtyProcess::spawn(&workspace, &home, &["--setup"]);
     process.wait_for(b"\x1b[?1049h", STEP);
-    // With trust undecided, the pre-session dialog now precedes the setup
-    // screens instead of being skipped by `--setup`.
     process.wait_for_visible("Trust", STEP);
     process.write(b"\r");
-    // The welcome text types progressively; its prefix appearing proves the
-    // screen sequence mounted in place of the retired chat-transcript setup.
     process.wait_for_visible("Welcome", STEP);
     process.write(b"\x1b");
     let (status, transcript) = process.wait(STEP);

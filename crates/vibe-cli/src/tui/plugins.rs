@@ -1,13 +1,3 @@
-//! `/plugins` and `/reload-plugins`: the catalog a unified session's plugins
-//! publish, browsed in a panel, and the re-pin that reports what it moved.
-//!
-//! Reference `PluginsApp` and `plugin_reload_report`
-//! (`vibe/cli/textual_ui/widgets/plugins_app.py`), `PluginCatalogResource`
-//! and `_plugin_changes` (`vibe/app_server/_integration_resources.py`), and
-//! the `_show_plugins` and `_reload_plugins` handlers
-//! (`vibe/cli/textual_ui/app.py`). The rows, titles and messages are the
-//! reference's copy; the panel is drawn as every other list overlay here is.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -34,7 +24,6 @@ const OPTION_PREFIX: &str = "plugin:";
 const DIGEST_WIDTH: usize = 8;
 const UNKNOWN: &str = "—";
 
-/// One component a plugin contributes, as the catalog lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PluginComponent {
     pub kind: String,
@@ -42,7 +31,6 @@ pub(super) struct PluginComponent {
     pub status: Option<String>,
 }
 
-/// One plugin the session runs. Reference `PluginCatalogEntry`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PluginEntry {
     pub name: String,
@@ -57,14 +45,12 @@ pub(super) struct PluginEntry {
     pub drifted: u64,
 }
 
-/// A plugin file the session could not load. Reference `PluginCatalogDropped`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct DroppedPlugin {
     pub file: String,
     pub message: String,
 }
 
-/// Reference `PluginCatalogState`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct PluginCatalog {
     pub plugins: Vec<PluginEntry>,
@@ -72,7 +58,6 @@ pub(super) struct PluginCatalog {
 }
 
 impl PluginCatalog {
-    /// Reads the `plugins` field `plugin_catalog/read` answers.
     pub(super) fn from_value(value: &Value) -> Self {
         let text = |value: &Value, key: &str| {
             value
@@ -131,8 +116,6 @@ impl PluginCatalog {
     }
 }
 
-/// How a plugin's pinned digest moved across a reload. Reference
-/// `PluginCatalogChange`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PluginChange {
     pub name: String,
@@ -140,9 +123,6 @@ pub(super) struct PluginChange {
     pub after: Option<String>,
 }
 
-/// Compares two catalogs on content digest, by plugin name in sorted order.
-/// A plugin listed without a digest counts as absent, as a lookup that finds
-/// nothing does in the reference.
 pub(super) fn plugin_changes(before: &PluginCatalog, after: &PluginCatalog) -> Vec<PluginChange> {
     let digests = |catalog: &PluginCatalog| -> BTreeMap<String, Option<String>> {
         catalog
@@ -168,7 +148,6 @@ pub(super) fn plugin_changes(before: &PluginCatalog, after: &PluginCatalog) -> V
         .collect()
 }
 
-/// What a reload changed, compared by digest, not merely the fact that it ran.
 pub(super) fn reload_report(changes: &[PluginChange], after: &PluginCatalog) -> String {
     if changes.is_empty() {
         return "Plugins reloaded. Nothing changed.".to_owned();
@@ -202,7 +181,6 @@ fn change_line(change: &PluginChange, version: Option<&str>) -> String {
     }
 }
 
-/// The first characters of a digest, or the unknown mark.
 pub(super) fn short_digest(digest: Option<&str>) -> String {
     digest.map_or_else(
         || UNKNOWN.to_owned(),
@@ -210,7 +188,6 @@ pub(super) fn short_digest(digest: Option<&str>) -> String {
     )
 }
 
-/// A plugin's list row: its name padded to `width`, then where it comes from.
 pub(super) fn entry_label(entry: &PluginEntry, width: usize) -> String {
     let facts = [
         entry.scope.clone().unwrap_or_else(|| UNKNOWN.to_owned()),
@@ -228,7 +205,6 @@ pub(super) fn entry_label(entry: &PluginEntry, width: usize) -> String {
     label
 }
 
-/// The detail view of one plugin.
 pub(super) fn detail_lines(entry: &PluginEntry, home: Option<&str>) -> Vec<String> {
     let known = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
     let mut lines = vec![
@@ -268,7 +244,6 @@ pub(super) fn detail_lines(entry: &PluginEntry, home: Option<&str>) -> Vec<Strin
     lines
 }
 
-/// The components grouped by kind, kinds in the order they first appear.
 fn component_lines(components: &[PluginComponent]) -> Vec<String> {
     let mut grouped: Vec<(&str, Vec<String>)> = Vec::new();
     for component in components {
@@ -302,7 +277,6 @@ fn component_label(kind: &str) -> &'static str {
     }
 }
 
-/// One file the session could not load, under the "Not loaded" heading.
 pub(super) fn dropped_line(dropped: &DroppedPlugin, home: Option<&str>) -> String {
     format!(
         "  ! {} — {}",
@@ -311,8 +285,6 @@ pub(super) fn dropped_line(dropped: &DroppedPlugin, home: Option<&str>) -> Strin
     )
 }
 
-/// Writes a path under the home directory as `~`-relative, by plain prefix as
-/// the reference does.
 pub(super) fn abbreviate_home(path: &str, home: Option<&str>) -> String {
     match home {
         Some(home) if path.starts_with(home) => format!("~{}", &path[home.len()..]),
@@ -320,8 +292,6 @@ pub(super) fn abbreviate_home(path: &str, home: Option<&str>) -> String {
     }
 }
 
-/// The open `/plugins` panel: the catalog it renders, the plugin it shows in
-/// detail, and the filter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PluginsPanel {
     pub catalog: PluginCatalog,
@@ -342,8 +312,6 @@ impl PluginsPanel {
         }
     }
 
-    /// The overlay this state renders as. A reload can take the plugin being
-    /// viewed away, which drops back to the list.
     pub(super) fn overlay(&mut self) -> Overlay {
         let viewing = self
             .viewing
@@ -453,14 +421,11 @@ impl PluginsPanel {
     }
 }
 
-/// The two calls the catalog commands make.
 pub(super) trait PluginsPort {
-    /// The catalog, or `None` when the backend has no plugin resolution.
     fn read_catalog(&mut self) -> Result<Option<PluginCatalog>, String>;
     fn reload(&mut self) -> Result<(), String>;
 }
 
-/// What `/reload-plugins` came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReloadOutcome {
     NoPlugins,
@@ -471,7 +436,6 @@ pub(super) enum ReloadOutcome {
     },
 }
 
-/// Reads the catalog, re-pins, reads it again, and reports the difference.
 pub(super) fn reload_plugins(port: &mut dyn PluginsPort) -> ReloadOutcome {
     let before = match port.read_catalog() {
         Ok(Some(before)) => before,
@@ -491,7 +455,6 @@ pub(super) fn reload_plugins(port: &mut dyn PluginsPort) -> ReloadOutcome {
     }
 }
 
-/// The error line a failed reload shows.
 pub(super) fn reload_failure(error: &str) -> String {
     format!("Failed to reload plugins: {error}")
 }
@@ -527,7 +490,6 @@ fn client_message(error: ClientError) -> String {
     }
 }
 
-/// Routes one key to the open `/plugins` panel.
 pub(in crate::tui) fn handle_plugins_key(
     key: KeyEvent,
     runtime: &mut Option<InteractiveRuntime>,
@@ -597,8 +559,6 @@ pub(in crate::tui) fn handle_plugins_key(
     runtime.plugins_panel = Some(panel);
 }
 
-/// Runs a reload from the panel and writes its outcome into the transcript, as
-/// `/reload-plugins` does.
 fn report_reload(runtime: &mut InteractiveRuntime, state: &mut TuiState) -> ReloadOutcome {
     let outcome = reload_plugins(runtime);
     match &outcome {

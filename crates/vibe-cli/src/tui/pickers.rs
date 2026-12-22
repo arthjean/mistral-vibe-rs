@@ -16,10 +16,6 @@ use super::config_schema::{declared_types, field_is_secret};
 use super::interaction::{ConfigLayerTarget, Overlay, OverlayAction, OverlayItem, OverlayKind};
 use super::rewind::RewindTarget;
 
-/// The configuration rows the panel edits through a picker of their own rather
-/// than through the generic value editor, plus the synthetic row that chooses
-/// which layer a write lands in. The panel builds them and the selection
-/// handler routes them, so both name them here.
 pub const CONFIG_TARGET_ROW: &str = "config-target";
 pub const ACTIVE_MODEL_FIELD: &str = "active_model";
 pub const THINKING_FIELD: &str = "thinking";
@@ -217,7 +213,6 @@ fn collect_schema_fields(
     }
 }
 
-/// Mirrors the reference `screens/config/_common.origin_label` vocabulary.
 fn origin_label(origin: &str) -> String {
     match origin {
         "overrides" => "temporary".to_owned(),
@@ -250,12 +245,8 @@ fn config_origin(snapshot: &Value, path: &str, configured: bool) -> String {
         .and_then(|layer| layer.get("layer"))
         .and_then(Value::as_str)
         .map(|layer| match layer {
-            // The reference names its TOML layers `user-toml` and `project-toml`.
             "user_toml" => "user-toml".to_owned(),
             "project_toml" => "project-toml".to_owned(),
-            // The single file layer earlier builds published, which the
-            // runtime-parity corpus still records: it stood for the selected
-            // target, kept beside the layer on the wire.
             "selected_toml" => format!(
                 "{}-toml",
                 snapshot
@@ -268,16 +259,7 @@ fn config_origin(snapshot: &Value, path: &str, configured: bool) -> String {
         .unwrap_or_else(|| if configured { "effective" } else { "defaults" }.to_owned())
 }
 
-/// The rewindable points of one page of saved history.
-///
-/// A rewind targets a user message, addressed by the identity the server
-/// resolves rather than by a position in a list the next compaction renumbers.
-/// The entries come from `history/list`, which pages the stored transcript, so
-/// `offset` is where this page starts in it. Whether each point would change
-/// files is filled in by the caller, which is the only one that can ask.
 #[must_use]
-/// The rewind points of a unified session: every message its operator
-/// wrote, addressed by its entry identity, oldest first.
 pub fn unified_rewind_targets(entries: &[Value]) -> Vec<RewindTarget> {
     entries
         .iter()
@@ -304,9 +286,6 @@ pub fn rewind_targets(history: &Value, offset: usize) -> Vec<RewindTarget> {
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    // Reference `history_message_id`: a message without an identity of its
-    // own is named by its position in a list the system prompt opens, which
-    // a stored transcript leaves out.
     let base = usize::from(
         offset > 0
             || messages.first().and_then(|message| message.get("role"))
@@ -316,8 +295,6 @@ pub fn rewind_targets(history: &Value, offset: usize) -> Vec<RewindTarget> {
         .iter()
         .enumerate()
         .filter_map(|(position, message)| {
-            // Reference `history_user_message_index`: only a message the
-            // operator wrote is a rewind point.
             if message.get("role").and_then(Value::as_str) != Some("user")
                 || message.get("injected").and_then(Value::as_bool) == Some(true)
             {
@@ -343,8 +320,6 @@ pub fn rewind_targets(history: &Value, offset: usize) -> Vec<RewindTarget> {
 #[must_use]
 pub fn model_overlay(snapshot: &Value, current: &str) -> Overlay {
     let config = snapshot.get("config").unwrap_or(snapshot);
-    // The effective configuration keys models by alias, as the reference does
-    // once a persisted `[[models]]` list is read back.
     let mut models = config
         .get("models")
         .and_then(Value::as_object)
@@ -385,7 +360,6 @@ pub fn thinking_overlay(current: &str) -> Overlay {
     )
 }
 
-/// Reference `ThemePickerApp`: the full catalog, automatic entry first.
 #[must_use]
 pub fn theme_overlay(current: &str) -> Overlay {
     fixed_choice_overlay(
@@ -397,9 +371,6 @@ pub fn theme_overlay(current: &str) -> Overlay {
 }
 
 #[must_use]
-/// The resume picker over a unified `session/list`: each session named by
-/// its title or else its preview, and dated by its last update the way
-/// reference `_format_relative_time` reads it.
 pub fn unified_sessions_overlay(result: &Value, current_session_id: &str, now: u64) -> Overlay {
     let items = result
         .get("items")
@@ -434,7 +405,6 @@ pub fn unified_sessions_overlay(result: &Value, current_session_id: &str, now: u
     Overlay::new(OverlayKind::Sessions, "Saved sessions", items)
 }
 
-/// Reference `_format_relative_time`, from the coarsest unit that fits.
 fn relative_time(now: u64, then: u64) -> String {
     let seconds = now.saturating_sub(then);
     if seconds < 60 {
@@ -488,14 +458,6 @@ pub fn sessions_overlay(result: &Value, current_session_id: &str) -> Overlay {
     Overlay::new(OverlayKind::Sessions, "Saved sessions", items)
 }
 
-/// The two audio families the voice settings publish a choice list for, as
-/// `(field, the `ConfigView` alias list that feeds it, label)`.
-///
-/// The reference promotes exactly these two fields from plain strings to
-/// enums when its settings screen renders them, and builds each list from the
-/// aliases the projection publishes
-/// (`vibe/cli/textual_ui/screens/config/config_screen.py:110-111` reading
-/// `vibe/app_server/config.py:73-74`).
 pub(super) const VOICE_MODEL_FIELDS: [(&str, &str, &str); 2] = [
     (
         "active_transcribe_model",
@@ -505,10 +467,6 @@ pub(super) const VOICE_MODEL_FIELDS: [(&str, &str, &str); 2] = [
     ("active_tts_model", "ttsModels", "Speech model"),
 ];
 
-/// `snapshot` is the published field document and `view` the `ConfigView` the
-/// two alias lists live on, because the field surface publishes the audio
-/// families as the entry lists they are written as and only the view projects
-/// them down to aliases.
 #[must_use]
 pub fn voice_overlay(snapshot: &Value, view: &Value) -> Overlay {
     let config = snapshot.get("config").unwrap_or(snapshot);
@@ -527,8 +485,6 @@ pub fn voice_overlay(snapshot: &Value, view: &Value) -> Overlay {
             .get(field)
             .and_then(Value::as_str)
             .unwrap_or_default();
-        // A family declaring one entry still shows it: the reference offers a
-        // one-option list rather than hiding the field.
         let declared = audio_model_aliases(view, list, current).len();
         OverlayItem::new(
             field,
@@ -543,12 +499,6 @@ pub fn voice_overlay(snapshot: &Value, view: &Value) -> Overlay {
     Overlay::new(OverlayKind::Voice, "Voice settings", items)
 }
 
-/// The aliases one audio family publishes, which is what its choice list is
-/// built from.
-///
-/// The configured value is kept even when the list does not carry it, so a
-/// session running on an alias the active configuration no longer declares
-/// still shows what it runs on, exactly as the model picker does.
 #[must_use]
 pub fn audio_model_aliases(view: &Value, list: &str, current: &str) -> Vec<String> {
     let mut aliases = view
@@ -567,8 +517,6 @@ pub fn audio_model_aliases(view: &Value, list: &str, current: &str) -> Vec<Strin
     aliases
 }
 
-/// The choice list one audio family offers, written back through the same
-/// configuration path every other choice overlay writes through.
 #[must_use]
 pub fn voice_model_overlay(field: &str, label: &str, aliases: &[String], current: &str) -> Overlay {
     Overlay::new(
@@ -700,8 +648,6 @@ fn value_kind(value: &Value) -> &'static str {
     }
 }
 
-/// Mirrors the reference `screens/config/_common.format_value` vocabulary so a
-/// value reads the same in both runtimes.
 fn compact_value(value: &Value) -> String {
     let rendered = match value {
         Value::Bool(true) => "True".to_owned(),
@@ -734,8 +680,6 @@ mod tests {
 
     use super::model_overlay;
 
-    /// The effective configuration keys models by alias, so the picker lists
-    /// keys rather than list entries.
     #[test]
     fn the_model_picker_lists_the_aliases_the_configuration_is_keyed_by() {
         let snapshot = json!({
@@ -761,8 +705,6 @@ mod tests {
         assert_eq!(selected.description, "current");
     }
 
-    /// A model the configuration does not declare still has to be selectable,
-    /// so a session started with `--model` keeps showing what it runs on.
     #[test]
     fn the_current_model_is_listed_even_when_it_is_not_configured() {
         let snapshot = json!({"config": {"models": {"local": {"name": "devstral"}}}});

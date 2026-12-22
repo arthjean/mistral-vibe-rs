@@ -54,17 +54,9 @@ pub struct CompletionEngine {
     worker: Option<CompletionWorker>,
     user_skills: Vec<CompletionCandidate>,
     command_context: CommandContext,
-    /// One index per process, shared with the worker so a workspace root is
-    /// walked once however a mention query is answered.
     path_index: PathIndex,
-    /// The list and highlight a re-query replaced, so an answer with the same
-    /// list keeps the highlight.
     carried: Option<(Vec<CompletionCandidate>, usize)>,
-    /// The generation of a mention query handed to the worker and not yet
-    /// answered: reference `PathCompletionController._pending_future`.
     pending: Option<u64>,
-    /// The mid-prompt skill ghost on display, reference
-    /// `InlineSkillCompletionController`.
     inline: Option<InlineSkillGhost>,
 }
 
@@ -205,7 +197,6 @@ pub enum CompletionAction {
     Submit,
 }
 
-/// The keys an open completion popup claims before the editor sees them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionKey {
     Escape,
@@ -215,16 +206,11 @@ pub enum CompletionKey {
     Enter,
 }
 
-/// What the caller must do after routing a key through the popup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionKeyOutcome {
-    /// The popup handled the key; the editor must not see it.
     Consumed,
-    /// A slash command was accepted and the caller must submit the prompt.
     Submit,
-    /// A path was accepted and completion must be recomputed from the result.
     Refresh,
-    /// No popup was open, or it does not claim this key.
     Ignored,
 }
 
@@ -247,11 +233,7 @@ impl CompletionEngine {
         }
     }
 
-    /// Recomputes the mid-prompt skill ghost for the prompt as it now stands.
-    /// Only reached when neither the slash popup nor a mention owns the
-    /// caret, which is the reference manager's controller order.
     pub(crate) fn update_inline_skill(&mut self, editor: &PromptEditor, default_mode: bool) {
-        // A skill token carries a slash, which the editor already counts.
         self.inline = if editor.has_path_syntax() && !self.user_skills.is_empty() {
             inline_skill::ghost_for(
                 editor.text(),
@@ -264,15 +246,11 @@ impl CompletionEngine {
         };
     }
 
-    /// The text drawn after the caret, when a skill ghost is on display.
     #[must_use]
     pub fn inline_skill_suffix(&self) -> Option<String> {
         self.inline.as_ref().map(InlineSkillGhost::suffix)
     }
 
-    /// Reference `_accept`, reached by Tab and by the right arrow: writes the
-    /// alias over its token when the ghost still applies, reporting whether it
-    /// did. A ghost that no longer applies is dropped either way.
     pub(crate) fn accept_inline_skill(
         &mut self,
         editor: &mut PromptEditor,
@@ -356,10 +334,6 @@ impl CompletionEngine {
         Ok(())
     }
 
-    /// Dispatches lookup work requested by the deterministic input reducer.
-    ///
-    /// Slash candidates resolve immediately. Filesystem path lookup stays on
-    /// the worker so the terminal event path never blocks on I/O.
     pub(crate) fn dispatch_request(
         &mut self,
         request: CompletionRequest,
@@ -389,7 +363,6 @@ impl CompletionEngine {
         Ok(None)
     }
 
-    /// Deterministic adapter used by the parity replay and synchronous tests.
     #[must_use]
     pub fn resolve_request(
         &self,
@@ -418,12 +391,10 @@ impl CompletionEngine {
         Ok(candidates)
     }
 
-    /// Publishes `file_watcher_for_autocomplete` to the shared index.
     pub fn set_file_watcher_enabled(&self, enabled: bool) {
         self.path_index.set_watch_enabled(enabled);
     }
 
-    /// Takes the index's pending diagnostic, raised at most once per session.
     pub fn take_index_notice(&self) -> Option<String> {
         self.path_index.take_notice()
     }
@@ -474,22 +445,11 @@ impl CompletionEngine {
         }
     }
 
-    /// Generation of the most recent completion request.
-    ///
-    /// Callers that resolve candidates outside the engine tag their request
-    /// with it and hand it back, so a late answer can be recognized as stale.
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// Ranks candidates and presents them without touching the filesystem.
-    ///
-    /// Slash candidates arrive raw. Slash ranking and the empty-result rule are
-    /// part of the observable contract and stay in this layer whether lookup
-    /// ran on the worker thread or in a replay adapter. A mention answer keeps
-    /// every candidate the completer returned, as the reference has since it
-    /// dropped `MAX_SUGGESTIONS_COUNT` at v2.25.3; the popup scrolls.
     pub fn install(
         &mut self,
         generation: u64,
@@ -541,18 +501,11 @@ impl CompletionEngine {
         true
     }
 
-    /// Routes a key through an open popup, mirroring the reference precedence.
-    ///
-    /// The interactive loop and the deterministic replay boundary both enter
-    /// here, so selection, acceptance and dismissal cannot drift apart.
     pub fn handle_key(
         &mut self,
         key: CompletionKey,
         editor: &mut PromptEditor,
     ) -> Result<CompletionKeyOutcome, InputError> {
-        // Reference `PathCompletionController.on_key`: while a mention query is
-        // in flight, Tab and Enter belong to it, so neither accepts a stale row
-        // nor submits a prompt whose completion is still being computed.
         if self.pending.is_some() && matches!(key, CompletionKey::Tab | CompletionKey::Enter) {
             return Ok(CompletionKeyOutcome::Consumed);
         }
@@ -560,9 +513,6 @@ impl CompletionEngine {
             return Ok(CompletionKeyOutcome::Ignored);
         }
         match key {
-            // Textual does not route Escape through either completion
-            // controller. Preserve the popup and prompt so the application
-            // can handle its own Escape binding.
             CompletionKey::Escape => Ok(CompletionKeyOutcome::Consumed),
             CompletionKey::Up => {
                 self.move_selection(-1);
@@ -639,10 +589,6 @@ impl CompletionEngine {
         self.retire();
     }
 
-    /// Supersedes the open list with a query about to be answered. Reference
-    /// `SlashCommandController.on_text_changed` and its path counterpart keep
-    /// the highlighted row when the new answer is the same list, which a caret
-    /// move usually produces.
     pub fn requery(&mut self) {
         self.inline = None;
         self.carried = self
@@ -680,10 +626,6 @@ impl CompletionEngine {
     }
 }
 
-/// The spacing the reference appends to an accepted candidate, from
-/// `ChatInputContainer._format_insertion`: a directory mention closes on its own
-/// slash, any other mention takes a space unless the tail already opens with
-/// whitespace, and every other candidate takes one only when a tail follows it.
 fn insertion_separator(insertion: &str, suffix: &str) -> &'static str {
     let tail_opens_with_space = suffix.starts_with(char::is_whitespace);
     if insertion.starts_with('@') {
@@ -719,12 +661,8 @@ fn ranked_slash_candidates(
     query: &str,
     candidates: impl IntoIterator<Item = CompletionCandidate>,
 ) -> Vec<CompletionCandidate> {
-    // `_fuzzy_filter` reads `search_str[1:]`: exactly one marker is removed, so
-    // `//` searches for `/`, which is a subsequence of no alias.
     let query = query.strip_prefix('/').unwrap_or(query).to_lowercase();
     let mut candidates = candidates.into_iter().collect::<Vec<_>>();
-    // Python sorts the `(alias, description)` entries before building its
-    // lookup. A duplicate keeps its first position but its last description.
     candidates.sort_by(|left, right| {
         left.label
             .cmp(&right.label)
@@ -767,27 +705,13 @@ fn slash_completion_score(candidate: &CompletionCandidate, query: &str) -> Optio
     fuzzy_match_score(query, label).map(|score| score.saturating_add(boost))
 }
 
-/// The slash head word under `cursor_byte` and the range accepting a candidate
-/// replaces, or [`None`] when the line is not a command line or the caret sits
-/// outside it.
-///
-/// Split out of [`active_token`] because the reference guards the caret in
-/// `SlashCommandController.on_text_changed` rather than in the completer, and
-/// this port's editor cannot produce an offset past its own text: a guard no
-/// caller can reach is a guard no test can prove.
 fn slash_token(text: &str, cursor_byte: usize) -> Option<(Range<usize>, String)> {
     if !text.starts_with('/') || cursor_byte > text.len() || !text.is_char_boundary(cursor_byte) {
         return None;
     }
     let end_byte = text.find(' ').unwrap_or(text.len());
     let query_end = cursor_byte.min(end_byte);
-    // `CommandCompleter._head_word` reads `head[1:...]`, so the marker is
-    // dropped once and re-attached once by `get_completions`. A caret before it
-    // yields the empty head word the reference answers with the full list, and
-    // a second slash stays inside the query, where it matches no alias.
     let head_word = &text[1..query_end.max(1)];
-    // `CommandCompleter.get_replacement_range` replaces the whole command
-    // word, up to the first whitespace of any kind, wherever the caret sits.
     let word_end = text.find(char::is_whitespace).unwrap_or(text.len());
     Some((
         0..grapheme_count(&text[..word_end]),
@@ -816,8 +740,6 @@ pub(crate) fn active_token(editor: &PromptEditor) -> Option<(Range<usize>, Strin
     ))
 }
 
-/// Filesystem-backed candidate lookup used by the completion adapter, answered
-/// from the caller's index so consecutive queries share one walk.
 pub(crate) fn prompt_candidates_in(
     index: &PathIndex,
     workspace: &Path,

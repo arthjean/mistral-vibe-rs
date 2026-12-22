@@ -1,14 +1,7 @@
-/// The repository `[workspace.package] repository` declares. Both installers
-/// and every release asset live under it, so nothing here writes an owner out
-/// by hand.
 pub const REPOSITORY_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
-/// The branch an upgrade fetches the installer from. A release is installed by
-/// tag, but the installer that fetches it is always the published one.
 const INSTALLER_BRANCH: &str = "main";
 
-/// The raw URL of one script under `scripts/`, or `None` when the declared
-/// repository is not a GitHub repository this can address.
 #[must_use]
 fn installer_script_url(script: &str) -> Option<String> {
     let slug = REPOSITORY_URL
@@ -21,13 +14,6 @@ fn installer_script_url(script: &str) -> Option<String> {
     })
 }
 
-/// Reference `UPDATE_COMMANDS`: what the update action runs, in order.
-///
-/// The reference reruns the package managers it publishes under. This port
-/// publishes one installer per platform instead, so an upgrade reruns the
-/// installer that produced the running binary, which is also what
-/// [`crate::tui::updates::update_failed_message`] names when every command
-/// fails.
 #[must_use]
 pub fn upgrade_commands() -> Vec<String> {
     let command = if cfg!(windows) {

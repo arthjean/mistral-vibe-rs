@@ -23,7 +23,6 @@ fn type_text(state: &mut ChatInputState, value: &str) -> Vec<InputEffect> {
         .collect()
 }
 
-/// Types `value`, then answers the completion request it produced.
 fn complete(
     state: &mut ChatInputState,
     value: &str,
@@ -492,7 +491,6 @@ fn a_click_chain_selects_a_word_then_a_line_and_drags_by_that_unit() {
     assert_eq!(state.observe().selection, None);
     press(&mut state, 8, 1_200);
     assert_eq!(state.observe().selection, Some([6, 12]));
-    // A word drag snaps the far end to the end of the word it reaches.
     state.apply(InputEvent::Mouse {
         x: 15,
         y: 0,
@@ -500,7 +498,6 @@ fn a_click_chain_selects_a_word_then_a_line_and_drags_by_that_unit() {
         at_ms: 1_300,
     });
     assert_eq!(state.observe().selection, Some([6, 18]));
-    // The drag ended the chain, so the next press only places the caret.
     press(&mut state, 8, 1_400);
     assert_eq!(state.observe().selection, None);
     press(&mut state, 8, 1_500);
@@ -879,9 +876,6 @@ fn safety_switching_and_recording_are_observable_render_states() {
     assert_eq!(render.wrap_width, 0);
 }
 
-/// US-202: the preference the render loop publishes reaches the completion
-/// index, so a file written during a session is offered by the next `@` query
-/// without the composer being rebuilt.
 #[test]
 fn the_published_file_watcher_preference_reaches_the_completion_index() {
     let workspace = tempfile::tempdir().expect("temporary workspace");
@@ -912,9 +906,6 @@ fn the_published_file_watcher_preference_reaches_the_completion_index() {
     );
 }
 
-/// Reference `InlineSkillCompletionController`: a skill typed mid-prompt is
-/// previewed after the caret, Tab writes it, and the next deeper skill is
-/// previewed in turn.
 #[test]
 fn a_mid_prompt_skill_ghost_is_accepted_with_tab() {
     let mut state = ChatInputState::default();
@@ -932,8 +923,6 @@ fn a_mid_prompt_skill_ghost_is_accepted_with_tab() {
     );
 }
 
-/// Textual's `TextArea.suggestion` takes the right arrow as well, and the
-/// first word belongs to the slash popup rather than to the ghost.
 #[test]
 fn the_right_arrow_accepts_the_ghost_and_the_first_word_has_none() {
     let mut state = ChatInputState::default();

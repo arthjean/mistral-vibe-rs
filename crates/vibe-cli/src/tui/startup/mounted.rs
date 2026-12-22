@@ -88,7 +88,6 @@ pub(in crate::tui) async fn complete_mounted_startup(
         Ok(Vec::new())
     };
     state.waiting = false;
-    // Reference `_mount_after_session_ready`.
     let effect = state.notifier.clear_waiting();
     state.attend(effect);
     if !record_initialization(startup, state, initialization) {
@@ -129,9 +128,6 @@ pub(in crate::tui) async fn complete_mounted_startup(
     Ok(())
 }
 
-/// Reference `_show_unified_harness_notice`, the last of the notices the
-/// session's readiness mounts: a session on the unified mode is told how to
-/// leave it.
 pub(in crate::tui) const UNIFIED_HARNESS_NOTICE: &str = "You are using our new unified harness. If you encounter issues, restart with --legacy-harness.";
 
 fn push_unified_harness_notice(state: &mut TuiState) {
@@ -244,7 +240,6 @@ mod tests {
         ));
     }
 
-    /// Reference `_show_unified_harness_notice`: a borderless warning.
     #[test]
     fn the_unified_harness_notice_is_a_warning_naming_the_way_back() {
         let mut state = TuiState::new("unified-startup");

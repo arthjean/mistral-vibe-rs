@@ -1,21 +1,13 @@
-//! Update presentation pinned to the reference `vibe.cli.cli` update routes and
-//! `vibe.setup.update_prompt` dialog.
-//!
-//! Discovery itself lives in `crate::update_notifier`; this module owns only what the
-//! operator sees and the order in which the reference asks.
-
 use vibe_core::upgrade::UpgradeOutcome;
 
 use crate::update_notifier::{UpdateAvailability, UpdateError};
 
-/// Reference `UpdatePromptMode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdatePromptMode {
     Startup,
     CheckUpgrade,
 }
 
-/// Reference `UpdateChoice`, in the order the dialog lays them out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateChoice {
     Update,
@@ -25,7 +17,6 @@ pub enum UpdateChoice {
 impl UpdateChoice {
     pub const ORDER: [Self; 2] = [Self::Update, Self::Continue];
 
-    /// Reference `_choice_labels` and `_CONTINUE_LABELS`.
     #[must_use]
     pub const fn label(self, mode: UpdatePromptMode) -> &'static str {
         match (self, mode) {
@@ -36,38 +27,26 @@ impl UpdateChoice {
     }
 }
 
-/// Reference `#update-dialog-title`.
 pub const UPDATE_DIALOG_TITLE: &str = "A new Vibe release is available";
 
-/// Reference `#update-dialog-version`.
 #[must_use]
 pub fn version_line(current_version: &str, latest_version: &str) -> String {
     format!("{current_version} → {latest_version}")
 }
 
-/// Reference `_run_check_upgrade` success path.
 #[must_use]
 pub fn up_to_date_message(current_version: &str) -> String {
     format!("Vibe is already up to date ({current_version}).")
 }
 
-/// Reference `_run_check_upgrade` gateway failure.
 #[must_use]
 pub fn check_failed_message(reason: &str) -> String {
     format!("✗ Update check failed: {reason}")
 }
 
-/// Reference `_run_check_upgrade` cache failure. The reference prints it on an
-/// `OSError` its own cache store never raises, because `write_section` logs a
-/// failed write and returns, and this port's store does the same; the sentence
-/// is kept so the presentation trace still pins it.
 pub const CACHE_WRITE_FAILED_MESSAGE: &str =
     "✗ Update check failed while writing the update cache.";
 
-/// Reference `_show_update_prompt` UPDATE_FAILED branch, naming the manual
-/// path this port actually publishes: the reference names its package managers,
-/// and this port is installed by the installers that live in
-/// [`crate::distribution::REPOSITORY_URL`].
 #[must_use]
 pub fn update_failed_message(current_version: &str) -> String {
     format!(
@@ -77,7 +56,6 @@ pub fn update_failed_message(current_version: &str) -> String {
     )
 }
 
-/// Reference `_show_update_prompt` UPDATED branch.
 #[must_use]
 pub fn updated_message(previous_version: &str, latest_version: &str) -> String {
     format!(
@@ -86,19 +64,14 @@ pub fn updated_message(previous_version: &str, latest_version: &str) -> String {
     )
 }
 
-/// What the operator sees while the upgrade commands run. The reference shows
-/// an updating dialog instead; this port has already restored the terminal by
-/// then, so it names the cancellation key rather than owning the screen.
 pub const UPDATING_MESSAGE: &str = "Updating Vibe. Press Ctrl+C to cancel.";
 
-/// Reference `_check_and_show_whats_new` content source.
 #[must_use]
 pub fn whats_new_content() -> Option<&'static str> {
     let content = include_str!("../../whats_new.md").trim();
     (!content.is_empty()).then_some(content)
 }
 
-/// What `--check-upgrade` reports before exiting, without starting a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckUpgradeOutcome {
     UpToDate { message: String },
@@ -107,14 +80,12 @@ pub enum CheckUpgradeOutcome {
 }
 
 impl CheckUpgradeOutcome {
-    /// Reference `_run_check_upgrade` exits non-zero only on a failed check.
     #[must_use]
     pub const fn is_failure(&self) -> bool {
         matches!(self, Self::Failed { .. })
     }
 }
 
-/// Reference `_run_check_upgrade`.
 #[must_use]
 pub fn classify_check_upgrade(
     result: Result<Option<UpdateAvailability>, UpdateError>,
@@ -133,24 +104,15 @@ pub fn classify_check_upgrade(
     }
 }
 
-/// Reference `UpdatePromptResult`: how the update prompt ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdatePromptResult {
-    /// Keep the installed version. Startup dismisses the offered version.
     Continue,
-    /// An upgrade command exited zero, so the binary on disk is the new one.
     Updated,
-    /// Every upgrade command failed, so the installed version is unchanged.
     UpdateFailed,
     Quit,
 }
 
 impl UpdatePromptResult {
-    /// Reference `UpdatePromptApp`: `on_update_prompt_dialog_update_finished`
-    /// answers with the two outcomes the upgrade itself produced, and
-    /// `action_quit_prompt` cancels the running upgrade and answers `QUIT`, so
-    /// an interrupted upgrade closes the prompt rather than dismissing the
-    /// release and starting a session.
     #[must_use]
     pub const fn from_upgrade(outcome: UpgradeOutcome) -> Self {
         match outcome {
@@ -160,8 +122,6 @@ impl UpdatePromptResult {
         }
     }
 
-    /// Reference `_show_update_prompt`: an update that ran and failed is the
-    /// only non-zero exit, and only `Continue` lets a session start.
     #[must_use]
     pub const fn exit_code(self) -> Option<u8> {
         match self {
@@ -233,16 +193,10 @@ mod tests {
 
     #[test]
     fn the_prompt_publishes_four_outcomes_and_the_reference_exit_codes() {
-        // Reference `UpdatePromptResult`: continue, updated, update-failed and
-        // quit, with only a failed installation exiting non-zero and only
-        // `Continue` letting a session start.
         assert_eq!(UpdatePromptResult::Continue.exit_code(), None);
         assert_eq!(UpdatePromptResult::Updated.exit_code(), Some(0));
         assert_eq!(UpdatePromptResult::UpdateFailed.exit_code(), Some(1));
         assert_eq!(UpdatePromptResult::Quit.exit_code(), Some(0));
-        // Reference `UpdatePromptApp.action_quit_prompt`: cancelling a running
-        // upgrade cancels the task and exits the prompt with `QUIT`, which is
-        // neither a session start nor a dismissal of the offered release.
         assert_eq!(
             UpdatePromptResult::from_upgrade(UpgradeOutcome::Succeeded),
             UpdatePromptResult::Updated

@@ -1,10 +1,3 @@
-//! The interactive session: what it owns between two frames, and the loop that
-//! settles, paints and awaits.
-//!
-//! Every local the loop needs lives on [`Session`], so the two dispatch points
-//! that hand the terminal a key borrow one value instead of fourteen, and the
-//! loop body reads as the three phases it actually has.
-
 use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
@@ -60,21 +53,14 @@ use drain::{
 };
 use shutdown::shut_down;
 
-/// How an interactive launch ended.
 #[derive(Debug)]
 pub struct InteractiveExit {
     pub initialization_error: Option<CliError>,
-    /// Reference `SessionExitSummary`, printed after the terminal is restored.
     pub summary: Option<exit::SessionExitSummary>,
-    /// A process exit code the flow decided before any session started, which
-    /// is how a cancelled onboarding exits 0 and an unusable key variable
-    /// exits 1, as the reference's `run_onboarding` callers do.
     pub exit_code: Option<u8>,
 }
 
 impl InteractiveExit {
-    /// A launch a pre-session gate refused: nothing opened, so nothing settles
-    /// beyond the exit code the gate decided.
     const fn aborted(exit_code: Option<u8>) -> Self {
         Self {
             initialization_error: None,
@@ -84,15 +70,9 @@ impl InteractiveExit {
     }
 }
 
-/// Everything the interactive loop owns between two frames.
-///
-/// The terminal handle and its guard live here too: a key that opens an
-/// external editor or suspends the process needs both, and threading them
-/// separately is what used to force the dispatch context to be built by macro.
 struct Session {
     arguments: Arguments,
     working_directory: PathBuf,
-    /// The counts the banner falls back to before a session exists.
     fallback_banner: BannerMetrics,
     runtime: Option<InteractiveRuntime>,
     state: TuiState,
@@ -106,19 +86,13 @@ struct Session {
     plan_review_monitor: PlanReviewMonitor,
     mounted_startup: startup::MountedStartup,
     screen: FullScreen,
-    /// A submission held back until path normalization settles.
     deferred_enter: Option<KeyEvent>,
-    /// Reference `_pending_new_session_telemetry` and `_startup_telemetry_sent`:
-    /// both are once-per-process latches, the first fired where the session
-    /// settles and the second where the first frame has been drawn.
     session_reported: bool,
     startup_reported: bool,
-    /// The plan title the post-ready account read answers, once it lands.
     startup_account: Option<tokio::sync::oneshot::Receiver<Option<String>>>,
 }
 
 impl Session {
-    /// The borrow every terminal-event handler works through.
     fn keys(&mut self) -> shortcuts::KeyContext<'_> {
         shortcuts::KeyContext {
             arguments: &self.arguments,
@@ -138,9 +112,6 @@ impl Session {
         }
     }
 
-    /// Brings every asynchronous answer into the projection before the frame is
-    /// painted: audio, narration, server updates, callbacks, the finished turn,
-    /// the finished shell, and the next queued prompt.
     async fn settle(&mut self) -> Result<(), CliError> {
         if let Some(runtime) = self.runtime.as_ref()
             && !self.session_reported
@@ -174,8 +145,6 @@ impl Session {
             }
             record_audio_telemetry(runtime);
             record_narrator_telemetry(runtime, &mut self.state);
-            // The narrator's own transport answers here, so a spoken summary
-            // reaches the same state machine the effects came from.
             while let Some(event) = runtime.speech.try_next_event() {
                 apply_speech_event(event, &mut self.state);
             }
@@ -216,9 +185,6 @@ impl Session {
             &mut self.clipboard_images,
         ))
         .await?;
-        // Reference `_is_file_watcher_enabled`: the index consults the
-        // preference on every query, so the refreshed value is published
-        // before the next one is answered.
         self.input
             .set_file_watcher_enabled(self.state.file_watcher_for_autocomplete);
         if let Some(notice) = self.input.take_completion_notice() {
@@ -260,7 +226,6 @@ impl Session {
         Ok(())
     }
 
-    /// Paints one frame from the projection as it now stands.
     fn draw(&mut self) -> Result<(), CliError> {
         super::flush_attention(&mut self.state);
         let runtime = self.runtime.as_ref();
@@ -340,9 +305,6 @@ impl Session {
         Ok(())
     }
 
-    /// Reference `action_interrupt_or_quit` at the signal, rather than at a key:
-    /// a fatal startup quits, a live turn is interrupted, a running shell is
-    /// interrupted, and an idle session quits.
     async fn handle_interrupt(&mut self) -> bool {
         if self.mounted_startup.is_fatal() {
             return true;
@@ -372,10 +334,6 @@ impl Session {
         true
     }
 
-    /// Starts the scheduled turn whose time has come, if the session is idle.
-    ///
-    /// Reference `_begin_unsolicited_turn`: a turn nobody typed still restarts
-    /// narration, with no user message.
     async fn start_due_loop(&mut self) -> Result<(), CliError> {
         if self.active.is_some()
             || self
@@ -427,7 +385,6 @@ impl Session {
         Ok(())
     }
 
-    /// Reports the transport as lost and ends the session.
     fn lose_transport(&mut self, message: String) -> Result<(), CliError> {
         self.state
             .apply(ServerEvent::TransportLost(message))
@@ -452,9 +409,6 @@ pub async fn run_interactive(
     };
     let update_checks_enabled = startup::update_checks_enabled(&workspace);
     let fallback_banner = banner_metrics_from_workspace(&workspace, &arguments, &working_directory);
-    // The runtime schedules interactive calls through this channel from the
-    // moment it exists, so it is opened before the session rather than patched
-    // in afterward.
     let (ui_operation_sender, mut ui_operation_receiver) = tokio::sync::mpsc::unbounded_channel();
     let continuing = arguments.continue_session;
     let mut runtime = match credential {
@@ -500,11 +454,7 @@ pub async fn run_interactive(
         );
     }
     if let Some(runtime) = runtime.as_mut() {
-        // Reference `_on_config_changed`: rendering, notification, and narration
-        // preferences apply before the first frame, not only after an edit.
         workflow::apply_render_preferences(runtime, &mut state);
-        // Reference `_build_command_registry` reads the registry-skills gate
-        // once, when the session is ready, and never rebuilds the registry.
         runtime.registry_skills_enabled = runtime
             .published_config()
             .as_ref()
@@ -518,8 +468,6 @@ pub async fn run_interactive(
             &mut state,
         );
     }
-    // Reference `_schedule_update_notification`: refresh the cache for the next
-    // startup without rendering anything or blocking input.
     let update_check = startup::scheduled_update_gateway(update_checks_enabled).map(|gateway| {
         let store = update_cache.clone();
         tokio::spawn(async move {
@@ -589,8 +537,6 @@ pub async fn run_interactive(
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut voice_ticker = tokio::time::interval(Duration::from_millis(100));
     voice_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    // Reference `PEAK_POLL_INTERVAL`: the recording indicator reads the
-    // microphone's level every 50 ms while it records.
     let mut peak_ticker = tokio::time::interval(Duration::from_millis(50));
     peak_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut loop_ticker = tokio::time::interval(Duration::from_secs(1));
@@ -609,16 +555,12 @@ pub async fn run_interactive(
                     shortcuts::handle_terminal_event(Event::Key(key), &mut session.keys()).await?;
                 continue;
             }
-            // One released event per pass, so a submission deferred by one
-            // holds back the events behind it.
             if session.deferred_enter.is_none()
                 && let Some(event) = paste_burst.next_ready()
             {
                 exit = shortcuts::handle_terminal_event(event, &mut session.keys()).await?;
                 continue;
             }
-            // Held keys have not changed the screen, and a repaint between two
-            // reads would space a paste's keys out past the burst window.
             if !paste_burst.is_collecting() {
                 session.draw()?;
             }
@@ -752,7 +694,6 @@ pub async fn run_interactive(
                     session.state.banner_cat.advance(now);
                     session.state.expire_inline_notice(now);
                     session.state.animation_frame = session.state.animation_frame.wrapping_add(1);
-                    // Only a busy session shows the loading line.
                     if session.state.waiting {
                         session.state.loading.tick();
                     }
@@ -775,8 +716,6 @@ pub async fn run_interactive(
     shut_down(session, event_loop, update_check).await
 }
 
-/// Reference `_check_and_show_whats_new`: release notes appear once per version,
-/// and the version is marked as seen even when no notes ship.
 fn announce_release_notes(store: &UpdateCacheStore, state: &mut TuiState) {
     let version = env!("CARGO_PKG_VERSION");
     let cache = store.load();
@@ -794,9 +733,6 @@ fn announce_release_notes(store: &UpdateCacheStore, state: &mut TuiState) {
     store.store(&seen);
 }
 
-/// Reference `_show_untrusted_config_warning`: a trusted workspace whose own
-/// `.vibe` or `.agents` is declined has that folder's configuration skipped,
-/// which is said once per folder so a deliberate decline does not nag.
 fn warn_about_untrusted_config(
     vibe_home: &std::path::Path,
     working_directory: &std::path::Path,
@@ -824,13 +760,8 @@ fn warn_about_untrusted_config(
     push_local_warning(state, message);
 }
 
-/// Reference `_UNTRUSTED_CONFIG_WARNING_SECTION`: the `cache.toml` section
-/// recording which untrusted configuration folders were already warned about.
 const UNTRUSTED_CONFIG_WARNING_SECTION: &str = "untrusted_config_warning";
 
-/// The bookkeeping of [`warn_about_untrusted_config`]: whether `dirs` holds a
-/// folder no earlier launch warned about, in which case all of them are
-/// recorded as warned and the caller shows the warning.
 fn untrusted_config_warning_due(cache: &CacheStore, dirs: &[String]) -> bool {
     if dirs.is_empty() {
         return false;

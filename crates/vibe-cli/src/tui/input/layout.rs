@@ -1,6 +1,3 @@
-//! Where the composer's text wraps: the visual lines a prompt occupies at a
-//! width, and the terminal cells each grapheme takes on them.
-
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -202,8 +199,6 @@ fn grapheme_range_wrap_width(text: &str, graphemes: &[Range<usize>], range: Rang
 }
 
 fn wrap_grapheme_width(grapheme: &str) -> usize {
-    // Textual's word wrapper treats a tab as a four-cell token. Cursor and
-    // mouse coordinates below use the terminal's next-four-column tab stop.
     if grapheme == "\t" {
         4
     } else if grapheme.chars().all(char::is_control) {

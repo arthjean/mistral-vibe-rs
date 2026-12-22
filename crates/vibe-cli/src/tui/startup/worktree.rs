@@ -1,12 +1,3 @@
-//! The `Arguments`-facing half of the worktree contract.
-//!
-//! Preparation, ownership, inspection and removal live in `vibe_core::worktree`,
-//! one layer below, so the app-server reaches them too. What is left here is
-//! what only a terminal launch knows: which directory the invocation meant,
-//! where the vibe home is, how `--add-dir` resolves once the effective
-//! directory moved, which prompt names an unnamed worktree, and whether a
-//! human at a terminal agreed to discard their work.
-
 use std::io::{BufRead, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -48,16 +39,11 @@ impl From<WorktreeError> for StartupError {
     }
 }
 
-/// The holder a CLI process registers in the worktree it runs in, one per
-/// process. An app server sweeping the same repository reads these markers to
-/// tell a live worktree from an abandoned one (`vibe/cli/entrypoint.py:289-293`).
 #[must_use]
 pub fn cli_worktree_holder() -> String {
     format!("cli-{}", std::process::id())
 }
 
-/// What `--worktree` asked for, read the way the reference reads the flag:
-/// absent or empty asks for nothing, bare asks Vibe to name one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum WorktreeFlag {
     Named(String),
@@ -69,15 +55,12 @@ impl WorktreeFlag {
         match &arguments.worktree {
             None => None,
             Some(None) => Some(Self::Auto),
-            // An empty value is falsy upstream, so it names no worktree at all
-            // rather than an unportable one (`vibe/cli/entrypoint.py:434`).
             Some(Some(name)) if name.is_empty() => None,
             Some(Some(name)) => Some(Self::Named(name.clone())),
         }
     }
 }
 
-/// Where a launch actually runs, and the worktree it prepared to get there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchWorkspace {
     pub effective_directory: PathBuf,
@@ -85,26 +68,10 @@ pub struct LaunchWorkspace {
 }
 
 impl LaunchWorkspace {
-    /// Resolves where the launch runs, narrating the worktree it prepares.
-    ///
-    /// The two lines are the reference's, on the stream it writes them on: the
-    /// requested name, or none for a bare flag, before any git command runs, so
-    /// an invocation that dies inside `worktree add` is still attributable, and
-    /// the working path once preparation returned. The launch then registers
-    /// as a holder of the worktree, turning the attachment hold a reused one
-    /// came back with into its own (`vibe/cli/entrypoint.py:221-246`).
-    ///
-    /// An unnamed worktree is named after the prompt the command line carried,
-    /// `-p` first: a prompt piped on stdin is read after this runs, as it is
-    /// upstream, so it never names one.
     pub fn prepare(
         arguments: &mut Arguments,
         narration: &mut impl Write,
     ) -> Result<Self, StartupError> {
-        // Reading the working directory is this port's counterpart to the
-        // reference's `Path.cwd()` guard: it never chdirs, so the one place a
-        // deleted directory shows up is where the launch asks for it, and
-        // `--workdir` pre-empts the question exactly as it does upstream.
         let requested = match &arguments.workdir {
             Some(path) => path.clone(),
             None => std::env::current_dir().map_err(|_| StartupError::WorkingDirectoryGone)?,
@@ -113,9 +80,6 @@ impl LaunchWorkspace {
         let base_directory = match canonical_directory(&expanded) {
             Some(directory) => directory,
             None if arguments.workdir.is_some() => {
-                // The reference reports the resolved path here, and resolving
-                // is what `Path.resolve()` does whether or not the path is
-                // there, so a missing one is still printed absolute.
                 return Err(StartupError::WorkdirNotADirectory(absolute_path(&expanded)));
             }
             None => return Err(StartupError::WorkingDirectoryGone),
@@ -161,9 +125,6 @@ impl LaunchWorkspace {
         })
     }
 
-    /// Drops this process's holder, for every worktree the launch held and not
-    /// only the ones cleanup was offered for: a marker left behind reads as a
-    /// live session to every later release (`vibe/cli/entrypoint.py:488-497`).
     pub fn release_holder(&self) {
         if let Some(worktree) = &self.worktree
             && let Some(managed) = ManagedRoot::containing(&worktree.root)
@@ -174,8 +135,6 @@ impl LaunchWorkspace {
     }
 }
 
-/// The prompt an unnamed worktree is named after: `-p` when it carries text,
-/// else the positional prompt (`vibe/cli/entrypoint.py:232-236`).
 fn naming_prompt(arguments: &Arguments) -> Option<String> {
     arguments
         .prompt
@@ -185,10 +144,6 @@ fn naming_prompt(arguments: &Arguments) -> Option<String> {
         .filter(|prompt| !prompt.is_empty())
 }
 
-/// The naming model's suggestion, or [`None`] whenever there is none to be had
-/// in time. The key the utility model needs resolves from the environment or
-/// the global dotenv file, as every credential of this launch does. The
-/// request reports the CLI launch (`vibe/cli/entrypoint.py:377-379`).
 fn suggest_worktree_name(arguments: &Arguments, prompt: Option<&str>) -> Option<String> {
     prompt.filter(|prompt| !prompt.is_empty())?;
     let provider = utility_provider(arguments)?;
@@ -199,10 +154,6 @@ fn suggest_worktree_name(arguments: &Arguments, prompt: Option<&str>) -> Option<
     )
 }
 
-/// The provider utility completions of this launch run on: the fast Mistral
-/// model when a Mistral provider is usable, the launch's own model otherwise.
-/// Keys resolve from the environment, the global dotenv file and the keyring,
-/// as every credential of this launch does.
 #[must_use]
 pub(crate) fn utility_provider(
     arguments: &Arguments,
@@ -210,7 +161,6 @@ pub(crate) fn utility_provider(
     let workspace = vibe_app_server::workspace::WorkspaceService::default();
     let mut routing = crate::bootstrap::model_routing(&workspace).ok()?;
     let launch = crate::bootstrap::launch_provider(arguments, &routing).ok()?;
-    // The session's model runs on the provider the launch names.
     let mut active = routing
         .model(Some(arguments.model()))
         .unwrap_or_else(|_| ModelConfig::new(arguments.model(), &launch.name));
@@ -234,8 +184,6 @@ fn resolve_additional_directories(
     effective_directory: &Path,
 ) -> Result<(), StartupError> {
     for directory in &mut arguments.add_directories {
-        // The reference reports the argument as it was typed, so the raw
-        // spelling is taken before anything expands or joins it.
         let typed = directory.display().to_string();
         let expanded = vibe_core::platform::expand_home(directory);
         let candidate = if expanded.is_absolute() {
@@ -249,12 +197,6 @@ fn resolve_additional_directories(
     Ok(())
 }
 
-/// `path` made absolute without touching the filesystem.
-///
-/// `fs::canonicalize` is the wrong tool for a path that is being reported
-/// precisely because it is not there: it fails on a missing path, while the
-/// reference's `Path.resolve()` returns one. The lexical walk below is what is
-/// left once the filesystem cannot be asked.
 fn absolute_path(path: &Path) -> PathBuf {
     let mut resolved = if path.is_absolute() {
         PathBuf::new()
@@ -278,17 +220,9 @@ pub enum CleanupOutcome {
     NotOwned,
     Kept,
     Removed,
-    /// Git refused the removal after the question was answered, so what is left
-    /// on disk is whatever git left there.
     Failed,
 }
 
-/// Whether a finished run offers to discard the worktree it prepared.
-///
-/// Reference `_run_cli_with_worktree_cleanup`: only a worktree this run created,
-/// only without `--prompt`, and only when the run ended with exit code 0 or
-/// none. A startup that failed keeps the worktree, because a reused one and its
-/// branch must survive a bad configuration (`vibe/cli/entrypoint.py:465-487`).
 #[must_use]
 pub fn cleanup_is_offered(
     worktree: Option<&PreparedWorktree>,
@@ -300,11 +234,6 @@ pub fn cleanup_is_offered(
         && matches!(exit_code, None | Some(0))
 }
 
-/// Offers cleanup at the terminal, asking on stdin.
-///
-/// The reference asks through `input()`, which reads stdin and nothing else, so
-/// a piped stdin at end of file declines rather than reopening the controlling
-/// terminal behind the pipe (`vibe/cli/entrypoint.py:249-286`).
 pub fn cleanup_worktree_terminal(
     worktree: PreparedWorktree,
 ) -> Result<CleanupOutcome, StartupError> {
@@ -315,15 +244,6 @@ pub fn cleanup_worktree_terminal(
     )
 }
 
-/// Asks whether to discard the worktree, then removes it through the core.
-///
-/// A run that reached this point already produced its result, so neither git
-/// failure ends it: an inspection that cannot read the worktree cannot ask a
-/// truthful question about it and keeps it, and a removal git refuses is
-/// reported and leaves behind whatever git left. This process's holder stays up
-/// throughout, and the holders are read again after the questions, because a
-/// session elsewhere can join the worktree while the operator sits at them
-/// (`vibe/cli/entrypoint.py:296-349`).
 pub fn cleanup_worktree(
     worktree: PreparedWorktree,
     input: &mut impl BufRead,
@@ -435,11 +355,6 @@ fn confirm(
         .flush()
         .map_err(|source| startup_io(Path::new("stderr"), source))?;
     let mut answer = String::new();
-    // The reference catches `EOFError` and `KeyboardInterrupt` around `input()`,
-    // writes a bare newline so the cursor leaves the prompt line, and declines.
-    // End of file reads zero bytes here and takes the same branch; an interrupt
-    // at the question is a signal the process dies on before this returns,
-    // which keeps the worktree as well.
     let read = input
         .read_line(&mut answer)
         .map_err(|source| startup_io(Path::new("stdin"), source))?;
@@ -450,11 +365,6 @@ fn confirm(
     Ok(accepted.contains(&answer.trim().to_ascii_lowercase().as_str()))
 }
 
-/// The directory `path` names, or `None` when there is none there.
-///
-/// The operating system's own error is dropped rather than carried: every
-/// caller reports the flag it came from and the path the user gave, which is
-/// what the reference prints and all a reader needs to fix the invocation.
 fn canonical_directory(path: &Path) -> Option<PathBuf> {
     let canonical = vibe_core::platform::canonicalize(path).ok()?;
     canonical.is_dir().then_some(canonical)

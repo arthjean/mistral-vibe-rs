@@ -1,12 +1,3 @@
-//! Which key an open overlay claims, and what it does with it.
-//!
-//! Every list overlay navigates, filters, closes and activates the same way.
-//! What separates them is declared once in [`policy`], so a new overlay states
-//! its behavior in one exhaustive table rather than by adding a guard to the
-//! shared navigation. The three overlays that are not lists at all -- the
-//! rewind panel, the session picker and the remote-project form -- own their
-//! own reducers and are routed to before the shared one runs.
-
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::super::chat_input::ChatInputState;
@@ -31,56 +22,30 @@ use super::{
     reset_selected_config, resume_selected_session,
 };
 
-/// What separates one list overlay from another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OverlayPolicy {
-    /// What `Esc` answers before the overlay closes.
     escape: Escape,
-    /// Whether `Enter` and `Space` activate the selected item. A read-only
-    /// panel has nothing to activate.
     activates: bool,
-    /// Whether moving or filtering the selection previews the highlighted
-    /// value, which only the theme catalog does.
     previews: bool,
-    /// The extra chords this overlay claims for itself.
     chords: Chords,
 }
 
-/// What an overlay answers when the operator dismisses it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Escape {
-    /// Closing is the whole answer.
     Close,
-    /// Reference: dismissing the push approval refuses the push rather than
-    /// leaving the operation waiting.
     RefusePush,
-    /// Dismissing the project picker cancels the selection it was opened for.
     CancelRemoteProject,
-    /// Reference `ThemePickerApp.Cancelled`: cancelling restores the persisted
-    /// theme, discarding every preview.
     RestoreTheme,
 }
 
-/// The chords an overlay claims beyond navigation and filtering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Chords {
     None,
-    /// Reference `MCPApp`: `r` refreshes, `e` and `d` enable and disable,
-    /// and `Backspace` leaves a server's detail for the list it was opened
-    /// from.
-    Mcp {
-        detail: bool,
-    },
-    /// Reference `MCPOAuthApp` and `ConnectorAuthApp`: `r` retries a failed
-    /// login or checks a connector, and `Esc` or `Backspace` goes back to the
-    /// MCP browser.
+    Mcp { detail: bool },
     McpAuth,
-    /// `Ctrl+R` restores the selected field to its default.
     ConfigReset,
 }
 
-/// Every overlay's behavior, in one exhaustive table: adding a kind without
-/// deciding how it behaves does not compile.
 const fn policy(kind: OverlayKind) -> OverlayPolicy {
     const LIST: OverlayPolicy = OverlayPolicy {
         escape: Escape::Close,
@@ -89,14 +54,11 @@ const fn policy(kind: OverlayKind) -> OverlayPolicy {
         chords: Chords::None,
     };
     match kind {
-        // Read-only panels: they scroll and close, and have nothing to activate.
         OverlayKind::Debug
         | OverlayKind::Status
         | OverlayKind::DataRetention
         | OverlayKind::Skills
         | OverlayKind::Todos
-        // The log-level picker and the plugins panel own their keys and never
-        // reach this table.
         | OverlayKind::LogLevel
         | OverlayKind::Plugins => OverlayPolicy {
             activates: false,
@@ -143,7 +105,6 @@ const fn policy(kind: OverlayKind) -> OverlayPolicy {
     }
 }
 
-/// Routes one key to whatever is open over the transcript.
 pub(in crate::tui) async fn handle_overlay_key(
     key: KeyEvent,
     runtime: &mut Option<InteractiveRuntime>,
@@ -152,8 +113,6 @@ pub(in crate::tui) async fn handle_overlay_key(
     composer: &mut ChatInputState,
     theme: &mut ResolvedTheme,
 ) -> OverlayKeyResult {
-    // The three overlays below are state machines rather than filtered lists,
-    // so each owns its own reducer instead of bending the shared one.
     if state.rewind.is_some() {
         handle_rewind_key(key, runtime, state, controls, composer);
         return OverlayKeyResult::Handled;
@@ -205,10 +164,6 @@ fn handle_session_picker_key(
     }
 }
 
-/// The remote-project form: three rows, two of which edit a draft field.
-///
-/// Every keystroke rebuilds the overlay from the draft, because the rows render
-/// the values they hold; the selection is restored by the row it was on.
 pub(in crate::tui) fn handle_remote_project_create_key(
     key: KeyEvent,
     runtime: &mut Option<InteractiveRuntime>,
@@ -238,7 +193,6 @@ pub(in crate::tui) fn handle_remote_project_create_key(
             move_overlay_selection(state, -1);
             return OverlayKeyResult::Handled;
         }
-        // A field answers `Enter` by moving on; only the button submits.
         KeyCode::Down | KeyCode::Tab | KeyCode::Enter
             if selected != Some(RemoteProjectField::Submit) =>
         {
@@ -276,8 +230,6 @@ pub(in crate::tui) fn handle_remote_project_create_key(
     OverlayKeyResult::Handled
 }
 
-/// The shared list behavior: dismiss, navigate, filter, activate, plus the
-/// chords the policy claims.
 async fn reduce_list_key(
     policy: OverlayPolicy,
     key: KeyEvent,
@@ -324,8 +276,6 @@ async fn reduce_list_key(
     OverlayKeyResult::Handled
 }
 
-/// Reference `on_option_list_option_highlighted`: the highlighted theme
-/// previews immediately, without touching the configuration.
 fn preview_selected(state: &TuiState, theme: &mut ResolvedTheme) {
     if let Some(selected) = state
         .overlay
@@ -353,8 +303,6 @@ fn dismiss(
                     _ => None,
                 })
             });
-            // A panel that named no operation has nothing to refuse, so it just
-            // closes rather than answering a push nobody asked for.
             return refusal.map_or(OverlayKeyResult::Handled, |action| {
                 OverlayKeyResult::Effect(OverlayEffect::TeleportPush(action))
             });
@@ -370,7 +318,6 @@ fn dismiss(
             }
         }
         Escape::Close => {
-            // Reference `on_skills_browser_app_closed`.
             if state
                 .overlay
                 .as_ref()
@@ -384,8 +331,6 @@ fn dismiss(
     OverlayKeyResult::Handled
 }
 
-/// The chords an overlay claims for itself, answered before the shared list
-/// behavior sees the key.
 fn reduce_chord(
     chords: Chords,
     key: KeyEvent,
@@ -431,8 +376,6 @@ fn reduce_chord(
     }
 }
 
-/// A chord that resolved to nothing still belongs to the overlay: it is
-/// swallowed rather than typed into the filter.
 fn mcp_effect(effect: Option<McpEffect>) -> OverlayKeyResult {
     effect.map_or(OverlayKeyResult::Handled, |effect| {
         OverlayKeyResult::Effect(OverlayEffect::Mcp(effect))
@@ -471,7 +414,6 @@ mod tests {
         .await
     }
 
-    /// Reference `on_skills_browser_app_closed`: closing the browser says so.
     #[tokio::test]
     async fn closing_the_skills_browser_says_so() {
         let mut state = open(OverlayKind::Skills, Vec::new());
@@ -495,8 +437,6 @@ mod tests {
         );
     }
 
-    /// Dismissing the project picker answers the selection it was opened for
-    /// rather than leaving the caller waiting on one.
     #[tokio::test]
     async fn dismissing_the_project_picker_cancels_the_selection() {
         assert_eq!(
@@ -510,8 +450,6 @@ mod tests {
         );
     }
 
-    /// Dismissing the push approval refuses the push, so the operation the
-    /// server is holding settles instead of hanging.
     #[tokio::test]
     async fn dismissing_the_push_approval_refuses_the_push() {
         let item = OverlayItem::new("push", "Push", "", false).with_action(
@@ -529,8 +467,6 @@ mod tests {
         );
     }
 
-    /// A read-only panel has nothing to activate, so `Enter` closes nothing and
-    /// selects nothing rather than reaching the selection handler.
     #[tokio::test]
     async fn a_read_only_panel_activates_nothing() {
         for kind in [
@@ -551,8 +487,6 @@ mod tests {
         }
     }
 
-    /// `Backspace` leaves a server's detail for the list it was opened from,
-    /// and edits the filter everywhere else.
     #[tokio::test]
     async fn backspace_leaves_the_server_detail_and_filters_elsewhere() {
         let item = || vec![OverlayItem::new("a", "a", "", false)];
@@ -566,7 +500,6 @@ mod tests {
         );
     }
 
-    /// Only the theme catalog previews what the selection highlights.
     #[test]
     fn the_theme_catalog_is_the_only_previewing_overlay() {
         for kind in [
@@ -581,7 +514,6 @@ mod tests {
         assert!(policy(OverlayKind::Theme).previews);
     }
 
-    /// A key no overlay claims is still swallowed: an open overlay is modal.
     #[tokio::test]
     async fn an_open_overlay_swallows_the_keys_it_does_not_claim() {
         assert_eq!(
@@ -595,7 +527,6 @@ mod tests {
         );
     }
 
-    /// With nothing open the key belongs to the composer.
     #[tokio::test]
     async fn a_closed_overlay_claims_nothing() {
         let mut state = TuiState::new("session");

@@ -11,7 +11,6 @@ use super::{LaunchWorkspace, StartupError};
 pub enum InvocationRoute {
     Interactive,
     Programmatic,
-    /// Reference `run_cli`: forced update discovery replaces the session.
     CheckUpgrade,
 }
 
@@ -40,25 +39,14 @@ pub enum PreparedInvocation {
 }
 
 impl PreparedInvocation {
-    /// Routes an invocation, narrating worktree preparation as it goes.
-    ///
-    /// The writer is the caller's stderr in production: the reference prints
-    /// both worktree lines from `main()` itself, before the route is known
-    /// (`vibe/cli/entrypoint.py:291-304`).
     pub fn prepare(
         mut arguments: Arguments,
         narration: &mut impl std::io::Write,
     ) -> Result<Self, StartupError> {
-        // The reference validates `--workdir` and `--add-dir` for every route,
-        // skipping only the worktree, and resolves forced update discovery
-        // before it reads stdin or opens a session
-        // (`vibe/cli/entrypoint.py:422-456`, `vibe/cli/cli.py:433-439`).
         if InvocationIntent::from_arguments(&arguments).route == InvocationRoute::CheckUpgrade {
             LaunchWorkspace::prepare(&mut arguments, narration)?;
             return Ok(Self::CheckUpgrade(Box::new(arguments)));
         }
-        // The worktree is entered before stdin is read, so a piped prompt
-        // never names an unnamed one (`vibe/cli/entrypoint.py:432-436`).
         let workspace = LaunchWorkspace::prepare(&mut arguments, narration)?;
         if let Err(error) = populate_piped_prompt(&mut arguments) {
             workspace.release_holder();
@@ -89,7 +77,6 @@ struct InvocationIntent {
 
 impl InvocationIntent {
     fn from_arguments(arguments: &Arguments) -> Self {
-        // Reference `run_cli` runs onboarding before update discovery.
         if arguments.check_upgrade && !arguments.setup {
             return Self {
                 route: InvocationRoute::CheckUpgrade,

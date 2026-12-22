@@ -1,22 +1,9 @@
-//! Reference `packaging.version.Version`, the PEP 440 parser the update notifier
-//! compares every version with.
-//!
-//! The grammar, the normalization `str(Version)` produces, and the ordering its
-//! `_cmpkey` defines are reproduced whole, because the notifier feeds it whatever
-//! a release index, a tag, or a cache file holds. Numbers are kept as decimal
-//! digits rather than machine integers: Python's `int` has no ceiling, so a
-//! segment wider than 64 bits is still a version upstream.
-
 use std::cmp::Ordering;
 use std::fmt;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// Reference `VERSION_PATTERN`, anchored as `Version._regex.fullmatch` anchors
-/// it. The reference restricts the version itself to ASCII with `(?a:`, which is
-/// `(?-u:` here; the whitespace around it is stripped separately because it is
-/// the one part the reference matches with Unicode semantics.
 static VERSION_PATTERN: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(
         r"(?x)(?i-u)
@@ -46,8 +33,6 @@ static VERSION_PATTERN: LazyLock<Option<Regex>> = LazyLock::new(|| {
     .ok()
 });
 
-/// A non-negative integer of any width, held as its decimal digits without
-/// leading zeros, which is what `int()` makes of a segment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Number(String);
 
@@ -91,7 +76,6 @@ impl fmt::Display for Number {
     }
 }
 
-/// Reference `_PRE_RANK`, whose order is the order of the normalized letters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum PreKind {
     Alpha,
@@ -100,7 +84,6 @@ enum PreKind {
 }
 
 impl PreKind {
-    /// Reference `_LETTER_NORMALIZATION` applied to a lowercased letter.
     fn from_letter(letter: &str) -> Option<Self> {
         match letter {
             "a" | "alpha" => Some(Self::Alpha),
@@ -119,8 +102,6 @@ impl PreKind {
     }
 }
 
-/// One segment of a local version: `_parse_local_version` keeps an all-digit
-/// part as an integer and lowercases every other one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum LocalSegment {
     Text(String),
@@ -128,8 +109,6 @@ enum LocalSegment {
 }
 
 impl Ord for LocalSegment {
-    /// Reference `_cmpkey`: `(-1, text)` against `(n, "")`, so any text sorts
-    /// before any number and text compares lexicographically.
     fn cmp(&self, other: &Self) -> Ordering {
         match (self, other) {
             (Self::Number(left), Self::Number(right)) => left.cmp(right),
@@ -155,10 +134,6 @@ impl fmt::Display for LocalSegment {
     }
 }
 
-/// Reference `packaging.version.Version`.
-///
-/// Equality and ordering are both the reference `_cmpkey`, so `1.0` and
-/// `1.0.0` are equal while each still prints the release it was written with.
 #[derive(Debug, Clone)]
 pub struct Version {
     epoch: Number,
@@ -170,8 +145,6 @@ pub struct Version {
 }
 
 impl Version {
-    /// Reference `Version(raw)`: `None` wherever the reference raises
-    /// `InvalidVersion`.
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
         let captures = VERSION_PATTERN
@@ -226,16 +199,11 @@ impl Version {
         })
     }
 
-    /// Reference `_parse_version` in `vibe/cli/update_notifier/update.py`: every
-    /// dash becomes a local-version separator before the version is parsed, so
-    /// a build suffix such as `2.24.0-dev` compares as a local version.
     #[must_use]
     pub fn parse_notifier(raw: &str) -> Option<Self> {
         Self::parse(&raw.replace('-', "+"))
     }
 
-    /// The release with its trailing zeros removed, which is what `_cmpkey`
-    /// compares.
     fn trimmed_release(&self) -> &[Number] {
         let kept = self
             .release
@@ -245,8 +213,6 @@ impl Version {
         &self.release[..kept]
     }
 
-    /// Reference `_cmpkey`'s suffix, `(pre_rank, pre_n, post_rank, post_n,
-    /// dev_rank, dev_n)`, with the ranks as small integers.
     fn suffix(&self) -> (i8, Number, u8, Number, u8, Number) {
         let (pre_rank, pre_number) = match (&self.pre, &self.post, &self.dev) {
             (None, None, Some(_)) => (-1, Number::zero()),
@@ -278,8 +244,6 @@ impl Ord for Version {
             .cmp(&other.epoch)
             .then_with(|| self.trimmed_release().cmp(other.trimmed_release()))
             .then_with(|| self.suffix().cmp(&other.suffix()))
-            // A version without a local segment is the shorter key tuple, so
-            // it sorts first.
             .then_with(|| self.local.cmp(&other.local))
     }
 }
@@ -299,7 +263,6 @@ impl PartialEq for Version {
 impl Eq for Version {}
 
 impl fmt::Display for Version {
-    /// Reference `Version.__str__`, the normalized spelling.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if !self.epoch.is_zero() {
             write!(formatter, "{}!", self.epoch)?;
@@ -327,16 +290,11 @@ impl fmt::Display for Version {
     }
 }
 
-/// Reference `_parse_filename_version` in
-/// `vibe/cli/update_notifier/adapters/pypi_update_gateway.py`: the version of a
-/// wheel, else of a source distribution, else nothing, with each filename held
-/// to the rules `parse_wheel_filename` and `parse_sdist_filename` apply.
 #[must_use]
 pub fn artifact_version(filename: &str) -> Option<Version> {
     wheel_version(filename).or_else(|| sdist_version(filename))
 }
 
-/// Reference `packaging.utils.parse_wheel_filename`, reduced to the version.
 fn wheel_version(filename: &str) -> Option<Version> {
     let stem = filename.strip_suffix(".whl")?;
     let dashes = stem.matches('-').count();
@@ -345,7 +303,6 @@ fn wheel_version(filename: &str) -> Option<Version> {
     }
     let parts = stem.splitn(dashes - 1, '-').collect::<Vec<_>>();
     let name = *parts.first()?;
-    // `re.match(r"^[\w\d._]*$")`: `$` also matches before one final newline.
     let name_body = name.strip_suffix('\n').unwrap_or(name);
     if name.contains("__")
         || !name_body
@@ -361,7 +318,6 @@ fn wheel_version(filename: &str) -> Option<Version> {
     Some(version)
 }
 
-/// Reference `packaging.utils.parse_sdist_filename`, reduced to the version.
 fn sdist_version(filename: &str) -> Option<Version> {
     let stem = filename
         .strip_suffix(".tar.gz")

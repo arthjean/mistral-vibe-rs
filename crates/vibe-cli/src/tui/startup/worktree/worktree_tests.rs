@@ -88,8 +88,6 @@ fn worktree_is_prepared_at_the_reference_location_and_reused() {
     git(root.path(), &["branch", "-D", "parity"]);
 }
 
-/// An empty `--worktree` names no worktree, so the launch runs where it
-/// stood instead of failing on an unportable name.
 #[test]
 fn an_empty_worktree_flag_starts_a_normal_session() {
     let root = repository();
@@ -107,8 +105,6 @@ fn an_empty_worktree_flag_starts_a_normal_session() {
     assert!(!arguments.trust, "an empty flag granted trust");
 }
 
-/// `VIBE_HOME` is read as a path the shell never expanded, so the tilde is
-/// expanded here before it names a directory.
 #[test]
 fn a_tilde_in_a_home_path_expands() {
     let Some(home) = vibe_core::platform::user_home() else {
@@ -245,10 +241,6 @@ fn dirty_owned_worktree_is_kept_when_cleanup_is_declined() {
     git(root.path(), &["branch", "-D", "dirty"]);
 }
 
-/// A commit made while `HEAD` is detached never moves the branch tip, so
-/// counting against the branch would report a clean worktree and remove it
-/// without asking. Declining has to be reachable, which means the prompt
-/// has to happen.
 #[test]
 fn detached_head_commit_is_kept_when_cleanup_is_declined() {
     let root = repository();
@@ -284,8 +276,6 @@ fn detached_head_commit_is_kept_when_cleanup_is_declined() {
     git(root.path(), &["branch", "-D", "detached"]);
 }
 
-/// Both narration lines are the reference's, in its order: the requested
-/// name before git runs, the resolved path once it did.
 #[test]
 fn preparation_narrates_the_name_then_the_path() {
     let root = repository();
@@ -313,9 +303,6 @@ fn preparation_narrates_the_name_then_the_path() {
     .expect("clean worktree removed");
 }
 
-/// A preparation that fails narrates the attempt and nothing after it, so
-/// the failure the caller reports is not preceded by a path that never
-/// existed.
 #[test]
 fn a_failed_preparation_narrates_only_the_attempt() {
     let outside = tempfile::tempdir().expect("non-repository");
@@ -328,8 +315,6 @@ fn a_failed_preparation_narrates_only_the_attempt() {
     assert!(!narration.contains("Using worktree:"), "{narration}");
 }
 
-/// The removal is announced before it is attempted, so a git failure has a
-/// line naming what was being removed when it happened.
 #[test]
 fn cleanup_names_the_worktree_before_removing_it() {
     let root = repository();
@@ -354,8 +339,6 @@ fn cleanup_names_the_worktree_before_removing_it() {
     assert!(removing < removed, "cleanup out of order: {output}");
 }
 
-/// A worktree git can no longer describe cannot be the subject of a
-/// truthful question, so cleanup says so and keeps whatever is left.
 #[test]
 fn an_uninspectable_worktree_is_named_and_kept() {
     let root = repository();
@@ -383,8 +366,6 @@ fn an_uninspectable_worktree_is_named_and_kept() {
     git(root.path(), &["branch", "-D", "uninspectable"]);
 }
 
-/// A removal git refuses is reported and ends the cleanup there: no
-/// confirmation line follows it and whatever git left on disk stays.
 #[test]
 fn a_removal_git_refuses_is_reported_and_stops_the_cleanup() {
     let root = repository();
@@ -395,8 +376,6 @@ fn a_removal_git_refuses_is_reported_and_stops_the_cleanup() {
         .worktree
         .expect("prepared worktree");
     let worktree_root = prepared.root.clone();
-    // Inspection reads the worktree itself and still answers; the removal
-    // runs against the checkout, and a checkout git cannot read refuses it.
     let elsewhere = tempfile::tempdir().expect("non-repository");
     let refused = PreparedWorktree {
         repo_root: elsewhere.path().to_path_buf(),
@@ -426,8 +405,6 @@ fn a_removal_git_refuses_is_reported_and_stops_the_cleanup() {
     git(root.path(), &["branch", "-D", "refused"]);
 }
 
-/// The reference asks through `input()`, which raises at end of file and is
-/// caught as a refusal, so a closed stdin keeps the work.
 #[test]
 fn end_of_input_declines_and_keeps_the_worktree() {
     let root = repository();
@@ -458,8 +435,6 @@ fn end_of_input_declines_and_keeps_the_worktree() {
     git(root.path(), &["branch", "-D", "eof"]);
 }
 
-/// The gate is the reference's: this run's own worktree, no `--prompt`, and
-/// an exit code of zero or none.
 #[test]
 fn cleanup_is_offered_only_for_an_owned_worktree_of_a_run_that_ended_well() {
     let owned = PreparedWorktree {
@@ -510,8 +485,6 @@ fn clean_owned_worktree_is_removed_once() {
     assert!(!path.exists());
 }
 
-/// A bare flag names the worktree itself: with no prompt to name it after,
-/// a random slug on a `vibe/` branch, narrated without a name.
 #[test]
 fn a_bare_flag_prepares_an_unnamed_worktree_on_a_vibe_branch() {
     let root = repository();
@@ -541,8 +514,6 @@ fn a_bare_flag_prepares_an_unnamed_worktree_on_a_vibe_branch() {
     git(root.path(), &["branch", "-D", &prepared.branch]);
 }
 
-/// The launch stands in its worktree as `cli-<pid>` until it lets go, which
-/// is what keeps an app server sweeping the repository off it.
 #[test]
 fn the_launch_holds_its_worktree_until_released() {
     let root = repository();
@@ -566,8 +537,6 @@ fn the_launch_holds_its_worktree_until_released() {
     git(root.path(), &["branch", "-D", "held"]);
 }
 
-/// A session elsewhere standing in the worktree keeps it: removing it would
-/// leave that session in a deleted directory.
 #[test]
 fn cleanup_keeps_a_worktree_another_session_holds() {
     let root = repository();

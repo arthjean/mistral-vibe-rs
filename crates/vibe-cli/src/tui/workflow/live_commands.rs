@@ -1,10 +1,3 @@
-//! The slash-command handlers, run against the live session.
-//!
-//! [`super::super::command_handlers`] decides what each command does; this
-//! module is how each decision reaches the session and the screen. What a
-//! handler asks for that only the caller can do, starting a turn, pasting an
-//! image or leaving, comes back as a [`FollowUp`].
-
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -44,7 +37,6 @@ use super::mcp::{
 };
 use super::{show_config, show_debug, show_model, show_proxy, show_rewind, show_voice};
 
-/// What a command asks of the caller once it has run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::tui) enum FollowUp {
     Submit { text: String, injected: bool },
@@ -52,13 +44,10 @@ pub(in crate::tui) enum FollowUp {
     Exit,
 }
 
-/// How long `/whoami` waits on the identity service before answering that
-/// there is no identity.
 const IDENTITY_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) const SETUP_REQUIRED: &str = "Setup is required before using this command";
 
-/// The session and the screen a command runs against.
 pub(in crate::tui) struct LiveBackend<'a> {
     pub arguments: &'a Arguments,
     pub working_directory: &'a Path,
@@ -69,12 +58,8 @@ pub(in crate::tui) struct LiveBackend<'a> {
     pub theme: &'a mut ResolvedTheme,
     pub turn_active: bool,
     pub follow_ups: Vec<FollowUp>,
-    /// The transcript entry the command line was echoed as.
     echo: Option<String>,
-    /// The picker the saved-session list was read into.
     sessions: Option<Overlay>,
-    /// The sources `mcp/read` and the connector catalog published, which the
-    /// MCP browser opens on.
     mcp: Option<Vec<McpSource>>,
 }
 
@@ -112,8 +97,6 @@ impl<'a> LiveBackend<'a> {
             .ok_or_else(|| SETUP_REQUIRED.to_owned())
     }
 
-    /// One call whose answer the caller needs, reported as the message the
-    /// server gave rather than pushed as a diagnostic.
     fn call(&mut self, method: &str, mut params: Value) -> Result<Value, String> {
         let runtime = self.runtime()?;
         if let Some(fields) = params.as_object_mut() {
@@ -128,7 +111,6 @@ impl<'a> LiveBackend<'a> {
             .map_err(|error| error.to_string())
     }
 
-    /// A call whose work the server defers to a backend, awaited in place.
     async fn call_deferred(
         &mut self,
         method: &str,
@@ -162,8 +144,6 @@ impl<'a> LiveBackend<'a> {
             Panel::Voice => show_voice(runtime, self.state),
             Panel::ProxySetup => show_proxy(runtime, self.state),
             Panel::DebugConsole => show_debug(runtime, self.state),
-            // Reference `action_rewind_prev`: nothing to rewind while a turn
-            // runs, and nothing opens when no message was sent.
             Panel::Rewind => {
                 if !self.turn_active {
                     show_rewind(runtime, self.state);
@@ -172,8 +152,6 @@ impl<'a> LiveBackend<'a> {
             Panel::Skills => self.state.overlay = Some(skills_overlay(runtime)),
             Panel::LogLevel => open_log_level_picker(self.state),
             Panel::Todos => self.state.overlay = Some(todos_overlay(self.state)),
-            // The picker opened when the project list was requested, and the
-            // saved sessions open once they are read.
             Panel::RemoteProjects | Panel::Sessions => {}
             Panel::Mcp => {
                 let Some(sources) = self.mcp.as_ref() else {
@@ -198,8 +176,6 @@ impl<'a> LiveBackend<'a> {
         }
     }
 
-    /// Reference `_reload_config`, with everything this client derives from
-    /// the configuration read again.
     async fn reload_configuration(&mut self) -> Result<Reloaded, String> {
         let result = self.call("config/reload", json!({}))?;
         let runtime = self.runtime()?;
@@ -224,10 +200,8 @@ impl<'a> LiveBackend<'a> {
         };
         let session_id = runtime.session_id.clone();
         refresh_server_banner_metrics(&mut runtime.service, &session_id, &mut runtime.banner).await;
-        // Reference `_reset_ui_state` drops a pending retry offer.
         self.state.retry_offered = false;
         apply_render_preferences(runtime, self.state);
-        // Reference `_apply_config_to_ui` re-applies the configured theme.
         crate::tui::preview_theme(&persisted_theme(runtime), self.theme);
         super::sync_voice_preference(runtime, self.composer);
         Ok(Reloaded {
@@ -260,8 +234,6 @@ impl CommandBackend for LiveBackend<'_> {
             Effect::Status { text, ok: true } => {
                 push_local_notice(self.state, &text, EntryStatus::Completed);
             }
-            // This client has no transient toast; the diagnostics line is what
-            // shows a message without writing it into the transcript.
             Effect::Notify { text, .. } => self.state.push_diagnostic(text),
             Effect::Panel { panel, initial } => self.open_panel(panel, initial),
             Effect::ClosePanel => {
@@ -273,8 +245,6 @@ impl CommandBackend for LiveBackend<'_> {
                     self.state.remove_local(&echo);
                 }
             }
-            // Adopting the session the clear continued under already replaced
-            // the transcript.
             Effect::ResetTranscript => {}
             Effect::Submit { text, injected } => {
                 self.follow_ups.push(FollowUp::Submit { text, injected });
@@ -291,7 +261,6 @@ impl CommandBackend for LiveBackend<'_> {
                     self.state.overlay = Some(overlay);
                 }
             }
-            // The server holds the title, and this client draws none.
             Effect::Title(_) => {}
         }
     }
@@ -350,8 +319,6 @@ impl CommandBackend for LiveBackend<'_> {
         let Some(runtime) = self.runtime.as_mut() else {
             return Err(SETUP_REQUIRED.to_owned());
         };
-        // Reference `_reset_session`: the session left behind reports its
-        // close, the new one resolves its rollout, then reports itself.
         runtime.report(&TelemetryRecord::SessionClosed);
         let previous = runtime.session_id.clone();
         if !adopt_hydrated_session(runtime, self.state, self.controls, session_id) {
@@ -402,7 +369,6 @@ impl CommandBackend for LiveBackend<'_> {
         let Some(runtime) = self.runtime.as_mut() else {
             return Err(SETUP_REQUIRED.to_owned());
         };
-        // A compaction keeps the todo list it summarized.
         let todos = self.state.todos.clone();
         if adopt_hydrated_session(runtime, self.state, self.controls, compacted) {
             if todos.is_some() {
@@ -448,8 +414,6 @@ impl CommandBackend for LiveBackend<'_> {
         }
     }
 
-    /// Reference `IdentityController.read`: only a Mistral model has an
-    /// identity, read with the credential its provider names.
     async fn identity(&mut self) -> Result<Option<Identity>, String> {
         static CACHE: OnceLock<IdentityCache> = OnceLock::new();
         let runtime = self.runtime()?;
@@ -609,8 +573,6 @@ impl CommandBackend for LiveBackend<'_> {
         state
     }
 
-    /// Starts the OAuth login beside the interactive slot. It answers once
-    /// the browser comes back, and reports its URL and its outcome itself.
     async fn mcp_login(&mut self, alias: &str) -> Result<McpLogin, String> {
         let Some(runtime) = self.runtime.as_mut() else {
             return Err(SETUP_REQUIRED.to_owned());
@@ -660,8 +622,6 @@ impl CommandBackend for LiveBackend<'_> {
 
     fn open_url(&mut self, url: &str) {
         let url = url.to_owned();
-        // Reference `webbrowser.open` is fire and forget: a browser that will
-        // not open leaves the URL printed above for the operator to follow.
         tokio::spawn(async move {
             drop(super::mcp::open_auth_url(url).await);
         });
@@ -711,8 +671,6 @@ impl CommandBackend for LiveBackend<'_> {
             "agents/uninstall"
         };
         let result = self.call(method, json!({"agentName": name}))?;
-        // The catalog answer names the agent the session runs now, which is the
-        // default when the one it was running has just been uninstalled.
         if let Some(agent) = result.pointer("/active/name").and_then(Value::as_str)
             && let Some(runtime) = self.runtime.as_mut()
         {
@@ -722,8 +680,6 @@ impl CommandBackend for LiveBackend<'_> {
     }
 
     async fn fork(&mut self) -> Result<String, String> {
-        // Reference `_branch_session`: a detached copy the operator resumes
-        // later.
         let runtime = self.runtime()?;
         runtime
             .service
@@ -814,8 +770,6 @@ pub(in crate::tui) fn scheduled_loop(value: &Value) -> Option<ScheduledLoop> {
     })
 }
 
-/// Runs one submitted command line against the live session, answering what
-/// the caller still has to do, or [`None`] when the line names no command.
 pub(in crate::tui) async fn run_command(
     line: &str,
     context: &CommandContext,
@@ -826,12 +780,6 @@ pub(in crate::tui) async fn run_command(
     Some(std::mem::take(&mut backend.follow_ups))
 }
 
-// --------------------------------------------------------------------------
-// Todos and skills
-// --------------------------------------------------------------------------
-
-/// Reference `TodoOverlayScreen`: the tracked list grouped by status, under a
-/// title that counts what is done.
 pub(in crate::tui) fn todos_overlay(state: &TuiState) -> Overlay {
     let todos = state
         .todos
@@ -857,7 +805,6 @@ pub(in crate::tui) fn todos_overlay(state: &TuiState) -> Overlay {
     Overlay::new(OverlayKind::Todos, title, items)
 }
 
-/// The skills this session loaded, which is what the browser lists.
 fn skills_overlay(runtime: &InteractiveRuntime) -> Overlay {
     let items = runtime
         .skills

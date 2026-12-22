@@ -1,18 +1,3 @@
-//! The fuzzy matcher slash and path completion, and the MCP panel's filter,
-//! rank by.
-//!
-//! Reference `fuzzy_match` (`vibe/cli/autocompletion/fuzzy.py`, rewritten at
-//! v2.24.5) works in two passes: an alignment pass picks which text positions
-//! the pattern characters land on, then a ranking pass scores that alignment
-//! on a scale independent of the pattern's length. The alignment is a dynamic
-//! program over floating-point weights, so it runs here in `f64` with the same
-//! operations in the same order, which is what makes it pick the same indices
-//! on a tie. Every ranking weight is a multiple of one half, so the ranking
-//! score is exact in integer hundredths.
-
-/// Alignment weights: a match, the cost of opening and of extending a gap, the
-/// bonus for landing on a word or camel-case boundary or on the same case, and
-/// the per-position cost of starting late.
 const ALIGN_MATCH: f64 = 1.0;
 const ALIGN_GAP_OPEN: f64 = 3.0;
 const ALIGN_GAP_EXTEND: f64 = 1.0;
@@ -21,7 +6,6 @@ const ALIGN_CAMEL_BOUNDARY: f64 = 0.8;
 const ALIGN_SAME_CASE: f64 = 0.2;
 const ALIGN_LATE_START: f64 = 0.05;
 
-/// Ranking weights, in hundredths.
 const RANK_BASE: i64 = 10_000;
 const RANK_PREFIX: i64 = 5_000;
 const RANK_LATE_START: i64 = 200;
@@ -35,12 +19,6 @@ fn separates_words(character: char) -> bool {
     matches!(character, '/' | '-' | '_' | '.')
 }
 
-/// A string as the reference reads it: its lowercase form, indexed by
-/// position, beside the original, indexed by the same positions. Python
-/// lowercases the whole string and then indexes both with one offset, so a
-/// character whose lowercase is longer shifts the original out of step; the
-/// original is read with a bounds check where the reference reads it with a
-/// length guard.
 struct Folded {
     lower: Vec<char>,
     original: Vec<char>,
@@ -80,8 +58,6 @@ impl Folded {
     }
 }
 
-/// Scores `pattern` against `text` in hundredths, or [`None`] when the pattern
-/// is no subsequence of the text. An empty pattern matches with no score.
 pub(in crate::tui) fn fuzzy_match_score(pattern: &str, text: &str) -> Option<i64> {
     if pattern.is_empty() {
         return Some(0);
@@ -95,7 +71,6 @@ pub(in crate::tui) fn fuzzy_match_score(pattern: &str, text: &str) -> Option<i64
     Some(rank(&pattern, &text, &indices))
 }
 
-/// The alignment bonus for landing on text position `index`.
 fn boundary_weight(text: &Folded, index: usize) -> f64 {
     if text.follows_separator(index) {
         ALIGN_WORD_BOUNDARY
@@ -106,15 +81,6 @@ fn boundary_weight(text: &Folded, index: usize) -> f64 {
     }
 }
 
-/// The best-scoring placement of every pattern character, or [`None`] when
-/// there is none.
-///
-/// `best[row][column]` is the best score for the pattern's first `row + 1`
-/// characters with the last one on text position `column`, and `came_from`
-/// the column the previous character sat on. A gap is carried as a running
-/// maximum per row, decayed by the extension cost at every step and replaced
-/// when opening a gap from two columns back scores higher, so each cell costs
-/// constant time.
 fn align(pattern: &Folded, text: &Folded) -> Option<Vec<usize>> {
     let rows = pattern.lower.len();
     let columns = text.lower.len();
@@ -123,7 +89,6 @@ fn align(pattern: &Folded, text: &Folded) -> Option<Vec<usize>> {
     for row in 0..rows {
         let mut gap = f64::NEG_INFINITY;
         let mut gap_from = None;
-        // The characters still to place need a column each after this one.
         let last = columns - (rows - 1 - row);
         for column in row..last {
             if row > 0 && column > row {
@@ -163,7 +128,6 @@ fn align(pattern: &Folded, text: &Folded) -> Option<Vec<usize>> {
             }
         }
     }
-    // Python's `max` keeps the first of equal scores.
     let final_row = &best[rows - 1];
     let mut end = 0;
     for (column, score) in final_row.iter().enumerate() {
@@ -185,9 +149,6 @@ fn align(pattern: &Folded, text: &Folded) -> Option<Vec<usize>> {
     Some(indices)
 }
 
-/// The ranking score of one alignment: a base that favors an early start,
-/// bonuses for adjacent characters, boundaries and matching case, and a cost
-/// for every skipped character.
 fn rank(pattern: &Folded, text: &Folded, indices: &[usize]) -> i64 {
     let Some(&first) = indices.first() else {
         return 0;
@@ -228,8 +189,6 @@ mod tests {
         assert!(fuzzy_match_score("i", "İa").is_some());
     }
 
-    /// Scores the v2.24.5 reference gives, read off its `fuzzy_match` at the
-    /// pin, in hundredths.
     #[test]
     fn scores_follow_the_rewritten_reference_matcher() {
         assert_eq!(fuzzy_match_score("mp", "mcp"), Some(15_750));

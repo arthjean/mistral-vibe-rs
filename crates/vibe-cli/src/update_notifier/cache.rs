@@ -1,7 +1,3 @@
-//! Reference `FileSystemUpdateCacheRepository`
-//! (`vibe/cli/update_notifier/adapters/filesystem_update_cache_repository.py`)
-//! and the `UpdateCache` it stores.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -10,14 +6,11 @@ use serde::{Deserialize, Serialize};
 use vibe_core::cache_store::CacheStore;
 use vibe_core::sync::lock;
 
-/// Reference `UPDATE_CACHE_TTL_SECONDS`.
 pub const UPDATE_CACHE_TTL_SECONDS: i64 = 24 * 60 * 60;
 
 const CACHE_SECTION: &str = "update_cache";
-/// Reference `FileSystemUpdateCacheRepository._legacy_json`.
 const LEGACY_CACHE_FILE: &str = "update_cache.json";
 
-/// Reference `UpdateCache`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateCache {
     pub latest_version: String,
@@ -45,16 +38,6 @@ impl UpdateCache {
     }
 }
 
-/// Reference `FileSystemUpdateCacheRepository`: a `[update_cache]` section of the
-/// shared `cache.toml`, where any unreadable or malformed state reads as absent.
-/// A sibling `update_cache.json` written by the pre-TOML layout is read once and
-/// migrated into the section.
-///
-/// Like the reference repository, one store reads the disk once: the first
-/// [`Self::load`] is remembered, and every [`Self::store`] replaces what is
-/// remembered whether or not the write reached the disk. Clones share that
-/// memory, which is how one launch threads a single repository through its
-/// startup prompt, its release notes and its background check.
 #[derive(Debug, Clone)]
 pub struct UpdateCacheStore {
     cache: CacheStore,
@@ -77,20 +60,11 @@ impl UpdateCacheStore {
         self.cache.path()
     }
 
-    /// The pre-TOML file [`Self::load`] migrates from, named by the reference's
-    /// `_legacy_json`.
     #[must_use]
     pub fn legacy_path(&self) -> &Path {
         &self.legacy_path
     }
 
-    /// Reference `get`: `_read_section` followed by `_parse` on the first call,
-    /// and the remembered value on every later one.
-    ///
-    /// The reference tests the section for truthiness, so a missing section, an
-    /// empty one, and a section that is not a table all fall through to the
-    /// legacy file, while a populated section answers on its own even when its
-    /// contents do not parse.
     #[must_use]
     pub fn load(&self) -> Option<UpdateCache> {
         let mut remembered = lock(&self.remembered);
@@ -107,10 +81,6 @@ impl UpdateCacheStore {
         cache
     }
 
-    /// Reference `set`: the cache becomes the payload the section merge applies,
-    /// with an unset optional key omitted rather than written as empty, and it
-    /// is remembered even when the write fails, because the reference's
-    /// `write_section` logs that failure and returns.
     pub fn store(&self, cache: &UpdateCache) {
         let mut payload = toml::map::Map::new();
         payload.insert(
@@ -137,15 +107,9 @@ impl UpdateCacheStore {
         *lock(&self.remembered) = Some(Some(cache.clone()));
     }
 
-    /// Reference `_read_section`'s fallback: the pre-TOML JSON is read once, its
-    /// non-null keys are merged into the section, and the values reach the
-    /// caller whether or not that write succeeded.
     fn migrate_legacy(&self) -> Option<UpdateCache> {
         let text = fs::read_to_string(&self.legacy_path).ok()?;
         let legacy: serde_json::Value = serde_json::from_str(&text).ok()?;
-        // The reference hands whatever the file held to `_parse` and raises an
-        // attribute error on anything but an object. This port reads a non-object
-        // as no cache, which is the absence every caller already handles.
         let legacy = legacy.as_object()?;
         let payload = legacy
             .iter()
@@ -155,7 +119,6 @@ impl UpdateCacheStore {
         Self::parse_legacy(legacy)
     }
 
-    /// Reference `_parse` over the TOML section.
     fn parse_section(section: &toml::Table) -> Option<UpdateCache> {
         Some(UpdateCache {
             latest_version: section.get("latest_version")?.as_str()?.to_owned(),
@@ -171,8 +134,6 @@ impl UpdateCacheStore {
         })
     }
 
-    /// Reference `_parse` over the legacy JSON object, whose type guards are the
-    /// same two required keys and the same two optional ones.
     fn parse_legacy(legacy: &serde_json::Map<String, serde_json::Value>) -> Option<UpdateCache> {
         Some(UpdateCache {
             latest_version: legacy.get("latest_version")?.as_str()?.to_owned(),
@@ -189,9 +150,6 @@ impl UpdateCacheStore {
     }
 }
 
-/// One legacy JSON value as the reference's TOML writer records it. A null is
-/// dropped upstream by the migration's own filter, and a value TOML cannot hold
-/// is dropped here rather than failing the migration the reference completes.
 fn legacy_value(value: &serde_json::Value) -> Option<toml::Value> {
     match value {
         serde_json::Value::Null => None,

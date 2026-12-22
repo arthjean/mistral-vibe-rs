@@ -1,19 +1,8 @@
-//! The composite action's inputs against the reference's.
-//!
-//! A workflow written for the reference's `action.yml` names its inputs,
-//! relies on their defaults and omits the optional ones, so those three facts
-//! are the contract. This port may declare more inputs as long as every one it
-//! adds is optional, which keeps a reference-shaped `with:` block valid and its
-//! behavior unchanged. The reference inputs are recorded here as names,
-//! requirements and default values; the live probe re-reads the pinned
-//! checkout and fails if they drift.
-
 use std::fs;
 use std::path::Path;
 
 use vibe_core::parity::replay::pinned_reference;
 
-/// One declared input: its name, whether it is required, and its default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Input {
     name: String,
@@ -21,7 +10,6 @@ struct Input {
     default: Option<String>,
 }
 
-/// The reference's inputs at the pin, in declaration order.
 fn reference_inputs() -> Vec<Input> {
     let input = |name: &str, required, default: Option<&str>| Input {
         name: name.to_owned(),
@@ -36,9 +24,6 @@ fn reference_inputs() -> Vec<Input> {
     ]
 }
 
-/// The `inputs:` block of an action file, read line by line: an input opens at
-/// two spaces of indentation, its keys sit at four, and a `|` default is the
-/// block of deeper lines below it, each ending in a newline.
 fn declared_inputs(text: &str) -> Vec<Input> {
     let mut inputs: Vec<Input> = Vec::new();
     let mut in_inputs = false;

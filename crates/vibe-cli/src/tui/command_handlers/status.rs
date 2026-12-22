@@ -1,10 +1,7 @@
-//! `/status` and `/whoami`: the session's accounting and the caller it runs as.
-
 use vibe_core::pycompat::thousands;
 
 use super::{CommandBackend, Effect, ProviderAuth, Stats};
 
-/// Reference `_show_status`.
 pub(super) fn status_document(stats: &Stats) -> String {
     let cached = |tokens: u64| {
         if tokens > 0 {
@@ -28,9 +25,6 @@ pub(super) fn status_document(stats: &Stats) -> String {
     )
 }
 
-/// Reference `_show_status`: the statistics, then the provider section when the
-/// session runs the unified mode. The section is read-only and optional, so a
-/// failed read leaves the statistics alone rather than adding an error.
 pub(super) async fn show<B: CommandBackend>(backend: &mut B) {
     let mut document = status_document(&backend.stats());
     if backend.experimental_harness() {
@@ -39,8 +33,6 @@ pub(super) async fn show<B: CommandBackend>(backend: &mut B) {
                 document.push('\n');
                 document.push_str(&provider_auth_section(&view));
             }
-            // The reference logs the failure's type alone, never its text,
-            // which could carry what the redaction was meant to keep out.
             Err(_) => vibe_core::observability::log(
                 vibe_core::observability::LogLevel::Warning,
                 "Provider auth status read failed",
@@ -50,10 +42,6 @@ pub(super) async fn show<B: CommandBackend>(backend: &mut B) {
     backend.emit(Effect::Message(document));
 }
 
-/// Reference `render_provider_auth_section`
-/// (`vibe/cli/textual_ui/provider_auth_status.py`): the "Model & Provider"
-/// section, every dynamic value escaped so the Markdown it renders through
-/// shows it literally.
 fn provider_auth_section(view: &ProviderAuth) -> String {
     let api_base = view
         .api_base
@@ -66,13 +54,6 @@ fn provider_auth_section(view: &ProviderAuth) -> String {
     )
 }
 
-/// A one-line value as Markdown that renders it character for character.
-///
-/// A control character (Unicode category `Cc`, which is what
-/// [`char::is_control`] tests) has no literal form on one line, so it becomes a
-/// space. Every character that starts inline syntax, `.` and `:` included
-/// because linkification reads them, is backslash-escaped; a tilde only next to
-/// another tilde, since strikethrough needs a pair and a lone one is literal.
 fn markdown_literal(value: &str) -> String {
     const INLINE: &str = "\\`*_.:<>&!#[]";
     let cleaned = value
@@ -98,7 +79,6 @@ fn markdown_literal(value: &str) -> String {
     literal
 }
 
-/// Reference `_show_whoami`: a failed read is the same answer as no identity.
 pub(super) async fn whoami<B: CommandBackend>(backend: &mut B) {
     let identity = backend.identity().await.ok().flatten();
     let plan = backend.account_plan().await.ok().flatten();

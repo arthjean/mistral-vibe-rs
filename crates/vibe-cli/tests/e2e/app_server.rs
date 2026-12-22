@@ -1,7 +1,3 @@
-//! US-020, US-024, US-025: the app-server protocol over stdio, as its clients
-//! drive it, against `vibe-app-server-e2e` (composed by the function `vibe`
-//! builds its own server with) or the reference's `vibe-app-server`.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -78,18 +74,14 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// The harnesses a scenario runs on, and the flag that selects each.
 const HARNESSES: [(&str, &[&str]); 2] = [("unified", &[]), ("legacy", &["--legacy-harness"])];
 
-/// How long a turn gets to reach its terminal notification.
 pub const TURN: Duration = Duration::from_secs(30);
 
-/// Starts the subject's app server with `flags` and completes the handshake.
 pub fn server(world: &World, flags: &[&str]) -> Outcome<Rpc> {
     server_as(world, world.subject(), flags)
 }
 
-/// [`server`] as `subject` ships it, whatever this run's subject.
 pub fn server_as(world: &World, subject: Subject, flags: &[&str]) -> Outcome<Rpc> {
     let child = world
         .command_for(subject, "vibe-app-server")?
@@ -105,12 +97,10 @@ pub fn server_as(world: &World, subject: Subject, flags: &[&str]) -> Outcome<Rpc
     Ok(rpc)
 }
 
-/// Closes the client's end and waits for the server to exit.
 pub fn stop(rpc: Rpc) -> Outcome {
     rpc.hang_up().map(drop)
 }
 
-/// Opens a session in the world's work tree and returns its id.
 pub fn start(rpc: &mut Rpc, world: &World) -> Outcome<String> {
     let result = rpc.call(
         "session/start",
@@ -119,7 +109,6 @@ pub fn start(rpc: &mut Rpc, world: &World) -> Outcome<String> {
     state_id(&result)
 }
 
-/// The session id of a response carrying a session state.
 pub fn state_id(result: &Value) -> Outcome<String> {
     result["state"]["session"]["id"]
         .as_str()
@@ -127,7 +116,6 @@ pub fn state_id(result: &Value) -> Outcome<String> {
         .ok_or_else(|| format!("no session state in {result}").into())
 }
 
-/// Starts a turn and returns its id without waiting for it.
 pub fn start_turn(rpc: &mut Rpc, session: &str, text: &str) -> Outcome<String> {
     let result = rpc.call(
         "turn/start",
@@ -139,7 +127,6 @@ pub fn start_turn(rpc: &mut Rpc, session: &str, text: &str) -> Outcome<String> {
         .ok_or_else(|| format!("turn/start answered {result}").into())
 }
 
-/// The terminal notification of the turn `id`.
 pub fn turn_end(rpc: &mut Rpc, id: &str) -> Outcome<Value> {
     rpc.await_notification(
         |m| {
@@ -152,7 +139,6 @@ pub fn turn_end(rpc: &mut Rpc, id: &str) -> Outcome<Value> {
     )
 }
 
-/// Runs a turn and fails unless it completes.
 pub fn turn(rpc: &mut Rpc, session: &str, text: &str) -> Outcome {
     let id = start_turn(rpc, session, text)?;
     let end = turn_end(rpc, &id)?;
@@ -161,7 +147,6 @@ pub fn turn(rpc: &mut Rpc, session: &str, text: &str) -> Outcome {
     })
 }
 
-/// The history entries `session/read` returns.
 pub fn history(rpc: &mut Rpc, session: &str) -> Outcome<Vec<Value>> {
     let result = rpc.call("session/read", json!({"sessionId": session}))?;
     result["state"]["history"]
@@ -170,7 +155,6 @@ pub fn history(rpc: &mut Rpc, session: &str) -> Outcome<Vec<Value>> {
         .ok_or_else(|| format!("session/read answered {result}").into())
 }
 
-/// `role:text` for each message entry, in order.
 pub fn transcript(history: &[Value]) -> Vec<String> {
     history
         .iter()
@@ -187,7 +171,6 @@ pub fn transcript(history: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// The ids of every history entry, in order.
 fn entry_ids(history: &[Value]) -> Vec<String> {
     history
         .iter()
@@ -195,7 +178,6 @@ fn entry_ids(history: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// The ids `session/list` returns.
 pub fn listed(rpc: &mut Rpc) -> Outcome<Vec<String>> {
     let result = rpc.call("session/list", json!({}))?;
     Ok(result["items"]
@@ -206,7 +188,6 @@ pub fn listed(rpc: &mut Rpc) -> Outcome<Vec<String>> {
         .collect())
 }
 
-/// The user texts of the last turn request the platform received.
 fn last_request_users(world: &World) -> Outcome<Vec<String>> {
     let last: Entry = world
         .platform()
@@ -220,8 +201,6 @@ fn last_request_users(world: &World) -> Outcome<Vec<String>> {
         .collect())
 }
 
-/// Fails unless the last turn request carried every text in `present` and
-/// none in `absent`.
 fn request_carries(world: &World, present: &[&str], absent: &[&str]) -> Outcome {
     let users = last_request_users(world)?;
     let joined = users.join("\n");
@@ -398,7 +377,6 @@ fn server_session_in_cli(ctx: &mut Ctx) -> Outcome {
     request_carries(&world, &["from the server", "from the cli"], &[])
 }
 
-/// Every file under `directory` whose name ends with `.json`.
 fn json_documents(directory: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let Ok(entries) = std::fs::read_dir(directory) else {
@@ -415,7 +393,6 @@ fn json_documents(directory: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The directory the default harness stores its sessions in.
 fn unified_store(world: &World) -> PathBuf {
     world.vibe_home().join("logs/session/unified")
 }
@@ -431,8 +408,6 @@ fn trailing_newlines(ctx: &mut Ctx) -> Outcome {
     ensure(!documents.is_empty(), || {
         format!("no JSON document under {}", unified_store(&world).display())
     })?;
-    // The reference ends every document with a newline but `meta.json`
-    // (measured 2026-10-29), which its reader accepts either way.
     let unterminated: Vec<String> = documents
         .iter()
         .filter(|path| path.file_name().is_none_or(|name| name != "meta.json"))
@@ -481,8 +456,6 @@ fn killed_turn(ctx: &mut Ctx) -> Outcome {
     rpc.child().crash();
     drop(rpc);
     gate.release();
-    // The killed server leaves its lease behind, and a fresh server takes the
-    // session over regardless.
     let lease = [
         ".registry".to_owned(),
         format!("{session}.lock"),
@@ -516,7 +489,6 @@ fn killed_turn(ctx: &mut Ctx) -> Outcome {
     stop(rpc)
 }
 
-/// The names under the lease directory, sorted.
 fn lock_files(world: &World) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(world.vibe_home().join("logs/session/active"))
         .into_iter()

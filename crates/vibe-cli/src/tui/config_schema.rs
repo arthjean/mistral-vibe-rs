@@ -1,10 +1,5 @@
-//! What a published configuration field schema says about the field, read the
-//! same way by the settings panel and by `/config set`.
-
 use serde_json::Value;
 
-/// The JSON types a field schema declares, whether as one word or as a list
-/// such as `["string", "null"]`.
 pub(super) fn declared_types(schema: &Value) -> Vec<&str> {
     match schema.get("type") {
         Some(Value::String(kind)) => vec![kind.as_str()],
@@ -13,9 +8,6 @@ pub(super) fn declared_types(schema: &Value) -> Vec<&str> {
     }
 }
 
-/// Whether a field holds a credential, which the terminal client neither shows
-/// nor edits: the schema marks it write-only or a password, or a segment of its
-/// dotted path names one by convention.
 pub(super) fn field_is_secret<'a>(path: impl IntoIterator<Item = &'a str>, schema: &Value) -> bool {
     schema.get("writeOnly").and_then(Value::as_bool) == Some(true)
         || schema.get("format").and_then(Value::as_str) == Some("password")

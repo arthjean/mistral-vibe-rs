@@ -1,6 +1,3 @@
-//! What a Teleport run publishes, read into the transcript line the operator
-//! sees. The server reports the run's telemetry itself.
-
 use serde_json::Value;
 
 use super::state::EntryStatus;

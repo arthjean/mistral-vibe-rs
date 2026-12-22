@@ -1,8 +1,3 @@
-//! The context's edges: the corpus replay covers the full domain-validation
-//! matrix, so these tests hold the behaviors that name a rule rather than a
-//! scenario, chiefly the provider resolution order and the key-provider
-//! fallback.
-
 use serde_json::json;
 use toml::Value;
 
@@ -121,10 +116,6 @@ fn the_configured_custom_domain_ignores_the_shipped_default() {
     );
 }
 
-/// The screens persist the key under the variable the active provider names,
-/// and startup resolves it under that same name. Reading the redacted public
-/// view instead turned `api_key_env_var` into `[redacted]`, so the saved key
-/// was never found and the session never started.
 #[test]
 fn the_workspace_context_keeps_the_provider_key_variable_unredacted() {
     let temporary = tempfile::tempdir().expect("a temporary vibe home");

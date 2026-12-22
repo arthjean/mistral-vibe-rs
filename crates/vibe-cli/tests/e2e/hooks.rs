@@ -1,7 +1,3 @@
-//! US-017: `pre_tool`, `post_tool`, and `post_agent` hooks under `vibe -p` on
-//! both harnesses: their payloads, a denial, added context, how often
-//! `post_agent` runs, and the failure paths.
-
 use serde_json::{Value, json};
 use vibe_e2e::{Ctx, Outcome, Reply, Scenario, World, ensure};
 
@@ -12,9 +8,6 @@ const HARNESSES: [(&str, bool); 2] = [("unified", false), ("legacy", true)];
 
 const NO_HOOK_RUNS: &str = "no hook runs on the default harness";
 
-/// Both implementations run a hook through the platform shell, `cmd.exe` on
-/// Windows (`create_subprocess_shell` in vibe/core/hooks/executor.py), and the
-/// recorder hooks here are POSIX shell.
 const POSIX_HOOKS: &str =
     "windows by design: the hook commands are POSIX shell, which cmd.exe does not run";
 
@@ -54,7 +47,6 @@ pub fn scenarios() -> Vec<Scenario> {
                 .find(|(cell, _)| name.ends_with(cell))
                 .map_or("", |(_, line)| *line);
             let scenario = Scenario::new(name, move |ctx| failing(ctx, legacy, failure, expected));
-            // Only the trusted project file runs a hook the defect suppresses.
             scenarios.push(match failure {
                 Failure::Untrusted => scenario,
                 _ => tagged(scenario),
@@ -64,8 +56,6 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// A hook that appends its stdin, one JSON line per run, to `<name>.jsonl` at
-/// the world root, then runs `then`.
 fn recorder(world: &World, name: &str, kind: &str, then: &str) -> String {
     let log = world.root().join(format!("{name}.jsonl"));
     let log = log.to_string_lossy();
@@ -75,7 +65,6 @@ fn recorder(world: &World, name: &str, kind: &str, then: &str) -> String {
     )
 }
 
-/// The invocations a recorder hook received.
 fn records(world: &World, name: &str) -> Vec<Value> {
     std::fs::read_to_string(world.root().join(format!("{name}.jsonl")))
         .unwrap_or_default()
@@ -94,7 +83,6 @@ fn keys(record: &Value) -> Vec<&str> {
     keys
 }
 
-/// Runs `vibe -p` with the tool calls scripted, and the final answer.
 fn run(
     world: &World,
     legacy: bool,
@@ -201,7 +189,6 @@ fn context(ctx: &mut Ctx, legacy: bool) -> Outcome {
     })
 }
 
-/// A turn of two tool steps still ends once.
 fn post_agent_once(ctx: &mut Ctx, legacy: bool) -> Outcome {
     let world = ctx.world()?;
     world.write(
@@ -247,10 +234,6 @@ impl Failure {
 
 const STDERR: &str = "E2E-HOOK-STDERR";
 
-/// Runs a `bash` call past one failing or project-declared `pre_tool` hook
-/// and describes the outcome: the exit code, how often the hook ran, whether
-/// the command ran, whether the tool message is an error, and whether it
-/// quotes the hook's stderr.
 fn failing(ctx: &mut Ctx, legacy: bool, failure: Failure, expected: &str) -> Outcome {
     let world = ctx.world()?;
     let (file, hook, extra): (&str, String, &[&str]) = match failure {
@@ -311,7 +294,6 @@ fn failing(ctx: &mut Ctx, legacy: bool, failure: Failure, expected: &str) -> Out
     })
 }
 
-/// `(harness::failure::case, observation)`, measured against the reference.
 const FAILURES: &[(&str, &str)] = &[
     (
         "legacy::failure::a_pre_tool_hook_answering_malformed_json",

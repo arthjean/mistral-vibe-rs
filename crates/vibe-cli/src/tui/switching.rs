@@ -1,5 +1,3 @@
-//! Deferred model and agent switching with an observable busy frame.
-
 use serde_json::{Value, json};
 
 use super::chat_input::{ChatInputState, InputEvent};
@@ -100,14 +98,6 @@ pub(super) fn apply_pending(
     let _ = composer.apply(InputEvent::Switching { active: false });
 }
 
-/// Moves a new session onto the model its rollout routed it to, once the
-/// lookup it was waiting on settles.
-///
-/// Reference `initialize_experiments` refreshes the configuration of a session
-/// built without a cached rollout, and `_apply_config_to_ui` then shows the
-/// active model it resolves: the routed default, unless the operator pinned a
-/// model. Nothing is persisted, because the routing is the rollout's choice
-/// rather than the operator's.
 pub(super) fn sync_routed_model(runtime: &mut InteractiveRuntime) {
     let awaiting = runtime
         .experiments

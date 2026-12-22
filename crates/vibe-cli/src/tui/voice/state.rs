@@ -51,12 +51,10 @@ pub(crate) enum VoiceUpdate {
         generation: u64,
         error: Option<String>,
     },
-    /// Reference `on_transcribe_error`.
     Error {
         generation: u64,
         message: String,
     },
-    /// Reference `on_transcribe_notice`.
     Notice {
         generation: u64,
         message: String,
@@ -68,9 +66,7 @@ pub(crate) enum VoiceUpdateOutcome {
     None,
     Insert(String),
     Notify(String),
-    /// Reference `notify(..., severity="error")`.
     NotifyError(String),
-    /// Reference `InlineNoticeRequested(message, timeout=2.0)`.
     InlineNotice(String),
     Rejected(&'static str),
 }
@@ -210,9 +206,6 @@ impl VoiceState {
                     VoiceUpdateOutcome::None
                 }
             }
-            // Reference `on_transcribe_error` resets the recording UI and
-            // raises the failure whatever state the manager reached first,
-            // which is idle by the time a failed transcription reports.
             VoiceUpdate::Error {
                 generation,
                 message,

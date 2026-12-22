@@ -1,10 +1,3 @@
-//! US-026 and US-027: the shipped TUI on a pseudo-terminal, from a configured
-//! provider through a golden turn, the exit summary, and resume.
-//!
-//! The reference's Textual TUI is not driven: its screens differ from the
-//! port's by design, so every TUI scenario runs against the port alone and
-//! cites the reference module whose behavior it reproduces.
-
 use std::time::Duration;
 
 use serde_json::json;
@@ -14,32 +7,23 @@ use vibe_e2e::{
 
 use crate::cli::{chats, content_text};
 
-/// The line the composer's welcome shows once the TUI is ready for input.
 pub const READY: &str = "Type /help for more information";
 
-/// How long one TUI step may take before the trial fails, before scaling.
 pub const STEP: Duration = Duration::from_secs(20);
 
-/// The terminal every TUI scenario starts on unless it says otherwise.
 pub const COLS: u16 = 100;
 pub const ROWS: u16 = 30;
 
-/// Why a TUI scenario runs against the port alone, naming the reference
-/// module its expectation is read from.
 pub fn textual(module: &str) -> String {
     format!("the reference's Textual TUI is not driven; the expectation is read from {module}")
 }
 
-/// A world for a TUI scenario: the session title the first answer asks for is
-/// answered from the utility queue, so it never takes a turn response.
 pub fn tui_world(ctx: &mut Ctx, setup: Setup) -> Outcome<World> {
     let world = ctx.world_with(setup)?;
     world.platform().utility(Reply::text("E2E session title"));
     Ok(world)
 }
 
-/// Starts `vibe` with `arguments` on the default terminal and waits until the
-/// composer is ready.
 pub fn launch(world: &World, arguments: &[&str]) -> Outcome<Tui> {
     let mut tui = world
         .command("vibe")?
@@ -49,8 +33,6 @@ pub fn launch(world: &World, arguments: &[&str]) -> Outcome<Tui> {
     Ok(tui)
 }
 
-/// How the composer shows `text` once typed: a command after the `/ ` mode
-/// marker, a shell command after `! `, anything else after the `> ` prompt.
 fn composed(text: &str) -> String {
     match (text.strip_prefix('/'), text.strip_prefix('!')) {
         (Some(command), _) => format!("/ {command}"),
@@ -59,8 +41,6 @@ fn composed(text: &str) -> String {
     }
 }
 
-/// Types `text`, waits until the composer shows it, then presses Enter, so the
-/// Enter never races the completion popup a `/` opens.
 pub fn prompt(tui: &mut Tui, text: &str) -> Outcome {
     tui.type_text(text)?;
     let shown = composed(text);
@@ -72,7 +52,6 @@ pub fn prompt(tui: &mut Tui, text: &str) -> Outcome {
     tui.send(&[Key::Enter])
 }
 
-/// Submits `/exit`, waits for a clean exit, and returns the final screen.
 pub fn exit(tui: &mut Tui) -> Outcome<Screen> {
     prompt(tui, "/exit")?;
     let status = tui.wait_exit(STEP)?;
@@ -83,7 +62,6 @@ pub fn exit(tui: &mut Tui) -> Outcome<Screen> {
     Ok(screen)
 }
 
-/// The short id the exit summary's `vibe --resume <id>` line names.
 pub fn short_id(screen: &Screen) -> Outcome<String> {
     screen
         .rows()
@@ -96,7 +74,6 @@ pub fn short_id(screen: &Screen) -> Outcome<String> {
         .ok_or_else(|| format!("the exit summary names no session:\n{}", screen.text()).into())
 }
 
-/// The turn requests so far, without the title and other utility requests.
 pub fn turns(world: &World) -> Vec<Entry> {
     chats(world)
         .into_iter()
@@ -104,7 +81,6 @@ pub fn turns(world: &World) -> Vec<Entry> {
         .collect()
 }
 
-/// Fails unless exactly `count` turn requests arrived, and returns them.
 pub fn turn_count(world: &World, count: usize) -> Outcome<Vec<Entry>> {
     let turns = turns(world);
     ensure(turns.len() == count, || {
@@ -116,8 +92,6 @@ pub fn turn_count(world: &World, count: usize) -> Outcome<Vec<Entry>> {
     Ok(turns)
 }
 
-/// The user and assistant texts the `request`-th turn request carries, in
-/// order.
 pub fn history(world: &World, request: usize) -> Outcome<Vec<String>> {
     let entries = turns(world);
     let entry = entries
@@ -216,16 +190,10 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// Every key the encoder sends reaches the composer: text, Left, Ctrl+A and
-/// Ctrl+E moving the cursor, Backspace, a bracketed paste that keeps its line
-/// break and submits nothing, Up moving to the first line, Enter submitting
-/// what the composer shows, Tab accepting a command completion, Shift+Tab
-/// cycling the mode, and Ctrl+C clearing the composer, then arming the quit.
 fn composer_keys(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().reply(Reply::text("received"));
     let mut tui = launch(&world, &[])?;
-    // ConPTY keeps the alternate screen to itself and never forwards the switch.
     ensure(cfg!(windows) || tui.screen().alternate(), || {
         "the TUI did not take the alternate screen".to_owned()
     })?;
@@ -285,10 +253,6 @@ fn composer_keys(ctx: &mut Ctx) -> Outcome {
     Ok(())
 }
 
-/// A resize reaches the TUI, which repaints at the new size: widening, the
-/// footer rule spans the new width, which the screen model alone leaves
-/// blank; narrowing, the harness notice wraps onto a second row, which
-/// truncation alone never produces.
 fn resize(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     let mut tui = launch(&world, &[])?;
@@ -319,14 +283,9 @@ fn resize(ctx: &mut Ctx) -> Outcome {
         },
         STEP,
     )?;
-    // Keys typed right after a resize are painted late (E2E-D52, US-030), so
-    // the session ends with the world rather than through the composer.
     Ok(())
 }
 
-/// A generic-backend provider keyed by its own variable starts the TUI with no
-/// `MISTRAL_API_KEY`: no onboarding, one turn naming the configured model, the
-/// answer on screen, and no egress (judged by the world).
 fn generic_provider(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::default())?;
     world.platform().reply(Reply::text("generic answer"));
@@ -357,8 +316,6 @@ fn generic_provider(ctx: &mut Ctx) -> Outcome {
     Ok(())
 }
 
-/// A Mistral-backend provider on loopback answers on screen with the
-/// configured key.
 fn mistral_provider(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().reply(Reply::text("mistral answer"));
@@ -378,7 +335,6 @@ fn mistral_provider(ctx: &mut Ctx) -> Outcome {
     Ok(())
 }
 
-/// The token footer, as `<used>/<window> tokens`.
 fn footer(screen: &Screen) -> Option<String> {
     screen.rows().iter().find_map(|row| {
         let end = row.find(" tokens (")?;
@@ -387,9 +343,6 @@ fn footer(screen: &Screen) -> Option<String> {
     })
 }
 
-/// An answer paced in 5 chunks with a gate before the last: the screen shows
-/// the partial answer while the gate holds, and the token footer counts the
-/// turn once the stream ends.
 fn paced_answer(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().reply(
@@ -397,10 +350,8 @@ fn paced_answer(ctx: &mut Ctx) -> Outcome {
             .usage(40, 2)
             .paced(100),
     );
-    // Events: the role chunk, then one per piece; the fifth piece is event 5.
     let gate = world.platform().gate_before(1, 5);
     let mut tui = launch(&world, &[])?;
-    // The footer can land after the first frame, so it is read once it shows.
     let idle = tui.wait_screen("the idle token footer", |s| footer(s).is_some(), STEP)?;
     let before = footer(&idle);
     prompt(&mut tui, "stream please")?;
@@ -432,8 +383,6 @@ fn paced_answer(ctx: &mut Ctx) -> Outcome {
     Ok(())
 }
 
-/// `/exit` prints the token total and the two continuation lines, the second
-/// naming the first 8 characters of the session id.
 fn exit_summary(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().reply(Reply::text("noted"));
@@ -456,7 +405,6 @@ fn exit_summary(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// The ids of the sessions saved under the vibe home, from their `meta.json`.
 pub fn session_ids(world: &World) -> Vec<String> {
     let mut ids = Vec::new();
     let mut pending = vec![world.vibe_home().join("logs")];
@@ -487,9 +435,6 @@ enum Resume {
     Picker,
 }
 
-/// A first session, then a second one opened by the short id the exit summary
-/// printed, by `-c`, or from the bare `--resume` picker: the earlier history
-/// is on screen and the next turn request carries it.
 fn resume(ctx: &mut Ctx, how: Resume) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().reply(Reply::text("first answer"));
@@ -500,8 +445,6 @@ fn resume(ctx: &mut Ctx, how: Resume) -> Outcome {
     drop(tui);
     let mut request = 2;
     if matches!(how, Resume::Picker) {
-        // A newer session, listed first, so the picker must move to reach
-        // the older one.
         world.platform().utility(Reply::text("E2E second title"));
         world.platform().reply(Reply::text("second answer"));
         let mut tui = launch(&world, &[])?;
@@ -550,8 +493,6 @@ fn resume(ctx: &mut Ctx, how: Resume) -> Outcome {
     Ok(())
 }
 
-/// A provider answering 500 on every attempt: an error is on screen within
-/// the retry budget, and `/exit` still ends the TUI.
 fn failing_provider(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(
         ctx,
@@ -589,19 +530,9 @@ impl Choice {
     }
 }
 
-/// On Windows the update runs the published `install.ps1` through
-/// PowerShell's `irm` (`upgrade_commands` in crates/vibe-cli/src/distribution.rs),
-/// which takes the system proxy and ignores the proxy variables, so the
-/// sentinel cannot stop it and no `sh` on PATH stands in for it.
 const REAL_INSTALLER: &str = "windows by design: the update downloads and runs the published \
      installer through PowerShell, which no proxy variable or PATH entry stops";
 
-/// A newer release on the release route opens the update prompt in the
-/// terminal; each choice ends as `_show_update_prompt` (vibe/cli/cli.py) ends
-/// its result: `Cancel upgrade` and Ctrl+C exit 0, a successful update prints
-/// both versions and exits 0, and a failed one names the manual path and
-/// exits 1. The installer runs through `sh -c`, so a `sh` placed first on
-/// `PATH` decides its outcome without running it.
 fn update_prompt(ctx: &mut Ctx, command: &'static str, choice: Choice) -> Outcome {
     let world = ctx.world()?;
     world.platform().route(

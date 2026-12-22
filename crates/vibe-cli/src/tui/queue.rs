@@ -17,8 +17,6 @@ enum BatchOutcome {
     Pause,
 }
 
-/// Reference `TurnController._promote_next` for the one item the terminal
-/// keeps: once the session is free, every queued prompt starts as one turn.
 pub(super) async fn start_next_queued_prompt(
     mut context: PromptContext<'_>,
 ) -> Result<(), CliError> {
@@ -93,8 +91,6 @@ async fn process_batch(
             return Ok(BatchOutcome::Pause);
         }
     };
-    // Reference `_report_prompt` runs once per queued prompt as its turn
-    // starts; the first one reports with the turn it opens.
     if let Some(runtime) = context.runtime.as_ref() {
         for item in batch.iter().skip(1) {
             if let Some(prepared) = &item.prepared {
@@ -116,17 +112,6 @@ async fn process_batch(
     Ok(BatchOutcome::Pause)
 }
 
-/// Reference `_steer_queued_now` over `QueueController._steer_pending_legacy`:
-/// an empty Enter while a turn runs sends every queued prompt into it as one
-/// steering message instead of waiting for the turn to end. Nothing happens
-/// unless a turn is running and something is queued; a paused queue answers
-/// the same Enter by resuming instead.
-///
-/// The queued prompts leave the queue only once the turn accepts them. A turn
-/// that already ended refuses them quietly and they promote as the next turn,
-/// as the reference treats `STALE_TURN`; any other refusal is reported.
-/// A queue holding an image stays queued, since this port's steering carries
-/// text alone.
 pub(super) async fn steer_queued_prompts(context: PromptContext<'_>) -> Result<bool, CliError> {
     let queue = &context.state.prompt_queue;
     if queue.is_empty() || queue.is_paused() {
@@ -213,17 +198,11 @@ pub(super) async fn steer_queued_prompts(context: PromptContext<'_>) -> Result<b
     }
 }
 
-/// Reference `ChatInputBody._try_enter_queue_selection`.
 pub(super) const SELECTION_HINT: &str =
     "Up/Down: select  \u{b7}  Enter: edit  \u{b7}  Backspace/Delete: remove  \u{b7}  Esc: exit";
-/// Reference `on_chat_text_area_queue_selection_enter`.
 pub(super) const EDIT_HINT: &str = "Enter to save \u{b7} Esc to discard";
-/// This port's wording for the notice the reference raises when the prompt
-/// being edited started before the edit was saved.
 pub(super) const CONSUMED_HINT: &str = "That prompt already started: press Enter to queue the edit as a new prompt, or Esc to drop it.";
 
-/// Reference `ChatInputBody._try_enter_queue_selection`: Up at the top of the
-/// composer selects the newest queued prompt and locks the draft.
 pub(super) fn enter_queue_selection(input: &ChatInputState, state: &mut TuiState) -> bool {
     let Some(selected) = state
         .prompt_queue
@@ -245,8 +224,6 @@ pub(super) fn enter_queue_selection(input: &ChatInputState, state: &mut TuiState
     true
 }
 
-/// Reference `ChatInputBody._exit_queue_mode`: the draft the queue took comes
-/// back.
 fn exit_queue_selection(input: &mut ChatInputState, state: &mut TuiState) {
     let Some(selection) = state.queue_selection.take() else {
         return;
@@ -257,9 +234,6 @@ fn exit_queue_selection(input: &mut ChatInputState, state: &mut TuiState) {
     input.replace_text(selection.original);
 }
 
-/// Reference `_resync_selection`: follows the selected prompt by its id, and
-/// when a promotion took it, the same place from the newest selects the next.
-/// Answers false once the queue emptied, which leaves the mode.
 fn resync(input: &mut ChatInputState, state: &mut TuiState) -> bool {
     let newest = state.prompt_queue.newest_first();
     let Some(selection) = state.queue_selection.as_mut() else {
@@ -296,9 +270,6 @@ fn select_position(state: &mut TuiState, position: usize) {
     }
 }
 
-/// Reference `ChatTextArea._on_key` while a queued prompt is selected: Up and
-/// Down walk the queue, Enter edits, Backspace and Delete remove, Esc leaves,
-/// and the locked draft ignores typing. Chords pass through.
 pub(super) fn queue_selection_key(
     key: KeyEvent,
     input: &mut ChatInputState,
@@ -357,9 +328,6 @@ pub(super) fn queue_selection_key(
     true
 }
 
-/// Reference `on_chat_text_area_queue_edit_cancelled` and
-/// `_end_edit_mode_back_to_selection`: the edit is dropped and the selection
-/// returns.
 pub(super) fn leave_queue_edit(input: &mut ChatInputState, state: &mut TuiState) -> bool {
     let Some(selection) = state
         .queue_selection
@@ -377,10 +345,6 @@ pub(super) fn leave_queue_edit(input: &mut ChatInputState, state: &mut TuiState)
     true
 }
 
-/// Reference `ChatInputBody.on_chat_text_area_submitted` in edit mode and the
-/// app's `on_chat_input_container_queue_edit_submitted`: the edit rewrites the
-/// queued prompt, and once that prompt started it queues as a new one after a
-/// confirming second Enter. Answers false when no edit is open.
 pub(super) async fn submit_queue_edit(
     context: PromptContext<'_>,
     input: &mut ChatInputState,
@@ -433,8 +397,6 @@ pub(super) async fn submit_queue_edit(
             .show_inline_notice(CONSUMED_HINT, Some(8_000), unix_millis());
         return Ok(true);
     }
-    // The selection returns before the prompt is prepared, so the edit lands
-    // on the prompt it was opened on, not wherever the highlight moves.
     if let Some(open) = context.state.queue_selection.as_mut() {
         open.editing = false;
     }
@@ -510,7 +472,6 @@ mod tests {
             Some("first"),
             "the oldest bounds the walk"
         );
-        // The locked draft ignores typing.
         assert!(press(KeyCode::Char('x'), &mut input, &mut state));
         assert_eq!(input.editor().text(), "draft");
         for _ in 0..3 {
@@ -548,7 +509,6 @@ mod tests {
         press(KeyCode::Enter, &mut input, &mut state);
         input.replace_text("first, edited");
 
-        // The prompt started while it was being edited.
         let _ = state.prompt_queue.take_all();
         let mut runtime = None;
         let mut active = None;

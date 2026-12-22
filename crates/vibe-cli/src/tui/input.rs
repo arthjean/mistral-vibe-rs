@@ -206,11 +206,6 @@ impl PromptEditor {
         }
     }
 
-    /// Inserts one terminal key character using Textual-compatible filtering.
-    ///
-    /// Combining/control-width scalar events are ignored by the reference
-    /// widget. A ZWJ also causes the following scalar to be ignored because
-    /// Textual receives that attempted sequence as one unsupported key.
     pub fn insert_key_character(&mut self, character: char) -> bool {
         if self.discard_joined_character {
             self.discard_joined_character = false;
@@ -316,18 +311,14 @@ impl PromptEditor {
         self.move_cursor(target, false);
     }
 
-    /// Moves by a rendered visual line, preserving the current cell column.
     pub fn move_visual_up(&mut self, width: usize, prefix: usize) -> bool {
         self.move_visual_line(width, prefix, true)
     }
 
-    /// Moves by a rendered visual line, preserving the current cell column.
     pub fn move_visual_down(&mut self, width: usize, prefix: usize) -> bool {
         self.move_visual_line(width, prefix, false)
     }
 
-    /// Places the cursor at a visual cell. Coordinates are relative to the
-    /// editor body; out-of-bounds positions are rejected without mutation.
     pub fn move_to_visual_cell(
         &mut self,
         row: usize,
@@ -345,7 +336,6 @@ impl PromptEditor {
         true
     }
 
-    /// The caret position a visual cell lands on, without moving there.
     #[must_use]
     pub fn visual_cell_target(
         &self,
@@ -359,8 +349,6 @@ impl PromptEditor {
         Some(layout.cursor_at_cell(&self.text, line.clone(), column))
     }
 
-    /// Reference `ChatTextArea._on_mouse_down`: a press places the caret, the
-    /// second of a chain selects the word around it and the third its line.
     pub fn press_at(&mut self, target: usize, granularity: Granularity) {
         self.move_cursor(target, false);
         let span = match granularity {
@@ -373,9 +361,6 @@ impl PromptEditor {
         }
     }
 
-    /// Reference `ChatTextArea._expand_drag_selection`: a drag after a word or
-    /// line press grows the selection by whole words or lines from the press.
-    /// Answers whether the selection changed.
     pub fn drag_to(&mut self, anchor: usize, target: usize, granularity: Granularity) -> bool {
         let (low, high) = (anchor.min(target), anchor.max(target));
         let span = match granularity {
@@ -406,7 +391,6 @@ impl PromptEditor {
         Some(line.start + start..line.start + end)
     }
 
-    /// The logical line holding `at`, without its line break.
     fn line_span_at(&self, at: usize) -> Range<usize> {
         let graphemes = self.text.graphemes(true).collect::<Vec<_>>();
         let at = at.min(graphemes.len());
@@ -501,8 +485,6 @@ impl PromptEditor {
         } else {
             self.history_index = None;
             self.load_history_text(self.draft.clone());
-            // Reference `on_chat_text_area_history_next`: leaving history
-            // navigation restores the draft without a load marker.
             self.history_loaded = false;
         }
         true

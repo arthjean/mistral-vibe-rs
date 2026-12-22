@@ -1,9 +1,3 @@
-//! The lifecycle of one agent turn: reserving it, streaming its updates,
-//! interrupting it, and settling it.
-//!
-//! Everything that owns an [`ActiveTurn`] lives here, so the rules about which
-//! cancellation phase may still accept a driver result are stated once.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -42,15 +36,12 @@ pub(super) struct ActiveTurn {
     pub(super) turn_id: String,
     scheduled_loop_id: Option<String>,
     pub(super) cancellation: CancellationPhase,
-    /// When the operator asked for the interrupt, until the slow hint fired.
     interrupted_at: Option<std::time::Instant>,
     updates: tokio::sync::mpsc::Receiver<ProgrammaticUpdate>,
     task: JoinHandle<(TurnReservation, Result<TurnOutcome, DriverError>)>,
 }
 
 impl ActiveTurn {
-    /// Builds a turn around a driver task the test drives itself, bypassing the
-    /// service so a test can pin one exact driver outcome.
     #[cfg(test)]
     pub(super) fn for_test(
         turn_id: String,
@@ -73,8 +64,6 @@ impl ActiveTurn {
         self.task.is_finished()
     }
 
-    /// Waits out the driver task on the way out, then aborts it. The session is
-    /// already closing, so an unresponsive driver must not hold the terminal.
     pub(super) async fn join_before_exit(mut self, grace: Duration) {
         if tokio::time::timeout(grace, &mut self.task).await.is_err() {
             self.task.abort();
@@ -130,8 +119,6 @@ pub(super) fn settle_unstarted_reservation(
     reservation: &TurnReservation,
     failure: &str,
 ) -> bool {
-    // The turn never reached the driver, so nothing about the request itself
-    // failed: what went wrong is on this side of the boundary.
     match runtime
         .service
         .fail_reserved(reservation, failure, TurnErrorCode::InternalError)
@@ -169,13 +156,8 @@ pub(super) fn settle_unstarted_reservation(
     }
 }
 
-/// How long an interrupt may take before the operator is told how to force
-/// the exit. Reference `SLOW_INTERRUPT_HINT_DELAY`.
 const SLOW_INTERRUPT_HINT_DELAY: Duration = Duration::from_secs(2);
 
-/// Reports an interrupt the turn has not settled within the hint delay, once.
-/// Reference `_interrupt_server_turn`: the wait goes on, the operator is told
-/// how to force the exit, and the slowness is recorded beside the interrupt.
 pub(super) fn report_slow_interrupt(
     runtime: Option<&InteractiveRuntime>,
     active: Option<&mut ActiveTurn>,
@@ -210,8 +192,6 @@ pub(super) fn request_active_turn_interrupt(
         return false;
     };
     if active.cancellation == CancellationPhase::Active {
-        // Reference `action_interrupt_or_quit`: the interruption is reported
-        // where the operator asks for it, whatever the server answers.
         super::report_cancelled_action(Some(runtime), super::CancelledAction::InterruptAgent);
         let interrupt = match runtime
             .service
@@ -332,8 +312,6 @@ pub(super) fn drain_update_receiver(
     false
 }
 
-/// Reference `_track_narrator_event`: the narrator follows the canonical stream,
-/// and a streamed assistant entry contributes only its new text.
 fn track_narrated_entry(
     state: &mut TuiState,
     entry: &TranscriptEntry,
@@ -391,7 +369,6 @@ pub(super) async fn finish_active(
         settle_cancelled_reservation(runtime, state, &reservation, cancellation)?;
         controls.complete_turn(&turn_id, "Turn cancelled");
         state.waiting = false;
-        // Reference `_complete_unsolicited_turn`: a cancelled turn is not narrated.
         state.narrator.on_turn_cancel();
         false
     } else {
@@ -419,8 +396,6 @@ pub(super) async fn finish_active(
             }
         }
     };
-    // Reference `_finalize_turn_ui`: narration settles and attention is
-    // requested for every turn outcome.
     if let Some(effect) = state.narrator.on_turn_end() {
         apply_narrator_effect(effect, runtime);
     }
@@ -444,8 +419,6 @@ pub(super) async fn finish_active(
     Ok(())
 }
 
-/// Renders a failed turn the way the reference does: one classified message in
-/// the transcript, never the raw driver payload, and never twice in a row.
 pub(super) fn report_turn_failure(state: &mut TuiState, error: &DriverError) {
     let mut classified = diagnostics::classify(
         diagnostics::driver_error_code(error),
@@ -453,8 +426,6 @@ pub(super) fn report_turn_failure(state: &mut TuiState, error: &DriverError) {
         &Value::Null,
         false,
     );
-    // Reference `_mount_turn_error`: a retryable failure leaves an offer
-    // `/retry` takes up, and says so.
     if classified.class.offers_retry() {
         state.retry_offered = true;
         classified.message.push_str(diagnostics::RETRY_HINT);
@@ -615,7 +586,6 @@ mod tests {
             "a transport failure reads as an error"
         );
 
-        // The next turn starts from a clean slate, so a repeat is real news.
         state.waiting = true;
         state.sync_activity(0);
         report_turn_failure(&mut state, &refusal);

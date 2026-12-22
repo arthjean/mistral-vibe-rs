@@ -1,16 +1,3 @@
-//! Deterministic chat-input transition boundary.
-//!
-//! The composer is expressed as `ChatInputState + InputEvent -> InputEffect`
-//! so an event sequence can be replayed without a terminal or an operating
-//! system service. The transition performs no filesystem, clipboard, editor,
-//! microphone, transcription or timer work: every such request leaves the
-//! boundary as an effect and returns as an event.
-//!
-//! Editing lives in [`PromptEditor`] and completion in [`CompletionEngine`];
-//! this module owns only the event vocabulary, the ordering between the two,
-//! and the observation schema shared with the reference traces recorded in
-//! `tests/parity`.
-
 use std::ops::Range;
 use std::path::Path;
 
@@ -26,7 +13,6 @@ use super::composer_layout::ComposerLayout;
 use super::input::{InputError, PromptEditor, composer_content_width};
 use super::voice::{VoiceCommand, VoiceState, VoiceUpdate, VoiceUpdateOutcome};
 
-/// Reference `on_transcribe_notice`: the notice clears itself after two seconds.
 const VOICE_NOTICE_TIMEOUT_MS: u64 = 2_000;
 
 pub use super::voice::VoicePhase;
@@ -41,11 +27,6 @@ pub use protocol::{
     EditorSnapshot, InputEffect, InputEvent, InputMode, KeyName, Modifier, Safety, Severity,
 };
 
-// ---------------------------------------------------------------------------
-// State
-// ---------------------------------------------------------------------------
-
-/// Everything the composer owns between two events.
 #[derive(Debug)]
 pub struct ChatInputState {
     editor: PromptEditor,
@@ -153,8 +134,6 @@ impl ChatInputState {
         }
     }
 
-    /// Reference `_is_queue_edit_active`: Up at the top of the composer walks
-    /// the queue instead of the history while a job runs with prompts queued.
     pub fn set_queue_selectable(&mut self, selectable: bool) {
         self.queue_selectable = selectable;
     }
@@ -183,14 +162,10 @@ impl ChatInputState {
         self.mode
     }
 
-    /// Publishes `file_watcher_for_autocomplete` to the completion index, which
-    /// reads it when it answers the next mention query.
     pub(crate) fn set_file_watcher_enabled(&self, enabled: bool) {
         self.completion.set_file_watcher_enabled(enabled);
     }
 
-    /// Takes the completion index's diagnostic, raised once per session when
-    /// the platform cannot watch the workspace.
     pub(crate) fn take_completion_notice(&self) -> Option<String> {
         self.completion.take_index_notice()
     }
@@ -305,15 +280,8 @@ impl ChatInputState {
         )
     }
 
-    /// Applies one normalized event and returns the ordered effects it causes.
-    ///
-    /// The transition never blocks and never panics: an event that cannot be
-    /// honored yields [`InputEffect::Rejected`] and leaves the state valid.
     pub fn apply(&mut self, event: InputEvent) -> Vec<InputEffect> {
         let mut effects = Vec::new();
-        // Reference `ChatTextArea.watch_selection`: a key or a click that moves
-        // the caret or the selection without changing the text re-runs
-        // completion at the new caret.
         let moves_caret = matches!(event, InputEvent::Key { .. } | InputEvent::Mouse { .. });
         let caret_before = (
             self.editor.revision(),
@@ -329,7 +297,6 @@ impl ChatInputState {
                 self.completion.apply_resolution(&self.editor, resolution);
             }
             InputEvent::ExternalEditor { text } => {
-                // A cancelled edit leaves the prompt exactly as it was.
                 if let Some(text) = text
                     && text != self.editor.text()
                 {
@@ -512,9 +479,6 @@ impl ChatInputState {
             }
         }
 
-        // Reference `InlineSkillCompletionController.on_key` takes Tab, and the
-        // text area's own suggestion takes the right arrow, with or without
-        // Shift: either writes the previewed skill over its token.
         if !self.secret_input
             && self.completion.inline_skill_suffix().is_some()
             && !ctrl
@@ -753,10 +717,6 @@ impl ChatInputState {
         }
     }
 
-    /// Invalidates any in-flight request and reports a visible popup closing.
-    ///
-    /// The generation always moves so a late answer is rejected; the effect is
-    /// only emitted when something the user could see actually went away.
     fn reset_completion(&mut self, effects: &mut Vec<InputEffect>) {
         let was_open = self.completion.view().is_some();
         self.completion.cancel();
@@ -815,7 +775,6 @@ impl ChatInputState {
         self.mode.prefix_len()
     }
 
-    /// Reference `ChatTextArea._on_mouse_down` and `_on_mouse_move`.
     fn point(&mut self, x: u16, y: u16, extend_selection: bool, at_ms: u64) {
         let Some(target) = self.editor.visual_cell_target(
             usize::from(y),
@@ -896,7 +855,6 @@ impl ChatInputState {
     }
 }
 
-/// Maps a normalized key onto the popup vocabulary, honoring modifier rules.
 fn popup_key(key: KeyName, mods: &[Modifier]) -> Option<CompletionKey> {
     match key {
         KeyName::Escape => Some(CompletionKey::Escape),
@@ -927,7 +885,6 @@ fn mode_from_text(text: &str, teleport_available: bool) -> InputMode {
     }
 }
 
-/// Converts a grapheme index into the character index the reference reports.
 fn char_offset(text: &str, graphemes: usize) -> usize {
     text.graphemes(true)
         .take(graphemes)
@@ -935,10 +892,6 @@ fn char_offset(text: &str, graphemes: usize) -> usize {
         .sum()
 }
 
-/// Cheap syntactic test used to decide whether a paste may name a file.
-///
-/// The decision is deliberately free of filesystem access: resolving the path
-/// is the adapter's job, requested through [`InputEffect::NormalizePastedPath`].
 fn is_path_candidate(text: &str) -> bool {
     text.bytes().any(vibe_core::path_mentions::is_path_syntax)
 }

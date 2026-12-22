@@ -12,11 +12,8 @@ name = "vibe"
 path = "src/main.rs"
 
 [features]
-# Builds `vibe-app-server-e2e`, which the e2e battery drives; never shipped.
 test-fixtures = []
 
-# The app server over stdio, composed as `vibe` composes it
-# (`tasks/prd-e2e-test-battery.md`, US-020).
 [[bin]]
 name = "vibe-app-server-e2e"
 path = "tests/fixtures/app_server_e2e.rs"
@@ -24,8 +21,6 @@ required-features = ["test-fixtures"]
 test = false
 bench = false
 
-# The end-to-end battery (`tasks/prd-e2e-test-battery.md` EP-001) runs on its
-# own harness, which enters the network jail before any trial runs.
 [[test]]
 name = "e2e"
 path = "tests/e2e/main.rs"

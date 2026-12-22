@@ -104,9 +104,6 @@ pub(super) async fn prepare_prompt_for_runtime(
             return Ok(None);
         }
     };
-    // A skill invocation travels as the typed text alone: the server resolves
-    // it and appends the synthetic `skill` call pair, so the client no longer
-    // ships the body as a resource block.
     Ok(Some(prepared))
 }
 
@@ -117,8 +114,6 @@ pub(super) async fn start_prompt(
     start_prompt_with_client_id(context, prompt, None, None).await
 }
 
-/// Reference `_handle_turn(..., injected=True)`: a turn the client starts on
-/// the operator's behalf, which `/retry` is.
 pub(super) async fn start_injected_prompt(
     context: PromptContext<'_>,
     prompt: &PromptDraft,
@@ -168,11 +163,7 @@ pub(super) async fn start_prompt_with_client_id(
         }
     };
     prepared.turn.client_user_message_id = client_message_id.map(ToOwned::to_owned);
-    // Reference `cancel_retry_presentation` and `begin_retry`: an operator's
-    // message ends the offer a failed turn left, and the continuation `/retry`
-    // sends takes it up. A retry that fails again offers it anew.
     state.retry_offered = false;
-    // Reference `_handle_turn`: narration restarts on the prepared prompt text.
     if let Some(effect) = state.narrator.cancel()
         && let Some(runtime) = runtime.as_mut()
     {
@@ -215,12 +206,6 @@ pub(super) async fn start_prompt_with_client_id(
     Ok(true)
 }
 
-/// Reference `_record_mentions`, raised where the turn is submitted: a prompt
-/// that mentioned nothing reports nothing, and the message the mentions belong
-/// to travels with them. Then reference `_send_skill_telemetry`: a prompt whose
-/// first word names a published skill is a slash command of type `skill`, and
-/// one the registry forwards to the model is a built-in command reported under
-/// its registry key (`_enqueue_prompt` in `vibe/cli/textual_ui/app.py`).
 pub(super) fn report_prompt_telemetry(
     runtime: &InteractiveRuntime,
     prompt: &str,
@@ -242,7 +227,6 @@ pub(super) fn report_prompt_telemetry(
     }
 }
 
-/// Reference `_record_mentions`.
 fn report_mentions(runtime: &InteractiveRuntime, stats: &MentionStats, message_id: Option<String>) {
     if stats.count == 0 {
         return;
@@ -250,8 +234,6 @@ fn report_mentions(runtime: &InteractiveRuntime, stats: &MentionStats, message_i
     runtime.report(&TelemetryRecord::AtMentionInserted(AtMentionInserted {
         nb_mentions: stats.count as u64,
         context_types: counts(&stats.context_types),
-        // Reference `stats.file_extensions or None`: no file mention
-        // reports null rather than an empty object.
         file_extensions: (!stats.file_extensions.is_empty())
             .then(|| counts(&stats.file_extensions)),
         message_id,

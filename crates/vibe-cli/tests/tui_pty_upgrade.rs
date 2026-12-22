@@ -1,9 +1,3 @@
-//! `vibe --check-upgrade` driven through a real pseudo-terminal.
-//!
-//! The file compiles to no test on Windows, for the reasons `tui_pty.rs`
-//! gives: it opens its terminal with `nix::pty::openpty` and shadows the shell
-//! with a `#!/bin/sh` fixture made executable by mode bits.
-
 #![cfg(unix)]
 #![allow(
     clippy::expect_used,
@@ -40,11 +34,6 @@ fn check_upgrade_reports_the_reference_failure_without_starting_a_session() {
     );
 }
 
-/// Serves the one endpoint `GitHubUpdateGateway` reads, answering every request
-/// with the same releases payload until the test process exits.
-///
-/// The payload carries a draft and a prerelease ahead of the published release
-/// so a run that stopped filtering them would report the wrong version.
 fn github_releases_fixture() -> String {
     let listener =
         std::net::TcpListener::bind("127.0.0.1:0").expect("fixture binds a loopback port");
@@ -82,11 +71,6 @@ fn github_releases_fixture() -> String {
     format!("http://127.0.0.1:{port}")
 }
 
-/// Puts a `sh` that exits with `code` ahead of the real one on `PATH`.
-///
-/// The upgrade runner spawns every command through `sh -c`, so shadowing the
-/// shell proves the whole path from the prompt to the exit code without ever
-/// running the published installer or reaching the network.
 fn shell_exiting_with(directory: &Path, code: i32) -> String {
     std::fs::create_dir_all(directory).expect("shell fixture directory");
     let shell = directory.join("sh");
@@ -109,8 +93,6 @@ fn check_upgrade_prompts_with_the_release_the_github_gateway_reports() {
         &["--check-upgrade"],
         &[("VIBE_UPDATE_BASE_URL", github_releases_fixture())],
     );
-    // One wait, then one assertion set: `wait_for_visible` accumulates only the
-    // chunks it read, so a second call cannot see a frame the first consumed.
     let dialog = visible_text(&process.wait_for_visible("Cancel upgrade", STEP));
     assert!(
         dialog.contains("A new Vibe release is available"),
@@ -121,7 +103,6 @@ fn check_upgrade_prompts_with_the_release_the_github_gateway_reports() {
         "the dialog did not name the release the gateway reported: {dialog}"
     );
 
-    // Right then Enter is `Cancel upgrade`, which must run no command at all.
     process.write(b"\x1b[C");
     process.write(b"\r");
     let (status, transcript) = process.wait(STEP);

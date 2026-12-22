@@ -23,10 +23,6 @@ pub enum SessionPickerEffect {
 }
 
 impl SessionDeleteState {
-    /// The delete key on `session_id`, which both session pickers bind: the
-    /// first press asks for a confirmation, or says why the session cannot go,
-    /// and a second press on the same session confirms. Answers whether the
-    /// session is to be deleted now.
     pub fn press(delete: &mut Option<Self>, session_id: &str, current: bool) -> bool {
         let phase = if current {
             SessionDeletePhase::Feedback("Can't delete current session".to_owned())
@@ -44,7 +40,6 @@ impl SessionDeleteState {
         false
     }
 
-    /// Whether the delete pending on `session_id` holds back resuming it.
     #[must_use]
     pub fn holds(delete: Option<&Self>, session_id: &str) -> bool {
         delete.is_some_and(|delete| delete.session_id == session_id)

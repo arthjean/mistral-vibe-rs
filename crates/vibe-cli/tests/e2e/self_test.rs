@@ -1,6 +1,3 @@
-//! The harness proving itself against the real binary: the jail, the world's
-//! isolation, the egress verdict, the service routes, and the subject switch.
-
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
@@ -91,9 +88,6 @@ fn remote_provider(ctx: &mut Ctx) -> Outcome {
     )
 }
 
-/// Runs [`environment_probe`] in a child of this binary whose own environment
-/// carries a key, a color switch, and a home holding a user config that would
-/// redirect the turn if any of them reached a world child.
 fn isolation(ctx: &mut Ctx) -> Outcome {
     let world = ctx.world()?;
     let outside = world.root().join("outside-home");
@@ -234,7 +228,6 @@ fn telemetry(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// The service routes a Mistral-backend turn contacts at startup.
 const SERVICE_ROUTES: [&str; 6] = [
     "managed_config",
     "whoami",
@@ -266,9 +259,6 @@ fn neutral_routes(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// The user agents of every request one Mistral-backend turn makes. Both
-/// subjects stamp their telemetry with their own version; the reference's
-/// chat request carries its SDK's default instead.
 fn user_agents(ctx: &mut Ctx, subject: Subject) -> Outcome<Vec<String>> {
     let world = ctx.world_with(Setup::mistral())?;
     world.platform().reply(Reply::text("hi"));

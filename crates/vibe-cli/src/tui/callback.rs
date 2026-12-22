@@ -77,8 +77,6 @@ pub(super) fn handle_key(
                     error: None,
                 });
             }
-            // Reference `PlanFileMessage.open_in_editor` names the file, not
-            // the cause.
             Err(_) => {
                 state.push_diagnostic(format!("Could not open plan in editor: {}", path.display()))
             }
@@ -204,8 +202,6 @@ pub(super) fn respond_to_pending_callback(
         return;
     }
     let callback_cancelled = choice == CallbackChoice::Cancel;
-    // Reference `app.py:3349` and `app.py:3361`: a refused approval and a
-    // cancelled question are both reported, under the action each names.
     match (&pending.request, &choice) {
         (CallbackRequest::Approval { .. }, CallbackChoice::Deny { .. }) => {
             super::report_cancelled_action(Some(runtime), super::CancelledAction::RejectApproval);
@@ -222,9 +218,6 @@ pub(super) fn respond_to_pending_callback(
             return;
         }
     };
-    // The plan review tool moves the session to the profile the answer names
-    // inside the running turn (reference `ExitPlanMode.run`), so the client
-    // only records that it left plan mode.
     match runtime.service.respond_callback(dispatch.params.clone()) {
         Ok(_) => {
             if let Err(error) =
@@ -251,8 +244,6 @@ pub(super) fn respond_to_pending_callback(
             push_local_notice(state, "Callback response accepted", EntryStatus::Completed);
             resync_current_projection(runtime, state);
             sync_active_callbacks(runtime, state, controls);
-            // Reference `_show_callback`: once no callback is left, the tab
-            // shows whether the agent still runs.
             if controls.pending_callback().is_none() {
                 let effect = state.notifier.set_running(state.waiting);
                 state.attend(effect);
@@ -290,8 +281,6 @@ pub(super) fn recover_from_callback_response_error(
     error: impl std::fmt::Display,
 ) -> bool {
     let error = error.to_string();
-    // The driver can fail after the server commits the response. Canonical state
-    // decides whether the callback is still actionable.
     resync_current_projection(runtime, state);
     sync_active_callbacks(runtime, state, controls);
     let still_pending = controls.contains_callback(callback_id);
@@ -303,12 +292,6 @@ pub(super) fn recover_from_callback_response_error(
     still_pending
 }
 
-/// Whether the choice accepts the plan, and with edits approved on their own
-/// (`true`) or asked for (`false`).
-///
-/// Clearing the planning context is not read here: the plan review tool raises
-/// it on the running turn, so the transcript rotates inside the turn rather
-/// than between two of them.
 pub(super) fn plan_transition(choice: &CallbackChoice) -> Option<bool> {
     match choice {
         CallbackChoice::Option { id } if id == "clear_auto" || id == "auto" => Some(true),
@@ -423,7 +406,6 @@ pub(super) fn activate_pending_callback_state(
         return false;
     }
     append_callback_notice(state, &pending, &pending.prompt);
-    // Reference `_show_callback`: an activated callback asks for attention.
     super::notify_attention(
         state,
         super::attention::NotificationContext::ActionRequired,
@@ -432,13 +414,6 @@ pub(super) fn activate_pending_callback_state(
     true
 }
 
-/// The plan each `plan_review_started` notice opened, by the callback entry it
-/// relates to.
-///
-/// The reference publishes a plan review as its own notice entry, so the path
-/// is read from the transcript rather than from the callback, whose detail
-/// declares no field for it. The relation is what keeps a stale review from
-/// turning a later, unrelated question into one.
 pub(super) fn plan_reviews(state: &TuiState) -> BTreeMap<String, PathBuf> {
     state
         .entries
@@ -472,8 +447,6 @@ pub(super) fn pending_callback_from_entry(
     else {
         return Ok(None);
     };
-    // The limit is on what the callback would occupy on the wire, so it is
-    // measured on the wire form rather than on the in-memory one.
     if serde_json::to_vec(detail)
         .map_err(|error| error.to_string())?
         .len()
@@ -544,9 +517,6 @@ fn callback_effect(
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| callback_effect_content(&effect.tool_name, &effect.input));
     bounded_callback_text(&content, "approval effect content")?;
-    // US-105: each entry is the reference `RequiredPermission` model. The
-    // terminal renders its label, which is the one field written to be read by
-    // a person; the two patterns are what a client with a richer prompt shows.
     let permissions = required_permissions
         .iter()
         .map(|permission| {
@@ -562,8 +532,6 @@ fn callback_effect(
     })
 }
 
-/// How an approval renders the call it is asking about, for the tools whose
-/// arguments read better as a command line than as JSON.
 fn callback_effect_content(tool_name: &str, value: &Value) -> String {
     let field = |key: &str| value.get(key).and_then(Value::as_str);
     match (tool_name, field("command"), field("file_path")) {
@@ -583,13 +551,6 @@ fn callback_effect_content(tool_name: &str, value: &Value) -> String {
     }
 }
 
-/// The decisions the operator may pick from, labeled the way the reference
-/// labels them. `cancel_turn` is offered through the interrupt shortcut rather
-/// than as a list entry, so it never appears here.
-///
-/// Reference `ApprovalApp._build_options`: an approval that offers path scopes
-/// replaces the session and the permanent entry with one entry per scope,
-/// each naming what it grants, and its id carries the scope after a colon.
 pub(super) fn approval_options(
     choices: &[ApprovalDecisionType],
     path_scope_choices: &[PathGrantScope],
@@ -671,10 +632,6 @@ fn callback_questions(request: &UserQuestionRequest) -> Result<Vec<CallbackQuest
                 .map(|(option_index, option)| {
                     required_callback_text(&option.label, "callback option label")?;
                     bounded_callback_text(&option.description, "callback option description")?;
-                    // The published choice carries no identity, so the plan
-                    // review's four fixed answers keep the ids the session
-                    // settles a plan decision by, and every other option is
-                    // addressed by its position.
                     let id = plan_option_id(&option.label).map_or_else(
                         || format!("q{question_index}-o{option_index}"),
                         ToOwned::to_owned,
@@ -769,8 +726,6 @@ fn plan_option_id(label: &str) -> Option<&'static str> {
     }
 }
 
-/// Reference `_resolve_typing_debounce_s`: `VIBE_TYPING_GRACE_PERIOD_MS`, a
-/// non-negative count of milliseconds, or one second.
 fn typing_grace_ms() -> u64 {
     std::env::var("VIBE_TYPING_GRACE_PERIOD_MS")
         .ok()
@@ -778,9 +733,6 @@ fn typing_grace_ms() -> u64 {
         .unwrap_or(1_000)
 }
 
-/// Reference `_wait_for_typing_pause`: a callback that arrives while the
-/// operator is typing waits until the keyboard has been quiet for the grace
-/// period, so a keystroke meant for the prompt never answers it.
 pub(super) fn hold_for_typing(controls: &mut ControlState, state: &mut TuiState, now_ms: u64) {
     let Some(callback_id) = controls
         .pending_callback()

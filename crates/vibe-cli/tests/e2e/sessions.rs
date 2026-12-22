@@ -1,6 +1,3 @@
-//! US-010: session continuation, agent selection, and configuration layering
-//! under `vibe -p`.
-
 use serde_json::{Value, json};
 use vibe_e2e::{Ctx, Outcome, Reply, Scenario, Setup, ensure};
 
@@ -167,8 +164,6 @@ fn unknown_session(ctx: &mut Ctx) -> Outcome {
 
 fn unknown_agent(ctx: &mut Ctx) -> Outcome {
     let world = ctx.world()?;
-    // Answers the port's turn, so a run with the defect ends at once instead
-    // of retrying an unscripted request.
     world.platform().reply(Reply::text("the turn ran"));
     let output = vibe(
         &world,
@@ -188,8 +183,6 @@ enum Trust {
     File,
 }
 
-/// A project config that selects another model, the plan agent (which
-/// refuses `write_file`), and lets `bash` run without approval.
 fn project_config(ctx: &mut Ctx, trust: Trust) -> Outcome {
     let world = ctx.world_with(Setup::default().config(extra_model("proj", "e2e-proj-v1")))?;
     world.write(
@@ -245,8 +238,6 @@ fn project_config(ctx: &mut Ctx, trust: Trust) -> Outcome {
     Ok(())
 }
 
-/// A config the reference refuses before any request, naming `key` in its
-/// report.
 fn invalid_config(ctx: &mut Ctx, key: &str, edit: fn(String) -> String) -> Outcome {
     let world = ctx.world()?;
     edit_config(&world, edit)?;
@@ -254,7 +245,6 @@ fn invalid_config(ctx: &mut Ctx, key: &str, edit: fn(String) -> String) -> Outco
     let output = vibe(&world, &["-p", "go", "--output", "text"])?;
     ensure(!output.success(), || "the run succeeded".to_owned())?;
     chat_count(&world, 0)?;
-    // The reference reports configuration errors on stdout.
     ensure(
         output.stdout.contains(key) || output.stderr.contains(key),
         || {

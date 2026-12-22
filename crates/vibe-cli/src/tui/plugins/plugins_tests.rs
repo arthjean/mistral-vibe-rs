@@ -1,6 +1,3 @@
-//! The plugin catalog's rows, detail, diff and reload report, against the
-//! reference's copy.
-
 use serde_json::json;
 
 use super::*;
@@ -277,7 +274,6 @@ fn the_panel_lists_filters_and_shows_detail() {
     assert_eq!(overlay.help, Some(DETAIL_HELP));
     assert!(overlay.selected_item().is_none());
 
-    // A reload that took the viewed plugin away falls back to the list.
     panel.catalog.plugins.remove(0);
     assert_eq!(panel.overlay().title, "Plugins · 1 in this session");
     assert_eq!(panel.viewing, None);
@@ -293,8 +289,6 @@ fn press(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
 }
 
-/// The panel's keys, driven against a legacy session, whose server declines
-/// the catalog: a reload from the panel says so and leaves the panel as it was.
 #[test]
 fn the_panel_keys_navigate_view_filter_reload_and_close() {
     let mut runtime = Some(crate::tui::runtime::interactive_test_runtime(
@@ -314,7 +308,6 @@ fn the_panel_keys_navigate_view_filter_reload_and_close() {
     handle_plugins_key(press(KeyCode::Char('j')), &mut runtime, &mut state);
     handle_plugins_key(press(KeyCode::Enter), &mut runtime, &mut state);
     assert_eq!(state.overlay.as_ref().unwrap().title, "beta");
-    // `/` searches the list only.
     handle_plugins_key(press(KeyCode::Char('/')), &mut runtime, &mut state);
     assert_eq!(state.overlay.as_ref().unwrap().title, "beta");
     handle_plugins_key(press(KeyCode::Backspace), &mut runtime, &mut state);
@@ -331,7 +324,6 @@ fn the_panel_keys_navigate_view_filter_reload_and_close() {
     let overlay = state.overlay.as_ref().unwrap();
     assert_eq!(overlay.help, Some(LIST_HELP));
     assert_eq!(overlay.items.len(), 1);
-    // `Esc` while filtering clears the filter rather than closing.
     handle_plugins_key(press(KeyCode::Char('/')), &mut runtime, &mut state);
     handle_plugins_key(press(KeyCode::Esc), &mut runtime, &mut state);
     assert_eq!(state.overlay.as_ref().unwrap().items.len(), 2);

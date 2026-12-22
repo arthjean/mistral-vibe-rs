@@ -1,11 +1,3 @@
-//! What a launch says when `--worktree` is asked for and git is not there.
-//!
-//! The contract in `vibe_core::worktree` classifies a failed spawn of `git`
-//! into its own error, and the point of that classification is the sentence the
-//! operator reads. Only a real launch proves the sentence survives the crossing
-//! into `StartupError`, so this test drives the `vibe` binary itself with a
-//! `PATH` that holds nothing, rather than converting a hand-built error.
-
 #![allow(
     clippy::expect_used,
     clippy::panic,
@@ -19,8 +11,6 @@ use std::process::Command;
 mod support;
 use support::FixtureEnvironment;
 
-/// The launch fails before any provider work, so no credential is needed and
-/// the git-absent sentence is the whole output that matters.
 #[test]
 fn a_launch_that_cannot_find_git_says_so_instead_of_leaking_the_spawn_error() {
     let Some(root) = scripted_repository() else {
@@ -61,7 +51,6 @@ fn a_launch_that_cannot_find_git_says_so_instead_of_leaking_the_spawn_error() {
     );
 }
 
-/// A single-commit repository, or `None` when git cannot build one here.
 fn scripted_repository() -> Option<tempfile::TempDir> {
     let root = tempfile::tempdir().expect("fixture root");
     let repository = root.path().join("repository");

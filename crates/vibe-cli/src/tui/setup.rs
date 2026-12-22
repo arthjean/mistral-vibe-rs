@@ -1,10 +1,3 @@
-//! The credential store the interactive CLI resolves and persists keys
-//! through, and the terminal theme resolution.
-//!
-//! The first-run flow itself lives in [`super::onboarding`]; this module
-//! keeps what outlives it: where a key is read from and written to, and how
-//! a theme preference resolves against the terminal.
-
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -21,13 +14,6 @@ pub enum Theme {
     System,
 }
 
-/// The production store: `vibe_core::auth` persistence over the OS keyring
-/// under the shared service names, with the global dotenv fallback that keeps
-/// the key when the keyring cannot take it.
-///
-/// The reference exports the persisted key into `os.environ`; this port keeps
-/// that overlay here, so a resolution after a save sees the key whichever
-/// storage path accepted it.
 pub struct PersistedCredentialStore {
     store: vibe_core::auth::KeyringStore,
     env_file: PathBuf,
@@ -40,8 +26,6 @@ impl PersistedCredentialStore {
         Self::with_store(env_file, vibe_core::auth::KeyringStore::native())
     }
 
-    /// The same bridge over a caller-supplied keyring store, which is how the
-    /// tests keep the OS keyring out of the loop.
     #[must_use]
     pub fn with_store(env_file: PathBuf, store: vibe_core::auth::KeyringStore) -> Self {
         Self {
@@ -51,21 +35,12 @@ impl PersistedCredentialStore {
         }
     }
 
-    /// The stored credential for `account`, the overlay of keys persisted this
-    /// run winning over the keyring.
     #[must_use]
     pub fn resolve(&self, account: &str) -> Option<String> {
         let overlaid = lock(&self.process_env).get(account).cloned();
         overlaid.or_else(|| self.store.get_api_key(account))
     }
 
-    /// Persists `secret` for `env_key` with the reference's outcomes: the
-    /// process-environment overlay, then the keyring, then the global dotenv
-    /// when the keyring refuses, so a storage failure never discards the key.
-    ///
-    /// The mistral-backend flag drives only the report's local telemetry
-    /// record; the reference sends an onboarding event there, and this port
-    /// keeps the event local on the same terms as `telemetry/record`.
     pub fn persist_report(
         &self,
         env_key: &str,
@@ -86,9 +61,6 @@ impl PersistedCredentialStore {
     }
 }
 
-/// Reference `resolve_api_key`: the environment first, then the stored
-/// credential. The vibe home's dotenv stands in for the environment the
-/// reference loads it into at startup.
 pub(crate) fn persisted_credential(vibe_home: &Path, name: &str) -> Option<String> {
     DotenvValues::global(vibe_home)
         .variable(name)
@@ -174,8 +146,6 @@ mod tests {
     fn a_persisted_store_with_no_keyring_falls_back_to_the_dotenv_file() {
         let temporary = tempfile::tempdir().expect("temporary vibe home");
         let env_file = temporary.path().join(".env");
-        // A disabled store answers as if no OS keyring existed, so the save
-        // must degrade to the dotenv fallback rather than fail.
         let store = PersistedCredentialStore::with_store(
             env_file.clone(),
             vibe_core::auth::KeyringStore::disabled(Box::new(
@@ -210,7 +180,6 @@ mod tests {
             }
         );
         assert!(!env_file.exists());
-        // The failure never projects the secret anywhere it could be logged.
         assert!(!format!("{report:?}").contains("secret"));
     }
 

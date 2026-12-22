@@ -1,6 +1,3 @@
-//! The composer: the prompt box under the transcript, its border colored by
-//! the session's safety, and the caret and skill ghost inside it.
-
 use super::*;
 
 pub(super) fn draw_input(
@@ -95,9 +92,6 @@ pub(super) fn draw_input(
     }
 }
 
-/// Textual's `TextArea.suggestion`, which the reference's mid-prompt skill
-/// ghost sets: drawn dim at the caret, with the rest of the caret's row pushed
-/// right and cropped at the composer's edge.
 fn draw_inline_ghost(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -153,9 +147,6 @@ pub(super) fn composer_border_style(
     }
 }
 
-/// Maps an absolute terminal coordinate into the scrolled editor body.
-/// Coordinates outside the visible composer return `None` without inventing
-/// a nearest selection target.
 pub(crate) fn editor_mouse_cell(
     editor: &PromptEditor,
     screen: Rect,

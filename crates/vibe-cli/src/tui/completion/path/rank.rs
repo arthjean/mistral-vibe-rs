@@ -1,16 +1,9 @@
-//! Ranking indexed paths against the text after `@`: reference
-//! `PathCompleter._score_matches` and the entry masks that let a query skip
-//! the matcher for an entry that cannot match.
-
 use super::super::CompletionCandidate;
 use super::super::fuzzy::fuzzy_match_score;
 use super::{IndexedPath, MAX_PATH_MATCHES, mention_candidate};
 
-/// The codepoint the reference's entry mask stops at, so the mask is one bit
-/// per ASCII codepoint and a wider codepoint contributes none.
 pub(super) const ASCII_CODEPOINT_LIMIT: u32 = 128;
 
-/// One bit per ASCII codepoint in `value`, matching `build_ascii_mask`.
 pub(super) fn build_ascii_mask(value: &str) -> u128 {
     value
         .chars()
@@ -19,8 +12,6 @@ pub(super) fn build_ascii_mask(value: &str) -> u128 {
         .fold(0_u128, |mask, codepoint| mask | (1_u128 << codepoint))
 }
 
-/// The mask a query must have every bit of, or `None` when the query carries a
-/// codepoint the mask cannot represent and no filtering may apply.
 pub(super) fn query_ascii_mask(pattern: &str) -> Option<u128> {
     if pattern
         .chars()
@@ -62,9 +53,6 @@ pub(super) fn rank_indexed_paths<'a>(
     rank_with_context(entries, &path_search_context(raw_query), mask_filter)
 }
 
-/// Reference `PathCompleter._score_matches`: every entry is ranked, an empty
-/// pattern stops at the target count, and the answer is sorted by label and
-/// then by descending rank, so equal ranks keep the label order.
 pub(super) fn rank_with_context<'a>(
     entries: impl IntoIterator<Item = &'a IndexedPath>,
     context: &PathSearchContext<'_>,
@@ -136,8 +124,6 @@ pub(super) fn path_search_context(raw_query: &str) -> PathSearchContext<'_> {
     }
 }
 
-/// Whether `entry` carries every ASCII codepoint the query needs. A query the
-/// mask cannot represent filters nothing, so every entry reaches the matcher.
 pub(super) fn can_possibly_fuzzy_match(
     entry: &IndexedPath,
     context: &PathSearchContext<'_>,
@@ -220,13 +206,6 @@ pub(super) fn path_match_rank(
     }
 }
 
-/// Splits a path component into its stem and its extension, the way the
-/// reference's `Path(value).stem` and `.suffix` do.
-///
-/// `pathlib` reads the component's name first, and the name of `.` is empty,
-/// so a query of `@.` has an empty stem upstream rather than a stem of `.`.
-/// Ranking then reports `stem_prefix` for every candidate, since every stem
-/// starts with the empty string. The autocompletion corpus measures that case.
 fn stem_and_extension(name: &str) -> (String, String) {
     let name = if name == "." { "" } else { name };
     let Some(dot) = name.rfind('.') else {

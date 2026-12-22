@@ -45,20 +45,10 @@ pub enum StartupError {
         #[source]
         source: std::io::Error,
     },
-    /// `--workdir` naming something that is not a directory, reported with the
-    /// path once it was expanded and made absolute, which is the form the
-    /// reference prints (`vibe/cli/entrypoint.py:279-289`).
     #[error("--workdir names no existing directory: {0}")]
     WorkdirNotADirectory(PathBuf),
-    /// `--add-dir` naming something that is not a directory, reported with the
-    /// argument exactly as it was typed rather than as it resolved, which is
-    /// the half of the pair the reference spells the other way
-    /// (`vibe/cli/entrypoint.py:317-325`).
     #[error("--add-dir path names no existing directory: {0}")]
     AddDirNotADirectory(String),
-    /// The directory the shell still points at was deleted underneath it. The
-    /// second line is the way out, and names the flag that provides it
-    /// (`vibe/cli/entrypoint.py:306-315`).
     #[error(
         "The current working directory is gone.\nThe directory this session was started \
          from has been deleted. Move to a directory that still exists and run vibe again, or \
@@ -85,8 +75,6 @@ pub enum StartupError {
     Worktree { name: String, message: String },
     #[error("failed to list git worktrees: {0}")]
     WorktreeListFailed(String),
-    /// A refusal of the git layer or of the claim store, printed as the core
-    /// words it.
     #[error("{0}")]
     WorktreeRefused(String),
     #[error("terminal startup interaction failed: {0}")]
@@ -105,14 +93,6 @@ pub(crate) fn workspace_paths(arguments: &Arguments, working_directory: &Path) -
     workspace_paths_for(arguments.session_root.as_deref(), working_directory)
 }
 
-/// The runtime paths a launch resolves, from the session root it named.
-///
-/// Every entry point resolves them here: the interactive launch, the one-shot
-/// commands, and the log directory `/log` prints. A launch that names no
-/// session root takes the home [`vibe_core::platform::vibe_home`] resolves:
-/// `VIBE_HOME` with its `~` expanded, then `.vibe` under the user's home, which
-/// is the order the reference reads them in. `main` has already refused to
-/// start on a Windows host where that resolution fails.
 #[must_use]
 pub(crate) fn workspace_paths_for(
     session_root: Option<&Path>,

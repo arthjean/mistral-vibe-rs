@@ -1,6 +1,3 @@
-//! US-019: user, project, plugin, and builtin skills, plugins with an MCP
-//! server, and connectors, under `vibe -p`.
-
 use serde_json::{Value, json};
 use vibe_e2e::{Ctx, Mcp, Outcome, Reply, RouteReply, Scenario, Setup, World, ensure, text_result};
 
@@ -83,7 +80,6 @@ fn skill(name: &str) -> String {
     format!("---\nname: {name}\ndescription: Skill {name} for e2e\n---\n\nBODY-{name}\n")
 }
 
-/// Every skill name a world may offer, plugin and builtin ones included.
 const CANDIDATES: &[&str] = &[
     "user-skill",
     "vibe-proj",
@@ -96,7 +92,6 @@ const CANDIDATES: &[&str] = &[
     "create-plugin",
 ];
 
-/// The candidate names the first turn's system message carries.
 fn named(world: &World) -> Outcome<String> {
     let requests = chat_count(world, 1)?;
     let system = system_text(&requests[0]);
@@ -116,7 +111,6 @@ fn offered(ctx: &mut Ctx, legacy: bool, trust: Trust, expected: &str) -> Outcome
         "work/.agents/skills/agents-proj/SKILL.md",
         skill("agents-proj"),
     )?;
-    // A front matter that does not parse, beside the valid skills.
     world.write(
         "vibe-home/skills/broken/SKILL.md",
         "---\nname: [broken\n---\nBODY-broken\n",
@@ -144,8 +138,6 @@ fn offered(ctx: &mut Ctx, legacy: bool, trust: Trust, expected: &str) -> Outcome
     })
 }
 
-/// A skill whose front matter does not parse is left out without a word,
-/// and the valid skill beside it loads.
 fn malformed_skill(ctx: &mut Ctx) -> Outcome {
     let world = ctx.world()?;
     world.write("vibe-home/skills/user-skill/SKILL.md", skill("user-skill"))?;
@@ -166,7 +158,6 @@ fn malformed_skill(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// `(harness::trust, skills named)`, measured against the reference.
 const OFFERED: &[(&str, &str)] = &[
     ("legacy::untrusted", "user-skill,skill-creator"),
     (
@@ -215,8 +206,6 @@ fn slash_command(ctx: &mut Ctx, legacy: bool) -> Outcome {
     })
 }
 
-/// A user plugin with a skill and a stdio MCP server, and a project plugin
-/// with a skill.
 fn plugins(world: &World) -> Outcome {
     let manifest = |name: &str| {
         json!({
@@ -244,8 +233,6 @@ fn plugins(world: &World) -> Outcome {
         "vibe-home/plugins/e2e-tools/mcp.json",
         json!({
             "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
-            // A plugin launches a bare executable or one inside its root, so
-            // `env` starts the server.
             "mcpServers": {"lookup": {"type": "stdio", "command": "env",
                                       "args": launch}},
         })
@@ -299,8 +286,6 @@ fn plugin_tools(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// The plugin store under the vibe home, each digest, shard, and session id
-/// replaced, with the mode of each entry.
 fn plugin_store(world: &World) -> String {
     let root = world.vibe_home().join("logs/session/plugins");
     let mut lines = Vec::new();
@@ -361,7 +346,6 @@ fn plugin_state(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// The reference's plugin store after one run with both plugins.
 const PLUGIN_STORE: &str = "400 blobs/<shard>/<digest>\n\
                             400 manifests/<shard>/<digest>\n\
                             400 packages/<shard>/<digest>/mcp.json\n\

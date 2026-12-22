@@ -1,11 +1,3 @@
-//! US-032: the log file `vibe -p` writes, and the spans it exports to an OTLP
-//! collector on the platform's trace route.
-//!
-//! The expectations were measured against the pinned reference
-//! (`vibe/observability/logging.py`, `vibe/core/tracing.py`), at v3.1.0 on
-//! 2026-11-16 for the default harness and the log file. The legacy-harness
-//! spans keep what v2.26.0 exported ([`vibe_e2e::LEGACY_HARNESS`]).
-
 use serde_json::{Value, json};
 use vibe_e2e::{Ctx, Outcome, Reply, RouteReply, Scenario, World, ensure};
 
@@ -73,7 +65,6 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// `(case, variable, value)`: each selects a level that writes records.
 const LEVELS: [(&str, &str, &str); 3] = [
     ("info", "LOG_LEVEL", "INFO"),
     ("debug", "LOG_LEVEL", "DEBUG"),
@@ -84,7 +75,6 @@ fn log_path(world: &World) -> std::path::PathBuf {
     world.vibe_home().join("logs").join("vibe.log")
 }
 
-/// Runs one answered `vibe -p` with `env`.
 fn logged_run(world: &World, env: &[(&str, &str)]) -> Outcome<vibe_e2e::Output> {
     world.platform().reply(Reply::text("logged"));
     let mut command = world
@@ -96,8 +86,6 @@ fn logged_run(world: &World, env: &[(&str, &str)]) -> Outcome<vibe_e2e::Output> 
     command.run()
 }
 
-/// Whether `line` is a record as both implementations format one:
-/// `<RFC 3339 UTC timestamp> <ppid> <pid> <LEVEL> <message>`.
 fn is_record(line: &str) -> bool {
     let mut parts = line.splitn(5, ' ');
     let (Some(timestamp), Some(ppid), Some(pid), Some(level)) =
@@ -124,10 +112,6 @@ fn log_file(ctx: &mut Ctx, variable: &str, value: &str) -> Outcome {
     ensure(malformed.is_empty(), || {
         format!("lines that are not log records: {malformed:?}")
     })?;
-    // The directory is not compared: since v3.0.0 the reference's terminal
-    // client creates `logs` for its own `vibe-rs.log` before the server opens
-    // `vibe.log`, so the directory keeps the mode the umask gives it (755
-    // here) and the server's own 0700 never applies.
     owner_only(&path, 0o600)
 }
 
@@ -145,9 +129,6 @@ fn owner_only(_: &std::path::Path, _: u32) -> Outcome {
     Ok(())
 }
 
-/// The reference's server lets `int()` raise at startup, so its client reports
-/// that the app server closed and exits 2; this port reports that logging is
-/// unavailable and answers.
 fn invalid_ceiling(ctx: &mut Ctx) -> Outcome {
     let world = ctx.world()?;
     let output = logged_run(&world, &[("LOG_MAX_BYTES", "abc"), ("LOG_LEVEL", "DEBUG")])?;
@@ -162,9 +143,6 @@ fn invalid_ceiling(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// The reference wrote 1,297 bytes under a 200-byte ceiling, since a
-/// rotation without a backup reopens the same file; this port starts the file
-/// over instead.
 fn small_ceiling(ctx: &mut Ctx) -> Outcome {
     const CEILING: u64 = 200;
     let world = ctx.world()?;
@@ -182,7 +160,6 @@ fn small_ceiling(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// Turns tracing on with the platform as the collector.
 fn traced(ctx: &mut Ctx) -> Outcome<World> {
     let world = ctx.world()?;
     let base = world.platform().base().to_owned();
@@ -213,7 +190,6 @@ fn tool_turn(world: &World, legacy: bool) -> Outcome {
     ensure(output.stdout == "traced\n", || output.stdout.clone())
 }
 
-/// Every span the trace route received, in export order.
 fn spans(world: &World) -> Vec<Value> {
     world
         .platform()
@@ -224,9 +200,6 @@ fn spans(world: &World) -> Vec<Value> {
         .collect()
 }
 
-/// `(name, attributes)` of the spans a legacy tool turn exports, with the
-/// attributes the criterion compares; the model is the configured model's
-/// name and the response id the platform's.
 fn legacy_expectation(model: &str) -> Vec<(String, Value)> {
     let chat = json!({
         "gen_ai.request.model": model,
@@ -278,8 +251,6 @@ fn legacy_spans(ctx: &mut Ctx) -> Outcome {
     Ok(())
 }
 
-/// The reference's Unified Harness turn opens no span, so neither
-/// implementation exports one.
 fn unified_spans(ctx: &mut Ctx) -> Outcome {
     let world = traced(ctx)?;
     tool_turn(&world, false)?;

@@ -1,10 +1,3 @@
-//! The terminal's side of voice input: the shared manager's callbacks reach
-//! the composer as its own events, tagged with the generation the recording
-//! was started under, and its telemetry reaches the session's client.
-//!
-//! The lifecycle itself, its refusals and its four audio events are the
-//! manager's, held by `vibe-voice`; these tests hold what this adapter adds.
-
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,7 +14,6 @@ use super::{ClientFactory, VoiceManager};
 use crate::tui::chat_input::{InputEffect, InputEvent};
 use crate::tui::runtime::{interactive_test_runtime_with_server, no_credentials};
 
-/// A microphone that streams nothing and reports the level it was given.
 struct FakeRecorder {
     level: f32,
     stream: Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
@@ -61,8 +53,6 @@ impl AudioRecorder for FakeRecorder {
     }
 }
 
-/// An endpoint that names the session, says one word, and finishes once the
-/// recording has.
 struct FakeClient;
 
 impl TranscribeClient for FakeClient {
@@ -82,7 +72,6 @@ impl TranscribeClient for FakeClient {
     }
 }
 
-/// A factory that counts the clients it built.
 fn counting_factory() -> (ClientFactory, Arc<AtomicUsize>) {
     let built = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&built);
@@ -112,7 +101,6 @@ fn manager(enabled: bool) -> (VoiceManager, Arc<AtomicUsize>) {
     (manager, built)
 }
 
-/// Collects composer events until `last` arrives.
 async fn events_until(
     manager: &mut VoiceManager,
     last: impl Fn(&InputEvent) -> bool,
@@ -185,8 +173,6 @@ async fn a_recording_reaches_the_composer_under_its_generation() {
     );
 }
 
-/// Reference `cancel_recording`: the manager returns to idle at once, under
-/// the generation the composer already left.
 #[tokio::test]
 async fn a_cancelled_recording_settles_under_its_old_generation() {
     let (mut manager, _) = manager(true);
@@ -219,8 +205,6 @@ async fn a_refused_start_is_answered_with_the_reason() {
         }]
     );
 
-    // Reference `RecordingStartError("Transcribe client is not available")`
-    // for a configuration that resolves no client.
     let mut unconfigured = VoiceManager::new(
         &json!({}),
         FakeRecorder::new(0.0),
@@ -237,8 +221,6 @@ async fn a_refused_start_is_answered_with_the_reason() {
         }]
     );
 
-    // The credential variable is read from the configuration as it stands at
-    // the start.
     let (mut keyless, _) = manager(true);
     keyless.resync(&view("FIXTURE_UNSET_KEY"));
     keyless.apply_effects(&[InputEffect::RecordingStartRequested], 3);
@@ -255,8 +237,6 @@ async fn a_refused_start_is_answered_with_the_reason() {
     );
 }
 
-/// Reference `LazyVoiceManager`: the client is built the first time voice
-/// mode is on and kept afterward, whatever the configuration becomes.
 #[tokio::test]
 async fn the_client_is_built_once_when_voice_mode_first_turns_on() {
     let (mut manager, built) = manager(false);
@@ -286,8 +266,6 @@ async fn the_client_is_built_once_when_voice_mode_first_turns_on() {
     );
 }
 
-/// Reference `RecordingIndicator._poll_peak`:
-/// `min(int(peak * len(PEAK_BLOCKS)), len(PEAK_BLOCKS) - 1)`.
 #[tokio::test]
 async fn the_peak_is_drawn_on_eight_levels() {
     for (level, expected) in [(0.0, 0), (0.5, 4), (0.99, 7), (1.0, 7)] {
@@ -305,10 +283,6 @@ async fn the_peak_is_drawn_on_eight_levels() {
     assert_eq!(manager.peak_level(), 0, "no manager reads silence");
 }
 
-/// The loop's recorder drains every queued event and leaves nothing in the
-/// transcript, whatever the telemetry client does with it. Where the events
-/// go, and the `enable_telemetry` gate that decides whether they travel at
-/// all, are the client's own and are held by `telemetry_tests` one layer down.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_recorder_drains_every_event_without_touching_the_transcript() {
     let temporary = tempfile::tempdir().expect("a temporary vibe home");

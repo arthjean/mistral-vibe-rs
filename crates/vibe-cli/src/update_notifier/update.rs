@@ -1,37 +1,24 @@
-//! Reference `vibe/cli/update_notifier/update.py`: whether an update is
-//! available, from the cache or the gateway, and what the cache remembers of
-//! the answer.
-//!
-//! The decision logic is pure so both the forced `--check-upgrade` route and the
-//! background startup check replay the same cache, freshness, dismissal, and
-//! release-note rules the reference applies.
-
 use thiserror::Error;
 
 use super::cache::{UpdateCache, UpdateCacheStore};
 use super::gateway::{UpdateGateway, UpdateGatewayError};
 use super::version::Version;
 
-/// Reference `UpdateAvailability`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateAvailability {
     pub latest_version: String,
     pub should_notify: bool,
 }
 
-/// Reference `UpdateError`, raised only where the reference raises it.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum UpdateError {
     #[error("{0}")]
     Gateway(String),
 }
 
-/// Reference `get_update_if_available` before the gateway call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CachePlan {
-    /// The current version is unparseable, so no discovery may run.
     Unversioned,
-    /// A fresh cache answers without contacting the gateway.
     Cached(Option<UpdateAvailability>),
     Fetch,
 }
@@ -55,7 +42,6 @@ pub fn plan_update_check(
     }
 }
 
-/// Reference `_get_cached_update_if_any`.
 fn cached_update(cache: &UpdateCache, current: &Version) -> Option<UpdateAvailability> {
     let latest = Version::parse_notifier(&cache.latest_version)?;
     if latest <= *current {
@@ -67,10 +53,8 @@ fn cached_update(cache: &UpdateCache, current: &Version) -> Option<UpdateAvailab
     })
 }
 
-/// Reference `get_update_if_available` after the gateway call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchResolution {
-    /// The cache entry the reference persists, if any.
     pub cache_write: Option<UpdateCache>,
     pub availability: Option<UpdateAvailability>,
     pub error: Option<UpdateError>,
@@ -104,8 +88,6 @@ pub fn resolve_fetch(
         },
         Ok(Some(latest_version)) => {
             let Some(latest) = Version::parse_notifier(&latest_version) else {
-                // The reference returns before touching the cache when the
-                // gateway reports a version it cannot parse.
                 return FetchResolution {
                     cache_write: None,
                     availability: None,
@@ -131,7 +113,6 @@ pub fn resolve_fetch(
     }
 }
 
-/// Reference `_write_update_cache`: only the version and timestamp change.
 fn write_cache(cache: Option<&UpdateCache>, version: &str, now: i64) -> UpdateCache {
     match cache {
         Some(previous) => UpdateCache {
@@ -144,7 +125,6 @@ fn write_cache(cache: Option<&UpdateCache>, version: &str, now: i64) -> UpdateCa
     }
 }
 
-/// Reference `get_pending_update_from_cache`.
 #[must_use]
 pub fn pending_update_from_cache(
     cache: Option<&UpdateCache>,
@@ -162,13 +142,11 @@ pub fn pending_update_from_cache(
     Some(cache.latest_version.clone())
 }
 
-/// Reference `should_show_whats_new`.
 #[must_use]
 pub fn should_show_whats_new(cache: Option<&UpdateCache>, current_version: &str) -> bool {
     cache.is_some_and(|cache| cache.seen_whats_new_version.as_deref() != Some(current_version))
 }
 
-/// Reference `mark_update_as_dismissed`: a missing cache stays missing.
 #[must_use]
 pub fn dismiss_update(cache: Option<&UpdateCache>, version: &str) -> Option<UpdateCache> {
     let mut cache = cache?.clone();
@@ -176,7 +154,6 @@ pub fn dismiss_update(cache: Option<&UpdateCache>, version: &str) -> Option<Upda
     Some(cache)
 }
 
-/// Reference `mark_version_as_seen`.
 #[must_use]
 pub fn mark_version_as_seen(cache: Option<&UpdateCache>, version: &str, now: i64) -> UpdateCache {
     match cache {
@@ -193,12 +170,6 @@ pub fn mark_version_as_seen(cache: Option<&UpdateCache>, version: &str, now: i64
     }
 }
 
-/// Reference `get_update_if_available`, including its cache writes.
-///
-/// The store is read when the reference reads its repository: before the
-/// gateway only when the check is not forced, and otherwise only once the
-/// answer calls for a write, which is where `_write_update_cache` asks for the
-/// previous entry.
 pub async fn get_update_if_available(
     gateway: &dyn UpdateGateway,
     store: &UpdateCacheStore,

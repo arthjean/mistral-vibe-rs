@@ -1,13 +1,3 @@
-//! What a launch prints when the directories it was pointed at are not there.
-//!
-//! The reference reports all three of these on standard output and exits 1,
-//! and it spells the two paths differently on purpose: `--workdir` is printed
-//! resolved and `--add-dir` exactly as it was typed
-//! (`vibe/cli/entrypoint.py:279-325`). Which stream carried a line only exists
-//! at the process boundary, so this drives the `vibe` binary and reads back
-//! what it wrote. The worktree half of the same contract is measured by
-//! `worktree_lifecycle.rs`.
-
 #![allow(
     clippy::expect_used,
     clippy::panic,
@@ -24,8 +14,6 @@ use vibe_core::parity::debt::{Debt, Note, assert_notes};
 mod support;
 use support::{FixtureEnvironment, canonical};
 
-/// A `--workdir` that is not a directory names the flag and the path once it
-/// was made absolute, not the spelling that was typed.
 #[test]
 fn a_missing_workdir_is_reported_resolved() {
     let root = tempfile::tempdir().expect("fixture root");
@@ -45,17 +33,12 @@ fn a_missing_workdir_is_reported_resolved() {
     assert_no_operating_system_error(&output);
 }
 
-/// `--workdir` expands a leading tilde before it asks the filesystem, so the
-/// path it reports sits under the home rather than under a directory called
-/// `~`.
 #[test]
 fn a_tilde_workdir_expands_before_the_existence_check() {
     let root = tempfile::tempdir().expect("fixture root");
     let output = launch(root.path(), root.path(), &["--workdir", "~/missing"]);
 
     let stdout = report(&output);
-    // The home is joined as the environment spells it, unresolved: a runner
-    // whose temporary directory carries an 8.3 short name reports that name.
     let home = root.path().join("home");
     assert_eq!(output.status.code(), Some(1), "stdout: {stdout}");
     assert!(
@@ -68,8 +51,6 @@ fn a_tilde_workdir_expands_before_the_existence_check() {
     );
 }
 
-/// An `--add-dir` that is not a directory is reported with the argument as it
-/// was typed, which is the half of the pair the reference does not resolve.
 #[test]
 fn a_missing_add_dir_is_reported_as_it_was_typed() {
     let root = tempfile::tempdir().expect("fixture root");
@@ -89,8 +70,6 @@ fn a_missing_add_dir_is_reported_as_it_was_typed() {
     assert_no_operating_system_error(&output);
 }
 
-/// Several `--add-dir` values are checked in the order they were given, so the
-/// failure names the one that is wrong rather than reporting them together.
 #[test]
 fn the_first_bad_add_dir_is_the_one_reported() {
     let root = tempfile::tempdir().expect("fixture root");
@@ -114,8 +93,6 @@ fn the_first_bad_add_dir_is_the_one_reported() {
     );
 }
 
-/// A working directory deleted underneath the shell is explained in two lines,
-/// the second of which offers the flag that works around it.
 #[test]
 fn a_deleted_working_directory_explains_itself_and_offers_workdir() {
     if !Path::new("/bin/sh").exists() {
@@ -128,9 +105,6 @@ fn a_deleted_working_directory_explains_itself_and_offers_workdir() {
     let gone = canonical(root.path()).join("gone");
     fs::create_dir_all(&gone).expect("doomed directory");
 
-    // A process only holds a deleted working directory when the directory went
-    // away after it moved there, so the shell moves in, removes it, and hands
-    // the launch its own working directory.
     let output = Command::new("/bin/sh")
         .env_clear_keeping_base()
         .env_home(&home)
@@ -168,9 +142,6 @@ fn a_deleted_working_directory_explains_itself_and_offers_workdir() {
     assert_no_operating_system_error(&output);
 }
 
-/// `--check-upgrade` and its `update` spelling validate the directories before
-/// they look for a release, so a bad path fails the launch the same way it fails
-/// a session (`vibe/cli/entrypoint.py:422-456`).
 #[test]
 fn the_update_routes_refuse_a_bad_directory_before_the_network() {
     let root = tempfile::tempdir().expect("fixture root");
@@ -204,14 +175,6 @@ fn the_update_routes_refuse_a_bad_directory_before_the_network() {
     );
 }
 
-/// Every startup failure the corpus recorded, replayed against the binary.
-///
-/// The corpus stores the exit code and which stream carried the report, and
-/// that pair only exists at a process boundary, so these cases are replayed
-/// here rather than in the in-process replay that reads the rest of the corpus
-/// (`src/cli_surface_parity_tests.rs`). The sentences are not compared: they
-/// are the reference's own, so the corpus only carries their digests, and the
-/// tests above measure the ones this port publishes instead.
 #[test]
 fn every_recorded_startup_failure_replays_at_the_process_boundary() {
     let corpus: serde_json::Value =
@@ -266,21 +229,14 @@ fn every_recorded_startup_failure_replays_at_the_process_boundary() {
          may:\n{}",
         unexplained.join("\n")
     );
-    // A vector this host cannot replay owes nothing here.
     debt.retain_compared(|scenario| compared.contains(scenario));
     debt.assert_settled();
 }
 
-/// The corpus as `scripts/parity/manifest.json` lists it.
 const LISTED: &str = "crates/vibe-cli/tests/runtime-parity/cli-surface.json";
 
-/// The key of this replay in the corpus's measured debt
-/// (`vibe_core::parity::debt`), which keeps every startup vector this port's
-/// launch still answers otherwise than the corpus records: gaps of row 7 the
-/// v3.1.0 re-pin revealed.
 const HEADING: &str = "cli surface parity (startup failures at the process boundary):";
 
-/// What the measured debt of this replay stands on.
 const DEBT_NOTES: &[Note] = &[
     Note {
         scenarios: &[
@@ -307,13 +263,6 @@ fn every_debt_note_explains_a_measured_difference() {
     assert_notes(LISTED, DEBT_NOTES);
 }
 
-/// One recorded vector, launched from the directory its argv was captured in.
-///
-/// Five of them name something that has to be missing beside something that
-/// has to be there, so the fixture holds the one name they expect to resolve.
-/// The sixth is about the launch directory itself, which no argument can
-/// express, so a shell moves in, removes it, and hands the launch what is left.
-/// That route needs a shell, and returns `None` where there is none.
 fn replay_startup(case: &str, argv: &[&str]) -> Option<Output> {
     let root = tempfile::tempdir().expect("fixture root");
     let home = root.path().join("home");
@@ -346,8 +295,6 @@ fn replay_startup(case: &str, argv: &[&str]) -> Option<Output> {
             .env_clear_keeping_base()
             .env_home(&home)
             .env("VIBE_HOME", home.join(".vibe"))
-            // An update route that got past its validation must not reach the
-            // real release index.
             .env("VIBE_UPDATE_BASE_URL", "http://127.0.0.1:9")
             .env("TERM", "dumb")
             .stdin(Stdio::null())
@@ -356,8 +303,6 @@ fn replay_startup(case: &str, argv: &[&str]) -> Option<Output> {
     )
 }
 
-/// The standard output a launch produced, asserting that nothing about the
-/// failure also reached standard error.
 fn report(output: &Output) -> String {
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -368,8 +313,6 @@ fn report(output: &Output) -> String {
     stdout
 }
 
-/// None of these failures may fall back on the operating system's own wording,
-/// which names an error number a reader cannot act on.
 fn assert_no_operating_system_error(output: &Output) {
     let both = format!(
         "{}{}",
@@ -382,8 +325,6 @@ fn assert_no_operating_system_error(output: &Output) {
     );
 }
 
-/// One programmatic launch, with the environment reduced to what startup reads
-/// and no provider credential in reach.
 fn launch(home_root: &Path, workspace: &Path, arguments: &[&str]) -> Output {
     let home = home_root.join("home");
     fs::create_dir_all(&home).expect("home directory");

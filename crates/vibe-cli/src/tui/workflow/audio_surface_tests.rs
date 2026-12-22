@@ -1,12 +1,3 @@
-//! US-214: the two audio model choices the voice settings publish.
-//!
-//! The reference promotes `active_transcribe_model` and `active_tts_model` from
-//! plain strings to choice lists when its settings screen renders them, and
-//! builds each list from the aliases the projection publishes
-//! (`vibe/cli/textual_ui/screens/config/config_screen.py:110-111`). These tests
-//! drive the same surface through the overlay a `/voice` command opens, against
-//! an app-server whose configuration lives under a temporary root.
-
 use std::fs;
 use std::path::Path;
 
@@ -27,8 +18,6 @@ use super::super::state::TuiState;
 use super::config::configured_value;
 use super::{InteractiveRuntime, overlay::select_overlay_item, show_voice, show_voice_model};
 
-/// Two aliases per family beside the shipped default entry the union merge
-/// keeps, so a choice list is a choice rather than a single value.
 const TWO_PER_FAMILY: &str = r#"
 active_transcribe_model = "studio"
 active_tts_model = "narrator"
@@ -61,8 +50,6 @@ fn theme() -> ResolvedTheme {
     }
 }
 
-/// A runtime whose configuration is a file this test wrote, so a write lands in
-/// the temporary root rather than in the operator's own home.
 fn runtime_over(document: &str, trusted: bool) -> (TempDir, InteractiveRuntime) {
     let temporary = tempfile::tempdir().expect("a temporary vibe home");
     let vibe_home = temporary.path().join("vibe-home");
@@ -110,8 +97,6 @@ fn item_description(state: &TuiState, id: &str) -> String {
         .clone()
 }
 
-/// Moves the highlight the way an operator does, since the selection is the
-/// overlay's own state rather than an index a caller sets.
 fn select(state: &mut TuiState, id: &str) {
     let overlay = state.overlay.as_mut().expect("an overlay is open");
     for _ in 0..=overlay.items.len() {
@@ -132,10 +117,6 @@ async fn confirm(runtime: &mut InteractiveRuntime, state: &mut TuiState) {
     *runtime = holder.expect("the runtime survives the selection");
 }
 
-/// `select_overlay_item` takes ownership of the runtime slot, so the caller
-/// hands it the real one and holds a throwaway in its place for the duration.
-/// Each throwaway opens its own session: the tests run side by side over one
-/// home, and an open session is leased to whoever opened it.
 fn placeholder() -> InteractiveRuntime {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -145,7 +126,6 @@ fn placeholder() -> InteractiveRuntime {
     )
 }
 
-/// The two entries are offered with the aliases the view publishes behind them.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_voice_settings_offer_both_audio_model_choices() {
     let (_temporary, mut runtime) = runtime_over(TWO_PER_FAMILY, true);
@@ -199,9 +179,6 @@ async fn the_voice_settings_offer_both_audio_model_choices() {
     );
 }
 
-/// A confirmed choice is written through the configuration path every other
-/// choice overlay writes through, and the audio surfaces are resolved again
-/// from it, so the next session addresses the model that was chosen.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_confirmed_choice_is_persisted_and_resolves_the_next_session() {
     let (temporary, mut runtime) = runtime_over(TWO_PER_FAMILY, true);
@@ -251,8 +228,6 @@ async fn a_confirmed_choice_is_persisted_and_resolves_the_next_session() {
     );
 }
 
-/// A family declaring one entry still shows it: the reference offers a
-/// one-option list rather than hiding the field.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_family_with_one_entry_is_still_offered() {
     let (_temporary, mut runtime) = runtime_over("", true);
@@ -273,13 +248,9 @@ async fn a_family_with_one_entry_is_still_offered() {
     );
 }
 
-/// A write that cannot land leaves the previous value selected and reports why,
-/// rather than showing a value the configuration never took.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_write_keeps_the_previous_value_and_reports_it() {
     let (_temporary, mut runtime) = runtime_over(TWO_PER_FAMILY, false);
-    // The project file is the write target and the workspace is untrusted, so
-    // the write is refused inside the transaction that would have applied it.
     runtime.config_target = Some(ConfigLayerTarget::Project);
     let mut state = TuiState::new("audio-surface");
 
@@ -324,8 +295,6 @@ fn view_string(runtime: &mut InteractiveRuntime, pointer: &str) -> String {
         .to_owned()
 }
 
-/// The seed document is written under a directory this test owns, so no
-/// assertion here can depend on the operator's own configuration.
 #[test]
 fn the_fixture_configuration_is_written_under_a_temporary_root() {
     let (temporary, _runtime) = runtime_over(TWO_PER_FAMILY, true);

@@ -1,6 +1,3 @@
-//! Reference `GitHubUpdateGateway`
-//! (`vibe/cli/update_notifier/adapters/github_update_gateway.py`).
-
 use std::time::Duration;
 
 use vibe_core::pycompat::truthy;
@@ -10,8 +7,6 @@ use super::gateway::{
     gateway_client,
 };
 
-/// Reference `GitHubUpdateGateway`: the releases of one repository, newest
-/// published first.
 pub struct GitHubUpdateGateway {
     owner: String,
     repository: String,
@@ -20,21 +15,14 @@ pub struct GitHubUpdateGateway {
     client: reqwest::Client,
 }
 
-/// The `User-Agent` the reference sends under its own name. GitHub answers an
-/// unidentified client with a 403, so this port names itself instead.
 const GITHUB_USER_AGENT: &str = concat!(
     "mistral-vibe-rs-update-notifier/",
     env!("CARGO_PKG_VERSION")
 );
 
 impl GitHubUpdateGateway {
-    /// The host the reference reads, and this port's default.
     pub const DEFAULT_BASE_URL: &'static str = "https://api.github.com";
 
-    /// The sentence this port publishes for `NotFound`. `NOTICE` forbids
-    /// shipping the reference's own prose, so this states the same cause and
-    /// the same next action in this port's words, and
-    /// `the_not_found_sentence_is_this_port_s_own` holds the two unequal.
     const NOT_FOUND_MESSAGE: &'static str = "The releases of this repository could not be read. Export a GITHUB_TOKEN that can read \
          them, then check again.";
 
@@ -61,8 +49,6 @@ impl GitHubUpdateGateway {
         })
     }
 
-    /// Reference `GitHubUpdateGateway.__init__`: the token is optional, and the
-    /// reference's falsy check makes an empty one no token at all.
     #[must_use]
     pub fn with_token(mut self, token: Option<String>) -> Self {
         self.token = token.filter(|value| !value.trim().is_empty());
@@ -95,9 +81,6 @@ impl UpdateGateway for GitHubUpdateGateway {
     }
 }
 
-/// Reference `GitHubUpdateGateway.fetch_update` once the response is in hand.
-/// `NotFound` carries this port's own sentence, as the reference carries its
-/// own there.
 pub fn resolve_github_response(
     status: u16,
     rate_limit_remaining: Option<&str>,
@@ -115,9 +98,6 @@ pub fn resolve_github_response(
     Ok(select_latest_release(&payload))
 }
 
-/// Reference `GitHubUpdateGateway.fetch_update` response branches, in the order
-/// it takes them: the rate limit is read from the header on any status, so an
-/// exhausted budget reports the limit rather than the status it arrived with.
 #[must_use]
 fn github_status_cause(
     status: u16,
@@ -134,13 +114,6 @@ fn github_status_cause(
     }
 }
 
-/// Reference `GitHubUpdateGateway.fetch_update` selection: the most recently
-/// published release that is neither a draft nor a prerelease, both flags read
-/// for their truthiness.
-///
-/// A payload that is not a list of releases reads as no update rather than as
-/// an error, which is where this port stops short of the reference: the
-/// reference reaches an unhandled attribute error there.
 #[must_use]
 pub fn select_latest_release(payload: &serde_json::Value) -> Option<String> {
     let mut releases = payload
@@ -160,8 +133,6 @@ pub fn select_latest_release(payload: &serde_json::Value) -> Option<String> {
             )
         })
         .collect::<Vec<_>>();
-    // Python's `sorted` is stable, so releases published at the same instant
-    // keep the order the API returned them in.
     releases.sort_by(|left, right| right.0.cmp(left.0));
     releases.into_iter().find_map(|(_, release)| {
         release
@@ -171,8 +142,6 @@ pub fn select_latest_release(payload: &serde_json::Value) -> Option<String> {
     })
 }
 
-/// Reference `GitHubUpdateGateway._extract_version`: one optional `v` prefix
-/// around a tag stripped of Python whitespace, and an empty tag is no version.
 #[must_use]
 fn extract_release_version(tag_name: &str) -> Option<String> {
     let tag = vibe_core::pycompat::strip(tag_name);

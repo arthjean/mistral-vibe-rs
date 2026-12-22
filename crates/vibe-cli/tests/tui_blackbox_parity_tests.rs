@@ -1,21 +1,4 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-//! The black-box TUI oracle (`tasks/prd-trustworthy-parity-v3.md`, US-020 and
-//! US-021): one keystroke script plays against the v3.1.0 reference client
-//! and against this port's `vibe`, each on a pseudo-terminal in a world of its
-//! own, and the normalized screens are compared
-//! (`vibe_e2e::screens`, which also records what US-019 measured).
-//!
-//! `capture` is the driver `repin.py capture` runs for the three corpora under
-//! `tests/tui-blackbox/`: it plays every script against the attested reference
-//! environment of the commit the capture records. Each family's replay plays
-//! the same scripts against this port, compares every snapshot as JSON
-//! pointers under its ledger and its corpus's measured debt, asserts its line
-//! of `docs/parity.md` "Measured figures", and, where this machine holds the
-//! pinned environment, recaptures the reference and requires the corpus to be
-//! what it still answers. A script the reference cannot run hermetically
-//! (the external editor, the clipboard) is port-only: the corpus names it
-//! under `unavailable` with the reason, and the replay still plays it against
-//! the port.
 
 #[path = "tui_blackbox_parity_tests/families.rs"]
 mod families;
@@ -29,10 +12,8 @@ use vibe_e2e::{Command, Setup, World};
 
 use families::{FAMILIES, Family, Scenario};
 
-/// Which client a script plays against.
 enum Subject {
     Port,
-    /// The `vibe` console script of an attested environment.
     Reference(PathBuf),
 }
 
@@ -46,7 +27,6 @@ impl Subject {
     }
 }
 
-/// The console script an environment installs.
 fn launcher(root: &Path) -> PathBuf {
     let windows = root.join(".venv/Scripts/vibe.exe");
     if windows.is_file() {
@@ -56,14 +36,8 @@ fn launcher(root: &Path) -> PathBuf {
     }
 }
 
-/// The directory the corpora's worlds were created in, the system temporary
-/// directory of the Linux capture host and of the CI runner.
 const WORLD_PARENT: &str = "/tmp";
 
-/// Refuses a host whose worlds sit elsewhere than the corpora's. Both clients
-/// right-align their footer against the working directory, so a parent of
-/// another length moves the rows a corpus records, and the replay would read
-/// that host input as the port regressing.
 fn require_world_parent() {
     let world = World::new(Setup::mistral()).expect("a world starts");
     let parent = world
@@ -81,15 +55,12 @@ fn require_world_parent() {
     );
 }
 
-/// Plays one script in a fresh world and returns what its snapshots saw.
 fn observe(scenario: &Scenario, subject: &Subject) -> Result<Value, Stalled> {
     let stalled = |message: String| Stalled {
         message,
         snapshot: 0,
         screen: Value::Null,
     };
-    // A generic provider sends the port to onboarding (a known defect of the
-    // e2e register), so both subjects run on a Mistral backend.
     let world = World::new(Setup::mistral()).map_err(|failure| stalled(failure.0))?;
     (scenario.prepare)(&world).map_err(|failure| stalled(failure.0))?;
     let observed = screens::play(
@@ -111,7 +82,6 @@ fn observe(scenario: &Scenario, subject: &Subject) -> Result<Value, Stalled> {
     }
 }
 
-/// The script as the corpus records it, with the masks both subjects share.
 fn specification(scenario: &Scenario) -> Value {
     let mut described = scenario.script.describe();
     described["masks"] = Masks::default().describe();
@@ -122,14 +92,10 @@ fn corpus_path(family: &Family) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(family.corpus)
 }
 
-/// The corpus as the manifest lists it.
 fn listed(family: &Family) -> String {
     format!("crates/vibe-cli/{}", family.corpus)
 }
 
-/// Captures every family against the attested reference environment of the
-/// commit `repin.py capture` names, or of the pin, and writes the corpora in
-/// place.
 #[test]
 #[ignore = "the capture driver: `python3 scripts/parity/repin.py capture tui-blackbox/startup.json`"]
 fn capture() {
@@ -185,9 +151,6 @@ fn capture() {
     }
 }
 
-/// The replay of one family: every recorded scenario against the port, the
-/// port-only ones played for completion, the reference recaptured where the
-/// pinned environment is here.
 fn replay(family: &Family) {
     require_world_parent();
     let text = std::fs::read_to_string(corpus_path(family)).expect("the corpus is readable");
@@ -285,8 +248,6 @@ fn replay(family: &Family) {
     }
 }
 
-/// A stalled script: the subject's last normalized screen, the screen the
-/// corpus records at that point, and the first cell where they differ.
 fn stall_report(stalled: &Stalled, recorded: &Value) -> String {
     let expected = &recorded["snapshots"][stalled.snapshot]["screen"];
     let first = screens::first_difference(expected, &stalled.screen)
@@ -346,8 +307,6 @@ fn the_transcript_family_replays_against_the_port() {
     replay(&families::TRANSCRIPT);
 }
 
-/// US-019's determinism measurement: the startup and composer scripts five
-/// times against the reference, masked and unmasked, listing what varies.
 #[test]
 #[ignore = "US-019 measurement; needs the pinned environment"]
 fn the_reference_renders_each_script_identically_five_times() {
@@ -400,8 +359,6 @@ fn the_reference_renders_each_script_identically_five_times() {
     );
 }
 
-/// US-019: the reference's composer is ready within ten seconds on a
-/// 120 by 40 terminal.
 #[test]
 #[ignore = "US-019 measurement; needs the pinned environment"]
 fn the_reference_shows_its_first_screen_within_ten_seconds() {
@@ -425,7 +382,6 @@ fn the_reference_shows_its_first_screen_within_ten_seconds() {
     assert!(elapsed.iter().all(|seconds| *seconds < 10.0), "{elapsed:?}");
 }
 
-/// The client binary the reference wheel bundles beside its Python package.
 fn bundled_client(root: &Path) -> PathBuf {
     let name = if cfg!(windows) {
         "vibe-rs.exe"
@@ -445,9 +401,6 @@ fn bundled_client(root: &Path) -> PathBuf {
         .expect("the environment bundles the client")
 }
 
-/// US-019's fallback oracle: the client started with `VIBE_APP_SERVER_CMD`
-/// naming the relay, through one turn, records the app-server methods it
-/// issues.
 #[test]
 #[ignore = "US-019 measurement; needs the pinned environment"]
 fn the_app_server_method_sequence_is_recorded_through_the_relay() {
@@ -526,7 +479,6 @@ fn the_app_server_method_sequence_is_recorded_through_the_relay() {
     assert_eq!(world.finish(), Vec::<String>::new());
 }
 
-/// Every file below `root`.
 fn walk(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {

@@ -86,9 +86,6 @@ impl PathNormalizationManager {
     pub fn shutdown(&mut self) {
         self.results.close();
         self.slot.shutdown();
-        // Filesystem metadata calls can block indefinitely on remote or FUSE
-        // mounts. Dropping the handle detaches the worker so TUI shutdown stays
-        // bounded; the shared shutdown flag lets it exit if the call returns.
         drop(self.worker.take());
     }
 }

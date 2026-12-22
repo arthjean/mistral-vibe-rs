@@ -1,14 +1,3 @@
-//! US-031: the telemetry events `vibe -p` and the TUI send to the datalake
-//! route, compared as the multiset of event names the reference sends for the
-//! same sequence.
-//!
-//! The default-harness multisets, of `vibe -p` and of the TUI, are measured
-//! against the pinned reference through `VIBE_E2E_SUBJECT=reference`, at
-//! v3.1.0 on 2026-11-16: its terminal client runs the TUI trials on the PTY
-//! driver as this port's does. The legacy-harness multisets keep what v2.26.0
-//! sent ([`vibe_e2e::LEGACY_HARNESS`]). The events are those
-//! `vibe/core/telemetry/send.py` and `vibe/cli-rust/src/telemetry.rs` send.
-
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -18,12 +7,9 @@ use vibe_e2e::{Ctx, Key, Outcome, Reply, RouteReply, Scenario, Setup, World, ens
 use crate::cli::{chats, exits, session_id, vibe};
 use crate::tui::{STEP, exit, launch, prompt, tui_world};
 
-/// The plan `/api/vibe/whoami` reports in these worlds, and the label the
-/// reference derives from it (`vibe/setup/auth/whoami.py`).
 const PLAN: (&str, &str) = ("chat", "INDIVIDUAL");
 const PLAN_LABEL: &str = "Pro";
 
-/// A run whose turn calls `bash` and answers, on either harness.
 const TOOL_TURN: &[(&str, usize)] = &[
     ("vibe.new_session", 1),
     ("vibe.ready", 1),
@@ -32,11 +18,8 @@ const TOOL_TURN: &[(&str, usize)] = &[
     ("vibe.session_closed", 1),
 ];
 
-/// A continued or resumed run on the default harness: the session is not new
-/// and the client is not announced again.
 const UNIFIED_CONTINUED: &[(&str, usize)] = &[("vibe.request_sent", 1), ("vibe.session_closed", 1)];
 
-/// The legacy harness announces every run, continued or not.
 const LEGACY_CONTINUED: &[(&str, usize)] = &[
     ("vibe.new_session", 1),
     ("vibe.ready", 1),
@@ -44,8 +27,6 @@ const LEGACY_CONTINUED: &[(&str, usize)] = &[
     ("vibe.session_closed", 1),
 ];
 
-/// A run whose managed-configuration route fails: the outcome is reported
-/// (`vibe/app_server/_admin_config.py`) and the turn runs.
 const MANAGED_CONFIG_FAILED: &[(&str, usize)] = &[
     ("vibe.new_session", 1),
     ("vibe.ready", 1),
@@ -54,13 +35,8 @@ const MANAGED_CONFIG_FAILED: &[(&str, usize)] = &[
     ("vibe.session_closed", 1),
 ];
 
-/// The reference answered in 3.1 s with the managed-configuration route
-/// failing (1.6 s with it answering), so an answer must come within twice
-/// that.
 const FIRST_ANSWER: Duration = Duration::from_secs(6);
 
-/// The TUI started, a prompt answered (its title request counts), a second
-/// prompt interrupted with Ctrl+C, `/clear`, then `/exit`.
 const TUI_SEQUENCE: &[(&str, usize)] = &[
     ("vibe.new_session", 2),
     ("vibe.ready", 1),
@@ -154,7 +130,6 @@ pub fn scenarios() -> Vec<Scenario> {
     ]
 }
 
-/// A Mistral world whose console reports a plan.
 fn planned(ctx: &mut Ctx, setup: Setup) -> Outcome<World> {
     let world = ctx.world_with(setup)?;
     world.platform().route(
@@ -164,7 +139,6 @@ fn planned(ctx: &mut Ctx, setup: Setup) -> Outcome<World> {
     Ok(world)
 }
 
-/// The event names of `events`, counted.
 pub fn multiset(events: &[Value]) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
     for event in events {
@@ -174,7 +148,6 @@ pub fn multiset(events: &[Value]) -> BTreeMap<String, usize> {
     counts
 }
 
-/// Fails unless `events` name exactly `expected`, quoting both.
 pub fn same_events(what: &str, events: &[Value], expected: &[(&str, usize)]) -> Outcome {
     let got = multiset(events);
     let want: BTreeMap<String, usize> = expected
@@ -186,8 +159,6 @@ pub fn same_events(what: &str, events: &[Value], expected: &[(&str, usize)]) -> 
     })
 }
 
-/// Fails unless every event of `events` carries the label of the console's
-/// plan.
 fn every_event_carries_the_plan(events: &[Value]) -> Outcome {
     let unplanned: Vec<String> = events
         .iter()
@@ -239,8 +210,6 @@ fn tool_turn(ctx: &mut Ctx, legacy: bool) -> Outcome {
             && properties["decision"] == "execute",
         || format!("the approved bash call finished as {properties}"),
     )?;
-    // The legacy harness announces the client before the plan resolves, so
-    // its `vibe.ready` carries none in the reference either.
     let planned: Vec<Value> = events
         .into_iter()
         .filter(|event| !legacy || event["event"] != "vibe.ready")
@@ -250,9 +219,7 @@ fn tool_turn(ctx: &mut Ctx, legacy: bool) -> Outcome {
 
 #[derive(Clone, Copy)]
 enum Continuation {
-    /// `-c`
     Latest,
-    /// `--resume <full id>`
     Resume,
 }
 
@@ -305,8 +272,6 @@ fn silent(ctx: &mut Ctx, case: Silent) -> Outcome {
     if let Silent::NoKey = case {
         command = command.env_remove("MISTRAL_API_KEY");
     }
-    // Without its key the Mistral provider runs no turn in either
-    // implementation.
     let code = if let Silent::NoKey = case { 1 } else { 0 };
     exits(&command.run()?, code)?;
     let events = world.platform().telemetry();
@@ -337,8 +302,6 @@ fn managed_config_failing(ctx: &mut Ctx) -> Outcome {
     )
 }
 
-/// A TUI on a planned Mistral world that answered `hello` and was interrupted
-/// with Ctrl+C three pieces into its second answer.
 fn interrupted_tui(ctx: &mut Ctx) -> Outcome<(World, vibe_e2e::Tui)> {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().route(
@@ -359,7 +322,6 @@ fn interrupted_tui(ctx: &mut Ctx) -> Outcome<(World, vibe_e2e::Tui)> {
     Ok((world, tui))
 }
 
-/// Submits `/clear` and waits until the conversation is gone from the screen.
 fn clear(tui: &mut vibe_e2e::Tui) -> Outcome {
     prompt(tui, "/clear")?;
     tui.wait_screen(
@@ -381,8 +343,6 @@ fn tui_sequence(ctx: &mut Ctx) -> Outcome {
     )
 }
 
-/// The reference runs `/clear` once the interrupted turn stopped
-/// (`vibe/cli-rust/src/commands/dispatch.rs`).
 fn clear_after_interrupt(ctx: &mut Ctx) -> Outcome {
     let (_, mut tui) = interrupted_tui(ctx)?;
     clear(&mut tui)?;

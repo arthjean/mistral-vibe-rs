@@ -14,11 +14,6 @@ pub struct HistoryLoad {
     pub diagnostic: Option<String>,
 }
 
-/// Persistent prompt-history adapter.
-///
-/// Reads happen during TUI startup. Every write is dispatched to a blocking
-/// worker, merged under a cross-process lock, and atomically replaces the
-/// JSONL file. Diagnostics deliberately omit entry contents.
 #[derive(Debug)]
 pub struct PromptHistory {
     path: PathBuf,
@@ -156,7 +151,6 @@ fn history_error(path: &Path, operation: &str, error: std::io::Error) -> String 
     )
 }
 
-/// The cross-process lock every history write merges under, beside the file.
 fn history_lock(history_path: &Path) -> Result<FileLock, String> {
     let parent = history_path.parent().unwrap_or_else(|| Path::new("."));
     let name = history_path

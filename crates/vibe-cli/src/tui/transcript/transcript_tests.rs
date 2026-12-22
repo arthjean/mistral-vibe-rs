@@ -6,13 +6,6 @@ use vibe_app_server::client::{PublicEntryGenerationStatus, PublicEntryMetadata};
 use super::bodies::process_lines;
 use super::*;
 
-/// An entry in the shape the app server publishes: a typed detail carrying
-/// the call display, and a settled state carrying the result display the
-/// projection computed for it.
-///
-/// `state` is written in its wire form so a fixture reads like the payload
-/// a client receives, and is deserialized back into the published union
-/// here, which is what the projection under test consumes.
 fn effect(tool: &str, arguments: Value, mut state: Value) -> TranscriptEntry {
     let detail = EffectDetail::for_call(tool, &arguments);
     if let Some(object) = state.as_object_mut() {
@@ -57,8 +50,6 @@ fn metadata(id: &str) -> PublicEntryMetadata {
     }
 }
 
-/// Projects a published entry exactly the way the session does, so a
-/// fixture and a live entry reach the region under test the same way.
 fn published(entry: PublicHistoryEntry) -> TranscriptEntry {
     crate::tui::hydration::history_entry(entry)
 }
@@ -70,9 +61,6 @@ fn effect_of(entry: &TranscriptEntry) -> EffectRegion {
     }
 }
 
-/// The transcript renders the payload the `todo` tool actually produces,
-/// taken from the tool itself rather than from a hand-written fixture, so
-/// a change to either side breaks here.
 #[tokio::test]
 async fn the_todo_tool_result_renders_through_the_todo_effect() {
     let directory = tempfile::tempdir().expect("tempdir");
@@ -114,7 +102,6 @@ async fn the_todo_tool_result_renders_through_the_todo_effect() {
     );
     assert_eq!(EffectKind::from_tool_name("todo"), EffectKind::Todo);
     let rendered = effect_of(&entry);
-    // Reference `TodoResultWidget` order: in_progress before completed.
     assert_eq!(
         rendered
             .body
@@ -190,7 +177,6 @@ fn in_flight_effects_expose_their_output_and_settle_without_it() {
     assert_eq!(blocked.indicator, Indicator::Running);
 }
 
-/// Reference `ProcessResultWidget`, one layout per operation.
 #[test]
 fn process_results_take_the_layout_their_operation_declares() {
     let texts = |output: Value| {
@@ -232,10 +218,6 @@ fn process_results_take_the_layout_their_operation_declares() {
     assert!(texts(json!({"tool_name": "process.other"})).is_empty());
 }
 
-/// The rename moved the published names onto `read_file` and `grep`. Both
-/// must project to the effect kind their predecessor did, and render the
-/// same header from the reference argument keys, while the old names keep
-/// working so a persisted transcript still replays.
 #[test]
 fn the_renamed_file_tools_render_exactly_as_their_predecessors_did() {
     assert_eq!(
@@ -271,8 +253,6 @@ fn the_renamed_file_tools_render_exactly_as_their_predecessors_did() {
     assert_eq!(renamed.collapsed_by_default, previous.collapsed_by_default);
 }
 
-/// `path` as the reference displays a relative path: `str(Path)`, which
-/// spells it with the host separator.
 fn native(path: &str) -> String {
     path.split('/')
         .collect::<std::path::PathBuf>()
@@ -329,8 +309,6 @@ fn every_audited_effect_kind_keeps_its_reference_header_body_and_collapse() {
         vec![("- old", BodyStyle::Removed), ("+ new", BodyStyle::Added)]
     );
 
-    // US-247: the body is read off the occurrences the `edit` projection
-    // publishes, each already widened to the line it sat on.
     let occurrence_edit = effect_of(&effect(
         "edit",
         json!({"file_path": "src/lib.rs"}),
@@ -362,8 +340,6 @@ fn every_audited_effect_kind_keeps_its_reference_header_body_and_collapse() {
         ]
     );
 
-    // Reference `EditResultWidget.__init__`: an edit that published no
-    // occurrence diffs its anchor strings, anchored on no line.
     let empty_edit = effect_of(&effect(
         "edit",
         json!({"file_path": "src/lib.rs"}),
@@ -529,8 +505,6 @@ fn notices_split_into_hook_loop_and_severity_regions() {
             message: "message body".to_owned()
         }
     );
-    // Every notice with no presentation of its own reads at the level the
-    // server published it at.
     assert_eq!(
         region(&notice(json!({"kind": "plan_review_ended"}), "error")),
         Region::Notice {
@@ -625,8 +599,6 @@ fn unknown_tools_and_malformed_details_stay_visible_without_inventing_success() 
     );
     assert_eq!(unknown.body[0].text, "ok: true");
 
-    // An effect entry with no canonical state behind it is presented from
-    // its own text, and never invents a settled outcome.
     let restored = TranscriptEntry {
         id: "effect".to_owned(),
         revision: 1,

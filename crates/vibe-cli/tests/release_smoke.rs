@@ -1,10 +1,3 @@
-//! The programmatic turn the release smoke job runs, driven against this
-//! build's `vibe`.
-//!
-//! `.github/workflows/release.yml` runs `scripts/ci/smoke-programmatic.py`
-//! only after a tag publishes a release. Running the same script here keeps it
-//! working between releases, on every platform the test suite runs on.
-
 #![allow(
     clippy::expect_used,
     reason = "an integration failure must terminate with the output the run produced"

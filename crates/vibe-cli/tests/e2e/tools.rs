@@ -1,12 +1,3 @@
-//! US-014: every published tool called with valid arguments, for a tool error,
-//! and with invalid arguments, on both harnesses, and the tool surface the
-//! first turn request offers.
-//!
-//! A tool message carries reference-authored text, which never enters this
-//! repository, so each case commits a fingerprint instead: the SHA-256 of the
-//! normalized tool message and the disk state the call left, measured against
-//! the pinned reference. A trial that disagrees prints both normalized parts.
-
 use std::path::Path;
 
 use serde_json::{Map, Value};
@@ -15,12 +6,9 @@ use vibe_e2e::{Ctx, Entry, Outcome, Reply, Scenario, World, ensure};
 
 use crate::cli::{chat_count, content_text, exits, vibe, with_role};
 
-/// One tool call and the fingerprint the reference leaves.
 pub struct Case {
     tool: &'static str,
     name: &'static str,
-    /// The call's arguments as JSON, where `{work}` stands for the work tree
-    /// and `{base}` for the platform.
     arguments: &'static str,
     fingerprint: &'static str,
 }
@@ -143,7 +131,6 @@ const UNIFIED: &[Case] = &[
         r#"{"action":"bogus"}"#,
         "436f579dd7fe2219",
     ),
-    // `vibe -p` hosts no live session, so even a valid cron call fails.
     case("cron", "valid", r#"{"action":"list"}"#, "9c9686c76c25d110"),
     case(
         "cron",
@@ -283,7 +270,6 @@ const LEGACY: &[Case] = &[
         r#"{"url":"{base}/pages/hello"}"#,
         "28d1d8df6f3564db",
     ),
-    // Nothing listens on the discard port inside the jail.
     case(
         "web_fetch",
         "tool_error",
@@ -317,8 +303,6 @@ const LEGACY: &[Case] = &[
     ),
 ];
 
-/// The names the first turn request offers on each harness, with the hash of
-/// each parameter schema once descriptions are removed.
 const UNIFIED_SURFACE: &[(&str, &str)] = &[
     ("bash", "2bf4d1ef0d6931ba"),
     ("cron", "a4ef2f86bc6cc5db"),
@@ -378,8 +362,6 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// A world holding the files every case reads, edits, or searches, and a
-/// user skill.
 fn seeded(ctx: &mut Ctx) -> Outcome<World> {
     let world = ctx.world()?;
     world.write("work/seed.txt", "alpha\nbravo\n")?;
@@ -431,7 +413,6 @@ fn call(ctx: &mut Ctx, legacy: bool, case: &Case) -> Outcome {
     })
 }
 
-/// `arguments` with the world's paths in place of its placeholders.
 fn resolve(world: &World, arguments: &str) -> Outcome<Value> {
     let escape = |text: &str| {
         let quoted = Value::String(text.to_owned()).to_string();
@@ -443,7 +424,6 @@ fn resolve(world: &World, arguments: &str) -> Outcome<Value> {
     Ok(serde_json::from_str(&text)?)
 }
 
-/// The turn requests, leaving out what a subagent sent through its marker.
 pub fn turn_requests(world: &World) -> Outcome<Vec<Entry>> {
     Ok(world
         .platform()
@@ -453,7 +433,6 @@ pub fn turn_requests(world: &World) -> Outcome<Vec<Entry>> {
         .collect())
 }
 
-/// The content of the tool message answering `id`.
 pub fn tool_message(request: &Entry, id: &str) -> Outcome<String> {
     with_role(request, "tool")
         .into_iter()
@@ -462,13 +441,10 @@ pub fn tool_message(request: &Entry, id: &str) -> Outcome<String> {
         .ok_or_else(|| format!("no tool message answers {id}").into())
 }
 
-/// The first 16 hex digits of the SHA-256 of `text`.
 pub fn fingerprint(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))[..16].to_owned()
 }
 
-/// What stays of a tool message once everything that legitimately differs
-/// between two runs, or between the implementations, is removed.
 pub fn normalize(world: &World, tool: &str, legacy: bool, message: &str) -> String {
     let root = world.root().to_string_lossy().into_owned();
     let text = message
@@ -482,8 +458,6 @@ pub fn normalize(world: &World, tool: &str, legacy: bool, message: &str) -> Stri
     };
     match tool {
         "run_typescript" => without_stack_frames(&text),
-        // `docs/parity.md` ledgers the two guidance lines that follow the base
-        // directory as this port's own wording.
         "skill" if text.starts_with("{\"result\":{\"type\":\"error\"") => unified_error(&text),
         "skill" => {
             let mut lines = Vec::new();
@@ -500,8 +474,6 @@ pub fn normalize(world: &World, tool: &str, legacy: bool, message: &str) -> Stri
             }
             lines.join("\n")
         }
-        // Best-match scores are computed over description prose, which the
-        // licensing boundary keeps different; the candidates found compare.
         "search_tool_functions" if text.starts_with("---\nmode: best_match") => best_match(&text),
         "search_tool_functions" if text.starts_with("---\nmode: details") => details(&text),
         _ if legacy => legacy_error(tool, &text),
@@ -509,11 +481,6 @@ pub fn normalize(world: &World, tool: &str, legacy: bool, message: &str) -> Stri
     }
 }
 
-/// A Unified Harness tool error keeps its name and the values its message
-/// ends on, not its sentence: `docs/parity.md` ledgers every sentence the
-/// unified core writes as this port's own ("The Unified Harness's own
-/// prose"). What follows the message's last `": "` is the value it reports (a
-/// schema violation, a path, the names on offer), compared as it stands.
 fn unified_error(text: &str) -> String {
     let Ok(mut message) = serde_json::from_str::<Value>(text) else {
         return text.to_owned();
@@ -533,8 +500,6 @@ fn unified_error(text: &str) -> String {
     message.to_string()
 }
 
-/// A `details` answer keeps its front matter, its headings and the value each
-/// list item ends on: its sentences are the unified core's own prose.
 fn details(text: &str) -> String {
     let mut sections = text.splitn(3, "---\n");
     let front = sections.nth(1).unwrap_or_default();
@@ -556,8 +521,6 @@ fn details(text: &str) -> String {
     format!("{front}{}", kept.join("\n"))
 }
 
-/// A `run_typescript` failure keeps the first line of its stack: the frames
-/// below it are the sandbox's own.
 fn without_stack_frames(text: &str) -> String {
     let Some((head, error)) = text.split_once(": ") else {
         return text.to_owned();
@@ -571,7 +534,6 @@ fn without_stack_frames(text: &str) -> String {
     format!("{head}: {}", Value::Object(error))
 }
 
-/// The front matter, the sorted candidate names, and the sorted connectors.
 fn best_match(text: &str) -> String {
     let mut sections = text.splitn(3, "---\n");
     let front = sections.nth(1).unwrap_or_default();
@@ -598,9 +560,6 @@ fn best_match(text: &str) -> String {
     )
 }
 
-/// A legacy tool error keeps its framing, not its sentence: the port writes
-/// its own (`docs/parity.md`, authored result and error text). The legacy
-/// `edit` success sentence is ledgered the same way.
 fn legacy_error(tool: &str, text: &str) -> String {
     if let Some(inner) = text
         .strip_prefix("<tool_error>")
@@ -631,8 +590,6 @@ fn legacy_error(tool: &str, text: &str) -> String {
     text.to_owned()
 }
 
-/// `text` with the separators of every path under `<world>` written as `/`,
-/// as the expectations measured on Linux spell them.
 fn forward_slashes(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -649,8 +606,6 @@ fn forward_slashes(text: &str) -> String {
     out
 }
 
-/// Every file of the work tree outside `.git`, and of each session
-/// scratchpad, with the hash of its content.
 pub fn disk_state(world: &World) -> String {
     let mut lines = Vec::new();
     walk(&world.work(), &world.work(), "work", &mut lines);
@@ -722,7 +677,6 @@ fn offered(ctx: &mut Ctx, legacy: bool, expected: &[(&str, &str)]) -> Outcome {
     })
 }
 
-/// `schema` without its `description` keys, which carry authored prose.
 fn without_descriptions(schema: &Value) -> Value {
     match schema {
         Value::Object(map) => Value::Object(
@@ -736,8 +690,6 @@ fn without_descriptions(schema: &Value) -> Value {
     }
 }
 
-/// `value` serialized with every object's keys sorted, whatever order the
-/// workspace's `preserve_order` keeps.
 pub fn canonical(value: &Value) -> String {
     match value {
         Value::Object(map) => {

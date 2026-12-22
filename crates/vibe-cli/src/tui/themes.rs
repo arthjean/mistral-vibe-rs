@@ -1,25 +1,15 @@
-//! The reference theme catalog, pinned to `sorted_theme_names()` over Textual's
-//! built-in themes plus the automatic entry.
-//!
-//! Rendering only distinguishes light from dark, so each catalog entry carries
-//! the polarity the reference theme declares.
-
 use ratatui::style::{Color, Style};
 
 use super::setup::Theme;
 
-/// Reference `AUTO_THEME`.
 pub const AUTO_THEME: &str = "auto";
 
-/// One catalog entry: the reference name and whether that theme is dark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CatalogTheme {
     pub name: &'static str,
     pub dark: bool,
 }
 
-/// Reference `BUILTIN_THEMES`, already ordered as `sorted_theme_names()` returns
-/// them: the automatic entry, then light names, then dark names, each sorted.
 pub const THEMES: [CatalogTheme; 22] = [
     CatalogTheme {
         name: AUTO_THEME,
@@ -111,14 +101,11 @@ pub const THEMES: [CatalogTheme; 22] = [
     },
 ];
 
-/// Reference `sorted_theme_names`.
 #[must_use]
 pub fn sorted_theme_names() -> Vec<&'static str> {
     THEMES.iter().map(|theme| theme.name).collect()
 }
 
-/// The polarity a configured theme renders with. The Rust-native `system`,
-/// `light`, and `dark` values stay valid alongside the reference catalog.
 #[must_use]
 pub fn theme_polarity(value: &str) -> Option<Theme> {
     match value {
@@ -135,10 +122,6 @@ pub fn theme_polarity(value: &str) -> Option<Theme> {
     }
 }
 
-/// The whole-frame style a theme's polarity implies: a light theme paints
-/// black on white, a dark one white on black, and the automatic entry or an
-/// unknown name leaves the terminal's own colors, which is where the reference
-/// falls back to its automatic theme.
 #[must_use]
 pub fn polarity_style(value: &str) -> Style {
     match theme_polarity(value) {
@@ -148,7 +131,6 @@ pub fn polarity_style(value: &str) -> Style {
     }
 }
 
-/// Every value the configuration accepts, for schema validation and help text.
 #[must_use]
 pub fn accepted_theme_values() -> Vec<&'static str> {
     let mut values = vec!["system", "light", "dark"];

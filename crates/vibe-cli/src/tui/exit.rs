@@ -1,16 +1,11 @@
-//! Exit contract pinned to the reference `QuitManager` and
-//! `vibe.cli.session_exit`.
-
 use vibe_core::pycompat::thousands;
 use vibe_core::storage::short_session_id;
 
 use super::interaction::QuitConfirmation;
 
-/// Reference `action_suspend_with_message`.
 pub const SUSPEND_MESSAGE: &str =
     "Mistral Vibe is now suspended. Type fg to bring Mistral Vibe back.";
 
-/// Reference `TokenUsage`, as the exit summary reports it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SessionUsage {
     pub input_tokens: u64,
@@ -24,14 +19,12 @@ impl SessionUsage {
     }
 }
 
-/// What the process prints after the terminal is restored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionExitSummary {
     pub session_id: Option<String>,
     pub usage: SessionUsage,
 }
 
-/// Reference `format_session_usage`.
 #[must_use]
 pub fn format_session_usage(usage: SessionUsage) -> String {
     format!(
@@ -42,7 +35,6 @@ pub fn format_session_usage(usage: SessionUsage) -> String {
     )
 }
 
-/// Reference `print_session_resume_message`, including its blank lines.
 #[must_use]
 pub fn session_resume_lines(summary: &SessionExitSummary) -> Vec<String> {
     let Some(session_id) = summary.session_id.as_deref() else {
@@ -57,7 +49,6 @@ pub fn session_resume_lines(summary: &SessionExitSummary) -> Vec<String> {
     ]
 }
 
-/// Reference `QueueController.quit_warning_extra`.
 #[must_use]
 pub fn quit_warning_extra(queued: usize) -> String {
     if queued == 0 {
@@ -67,7 +58,6 @@ pub fn quit_warning_extra(queued: usize) -> String {
     format!("{queued} queued message{plural} will be discarded")
 }
 
-/// Reference `QuitManager.request_confirmation`.
 #[must_use]
 pub fn quit_prompt(key: &str, queued: usize) -> String {
     let extra = quit_warning_extra(queued);
@@ -78,9 +68,6 @@ pub fn quit_prompt(key: &str, queued: usize) -> String {
     }
 }
 
-/// Reference `action_interrupt_or_quit` and `action_delete_right_or_quit`: only
-/// `Ctrl+D` honors `ask_confirmation_on_exit`, and a confirmation is bound to
-/// the key that requested it.
 pub fn resolve_quit(
     key: &str,
     ask_confirmation_on_exit: bool,
@@ -142,17 +129,14 @@ mod tests {
     #[test]
     fn the_quit_ladder_follows_the_reference_key_rules() {
         let mut confirmation = QuitConfirmation::default();
-        // Ctrl+C always confirms, whatever the preference says.
         assert!(!resolve_quit("Ctrl+C", false, &mut confirmation, 0));
         assert!(resolve_quit("Ctrl+C", false, &mut confirmation, 500));
 
-        // Ctrl+D quits immediately only when confirmation is disabled.
         assert!(resolve_quit("Ctrl+D", false, &mut confirmation, 1_000));
         assert!(!resolve_quit("Ctrl+D", true, &mut confirmation, 2_000));
         assert_eq!(confirmation.pending_key(), Some("Ctrl+D"));
         assert!(resolve_quit("Ctrl+D", true, &mut confirmation, 2_500));
 
-        // A different key, or a late second press, starts a new confirmation.
         assert!(!resolve_quit("Ctrl+D", true, &mut confirmation, 3_000));
         assert!(!resolve_quit("Ctrl+C", true, &mut confirmation, 3_100));
         assert!(!resolve_quit("Ctrl+C", true, &mut confirmation, 5_000));

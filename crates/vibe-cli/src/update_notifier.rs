@@ -1,9 +1,3 @@
-//! Update discovery pinned to the reference `vibe.cli.update_notifier` contract:
-//! the release gateways, the update cache, and the decisions read from both.
-//!
-//! The commands an accepted prompt installs with run through
-//! `vibe_core::upgrade`, which owns the process groups they need.
-
 mod cache;
 mod gateway;
 mod github;

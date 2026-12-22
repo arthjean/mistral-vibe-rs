@@ -1,6 +1,3 @@
-//! US-028: approvals, `!` commands, interruption, rewind, and questions in
-//! the shipped TUI, each after a model turn.
-
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -9,9 +6,6 @@ use vibe_e2e::{Ctx, Key, Outcome, Reply, Scenario, Setup, Tui, ensure};
 use crate::cli::content_text;
 use crate::tui::{STEP, exit, launch, prompt, textual, tui_world, turn_count, turns};
 
-/// The word that opens the banner under an interrupted answer: the reference's
-/// `InterruptMessage` (vibe/cli/textual_ui/widgets/messages.py) reads
-/// "Interrupted · What should Vibe do instead?".
 const INTERRUPTED: &str = "Interrupted";
 
 pub fn scenarios() -> Vec<Scenario> {
@@ -83,8 +77,6 @@ pub fn scenarios() -> Vec<Scenario> {
             |ctx| question_answer(ctx, false),
         )
         .port_only(textual("vibe/cli/textual_ui/widgets/question_app.py")),
-        // E2E-D26 did not reproduce on this sequence or three other timings
-        // (US-028, 2026-10-29), so the trial guards the behavior undeclared.
         Scenario::new(
             "tui::question::an_arrow_typed_as_the_question_opens",
             |ctx| question_answer(ctx, true),
@@ -114,8 +106,6 @@ impl Approval {
         }
     }
 
-    /// The keys that pick the choice in the dialog, whose options are listed
-    /// in the reference's order: once, session, always, deny.
     fn keys(self) -> Vec<Key> {
         let down = |n: usize| std::iter::repeat_n(Key::Down, n);
         match self {
@@ -132,7 +122,6 @@ impl Approval {
     }
 }
 
-/// The tool messages a request carries.
 fn tool_messages(entry: &vibe_e2e::Entry) -> Vec<String> {
     entry
         .messages()
@@ -142,13 +131,8 @@ fn tool_messages(entry: &vibe_e2e::Entry) -> Vec<String> {
         .collect()
 }
 
-/// How long a dialog ignores a selection once shown: `_INPUT_GRACE_PERIOD_S`
-/// in vibe/cli/textual_ui/widgets/approval_app.py and question_app.py, so a
-/// key meant for the composer never answers it.
 const DIALOG_GRACE: Duration = Duration::from_millis(500);
 
-/// Waits until the approval dialog for the `touch` call is on screen, then
-/// out its input grace.
 fn await_dialog(tui: &mut Tui, file: &str) -> Outcome {
     tui.wait_screen(
         "the approval dialog",
@@ -159,15 +143,6 @@ fn await_dialog(tui: &mut Tui, file: &str) -> Outcome {
     Ok(())
 }
 
-/// A `bash` call that needs approval, answered with each choice of the
-/// dialog (vibe/cli/textual_ui/widgets/approval_app.py): the marker file
-/// appears only after an allow; a denial, by the dialog or by Esc
-/// (`_handle_approval_app_escape` in vibe/cli/textual_ui/app.py), reaches the
-/// model as the call's result and the turn reaches its final answer. A second
-/// identical call
-/// asks again after "Allow once" and runs unasked after "Allow for session";
-/// "Always allow" persists the rule the reference persists, `touch`, in the
-/// bash allowlist of `config.toml`.
 fn approval(ctx: &mut Ctx, choice: Approval) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().replies([
@@ -235,9 +210,6 @@ fn approval(ctx: &mut Ctx, choice: Approval) -> Outcome {
     Ok(())
 }
 
-/// `!echo <marker>` after a completed model turn shows its output within 5 s,
-/// with no continuity-loss notice (`_handle_bash_command` in
-/// vibe/cli/textual_ui/app.py).
 fn bang_after_turn(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().reply(Reply::text("model said hi"));
@@ -254,17 +226,10 @@ fn bang_after_turn(ctx: &mut Ctx) -> Outcome {
     Ok(())
 }
 
-/// The pieces of a paced answer: `w01 ` to `w30 `.
 fn piece(n: usize) -> String {
     format!("w{n:02} ")
 }
 
-/// A paced stream interrupted with `key` once three pieces are on screen: the
-/// turn stops with the interruption banner, no piece served after it appears,
-/// and a second press behaves as in the reference: Esc does nothing more,
-/// while Ctrl+C on an empty composer asks to press it again to quit
-/// (`action_interrupt` and `action_interrupt_or_quit` in
-/// vibe/cli/textual_ui/app.py).
 fn interrupt(ctx: &mut Ctx, key: Key) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world
@@ -275,7 +240,6 @@ fn interrupt(ctx: &mut Ctx, key: Key) -> Outcome {
     tui.wait_text(&piece(3), STEP)?;
     tui.send(std::slice::from_ref(&key))?;
     tui.wait_text(INTERRUPTED, STEP)?;
-    // Events: the role chunk, then one per piece.
     let served = world.platform().events_served(1).saturating_sub(1);
     std::thread::sleep(Duration::from_millis(1500));
     let screen = tui.screen();
@@ -307,10 +271,6 @@ fn interrupt(ctx: &mut Ctx, key: Key) -> Outcome {
     Ok(())
 }
 
-/// A turn that wrote two files, rewound with "Edit & restore files to this
-/// point" and then keeping the current session (vibe/cli/textual_ui/widgets/
-/// rewind_app.py), in the live session or after `vibe -c`: the files return
-/// to their state before the turn and the rewound prompt is in the composer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Rewind {
     Live,
@@ -320,9 +280,6 @@ enum Rewind {
 fn rewind(ctx: &mut Ctx, when: Rewind, harness: &[&str]) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.write("work/kept.txt", "before\n")?;
-    // The unified `write_file` takes a `path` and overwrites; the legacy one
-    // takes an absolute `file_path` and refuses an existing file, which its
-    // `edit` changes instead (vibe/core/tools/builtins/write_file.py, edit.py).
     let turn = if harness.is_empty() {
         Reply::tool_call(
             "write_file",
@@ -362,8 +319,6 @@ fn rewind(ctx: &mut Ctx, when: Rewind, harness: &[&str]) -> Outcome {
     prompt(&mut tui, "/rewind")?;
     tui.wait_text("Edit & restore files to this point", STEP)?;
     tui.send(&[Key::Enter])?;
-    // The persistence step lists keeping the session first and forking second
-    // (`_build_persistence_options`); the port words them differently.
     tui.wait_text("Fork", STEP)?;
     tui.send(&[Key::Enter])?;
     let screen = tui.wait_screen(
@@ -399,8 +354,6 @@ fn rewind(ctx: &mut Ctx, when: Rewind, harness: &[&str]) -> Outcome {
     Ok(())
 }
 
-/// The arguments of an `ask_user_question` call with two options
-/// (vibe/questions.py).
 fn question() -> Value {
     json!({"questions": [{
         "question": "Which color?",
@@ -412,12 +365,6 @@ fn question() -> Value {
     }]})
 }
 
-/// A question, arriving while the user types or not: Down pressed as the
-/// dialog opens, then Enter within 500 ms once its input grace is over,
-/// answer with the second option (vibe/cli/textual_ui/widgets/question_app.py;
-/// a question that arrives during typing waits for a pause,
-/// `_wait_for_typing_pause` in vibe/cli/textual_ui/app.py). Text typed
-/// meanwhile stays in the composer.
 fn question_answer(ctx: &mut Ctx, typing: bool) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().replies([
@@ -433,12 +380,8 @@ fn question_answer(ctx: &mut Ctx, typing: bool) -> Outcome {
         tui.wait_text("typing meanwhile", STEP)?;
     }
     gate.release();
-    // The transcript lists the question as soon as the call arrives; the
-    // dialog opens after the typing pause, with its first option selected.
     tui.wait_text("› 1. Red", STEP)?;
     let opened = Instant::now();
-    // Down lands inside the dialog's input grace, which holds back only a
-    // selection (`action_select` in question_app.py), and Enter just after it.
     std::thread::sleep(Duration::from_millis(100));
     tui.send(&[Key::Down])?;
     let down = Instant::now();

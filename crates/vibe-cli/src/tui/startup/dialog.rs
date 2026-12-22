@@ -43,11 +43,6 @@ pub(super) fn run_location_warning_dialog(warning: &str) -> Result<bool, Startup
     ))
 }
 
-/// The choice the operator made, or `None` when the dialog was aborted.
-///
-/// The reference dialog installs the update itself and answers with an
-/// `UpdatePromptResult`; this loop is synchronous, so it answers with the
-/// choice and the caller runs the upgrade.
 pub(super) fn run_update_dialog(
     current_version: &str,
     latest_version: &str,
@@ -111,8 +106,6 @@ enum StartupDialog<'a> {
         current_version: &'a str,
         latest_version: &'a str,
         mode: UpdatePromptMode,
-        /// Reference `UpdatePromptApp(theme=...)`: the configured theme the
-        /// prompt paints with, or `None` for the terminal's own colors.
         theme: Option<&'a str>,
         selected: usize,
     },
@@ -244,8 +237,6 @@ fn reduce_dialog(dialog: &mut StartupDialog<'_>, key: KeyEvent) -> Option<Dialog
             KeyCode::Esc | KeyCode::Char('n') => Some(DialogStep::Complete(DialogResult::Abort)),
             _ => None,
         },
-        // Reference `UpdatePromptDialog`: only left, right, and Enter act, and
-        // Ctrl+C or Ctrl+Q quits without touching the installed version.
         StartupDialog::Update { selected, .. } => match key.code {
             KeyCode::Left => {
                 *selected = (*selected + UpdateChoice::ORDER.len() - 1) % UpdateChoice::ORDER.len();
@@ -526,8 +517,6 @@ mod tests {
         }
     }
 
-    /// Reference `UpdatePromptApp(theme=...)`: the configured theme paints the
-    /// prompt, and no theme leaves the terminal's own colors.
     #[test]
     fn the_update_dialog_paints_with_the_configured_theme() {
         use ratatui::style::Color;

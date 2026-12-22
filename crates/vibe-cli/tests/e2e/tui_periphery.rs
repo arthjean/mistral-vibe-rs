@@ -1,6 +1,3 @@
-//! US-030: the session title, startup dialogs, resizes, a degraded provider,
-//! and idle output in the shipped TUI.
-
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -10,7 +7,6 @@ use vibe_e2e::{Ctx, Key, Outcome, Reply, Scenario, Setup, Tui, World, ensure, sc
 use crate::cli::last_user;
 use crate::tui::{STEP, exit, launch, prompt, textual, tui_world, turn_count};
 
-/// The title the utility queue answers the title request with.
 const TITLE: &str = "E2E session title";
 
 pub fn scenarios() -> Vec<Scenario> {
@@ -73,7 +69,6 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// The `meta.json` files under the vibe home, whatever the harness's layout.
 fn metas(world: &World) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut pending = vec![world.vibe_home().join("logs")];
@@ -99,10 +94,6 @@ fn meta_title(path: &PathBuf) -> Option<String> {
     meta["title"].as_str().map(str::to_owned)
 }
 
-/// The first answer of a session asks the utility model for a title: before
-/// the TUI exits, `meta.json` holds it and the window title carries it
-/// (`_on_session_title_changed` in vibe/cli/textual_ui/app.py sets the
-/// terminal's default title to the session title).
 fn title(ctx: &mut Ctx, flags: &[&str]) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().reply(Reply::text("the first answer"));
@@ -127,9 +118,6 @@ fn title(ctx: &mut Ctx, flags: &[&str]) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// A project `.vibe/` in an untrusted folder opens the trust dialog before
-/// the composer; trusting it records the folder in `trusted_folders.toml`
-/// (vibe/setup/trusted_folders/).
 fn trust_dialog(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.write("work/.vibe/config.toml", "")?;
@@ -161,9 +149,6 @@ fn trust_dialog(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// A cache that saw an older version shows What's new once, marks the
-/// running version seen, and the next start shows nothing
-/// (`should_show_whats_new` in vibe/cli/update_notifier/whats_new.py).
 fn whats_new(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     let version = env!("CARGO_PKG_VERSION");
@@ -192,9 +177,6 @@ fn whats_new(ctx: &mut Ctx) -> Outcome {
     })
 }
 
-/// `TERM_PROGRAM=vscode` shows no extension promotion: the port keeps that
-/// divergence on purpose (the "VS Code extension promo" ledger row of
-/// `docs/parity.md`, part 33).
 fn vscode(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral().env("TERM_PROGRAM", "vscode"))?;
     let mut tui = launch(&world, &[])?;
@@ -207,10 +189,8 @@ fn vscode(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// The sizes a resize goes through.
 const SIZES: [(u16, u16); 3] = [(60, 20), (140, 40), (100, 30)];
 
-/// Waits until the TUI repainted at `cols` columns: a rule spans the width.
 fn repainted(tui: &mut Tui, cols: u16) -> Outcome {
     let width = usize::from(cols);
     tui.wait_screen(
@@ -226,9 +206,6 @@ fn repainted(tui: &mut Tui, cols: u16) -> Outcome {
     Ok(())
 }
 
-/// A paced answer resized through 60x20, 140x40, and 100x30 while it
-/// streams: the answer completes whole, the prompt stays in the transcript,
-/// and the next prompt reaches the platform.
 fn resize_stream(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().replies([
@@ -256,8 +233,6 @@ fn resize_stream(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// An approval dialog resized through the same sizes stays on screen and is
-/// still answerable once its input grace is over.
 fn resize_approval(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world.platform().replies([
@@ -281,8 +256,6 @@ fn resize_approval(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// Keys typed as soon as a resize repainted show in the composer without
-/// another key to wake the TUI.
 fn typed_after_resize(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     let mut tui = launch(&world, &[])?;
@@ -292,9 +265,6 @@ fn typed_after_resize(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// A provider answering 500 on every attempt: within 10 s the loading status
-/// reads `Retrying` (`RETRYING_LOADING_STATUS` in
-/// vibe/cli/textual_ui/widgets/loading.py, set while the turn is retried).
 fn retrying(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     world
@@ -307,10 +277,6 @@ fn retrying(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// A provider whose port refuses connections: once the retry budget is spent
-/// the error is on screen within 10 s, and `/exit` still ends the TUI. Both
-/// implementations retry a refused connection on the same budget (US-011,
-/// `shared_with_reference`).
 fn refused(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(
         ctx,
@@ -328,7 +294,6 @@ fn refused(ctx: &mut Ctx) -> Outcome {
     exit(&mut tui).map(drop)
 }
 
-/// A started TUI left idle for 10 s writes at most 4 KiB.
 fn idle(ctx: &mut Ctx) -> Outcome {
     let world = tui_world(ctx, Setup::mistral())?;
     let mut tui = launch(&world, &[])?;

@@ -1,9 +1,6 @@
-//! `/mcp`: the integrations panel and the subcommands that act on one server.
-
 use super::{CommandBackend, Effect, Panel, mcp_arguments};
 use crate::tui::interaction::IntegrationKind;
 
-/// Reference `_show_mcp` and `_maybe_handle_mcp_subcommand`.
 pub(super) async fn handle<B: CommandBackend>(arguments: &str, backend: &mut B) {
     use mcp_arguments::Subcommand;
 
@@ -76,9 +73,6 @@ pub(super) async fn handle<B: CommandBackend>(arguments: &str, backend: &mut B) 
     });
 }
 
-/// Reference `_mcp_login` and `_maybe_login_connector`: a name only a
-/// connector carries opens the connector's sign-in; a server, including one
-/// sharing its alias with a connector, runs the OAuth login.
 async fn mcp_login<B: CommandBackend>(alias: &str, backend: &mut B) {
     if alias.is_empty() {
         backend.emit(Effect::Error("Usage: /mcp login <alias>".to_owned()));
@@ -117,12 +111,10 @@ async fn mcp_login<B: CommandBackend>(alias: &str, backend: &mut B) {
     }
 }
 
-/// What a completed server login reports.
 pub(in crate::tui) fn mcp_authenticated(alias: &str) -> String {
     format!("MCP server `{alias}` authenticated.")
 }
 
-/// Reference `_mcp_add`.
 async fn mcp_add<B: CommandBackend>(arguments: &str, backend: &mut B) {
     if mcp_arguments::is_add_help_request(arguments) {
         backend.emit(Effect::Message(mcp_arguments::add_help()));

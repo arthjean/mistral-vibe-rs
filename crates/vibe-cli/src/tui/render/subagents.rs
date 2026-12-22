@@ -1,7 +1,3 @@
-//! Paints reference `SubagentList`: the main conversation's row, then one row
-//! per child of the current batch, under a rule that names the child being
-//! viewed.
-
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -16,7 +12,6 @@ use super::super::subagents::{
 use super::format_token_count;
 use super::text::{sanitize_inline, truncate_width};
 
-/// The rows the list takes, its rule included; 0 hides it.
 pub(super) fn list_height(subagents: &Subagents) -> u16 {
     if !subagents.visible() {
         return 0;
@@ -25,8 +20,6 @@ pub(super) fn list_height(subagents: &Subagents) -> u16 {
     u16::try_from(rows.min(MAX_LIST_HEIGHT)).unwrap_or(u16::MAX)
 }
 
-/// Paints the list into `area`, answering where its rows landed and which
-/// row the first of them is.
 pub(super) fn draw_list(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -36,7 +29,6 @@ pub(super) fn draw_list(
     if area.height == 0 || !subagents.visible() {
         return None;
     }
-    // Reference `padding: 0 1`.
     let inner = Rect {
         x: area.x.saturating_add(1),
         width: area.width.saturating_sub(2),
@@ -53,7 +45,6 @@ pub(super) fn draw_list(
     }
     let row_capacity = usize::from(area.height).saturating_sub(lines.len());
     let rows = 1 + subagents.shown().len();
-    // Keep the highlighted row on screen once the rows outgrow the list.
     let first = subagents
         .highlighted()
         .saturating_add(1)
@@ -105,7 +96,6 @@ pub(super) fn draw_list(
     Some((rows_area, first))
 }
 
-/// Reference `_child_row`.
 fn child_spans(child: &ChildSession, theme: ResolvedTheme) -> Vec<Span<'static>> {
     let status_style = match child.status {
         ChildStatus::Running => theme.success(),
@@ -130,7 +120,6 @@ fn child_spans(child: &ChildSession, theme: ResolvedTheme) -> Vec<Span<'static>>
     ]
 }
 
-/// Reference `border-top` with its title aligned right.
 fn rule(name: &str, width: usize, theme: ResolvedTheme) -> Line<'static> {
     let title = truncate_width(
         &format!(
@@ -147,7 +136,6 @@ fn rule(name: &str, width: usize, theme: ResolvedTheme) -> Line<'static> {
     ])
 }
 
-/// Cuts a styled line to `width` columns, closing it with an ellipsis.
 fn truncated(line: Line<'static>, width: usize) -> Line<'static> {
     if line.width() <= width {
         return line;

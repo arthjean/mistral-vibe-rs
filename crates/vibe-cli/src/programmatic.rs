@@ -1,15 +1,3 @@
-//! Programmatic mode: `vibe -p` sends one prompt, prints what the session
-//! produced and exits.
-//!
-//! Reference `run_programmatic` and `ProgrammaticOutput`
-//! (`vibe/cli/programmatic.py`), launched by `_run_programmatic_mode`
-//! (`vibe/cli/cli.py`). The session is opened the way the reference's
-//! `LocalHarness` opens it: a client that declares approval and user-input
-//! callbacks, and answers every one of them with a refusal, since nobody is
-//! there to ask. What is printed is read off the session's own history, so
-//! `json` is every entry of the session, `streaming` each entry once it
-//! completes, and `text` the last thing the assistant said.
-
 mod layout;
 
 use std::collections::HashSet;
@@ -36,42 +24,29 @@ use crate::{
     Arguments, CliError, CliTelemetryObserver, OutputMode, bootstrap, since_process_start_ms,
 };
 
-/// How often a running turn is checked for a callback to refuse.
 const CALLBACK_POLL: Duration = Duration::from_millis(20);
 
-/// How long an interrupted turn is given to settle before the session closes
-/// under it. Reference `_INTERRUPT_ON_CANCEL_TIMEOUT_SECONDS`.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 
-/// Reference `_last_assistant_text`'s fallback when a limit stopped a turn
-/// before the assistant said anything.
 const LIMIT_FALLBACK: &str = "The configured conversation limit was reached";
 
-/// `json.dumps(value, ensure_ascii=False)`, which is how reference
-/// `ProgrammaticOutput` writes a streamed line.
 const LINE: Dumps = Dumps {
     ensure_ascii: false,
     ..Dumps::DEFAULT
 };
 
-/// `json.dumps(value, indent=2, ensure_ascii=False)`, which is how it writes
-/// the `json` document.
 const DOCUMENT: Dumps = Dumps {
     ensure_ascii: false,
     indent: Some(2),
     ..Dumps::DEFAULT
 };
 
-/// What the programmatic path reports about the session it opens: the observer
-/// every event goes to, the census `vibe.new_session` carries, and the
-/// enrollment whose confirmed exposures every one of them reports.
 pub(crate) struct SessionTelemetry {
     pub(crate) observer: Arc<CliTelemetryObserver>,
     pub(crate) census: Option<vibe_core::telemetry::records::NewSession>,
     pub(crate) experiments: Option<Arc<SessionExperiments>>,
 }
 
-/// The production launch: the configured model on its configured provider.
 pub(crate) async fn run(
     arguments: Arguments,
     stdout: &mut impl Write,
@@ -91,9 +66,6 @@ pub(crate) async fn run(
         )
         .await;
     }
-    // Reference `run_cli`: the configuration loads and the active provider's
-    // key is required before the programmatic arguments are looked at, so a
-    // missing key is what an unusable launch reports first.
     crate::validate_launch_prices(&arguments)?;
     let workspace = WorkspaceService::default();
     workspace
@@ -104,10 +76,6 @@ pub(crate) async fn run(
         &workspace,
         crate::programmatic_launch_context(),
     )?;
-    // Reference `_build_session_config` applies the rollout cached for this
-    // user before the session reads its configuration, so a cached routing
-    // variant already chooses the model routed below. The lookup itself
-    // starts once the session exists.
     let experiments = Arc::new(
         SessionExperiments::new(
             &workspace,
@@ -169,7 +137,6 @@ pub(crate) async fn run(
     result
 }
 
-/// Runs one programmatic launch against `server`, turns driven by `driver`.
 pub(crate) async fn execute_with_server<D>(
     arguments: Arguments,
     driver: D,
@@ -218,10 +185,6 @@ where
         &working_directory,
         stderr,
     )?;
-    // Reference `wait_until_ready`: the agent loop raises `vibe.ready` and then
-    // `vibe.new_session` once its experiments task settles, so both carry the
-    // enrollment, the snapshot and the plan it resolved, whichever entrypoint
-    // launched it.
     if let Some(telemetry) = telemetry.as_ref() {
         if let Some(experiments) = telemetry.experiments.as_ref() {
             experiments.start(&session_id);
@@ -253,16 +216,12 @@ where
     };
     let execution = run.execute(&arguments, &prompt, &mut output, stdout).await;
     let close_session_id = run.session_id.clone();
-    // Reference `aclose` cancels the experiments task before it closes
-    // anything else, so a shutdown never waits on a lookup that is still going.
     if let Some(experiments) = telemetry
         .as_ref()
         .and_then(|telemetry| telemetry.experiments.as_ref())
     {
         experiments.close().await;
     }
-    // Reference `emit_session_closed_telemetry`, raised before the session is
-    // closed so the census still names it.
     if let Some(telemetry) = telemetry.as_ref() {
         let _ = telemetry
             .observer
@@ -278,8 +237,6 @@ where
             writeln!(stdout, "{response}").map_err(CliError::Stdout)?;
         }
         End::Finished(None) => {}
-        // Reference `run_cli` answers a `KeyboardInterrupt` with a farewell on
-        // stdout and a clean exit, whatever the session had printed.
         End::Interrupted => {
             write!(stdout, "\nBye!\n").map_err(CliError::Stdout)?;
         }
@@ -288,9 +245,6 @@ where
     stderr.flush().map_err(CliError::Stderr)
 }
 
-/// Reference `ClientInfo(name="vibe_programmatic", ...)` in
-/// `_run_programmatic_mode`, which is what the session's telemetry reports the
-/// launch as.
 fn programmatic_client_info() -> ClientInfo {
     ClientInfo {
         name: "vibe_programmatic".to_owned(),
@@ -304,8 +258,6 @@ fn programmatic_client_info() -> ClientInfo {
     }
 }
 
-/// The message an app-server refusal carries, which the reference prints
-/// after `Error: ` (`AppServerResponseError` in `_run_programmatic_mode`).
 fn client_error_message(error: &ClientError) -> String {
     match error {
         ClientError::Protocol(_, message) => message.clone(),
@@ -314,9 +266,6 @@ fn client_error_message(error: &ClientError) -> String {
     }
 }
 
-/// Reference `_warn_if_workspace_untrusted` (`vibe/cli/programmatic.py`): a
-/// run in a folder nobody trusted, and that holds project configuration, says
-/// on stderr that the configuration is skipped and how to lift that.
 pub(crate) fn warn_if_workspace_untrusted(
     vibe_home: &Path,
     working_directory: &Path,
@@ -353,16 +302,11 @@ pub(crate) fn warn_if_workspace_untrusted(
     .map_err(CliError::Stderr)
 }
 
-/// How a launch ended when it did not fail.
 enum End {
-    /// The session answered; `text` mode prints the answer, if there is one.
     Finished(Option<String>),
-    /// The operator pressed Ctrl-C.
     Interrupted,
 }
 
-/// SIGINT, taken over for the length of the launch so a Ctrl-C interrupts the
-/// turn and closes the session instead of killing the process.
 pub(crate) struct Interrupt {
     #[cfg(unix)]
     signal: Option<tokio::signal::unix::Signal>,
@@ -396,7 +340,6 @@ impl Interrupt {
         }
     }
 
-    /// Whether a Ctrl-C already arrived, without waiting for one.
     fn pending(&mut self) -> bool {
         if self.received {
             return true;
@@ -413,14 +356,12 @@ impl Interrupt {
     }
 }
 
-/// One launch over an open session.
 struct Run<'a, D: TurnDriver> {
     service: &'a mut HeadlessService<D>,
     session_id: String,
     interrupt: &'a mut Interrupt,
 }
 
-/// How a turn settled.
 enum Settled {
     Finished(TurnStopReason),
     Interrupted,
@@ -469,8 +410,6 @@ impl<D: TurnDriver> Run<'_, D> {
         }
     }
 
-    /// Runs the turn, refusing every callback it raises and streaming each
-    /// entry as it completes. Reference `run_programmatic`'s `act` loop.
     async fn turn(
         &mut self,
         prompt: &str,
@@ -546,8 +485,6 @@ impl<D: TurnDriver> Run<'_, D> {
         Ok(settled)
     }
 
-    /// Reference `AppServerSession.deny_callback`: an approval is denied
-    /// without feedback, and a question is answered as cancelled.
     fn refuse_callbacks(&mut self) -> Result<(), CliError> {
         for callback in self.service.drain_callbacks() {
             let PublicHistoryEntry::Callback {
@@ -579,7 +516,6 @@ impl<D: TurnDriver> Run<'_, D> {
         Ok(())
     }
 
-    /// The session's history as the server holds it, every turn included.
     fn history(&mut self) -> Result<Vec<PublicHistoryEntry>, CliError> {
         Ok(self
             .service
@@ -590,10 +526,6 @@ impl<D: TurnDriver> Run<'_, D> {
     }
 }
 
-/// How a Teleport launch that never started is reported. Reference
-/// `_teleport` raises `ProgrammaticTeleportError` when the repository names
-/// no project, and lets every refusal of `open_projects` reach the launch as
-/// the app-server error it is.
 fn teleport_refusal(error: &ClientError) -> CliError {
     match error {
         ClientError::InvalidResponse(message)
@@ -605,8 +537,6 @@ fn teleport_refusal(error: &ClientError) -> CliError {
     }
 }
 
-/// Reference `_last_assistant_text`: the text of the last assistant message
-/// that has any, across the whole session.
 fn last_assistant_text(history: &[PublicHistoryEntry]) -> Option<String> {
     history.iter().rev().find_map(|entry| match entry {
         PublicHistoryEntry::Message {
@@ -628,7 +558,6 @@ fn last_assistant_text(history: &[PublicHistoryEntry]) -> Option<String> {
     })
 }
 
-/// Reference `ProgrammaticOutput`.
 struct Output {
     mode: OutputMode,
     emitted: HashSet<String>,
@@ -644,8 +573,6 @@ impl Output {
         }
     }
 
-    /// The history the session opened with, which a resumed session already
-    /// holds and a stream starts from.
     fn start(
         &mut self,
         history: &[PublicHistoryEntry],
@@ -654,7 +581,6 @@ impl Output {
         self.consume(history, stdout)
     }
 
-    /// Streams every entry that completed since the last reading, once.
     fn consume(
         &mut self,
         history: &[PublicHistoryEntry],
@@ -710,7 +636,6 @@ impl Output {
         writeln!(stdout, "{progress}").map_err(CliError::Stdout)
     }
 
-    /// Writes what the launch ends on, and hands back what `text` mode prints.
     fn finalize(
         &self,
         history: &[PublicHistoryEntry],
@@ -740,8 +665,6 @@ impl Output {
     }
 }
 
-/// One history entry as the reference dumps it: its base fields, then the
-/// discriminator, then the fields of its own type.
 fn entry_document(entry: &PublicHistoryEntry) -> Result<Value, CliError> {
     let mut document = serde_json::to_value(entry).map_err(CliError::Json)?;
     layout::move_after(&mut document, "type", "relatedEntryId");

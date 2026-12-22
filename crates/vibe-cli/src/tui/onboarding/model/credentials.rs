@@ -1,6 +1,3 @@
-//! Persisting what the flow gathered: the API key, then the provider entry and
-//! every base URL the flow moved.
-
 use toml::Value;
 use vibe_core::auth::{
     DEFAULT_BROWSER_AUTH_BASE_URL, DEFAULT_CONSOLE_BASE_URL, PersistOutcome,
@@ -11,11 +8,6 @@ use super::super::context;
 use super::{OnboardingModel, OnboardingOutcome, OnboardingPorts};
 
 impl OnboardingModel {
-    /// Reference `OnboardingApp.persist_credentials`: the key goes to the
-    /// resolved provider first. When the flow moved the provider or either
-    /// base URL, a custom console is asked for its tenant's hosts, then the
-    /// provider entry and every moved base URL are written in one batch, the
-    /// first failed field naming the error.
     pub(super) fn persist_credentials(
         &mut self,
         api_key: &str,
@@ -50,7 +42,6 @@ impl OnboardingModel {
         {
             return OnboardingOutcome::Completed;
         }
-        // The public console has no tenant to discover.
         if self.console_base_url != DEFAULT_CONSOLE_BASE_URL {
             let (provider, vibe_base_url) = ports.resolve_tenant_domains(
                 self.provider.clone(),

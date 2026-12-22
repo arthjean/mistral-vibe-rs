@@ -1,6 +1,3 @@
-//! The handlers' pure helpers. What a command shows is compared with the
-//! reference client by the black-box `tui commands parity:` replay.
-
 use vibe_core::observability::{LogLevel, LogLevelChain};
 use vibe_core::pycompat::thousands;
 

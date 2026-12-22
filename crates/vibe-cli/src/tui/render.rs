@@ -51,19 +51,13 @@ pub struct BannerContext<'a> {
     pub connectors_total: usize,
     pub hooks_count: usize,
     pub plan: Option<&'a str>,
-    /// The spinner frame shown in place of the model while a new session
-    /// waits on the rollout that may route it onto another one. Reference
-    /// `SpinnerText`, driven by `ConfigView.awaitingExperimentModel`.
     pub model_spinner: Option<&'static str>,
 }
 
-/// The frames reference `BrailleSpinner` cycles through.
 const MODEL_SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-/// How long one spinner frame shows, reference `SpinnerText._SPINNER_INTERVAL`.
 const MODEL_SPINNER_INTERVAL_MS: u64 = 100;
 
-/// The spinner frame the model slot shows at `now_ms`.
 #[must_use]
 pub fn model_spinner_frame(now_ms: u64) -> &'static str {
     let index = usize::try_from((now_ms / MODEL_SPINNER_INTERVAL_MS) % 10).unwrap_or(0);
@@ -99,8 +93,6 @@ pub fn draw(
     theme: ResolvedTheme,
     context: UiContext<'_>,
 ) {
-    // Reference `_show_subagent_chat`: a viewed child hides the composer and
-    // the conversation's loading line, and the footer gauges its context.
     let viewing = state.subagents.is_viewing();
     let mut context = context;
     if let Some(child) = state.subagents.viewed() {
@@ -217,8 +209,6 @@ pub fn draw(
         return;
     }
     completion_popup::draw(frame, completion_area, completion, theme);
-    // Reference `_lock_input_for_selection`: a selected queued prompt hides the
-    // caret of the draft it locked.
     let caret = !state
         .queue_selection
         .as_ref()
@@ -233,8 +223,6 @@ pub fn draw(
         context,
         (&composer, caret, ghost.as_deref()),
     );
-    // Reference `TodoStatusRow`: one muted line between the composer and the
-    // bottom bar, cut with an ellipsis rather than wrapped.
     if let Some(summary) = &todo_summary {
         frame.render_widget(
             Paragraph::new(truncate_width(
@@ -248,7 +236,6 @@ pub fn draw(
     } else {
         state.todo_row = None;
     }
-    // Reference `QuitManager.request_confirmation` writes into the path display.
     let quit_prompt = state
         .quit_confirmation
         .pending_key()
@@ -276,13 +263,8 @@ fn draw_modals(frame: &mut Frame<'_>, state: &TuiState, theme: ResolvedTheme) {
     }
 }
 
-/// Whose history a transcript paint shows.
 enum TranscriptSource<'a> {
-    /// The conversation's own: windowed, topped by "Load more messages" and
-    /// the banner, with the deltas its todo writes made.
     Conversation(BannerContext<'a>),
-    /// Reference `SubagentTranscripts`: the viewed child's history, painted
-    /// whole, its newest tool group running while the child does.
     Child {
         entries: Vec<TranscriptEntry>,
         running: bool,
@@ -319,7 +301,6 @@ fn draw_queue(
                 if index == 0 {
                     theme.warning().add_modifier(Modifier::BOLD)
                 } else if selected == Some(start + index - 1) {
-                    // Reference `.user-message.queue-selected`.
                     theme.muted().add_modifier(Modifier::REVERSED)
                 } else {
                     theme.muted()
@@ -330,7 +311,6 @@ fn draw_queue(
     frame.render_widget(Paragraph::new(rendered), area);
 }
 
-/// Reference `HistoryLoadMoreMessage._label_text`.
 fn load_more_label(remaining: Option<usize>) -> String {
     remaining.map_or_else(
         || "Load more messages".to_owned(),
@@ -345,8 +325,6 @@ fn draw_transcript(
     theme: ResolvedTheme,
     source: &TranscriptSource<'_>,
 ) {
-    // Only the conversation's own transcript has a banner, and with it the
-    // window, the "Load more messages" row and the todo deltas.
     let (entries, hidden, running, banner) = match source {
         TranscriptSource::Conversation(banner) => (
             state.entries.as_slice(),
@@ -369,8 +347,6 @@ fn draw_transcript(
             .filter(|entry| transcript::is_drawn(entry))
             .collect::<Vec<_>>(),
     );
-    // Reference `ToolGroup`: a run of tool calls, their reasoning and hook
-    // notices folds under one summary; anything else stands alone.
     let mut blocks: Vec<Vec<&TranscriptEntry>> = Vec::new();
     for entry in visible {
         let grouped = transcript::keeps_tool_group(entry);
@@ -386,7 +362,6 @@ fn draw_transcript(
             _ => blocks.push(vec![entry]),
         }
     }
-    // A widget mounts once and keeps its own fold from then on.
     for block in &blocks {
         for (key, collapsed) in fold_keys(block, state.tools_collapsed) {
             state.folds.entry(key).or_insert(collapsed);
@@ -412,8 +387,6 @@ fn draw_transcript(
                     actions: Vec::new(),
                 },
             },
-            // Reference `_finalize_tool_group`: the newest group keeps running
-            // until the turn that opened it ends.
             members => tool_group(
                 members,
                 index + 1 == block_count && running,
@@ -422,8 +395,6 @@ fn draw_transcript(
                 theme,
             ),
         };
-        // Every block opens with a blank line, as the reference spaces a group
-        // or a message from what precedes it.
         let newest_line = newest_first.len() + painted.lines.len();
         action_rows.extend(
             painted
@@ -448,7 +419,6 @@ fn draw_transcript(
             newest_first.push(line);
         }
     }
-    // Reference `HistoryLoadMoreMessage`, mounted above the oldest entry shown.
     let mut load_more_index = None;
     if !history_truncated && banner.is_some() && state.has_older_history() {
         load_more_index = Some(newest_first.len());
@@ -483,8 +453,6 @@ fn draw_transcript(
         .rev()
         .collect::<Vec<_>>();
     let padding = visible_height.saturating_sub(lines.len());
-    // Where a row counted from the newest line landed on screen, counted from
-    // the top.
     let on_screen = |index: usize| {
         index
             .checked_sub(state.scroll_offset)
@@ -499,8 +467,6 @@ fn draw_transcript(
     if padding > 0 {
         lines.splice(0..0, std::iter::repeat_with(Line::default).take(padding));
     }
-    // Interaction resolves against what was painted, so the frame publishes its
-    // visible text before handing the lines to the widget.
     let painted = lines.iter().map(ToString::to_string).collect::<Vec<_>>();
     state.transcript_view.publish(area.y, painted.clone());
     state.transcript_view.set_load_more_line(load_more_line);
@@ -514,8 +480,6 @@ fn draw_transcript(
     frame.render_widget(Paragraph::new(Text::from(lines)), area);
 }
 
-/// Repaints one painted line with its selected range reversed, the way the
-/// reference marks a transcript selection.
 fn selected_line(text: &str, from: usize, to: usize) -> Line<'static> {
     let characters = text.chars().collect::<Vec<_>>();
     let slice = |range: std::ops::Range<usize>| -> String {
@@ -630,19 +594,13 @@ fn activity_text(state: &TuiState) -> Option<(String, bool)> {
     if let Some(activity) = state.activity.as_ref() {
         return Some((activity.line(), false));
     }
-    // Reference `NarratorStatus`: narration keeps its own visible state once the
-    // loading indicator is gone.
     state
         .narrator
-        // Reference `ANIMATION_INTERVAL`: a frame every 150 ms, read off the
-        // tenth-of-a-second animation tick.
         .status_line(state.animation_frame * 2 / 3)
         .map(|narration| (narration, false))
 }
 
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, state: &TuiState, theme: ResolvedTheme) {
-    // Reference `#inline-notice`: after the loading content, which takes the
-    // rest of the row, in the muted color.
     let area = match state.inline_notice.as_ref() {
         Some(notice) => {
             let text = truncate_width(&sanitize_inline(&notice.text), usize::from(area.width));
@@ -657,7 +615,6 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, state: &TuiState, theme: Res
     let Some((text, warning)) = activity_text(state) else {
         return;
     };
-    // Anything but a warning shown while a turn runs is the turn's own line.
     if let (Some(activity), false) = (state.activity.as_ref(), warning) {
         frame.render_widget(
             Paragraph::new(loading_line(
@@ -680,9 +637,6 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, state: &TuiState, theme: Res
     );
 }
 
-/// Reference `LoadingWidget`: the snake and the status take the color sweep
-/// cell by cell, and the hint follows in the muted color with its keys picked
-/// out.
 fn loading_line(
     activity: &Activity,
     loading: &LoadingAnimation,
@@ -708,7 +662,6 @@ fn loading_line(
             Span::styled(text, if key { theme.orange() } else { theme.muted() })
         }),
     );
-    // Reference `show_debounce_hint`.
     if typing_hold {
         spans.push(Span::styled(
             " typing detected, waiting…",
@@ -751,7 +704,6 @@ fn draw_footer(
     );
 }
 
-/// Reference `ContextProgress.watch_tokens`.
 #[must_use]
 pub fn format_context_progress(tokens: TokenState) -> String {
     if tokens.max_tokens == 0 {

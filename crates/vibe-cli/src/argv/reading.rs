@@ -1,88 +1,43 @@
-//! argparse's reading of an argument vector, replayed ahead of clap.
-//!
-//! The two parsers disagree on what a token is before they disagree on what it
-//! means. CPython's `argparse` classifies every token first
-//! (`ArgumentParser._parse_optional`): a long option may be abbreviated to any
-//! unambiguous prefix, a token shaped like a negative number or holding a
-//! space is a value rather than an option, and a value is then consumed by the
-//! option before it whatever it looks like. clap reads `-5` as a short flag,
-//! refuses an abbreviation unless told to infer one, and infers over hidden
-//! arguments too, which would make `--p` ambiguous with this port's own
-//! `--provider-style`.
-//!
-//! So the vector is read here the way argparse reads it, and rewritten into a
-//! spelling clap cannot misread: every option under its full long name, a value
-//! that starts with a hyphen joined to its option by `=`, and every positional
-//! moved behind one `--` in the order it was given. The declaration stays
-//! clap's, so the help, the conversions and the conflicts are still clap's to
-//! enforce. The one refusal clap cannot phrase, an ambiguous abbreviation, is
-//! reported here, and the vector is cut before it so that anything argparse
-//! would have refused first is still refused first.
-
 use std::ffi::OsString;
 
 use clap::{Arg, ArgAction, Command};
 
 use crate::argparse::Refusal;
 
-/// How many values an option takes, in argparse's three shapes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Arity {
-    /// A flag: `store_true`, `help`, `version`.
     Zero,
-    /// `nargs=None`: exactly one value.
     One,
-    /// `nargs="?"`: the next value when there is one.
     Optional,
 }
 
-/// One option as argparse registers it.
 #[derive(Debug)]
 struct Declared {
-    /// Every spelling, shorts first and in declaration order, which is the
-    /// order argparse lists them in an ambiguity.
     spellings: Vec<String>,
-    /// The spelling handed to clap: the long name where there is one.
     canonical: String,
     arity: Arity,
-    /// Whether an abbreviation may resolve to it. The arguments only this port
-    /// declares answer to their exact spelling alone, so they never take a
-    /// prefix the reference resolves elsewhere.
     abbreviable: bool,
 }
 
-/// What argparse makes of one token.
 #[derive(Debug)]
 enum Token {
-    /// A value, for an option or a positional.
     Value,
-    /// The first `--`, after which every token is a value.
     Separator,
-    /// A declared option, with the value an `=` attached to it.
     Option {
         declared: usize,
         explicit: Option<String>,
     },
-    /// A short option with its value or its neighbors in the same token
-    /// (`-pvalue`, `-cp`), which clap splits the way argparse does.
     Cluster,
-    /// A prefix of more than one option.
     Ambiguous(Vec<String>),
-    /// Shaped like an option, and matching none.
     Unknown,
 }
 
-/// The vector rewritten for clap, and the refusal argparse would have raised
-/// where the rewrite stopped.
 #[derive(Debug)]
 pub(crate) struct Reading {
     pub(crate) argv: Vec<OsString>,
     pub(crate) refusal: Option<Refusal>,
 }
 
-/// Reads `argv`, program name first, against `command`'s options.
-///
-/// `exact_only` names the arguments, by id, that no abbreviation may reach.
 pub(crate) fn read(command: &Command, argv: Vec<OsString>, exact_only: &[&str]) -> Reading {
     let declared = declarations(command, exact_only);
     let mut argv = argv.into_iter();
@@ -113,8 +68,6 @@ pub(crate) fn read(command: &Command, argv: Vec<OsString>, exact_only: &[&str]) 
                 let option = &declared[*which];
                 if let Some(explicit) = explicit {
                     if option.arity == Arity::Zero {
-                        // `_parse_known_args.consume_optional`: a flag given
-                        // `=value` is refused rather than stripped.
                         refusal = Some(Refusal::IgnoredExplicit {
                             argument: option.spellings.join("/"),
                             value: explicit.clone(),
@@ -221,11 +174,8 @@ fn classify_all(tokens: &[OsString], declared: &[Declared]) -> Vec<Token> {
     kinds
 }
 
-/// `ArgumentParser._parse_optional` and `_get_option_tuples`, CPython 3.12.
 fn classify(token: &OsString, declared: &[Declared]) -> Token {
     let Some(text) = token.to_str() else {
-        // A token that is not text is passed through: shaped like an option,
-        // clap refuses it by name; otherwise it is a value.
         return if token.as_encoded_bytes().first() == Some(&b'-') {
             Token::Unknown
         } else {
@@ -285,8 +235,6 @@ fn classify(token: &OsString, declared: &[Declared]) -> Token {
             }
         }
     } else {
-        // A single-dash token opening with a declared short is that short with
-        // the rest of the token after it.
         let short: String = text.chars().take(2).collect();
         if exact(declared, &short).is_some() {
             return Token::Cluster;
@@ -304,7 +252,6 @@ fn exact(declared: &[Declared], spelling: &str) -> Option<usize> {
         .position(|entry| entry.spellings.iter().any(|known| known == spelling))
 }
 
-/// argparse's `_negative_number_matcher`: `^-\d+$|^-\d*\.\d+$`.
 fn looks_like_a_negative_number(text: &str) -> bool {
     let Some(rest) = text.strip_prefix('-') else {
         return false;

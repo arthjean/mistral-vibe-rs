@@ -1,15 +1,3 @@
-//! The onboarding screen graph as a pure state machine.
-//!
-//! Reference `vibe/setup/onboarding/`: seven screens for a browser-capable
-//! provider and three for any other, navigated by replacement with no stack,
-//! terminating with one of five values. The machine consumes key presses,
-//! timer expirations and sign-in service events, and answers with effects the
-//! driver executes: starting or cancelling a sign-in worker, scheduling the
-//! URL help and the success exit, copying the sign-in URL, and exiting. The
-//! parity replay drives this machine directly, the way the reference corpus
-//! was captured by driving the real `OnboardingApp` through Textual's
-//! headless pilot.
-
 use std::fmt::Write as _;
 
 use toml::{Table, Value};
@@ -24,31 +12,21 @@ use crate::tui::themes::sorted_theme_names;
 mod credentials;
 mod custom_domain;
 
-/// Reference `SUCCESS_EXIT_DELAY_SECONDS`: how long the success state holds
-/// before the flow terminates with the completion value.
 pub const SUCCESS_EXIT_DELAY_SECONDS: f64 = 2.0;
 
-/// Reference `SIGN_IN_URL_HELP_DELAY_SECONDS`: how long an attempt runs
-/// before the URL help is revealed.
 pub const SIGN_IN_URL_HELP_DELAY_SECONDS: f64 = 4.0;
 
-/// Reference `BrowserSignInStep` variant names, in step order.
 pub const SIGN_IN_STEP_NAMES: [&str; 3] = ["OPEN", "CONFIRM", "FINISH"];
 
-/// Reference `VISIBLE_NEIGHBORS`: themes shown on each side of the selection.
 pub const THEME_VISIBLE_NEIGHBORS: usize = 3;
 
-/// Reference `FADE_CLASSES`: the fade level per distance from the selection.
 pub const THEME_FADE_CLASSES: [&str; 3] = ["fade-1", "fade-2", "fade-3"];
 
-/// Reference `GRADIENT_COLORS`: the welcome highlight cycles through this
-/// table by character index, never by interpolation.
 pub const GRADIENT_COLORS: [&str; 10] = [
     "#ff6b00", "#ff7b00", "#ff8c00", "#ff9d00", "#ffae00", "#ffbf00", "#ffae00", "#ff9d00",
     "#ff8c00", "#ff7b00",
 ];
 
-/// The seven screens, named as the reference installs them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ScreenId {
     ApiKey,
@@ -75,8 +53,6 @@ impl ScreenId {
     }
 }
 
-/// The five values the flow can terminate with. Reference `OnboardingApp`
-/// exits with `None` on a cancellation and with a string otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OnboardingOutcome {
     Cancelled,
@@ -87,8 +63,6 @@ pub enum OnboardingOutcome {
 }
 
 impl OnboardingOutcome {
-    /// The reference's terminating value: `None` for a cancellation, the
-    /// error code and its detail joined by a colon otherwise.
     #[must_use]
     pub fn as_reference_value(&self) -> Option<String> {
         match self {
@@ -101,12 +75,7 @@ impl OnboardingOutcome {
     }
 }
 
-/// What the flow reaches outside itself, which is exactly what the reference
-/// corpus records: each key save with its resolved variable, each tenant
-/// lookup, and each batch of configuration writes.
 pub trait OnboardingPorts {
-    /// Persists the API key for the resolved provider. Reference
-    /// `persist_api_key`; the outcome vocabulary is the reference's.
     fn persist_api_key(
         &mut self,
         env_key: &str,
@@ -115,15 +84,11 @@ pub trait OnboardingPorts {
         custom_domain: bool,
     ) -> PersistOutcome;
 
-    /// Writes the provider entry and any moved base URL. Reference
-    /// `persist_provider_credentials`: answers what landed, field by field.
     fn persist_provider_credentials(
         &mut self,
         request: &ProviderCredentialsRequest,
     ) -> ProviderCredentialsResult;
 
-    /// Asks the console which API and chat hosts its tenant uses. Reference
-    /// `resolve_tenant_domains`: the inputs come back unchanged on any failure.
     fn resolve_tenant_domains(
         &mut self,
         provider: Table,
@@ -133,7 +98,6 @@ pub trait OnboardingPorts {
     ) -> (Table, String);
 }
 
-/// A key press the driver already normalized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyPress {
     Enter,
@@ -142,69 +106,48 @@ pub enum KeyPress {
     Up,
     Down,
     Backspace,
-    /// Moves the focus to the next input, wrapping.
     Tab,
-    /// Moves the focus to the previous input, wrapping.
     BackTab,
     Char(char),
 }
 
-/// Everything the machine consumes.
 #[derive(Debug, Clone)]
 pub enum ModelEvent {
     Key(KeyPress),
-    /// The welcome text finished typing; the advance action arms.
     WelcomeTypingFinished,
-    /// The sign-in worker announced its attempt and the URL to open.
     SignInStarted {
         attempt: u64,
         sign_in_url: String,
     },
-    /// The sign-in worker advanced a status.
     SignInStatus {
         attempt: u64,
         status: SignInStatus,
     },
-    /// The sign-in worker stopped with an error.
     SignInFailed {
         attempt: u64,
         code: Option<SignInErrorCode>,
         message: String,
     },
-    /// The sign-in worker returned the credential.
     SignInCompleted {
         attempt: u64,
         api_key: String,
     },
-    /// The URL help delay elapsed for an attempt.
     UrlHelpElapsed {
         attempt: u64,
     },
-    /// The success hold elapsed; the flow terminates with completion.
     SuccessDelayElapsed,
 }
 
-/// Everything the machine asks the driver to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelEffect {
-    /// Build a sign-in service from the working provider and run it.
-    StartSignIn {
-        attempt: u64,
-    },
-    /// Cancel the running worker; the worker closes its service on the way
-    /// out, so a cancelled attempt never leaks its connection.
+    StartSignIn { attempt: u64 },
     CancelSignIn,
-    CopyUrl {
-        url: String,
-    },
-    ScheduleUrlHelp {
-        attempt: u64,
-    },
+    CopyUrl { url: String },
+    ScheduleUrlHelp { attempt: u64 },
     ScheduleSuccessExit,
     Exit(OnboardingOutcome),
 }
 
-/// Reference `BrowserSignInViewState.variant`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInVariant {
     Pending,
@@ -213,7 +156,6 @@ pub enum SignInVariant {
 }
 
 impl SignInVariant {
-    /// The class name the corpus records for this variant.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -224,10 +166,8 @@ impl SignInVariant {
     }
 }
 
-/// Reference `BrowserSignInViewState`, minus the rendering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignInViewState {
-    /// 0 opens the browser, 1 confirms the sign-in, 2 finishes setup.
     pub step: usize,
     pub message: String,
     pub variant: SignInVariant,
@@ -251,25 +191,18 @@ impl SignInViewState {
     }
 }
 
-/// The sign-in target options, in display order.
 const TARGET_MISTRAL: usize = 0;
 const TARGET_OTHER: usize = 1;
 
-/// The first authentication method option: the browser sign-in; the second
-/// is the manual key entry.
 const METHOD_BROWSER: usize = 0;
 
-/// The two inputs of the custom-domain screen, in focus order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DomainInput {
-    /// The console domain, required.
     Domain,
-    /// The browser-auth API base of a split-horizon deployment, optional.
     ApiBase,
 }
 
 impl DomainInput {
-    /// The widget id the reference gives this input.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -286,7 +219,6 @@ impl DomainInput {
     }
 }
 
-/// The machine. One instance is one run of the flow.
 pub struct OnboardingModel {
     context: OnboardingContext,
     provider: Table,
@@ -305,8 +237,6 @@ pub struct OnboardingModel {
     domain_box: Option<DomainFeedback>,
     api_base_box: Option<ApiBaseFeedback>,
     feedback_line: Option<FeedbackLine>,
-    /// Reference `_suppress_domain_feedback`: the next change of the input
-    /// is the screen's own reset, not the operator's, and renders nothing.
     suppress_domain_feedback: bool,
     suppress_api_base_feedback: bool,
     console_base_url: String,
@@ -356,12 +286,6 @@ impl OnboardingModel {
         }
     }
 
-    // ----------------------------------------------------------------------
-    // Observations
-    // ----------------------------------------------------------------------
-
-    /// The screens this run installed, sorted by name as the corpus lists
-    /// them: seven for a browser-capable provider, three otherwise.
     #[must_use]
     pub fn installed_screens(&self) -> Vec<&'static str> {
         if self.supports_browser {
@@ -406,7 +330,6 @@ impl OnboardingModel {
         &self.themes
     }
 
-    /// The theme at `offset` from the selection, wrapping at both ends.
     #[must_use]
     pub fn theme_at_offset(&self, offset: isize) -> &'static str {
         let length = self.themes.len() as isize;
@@ -414,8 +337,6 @@ impl OnboardingModel {
         self.themes[index as usize]
     }
 
-    /// The focused input of the current screen, as widget id and kind; the
-    /// option and progress screens focus the screen itself.
     #[must_use]
     pub const fn focus(&self) -> Option<(&'static str, &'static str)> {
         match self.screen {
@@ -425,7 +346,6 @@ impl OnboardingModel {
         }
     }
 
-    /// The key input is always masked; it never echoes.
     #[must_use]
     pub const fn key_masked(&self) -> bool {
         true
@@ -441,31 +361,26 @@ impl OnboardingModel {
         self.key_feedback
     }
 
-    /// The working provider entry, carrying any applied domain.
     #[must_use]
     pub const fn provider(&self) -> &Table {
         &self.provider
     }
 
-    /// The provider entry the flow started from.
     #[must_use]
     pub const fn initial_provider(&self) -> &Table {
         &self.context.provider
     }
 
-    /// The chat base the flow started from, which the key screen links to.
     #[must_use]
     pub fn vibe_base_url(&self) -> &str {
         &self.context.vibe_base_url
     }
 
-    /// The console base account calls go to, as the flow has moved it.
     #[must_use]
     pub fn working_console_base_url(&self) -> &str {
         &self.console_base_url
     }
 
-    /// The chat base, as the flow has moved it.
     #[must_use]
     pub fn working_vibe_base_url(&self) -> &str {
         &self.vibe_base_url
@@ -506,26 +421,21 @@ impl OnboardingModel {
         &self.api_base_value
     }
 
-    /// The custom-domain input holding the focus.
     #[must_use]
     pub const fn domain_focus(&self) -> DomainInput {
         self.domain_focus
     }
 
-    /// The validation classes the domain box currently carries, `None` until
-    /// a change or a submission renders them.
     #[must_use]
     pub const fn domain_feedback(&self) -> Option<DomainFeedback> {
         self.domain_box
     }
 
-    /// The validation classes the API base box currently carries.
     #[must_use]
     pub const fn api_base_feedback(&self) -> Option<ApiBaseFeedback> {
         self.api_base_box
     }
 
-    /// What the shared feedback line currently says, and for which input.
     #[must_use]
     pub const fn feedback_line(&self) -> Option<FeedbackLine> {
         self.feedback_line
@@ -536,14 +446,11 @@ impl OnboardingModel {
         &self.sign_in
     }
 
-    /// The working provider's origin-rewrite flag, `false` when absent.
     #[must_use]
     pub fn provider_allows_origin_rewrite(&self) -> bool {
         vibe_core::auth::allows_origin_rewrite(&self.provider)
     }
 
-    /// The applied browser-auth URLs, empty strings reading as absent, which
-    /// is how the corpus records a provider that cannot browser sign-in.
     #[must_use]
     pub fn provider_browser_auth(&self) -> (Option<&str>, Option<&str>) {
         let field = |key: &str| {
@@ -557,10 +464,6 @@ impl OnboardingModel {
             field("browser_auth_api_base_url"),
         )
     }
-
-    // ----------------------------------------------------------------------
-    // The event loop
-    // ----------------------------------------------------------------------
 
     pub fn handle(
         &mut self,
@@ -790,12 +693,6 @@ impl OnboardingModel {
         }
     }
 
-    // ----------------------------------------------------------------------
-    // Screen actions
-    // ----------------------------------------------------------------------
-
-    /// The configured console the default target would overwrite: the
-    /// custom domain, or a split-horizon API base on the default console.
     #[must_use]
     pub fn configured_override_target(&self) -> Option<String> {
         context::configured_custom_domain(&self.context.provider)
@@ -803,10 +700,6 @@ impl OnboardingModel {
             .or_else(|| context::configured_custom_api_base(&self.context.provider))
     }
 
-    /// Reference `SignInTargetScreen.action_select`: the other option opens
-    /// the domain screen, and the default target overwrites a configured
-    /// custom domain or split-horizon API base only after a second
-    /// confirmation.
     fn select_sign_in_target(&mut self) -> Vec<ModelEffect> {
         if self.target_index == TARGET_OTHER {
             self.override_armed = false;
@@ -832,12 +725,6 @@ impl OnboardingModel {
         self.sign_in.running = true;
     }
 
-    // ----------------------------------------------------------------------
-    // Plumbing
-    // ----------------------------------------------------------------------
-
-    /// Replaces the current screen, running the entered screen's reset
-    /// behavior; there is no stack, so a back action names its target.
     fn switch(&mut self, to: ScreenId) -> Vec<ModelEffect> {
         self.screen = to;
         match to {
@@ -866,8 +753,6 @@ impl OnboardingModel {
         }]
     }
 
-    /// Reference `_cancel_current_attempt`: the attempt stops being active
-    /// before the worker unwinds, so its late events are ignored.
     fn cancel_attempt(&mut self) -> Vec<ModelEffect> {
         self.active_attempt = None;
         self.sign_in.running = false;
@@ -888,15 +773,11 @@ impl OnboardingModel {
     }
 }
 
-/// The gradient color for one character of the welcome highlight, cycling
-/// the ten-entry table by index plus animation offset.
 #[must_use]
 pub fn gradient_color(character_index: usize, offset: usize) -> &'static str {
     GRADIENT_COLORS[(character_index + offset) % GRADIENT_COLORS.len()]
 }
 
-/// The fade class for a theme row at `offset` from the selection, `None` on
-/// the selection itself. Reference `ThemeSelectionScreen._update_display`.
 #[must_use]
 pub fn theme_fade_class(offset: isize) -> Option<&'static str> {
     if offset == 0 {
@@ -906,15 +787,11 @@ pub fn theme_fade_class(offset: isize) -> Option<&'static str> {
     Some(THEME_FADE_CLASSES[distance])
 }
 
-/// The preview pane height for a terminal `height`, clamped to the
-/// reference's floor of 7 rows under a 17-row header.
 #[must_use]
 pub fn theme_preview_height(height: u16) -> u16 {
     height.saturating_sub(17).max(7)
 }
 
-/// A masked rendering of a secret input: one bullet per character, so the
-/// value itself never reaches a frame or a trace.
 #[must_use]
 pub fn masked(length: usize) -> String {
     let mut masked = String::new();

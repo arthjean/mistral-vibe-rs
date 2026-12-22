@@ -1,5 +1,3 @@
-//! The index of a git work tree: what `git ls-files` lists.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -8,12 +6,6 @@ use vibe_core::worktree::trusted_git_executable;
 
 use super::{IndexedPath, indexed_path};
 
-/// Reference `FileIndexStore._list_git_entries`: what `git ls-files` lists
-/// under `root`, tracked and untracked but not ignored, with every parent
-/// directory added, or [`None`] when `root` is in no work tree or git cannot
-/// run. A listed path that no longer exists is skipped. The repository's
-/// `core.fsmonitor` is cleared for the call, which changes no answer and keeps
-/// a checkout from running a command of its choosing.
 pub(super) fn list_git_entries(root: &Path) -> Option<BTreeMap<String, IndexedPath>> {
     let git = trusted_git_executable(root)?;
     let output = Command::new(git)
@@ -52,8 +44,6 @@ pub(super) fn list_git_entries(root: &Path) -> Option<BTreeMap<String, IndexedPa
     Some(entries)
 }
 
-/// Adds one listed path and every directory above it, as reference
-/// `_add_git_entry` does: a parent already present keeps its entry.
 fn add_git_entry(entries: &mut BTreeMap<String, IndexedPath>, rel: &str, path: &Path) {
     let segments = rel
         .split('/')

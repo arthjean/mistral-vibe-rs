@@ -20,8 +20,6 @@ fn plan_review_choices_and_callback_bounds_are_exact() {
         }),
         Some(false)
     );
-    // The clearing choice differs from the plain one only in what the tool
-    // raises on the turn; both switch the session to auto approval.
     assert_eq!(
         plan_transition(&CallbackChoice::Option {
             id: "clear_auto".to_owned()
@@ -41,9 +39,6 @@ fn plan_review_choices_and_callback_bounds_are_exact() {
     );
 }
 
-/// The reference publishes a plan review as its own notice, so the callback
-/// detail carries no marker and the open notice is what turns the same
-/// user-input question into a plan review.
 #[test]
 fn the_plan_review_notice_decides_what_a_user_input_callback_is() {
     let entry = serde_json::from_value::<PublicHistoryEntry>(json!({
@@ -89,8 +84,6 @@ fn the_plan_review_notice_decides_what_a_user_input_callback_is() {
     assert_eq!(plan_path, Path::new("/tmp/plan.md"));
 }
 
-/// The relation is what stops a plan review from leaking onto the next
-/// question the session asks.
 #[test]
 fn a_plan_review_notice_only_reaches_the_callback_it_relates_to() {
     let mut state = TuiState::new("session");
@@ -270,8 +263,6 @@ async fn plan_callback_stays_open_when_its_answer_cannot_be_delivered() {
         &mut state,
     );
 
-    // The review tool switches the profile inside the turn, so an answer
-    // that never reached it leaves the session in plan mode.
     assert_eq!(runtime.mode, "plan");
     assert!(controls.contains_callback("plan-callback"));
 }

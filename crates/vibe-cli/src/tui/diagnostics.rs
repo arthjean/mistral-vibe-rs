@@ -1,11 +1,3 @@
-//! Actionable failures, live turn activity, and inspectable diagnostics.
-//!
-//! Errors are classified into the reference semantic classes so severity,
-//! deduplication, and recovery guidance are decided once; activity, context
-//! usage, debug entries, and links are formatted the way the reference
-//! presents them. Every function here is pure: no clock, no filesystem, no
-//! network.
-
 use std::collections::VecDeque;
 
 use serde_json::Value;
@@ -13,8 +5,6 @@ use serde_json::Value;
 const MAX_TRACKED_ERRORS: usize = 32;
 pub const DEFAULT_ACTIVITY_STATUS: &str = "Generating";
 
-/// Reference turn-error classes. `Benign` classes are the ones the reference
-/// resolves into guidance instead of reporting as a defect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorClass {
     Cancellation,
@@ -32,8 +22,6 @@ pub enum ErrorClass {
 }
 
 impl ErrorClass {
-    /// Reference `_BENIGN_TURN_ERROR_CODES` plus cancellation: expected
-    /// outcomes that carry guidance rather than a defect report.
     #[must_use]
     pub fn is_benign(self) -> bool {
         matches!(
@@ -46,9 +34,6 @@ impl ErrorClass {
         )
     }
 
-    /// Reference `_RETRYABLE_TURN_ERROR_CODES`: a backend failure, a rate
-    /// limit, an overlong response, or a stream cut short, each of which
-    /// `/retry` can continue.
     #[must_use]
     pub fn offers_retry(self) -> bool {
         matches!(
@@ -90,16 +75,12 @@ const CONTEXT_TOO_LONG_MESSAGE: &str = "The conversation context exceeds the mod
      size.\n\nTo recover:\n1. Use /rewind to undo recent messages and tool outputs\n2. Then use \
      /compact to summarize the remaining conversation\n\nThis will free up context space so you \
      can continue working.";
-/// Reference `_retry_hint`, appended to a turn failure `/retry` can continue.
 pub const RETRY_HINT: &str =
     "\n\nRun /retry [additional instructions] to continue the interrupted response.";
 const REFUSAL_LEAD: &str = "The model declined to respond and stopped early (refusal).";
 const REFUSAL_FALLBACK: &str = "Some prompts or content can cause this. Reword the request, \
      or open a new conversation in place of this one.";
 
-/// Classifies a turn or tool failure and resolves the reference message. The
-/// raw payload never reaches the message: only the reference-shaped category
-/// and explanation are read out of `details`.
 #[must_use]
 pub fn classify(
     code: Option<&str>,
@@ -153,8 +134,6 @@ fn classify_code(code: Option<&str>, message: &str) -> ErrorClass {
     }
 }
 
-/// Reference `_refusal_message`: the lead, the optional category, then the
-/// model explanation or the reference fallback.
 fn refusal_message(details: &Value) -> String {
     let mut lead = REFUSAL_LEAD.to_owned();
     if let Some(category) = details.get("category").and_then(Value::as_str) {
@@ -167,8 +146,6 @@ fn refusal_message(details: &Value) -> String {
     format!("{lead}\n\n{detail}")
 }
 
-/// Maps a typed driver failure onto the reference error code, so the shared
-/// classifier decides severity and guidance in one place.
 #[must_use]
 pub fn driver_error_code(error: &vibe_app_server::client::DriverError) -> Option<&'static str> {
     use vibe_app_server::client::DriverError;
@@ -177,7 +154,6 @@ pub fn driver_error_code(error: &vibe_app_server::client::DriverError) -> Option
 
     match error {
         DriverError::MissingCredentialEnvironment(_) => Some("auth"),
-        // A request that never got an answer is the network's failure.
         DriverError::Provider(ProviderError::Call(call))
             if call
                 .failure
@@ -199,7 +175,6 @@ pub fn driver_error_code(error: &vibe_app_server::client::DriverError) -> Option
             Some("server")
         }
         DriverError::StaleTurn(_) => Some("cancelled"),
-        // A unified turn's failure carries the code it was published with.
         DriverError::Published(error) => error.code.as_deref().and_then(turn_error_class),
         DriverError::UnsupportedControl(_)
         | DriverError::ImageAttachment(_)
@@ -207,9 +182,6 @@ pub fn driver_error_code(error: &vibe_app_server::client::DriverError) -> Option
     }
 }
 
-/// The error code a turn failure published as reference `TurnErrorCode`
-/// (`FailureCode::as_str`) is classified under, or `None` for a code this
-/// client does not know.
 fn turn_error_class(code: &str) -> Option<&'static str> {
     match code {
         "rate_limit" => Some("rate_limit"),
@@ -222,16 +194,12 @@ fn turn_error_class(code: &str) -> Option<&'static str> {
     }
 }
 
-/// Bounded failure log that suppresses a repeat of the same class and message
-/// so a retried turn cannot bury the transcript, while keeping every distinct
-/// failure visible.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ErrorLog {
     seen: VecDeque<(ErrorClass, String)>,
 }
 
 impl ErrorLog {
-    /// Returns `true` when the failure is new and must be surfaced.
     pub fn record(&mut self, error: &ClassifiedError) -> bool {
         let key = (error.class, error.message.clone());
         if self.seen.contains(&key) {
@@ -249,8 +217,6 @@ impl ErrorLog {
     }
 }
 
-/// Live turn activity: what the runtime is doing, for how long, and what the
-/// operator can press.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Activity {
     pub status: String,
@@ -273,7 +239,6 @@ impl Activity {
         }
     }
 
-    /// Reference `LoadingWidget._format_hint`.
     #[must_use]
     pub fn hint(&self) -> String {
         self.hint_parts()
@@ -282,8 +247,6 @@ impl Activity {
             .collect()
     }
 
-    /// The hint in runs, each saying whether it names a key, which reference
-    /// `shortcut` styles apart from the words around it.
     #[must_use]
     pub fn hint_parts(&self) -> Vec<(String, bool)> {
         let elapsed = format_elapsed(self.elapsed_seconds);
@@ -314,7 +277,6 @@ impl Activity {
     }
 }
 
-/// Reference `_format_elapsed`.
 #[must_use]
 pub fn format_elapsed(seconds: u64) -> String {
     if seconds < 60 {
@@ -327,7 +289,6 @@ pub fn format_elapsed(seconds: u64) -> String {
     format!("{}h{}m{rest}s", minutes / 60, minutes % 60)
 }
 
-/// Reference `LOG_LEVEL_COLORS`.
 #[must_use]
 pub fn log_level_color(level: &str) -> &'static str {
     match level {
@@ -339,8 +300,6 @@ pub fn log_level_color(level: &str) -> &'static str {
     }
 }
 
-/// Reference `DebugConsole._format_entry`, without the Rich markup the
-/// terminal port expresses as styled spans.
 #[must_use]
 pub fn debug_log_line(timestamp_seconds: u64, level: &str, message: &str) -> String {
     format!("{} {level:<8} {message}", format_utc(timestamp_seconds))
@@ -358,16 +317,12 @@ fn format_utc(seconds: u64) -> String {
     )
 }
 
-/// Reference `links._SAFE_SCHEMES`: only `http` and `https` may ever be
-/// handed to the system opener.
 #[must_use]
 pub fn is_safe_url(url: &str) -> bool {
     url.split_once("://")
         .is_some_and(|(scheme, rest)| matches!(scheme, "http" | "https") && !rest.is_empty())
 }
 
-/// Reference `linkify_urls_in_text`: the byte ranges of the safe URLs inside a
-/// transcript line, so activation can only ever target a validated target.
 #[must_use]
 pub fn safe_link_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();

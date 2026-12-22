@@ -1,7 +1,3 @@
-//! US-025: app-server framing, turn control, approvals through
-//! `callback/call`, the state notifications project, leases and marks, and
-//! the response class of every routed method.
-
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -86,7 +82,6 @@ pub fn scenarios() -> Vec<Scenario> {
     scenarios
 }
 
-/// Declares what ends the connection on the port while E2E-D46 is open.
 fn framing_defect(scenario: Scenario) -> Scenario {
     scenario.known_defect(
         "E2E-D46",
@@ -101,7 +96,6 @@ const FRAME_DEFECTS: [&str; 3] = [
     "a_byte_order_mark",
 ];
 
-/// A `session/list` request with id 5, padded to `bytes` with a cursor.
 fn padded(bytes: usize) -> Vec<u8> {
     let cursor = "x".repeat(bytes);
     format!(
@@ -110,16 +104,12 @@ fn padded(bytes: usize) -> Vec<u8> {
     .into_bytes()
 }
 
-/// What the reference does with one frame, measured on 2026-10-29.
 #[derive(Clone, Copy)]
 enum Answered {
-    /// Answers id 5 with a result and keeps the connection.
     Result,
-    /// Ends the connection.
     Closes,
 }
 
-/// `(case, frame, answer)`.
 #[allow(clippy::type_complexity)]
 const FRAMES: &[(&str, fn() -> Vec<u8>, Answered)] = &[
     ("a_9_mb_frame", || padded(9 * 1024 * 1024), Answered::Result),
@@ -158,8 +148,6 @@ const FRAMES: &[(&str, fn() -> Vec<u8>, Answered)] = &[
     ),
 ];
 
-/// The next response, skipping notifications, or `None` once the server
-/// ended the connection.
 fn next_response(rpc: &mut Rpc) -> Outcome<Option<Value>> {
     loop {
         let line = match rpc.raw_line(TURN) {
@@ -177,8 +165,6 @@ fn next_response(rpc: &mut Rpc) -> Outcome<Option<Value>> {
 fn framing(ctx: &mut Ctx, frame: Vec<u8>, answer: Answered) -> Outcome {
     let world = ctx.world()?;
     let mut rpc = server(&world, &[])?;
-    // A server that hangs up mid-frame breaks the pipe; what it then wrote
-    // tells the outcome.
     let written = rpc.write_raw(&frame);
     match answer {
         Answered::Result => {
@@ -223,7 +209,6 @@ fn large_image(ctx: &mut Ctx) -> Outcome {
     Ok(())
 }
 
-/// Applies one RFC 6902 operation (`add`, `replace`, `remove`) to `target`.
 fn apply(target: &mut Value, operation: &Value) -> Outcome {
     let path = operation["path"].as_str().ok_or("a patch names no path")?;
     let mut tokens: Vec<String> = path
@@ -272,8 +257,6 @@ fn apply(target: &mut Value, operation: &Value) -> Outcome {
     Ok(())
 }
 
-/// The session and history a client rebuilds from `initial` and the
-/// notifications that followed it.
 fn rebuild(
     initial: &Value,
     notifications: &[Value],
@@ -329,10 +312,7 @@ fn projection(ctx: &mut Ctx) -> Outcome {
     rpc.call("session/pin", json!({"sessionId": session, "pinned": true}))?;
     rpc.call("session/markAsSeen", json!({"sessionId": session}))?;
     let read = rpc.call("session/read", json!({"sessionId": session}))?;
-    // Every notification the operations raised precedes the read's answer.
     let (state, entries) = rebuild(&started["state"], &rpc.notifications()[from..], &session)?;
-    // Neither implementation patches the model or the reasoning effort into
-    // the session (measured 2026-10-29); the read resolves both.
     let mut read_session = read["state"]["session"].clone();
     for derived in ["model", "reasoningEffort"] {
         read_session[derived] = state[derived].clone();
@@ -356,8 +336,6 @@ fn projection(ctx: &mut Ctx) -> Outcome {
     stop(rpc)
 }
 
-/// `(decision, file written, asked again on the next call)`, measured on
-/// 2026-10-29.
 const DECISIONS: &[(&str, bool, bool)] = &[
     ("deny", false, true),
     ("approve", true, true),
@@ -365,8 +343,6 @@ const DECISIONS: &[(&str, bool, bool)] = &[
     ("approve_permanently", true, false),
 ];
 
-/// A server whose client takes approval callbacks and answers each with
-/// `decision`.
 fn approving_server(world: &World, decision: &'static str) -> Outcome<Rpc> {
     let child = world.command("vibe-app-server")?.stdin_piped().spawn()?;
     let mut rpc = Rpc::new(child);
@@ -466,7 +442,6 @@ fn interrupt(ctx: &mut Ctx) -> Outcome {
     stop(rpc)
 }
 
-/// The user texts of every chat request, in order.
 fn user_texts(world: &World) -> Vec<Vec<String>> {
     world
         .platform()
@@ -528,7 +503,6 @@ fn steer_and_queue(ctx: &mut Ctx) -> Outcome {
     stop(rpc)
 }
 
-/// Waits until `path` exists.
 fn await_file(path: &std::path::Path) -> Outcome {
     let until = Instant::now() + vibe_e2e::scaled(TURN);
     while !path.exists() {
@@ -544,7 +518,6 @@ fn shell_interrupt(ctx: &mut Ctx) -> Outcome {
     let world = ctx.world()?;
     let mut rpc = server(&world, &[])?;
     let session = start(&mut rpc, &world)?;
-    // The run is answered once the command ends.
     let run = rpc.send(
         "session/shellCommand",
         json!({"sessionId": session, "operationId": "op-1",
@@ -562,7 +535,6 @@ fn shell_interrupt(ctx: &mut Ctx) -> Outcome {
     ensure(ran["result"]["accepted"] == true, || {
         format!("the interrupted run answered {ran}")
     })?;
-    // The command would touch its file 3 s after it started.
     let late = world.work().join("late.txt");
     let until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < until {
@@ -591,7 +563,6 @@ fn second_server(ctx: &mut Ctx) -> Outcome {
     ensure(history(&mut second, &session)?.len() == 2, || {
         "the second server cannot read the open session".to_owned()
     })?;
-    // The holder marks it.
     let renamed = first.call(
         "session/rename",
         json!({"sessionId": session, "title": "Marked"}),
@@ -622,8 +593,6 @@ fn second_server(ctx: &mut Ctx) -> Outcome {
     stop(first)
 }
 
-/// The class of a response: `result`, its error code, or `closed` when the
-/// server ended the connection.
 fn class(rpc: &mut Rpc, method: &str, params: Value) -> Outcome<String> {
     let id = rpc.send(method, params)?;
     match rpc.response_within(id, Duration::from_secs(15)) {
@@ -655,8 +624,6 @@ fn sweep(ctx: &mut Ctx, method: &str, bare: &str, rooted: &str) -> Outcome {
     })
 }
 
-/// Fails when a method enters or leaves the routed inventory without a
-/// measured row in [`SWEEP`].
 fn covers_the_routed_inventory(_: &mut Ctx) -> Outcome {
     let swept: Vec<&str> = SWEEP.iter().map(|&(method, _, _)| method).collect();
     let routed = vibe_protocol::SERVER_METHODS;
@@ -667,7 +634,6 @@ fn covers_the_routed_inventory(_: &mut Ctx) -> Outcome {
     })
 }
 
-/// Methods whose response class differs on the port, open as E2E-D47.
 const SWEEP_DEFECTS: [&str; 11] = [
     "agents/list",
     "diagnostics/list",
@@ -682,10 +648,6 @@ const SWEEP_DEFECTS: [&str; 11] = [
     "tools/list",
 ];
 
-/// `(method, class without a root, class with a root)`: the reference's
-/// answer to `{}` on a fresh connection and to `{"sessionId": <root>}` on a
-/// connection whose root is a new default-harness session, measured on
-/// 2026-10-29.
 const SWEEP: &[(&str, &str, &str)] = &[
     ("account/read", "conflict", "result"),
     ("agents/install", "conflict", "invalid_params"),

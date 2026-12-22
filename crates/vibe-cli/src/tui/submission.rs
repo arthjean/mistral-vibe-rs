@@ -1,9 +1,3 @@
-//! What a submitted line is, and what happens to it given what is running.
-//!
-//! Classification happens once, up front, and routing crosses that closed set
-//! of intents with what occupies the session, so the executor branches on one
-//! decision instead of an ordered chain of guards over the same catch-all.
-
 use std::path::Path;
 
 use super::chat_input::ChatInputState;
@@ -15,24 +9,13 @@ use super::shell::start_shell;
 use super::state::TuiState;
 use super::{CliError, InteractiveRuntime};
 
-/// What a stripped submission is. Reference `classify`
-/// (`vibe/cli/textual_ui/widgets/chat_input/input_kinds.py`), whose order is the
-/// contract: `&` is a teleport whenever the registry carries `teleport`, a line
-/// the registry parses is a command before it can be a skill, and only a slash
-/// line that is no command is looked up as a skill.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Submission {
-    /// A line the registry parses, and whether it runs on the side channel.
     Command { side_channel: bool },
-    /// `&target`, with the target exactly as typed after the `&`.
     Teleport(String),
-    /// `/name` naming a skill the runtime exposes.
     Skill,
-    /// `!command`, with the command exactly as typed after the `!`.
     Shell(String),
-    /// A bare `!` with nothing to run.
     EmptyShell,
-    /// Anything else: a model turn.
     Prompt,
 }
 
@@ -65,9 +48,6 @@ pub(super) fn classify(
     }
 }
 
-/// What occupies the session when a line is submitted. Reference `_is_busy`
-/// counts a running shell as busy, and `_handle_queue_submit` asks about the
-/// shell before anything else, so the two are carried apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct Occupancy {
     pub turn: bool,
@@ -75,7 +55,6 @@ pub(super) struct Occupancy {
     pub paused: bool,
 }
 
-/// Why a submission was refused. Reference `_warn_not_queueable` callers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Refusal {
     SlashCommand,
@@ -85,8 +64,6 @@ pub(super) enum Refusal {
     SideChannelBusy,
 }
 
-/// Which remedy a refusal names. Reference `_REJECT_HINT_BUSY` and
-/// `_REJECT_HINT_PAUSED`; the side-channel refusal names neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Hint {
     Busy,
@@ -94,38 +71,18 @@ pub(super) enum Hint {
     None,
 }
 
-/// What the dispatcher does with one classified submission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Route {
-    /// Run the parsed command now.
     Command,
     Teleport(String),
     Skill,
     Shell(String),
     Prompt,
-    /// Report the bare `!`, and put the line back when it was not idle.
-    EmptyShell {
-        restore: bool,
-    },
-    /// Queue a model turn, and resume the queue when it was paused.
-    Queue {
-        skill: bool,
-        resume: bool,
-    },
-    /// Refuse the line and put it back in the composer.
-    Refuse {
-        reason: Refusal,
-        hint: Hint,
-    },
+    EmptyShell { restore: bool },
+    Queue { skill: bool, resume: bool },
+    Refuse { reason: Refusal, hint: Hint },
 }
 
-/// Reference `_dispatch_submitted_value`, `_try_side_channel_command`,
-/// `_handle_paused_submit` and `_handle_queue_submit`, as one decision.
-///
-/// A paused queue answers before a running job. A side-channel command runs
-/// whatever is running unless another side-channel command still holds the
-/// channel. A running shell refuses everything else, and otherwise a command,
-/// a shell line and a teleport are refused while a model turn queues.
 #[must_use]
 pub(super) fn route(
     submission: Submission,
@@ -178,9 +135,6 @@ pub(super) fn route(
     }
 }
 
-/// The sentence a refusal shows. The reference's are authored prose `NOTICE`
-/// forbids shipping, so these are this port's own; what they refuse and which
-/// remedy they name is what the dispatch corpus compares.
 #[must_use]
 pub(super) fn refusal_message(reason: Refusal, hint: Hint) -> String {
     let subject = match reason {
@@ -199,11 +153,8 @@ pub(super) fn refusal_message(reason: Refusal, hint: Hint) -> String {
     format!("{subject}: {remedy}")
 }
 
-/// Reference `_empty_bash_error`.
 pub(super) const EMPTY_SHELL_ERROR: &str = "No command provided after '!'";
 
-/// Puts a refused submission back in the composer, so nothing the operator typed
-/// is lost when the runtime cannot accept it.
 pub(super) fn restore_draft(
     input: &mut ChatInputState,
     text: impl Into<String>,
@@ -215,8 +166,6 @@ pub(super) fn restore_draft(
     apply_composer_effects(input, effects, working_directory, state);
 }
 
-/// Runs a route that is not a command. The caller has already run a command
-/// route through the handlers, which own their own echo and effects.
 pub(super) async fn execute(
     submitted: String,
     route: Route,
@@ -230,8 +179,6 @@ pub(super) async fn execute(
             context.state.push_diagnostic(refusal_message(reason, hint));
             restore_draft(input, submitted, working_directory, context.state);
         }
-        // Reference `_empty_bash_error`: the error alone, and the line goes back
-        // to the composer only when it was refused rather than run.
         Route::EmptyShell { restore } => {
             context.state.push_diagnostic(EMPTY_SHELL_ERROR);
             if restore {

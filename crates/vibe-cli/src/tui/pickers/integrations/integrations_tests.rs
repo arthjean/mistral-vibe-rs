@@ -14,8 +14,6 @@ fn published() -> Vec<McpSource> {
     .expect("the sources decode")
 }
 
-/// Reference `MCPSourceSummary._default_display_name`: a source published
-/// without a label shows its name.
 #[test]
 fn a_source_without_a_display_name_shows_its_name() {
     let sources = published();
@@ -23,9 +21,6 @@ fn a_source_without_a_display_name_shows_its_name() {
     assert_eq!(sources[2].display_name, "local");
 }
 
-/// Reference `_add_source_group` and `_sort_sources_for_menu`: rows show and
-/// sort by the display name while their ids keep the name, and an unavailable
-/// source's hint depends on its kind.
 #[test]
 fn rows_show_and_sort_by_the_display_name() {
     let overlay = mcp_overlay(&published());
@@ -63,8 +58,6 @@ fn rows_show_and_sort_by_the_display_name() {
     );
 }
 
-/// Reference `_show_detail_view`: the title names the source by its display
-/// name.
 #[test]
 fn the_detail_title_uses_the_display_name() {
     let target = IntegrationTarget {
@@ -102,8 +95,6 @@ fn detail_rows(overlay: &Overlay) -> Vec<(&str, bool)> {
         .collect()
 }
 
-/// Reference `_add_source_group`: an unavailable server without a tool
-/// reports a failed discovery, and a plugin-owned source names its plugin.
 #[test]
 fn rows_report_a_failed_discovery_and_the_owning_plugin() {
     let sources = McpSource::published(&json!({"mcp": {"sources": [
@@ -129,9 +120,6 @@ fn rows_report_a_failed_discovery_and_the_owning_plugin() {
     );
 }
 
-/// Reference `_show_detail_view`: a source that failed to bootstrap shows its
-/// error before anything its status would show, and opens on it rather than on
-/// the sign-in.
 #[test]
 fn a_bootstrap_error_replaces_the_detail_view() {
     let sources = McpSource::published(&json!({"mcp": {"sources": [
@@ -165,8 +153,6 @@ fn a_bootstrap_error_replaces_the_detail_view() {
     );
 }
 
-/// Reference `_show_detail_view`: an unavailable server without a tool says
-/// its discovery failed, with the error the state published for it.
 #[test]
 fn a_failed_discovery_shows_the_published_error() {
     let sources = McpSource::published(&json!({"mcp": {
@@ -198,9 +184,6 @@ fn a_failed_discovery_shows_the_published_error() {
     );
 }
 
-/// Reference `MCPResource.read`: the connector catalog's rows, labeled by
-/// their bootstrap display name, replace the connectors `mcp/read` published;
-/// a failed read keeps them and an answer without a session drops them.
 #[test]
 fn the_connector_catalog_replaces_the_published_connectors() {
     let catalog = json!({"session": {"sources": [
@@ -235,9 +218,6 @@ fn the_connector_catalog_replaces_the_published_connectors() {
     );
 }
 
-/// Reference `_filter_sources`: the query fuzzy-matches the display name only,
-/// each group orders by score, and a group with no match drops its heading
-/// and the gap before it. The list lands on its best match.
 #[test]
 fn the_query_fuzzy_matches_the_display_name_best_score_first() {
     let sources = McpSource::published(&json!({"mcp": {"sources": [

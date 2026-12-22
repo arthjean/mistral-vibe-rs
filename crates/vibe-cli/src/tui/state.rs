@@ -19,8 +19,6 @@ use vibe_voice::narrator::NarratorManager;
 
 const MAX_DIAGNOSTICS: usize = 100;
 
-/// Reference `HISTORY_RESUME_TAIL_MESSAGES` and `LOAD_MORE_BATCH_SIZE`
-/// (`vibe/cli/textual_ui/windowing/state.py`).
 pub const HISTORY_RESUME_TAIL_MESSAGES: usize = 20;
 pub const LOAD_MORE_BATCH_SIZE: usize = 10;
 
@@ -37,9 +35,6 @@ pub enum EntryStatus {
 }
 
 impl EntryStatus {
-    /// How a published effect settles on the transcript. The effect's own state
-    /// is authoritative: a completed generation whose effect failed, was
-    /// cancelled, or was skipped must never settle as a success.
     #[must_use]
     pub const fn of_effect(state: &PublicEffectState) -> Self {
         match state {
@@ -61,7 +56,6 @@ impl EntryStatus {
         )
     }
 
-    /// Reference label for the settled or in-flight state of an entry.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -87,39 +81,21 @@ pub enum TranscriptKind {
     Checkpoint,
     Notice,
     Plan,
-    /// A Markdown document this client wrote itself, which `/help` mounts the
-    /// way reference `_show_help` mounts a `UserCommandMessage`.
     Document,
-    /// The submitted command line itself, mounted above the handler's own
-    /// output the way reference `_handle_command` mounts a
-    /// `SlashCommandMessage`.
     Command,
 }
 
-/// Where a transcript entry came from.
-///
-/// A server entry keeps the canonical [`PublicHistoryEntry`] it arrived as, so
-/// every semantic projection reads its typed fields rather than re-parsing a
-/// JSON rendering of them. The other two variants name the only entries that
-/// have no canonical form: what a saved conversation was replayed from, and
-/// what this client wrote itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EntrySource {
     Server(Box<PublicHistoryEntry>),
-    /// Replayed from saved history, which records the text and nothing else.
     Restored,
-    /// A notice this client wrote itself.
     Notice {
-        /// How the notice reads, which is what the renderer colors it by.
         level: PublicNoticeLevel,
-        /// The callback whose lifetime this notice tracks, when it tracks one.
-        /// Settling that callback is what settles the notice.
         callback_id: Option<String>,
     },
 }
 
 impl EntrySource {
-    /// A notice reporting a condition rather than progress.
     #[must_use]
     pub const fn notice(level: PublicNoticeLevel) -> Self {
         Self::Notice {
@@ -128,7 +104,6 @@ impl EntrySource {
         }
     }
 
-    /// A notice whose lifetime follows `callback_id`.
     #[must_use]
     pub fn tracking(callback_id: impl Into<String>) -> Self {
         Self::Notice {
@@ -137,7 +112,6 @@ impl EntrySource {
         }
     }
 
-    /// The canonical entry this projects, when the server published one.
     #[must_use]
     pub fn server(&self) -> Option<&PublicHistoryEntry> {
         match self {
@@ -146,7 +120,6 @@ impl EntrySource {
         }
     }
 
-    /// The callback whose lifetime a locally written notice tracks.
     #[must_use]
     pub fn tracked_callback(&self) -> Option<&str> {
         match self {
@@ -218,7 +191,6 @@ pub enum ApplyResult {
     ResyncRequired,
 }
 
-/// Reference `DEFAULT_NOTICE_TIMEOUT`.
 pub const INLINE_NOTICE_MS: u64 = 4_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,14 +201,10 @@ pub struct InlineNotice {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueSelection {
-    /// The selected prompt's queue id.
     pub selected: String,
-    /// Its place counted from the newest, kept when a promotion takes it.
     pub position: usize,
-    /// What the composer held before the queue took it, restored on exit.
     pub original: String,
     pub editing: bool,
-    /// The edited prompt started before the edit was saved.
     pub consumed: bool,
 }
 
@@ -247,9 +215,6 @@ pub struct TuiState {
     pub entries: Vec<TranscriptEntry>,
     pub cursor_before: Option<String>,
     pub cursor_after: Option<String>,
-    /// Reference `SessionWindowing`: a resumed transcript shows its latest
-    /// entries, and this names the oldest one shown. Everything before it is
-    /// revealed a batch at a time by "Load more messages".
     pub history_first_visible: Option<String>,
     pub waiting: bool,
     pub ready: bool,
@@ -264,73 +229,36 @@ pub struct TuiState {
     pub quit_confirmation: QuitConfirmation,
     pub rewind_confirmation: QuitConfirmation,
     pub tools_collapsed: bool,
-    /// Whether each tool section, tool group and reasoning block is folded,
-    /// by the key the renderer gives it when it first paints.
     pub folds: BTreeMap<String, bool>,
-    /// Advances every tenth of a second, which is the interval reference
-    /// `SpinnerMixin` animates a running indicator at.
     pub animation_frame: u64,
-    /// Reference `LoadingWidget`, rebuilt for every turn.
     pub loading: super::loading::LoadingAnimation,
-    /// Reference `PetitChat`, the banner's cat.
     pub banner_cat: super::loading::PetitChat,
-    /// What the last update appended to each running effect's output, which
-    /// reference `set_stream_message` shows under the call.
     pub effect_streams: BTreeMap<String, String>,
-    /// When a key last reached the composer, which reference
-    /// `time_since_last_keystroke` reads.
     pub last_keystroke_ms: u64,
-    /// Reference `_wait_for_typing_pause`: a callback that arrived while the
-    /// operator was typing waits, and the composer keeps the keyboard.
     pub typing_hold: bool,
-    /// The callback the typing pause last released, so it is held only once.
     pub revealed_callback: Option<String>,
-    /// Reference `InlineNotice`: a muted line at the right end of the loading
-    /// row that hides itself once its timeout passes.
     pub inline_notice: Option<InlineNotice>,
-    /// Reference `ChatInputBody` queue mode: the queued prompt Up selected, and
-    /// whether the composer is editing it.
     pub queue_selection: Option<QueueSelection>,
     pub show_reasoning: bool,
-    /// Reference `autocopy_to_clipboard`: copy on pointer release.
     pub autocopy_to_clipboard: bool,
-    /// Reference `ask_confirmation_on_exit`: `Ctrl+D` needs a second press.
     pub ask_confirmation_on_exit: bool,
     pub callback: Option<CallbackPresentation>,
     pub callback_scroll_offset: isize,
     pub plan_review: Option<PlanReviewState>,
-    /// Live turn progress, refreshed on every loop tick while work is active.
     pub activity: Option<Activity>,
-    /// Failures already surfaced, so a retried turn cannot repeat itself.
     pub errors: ErrorLog,
-    /// Live log paging, present only while the debug console is open.
     pub debug_console: Option<DebugConsole>,
-    /// What the last frame painted, and what the operator selected in it.
     pub transcript_view: TranscriptView,
-    /// Focus-aware attention effects, owned locally like the reference adapter.
     pub notifier: AttentionNotifier,
-    /// Terminal writes the notifier decided and the next frame performs.
     pub pending_attention: Vec<AttentionEffect>,
-    /// Narration lifecycle, owned locally so a resync cannot revive a summary.
     pub narrator: NarratorManager,
-    /// Reference `_is_file_watcher_enabled`: the gate the completion index
-    /// reads on every query, refreshed with the rest of the preferences.
     pub file_watcher_for_autocomplete: bool,
-    /// Reference `_retry_presentation`: a turn failed in a way `/retry` can
-    /// continue, and no prompt has been sent since.
     pub retry_offered: bool,
-    /// The settings field whose value the composer is holding.
     pub value_edit: Option<super::interaction::ValueEdit>,
-    /// The `/log-level` picker's draft, while it is open.
     pub(in crate::tui) log_level_picker: Option<super::command_handlers::log_level::Picker>,
-    /// Reference `TodoTracker`, which only a Unified Harness session keeps.
     pub(in crate::tui) todos: Option<super::todos::TodoTracker>,
-    /// Where the last frame painted the pinned todo line, which a click opens.
     pub(in crate::tui) todo_row: Option<ratatui::layout::Rect>,
-    /// Reference `SubagentList` and the child transcripts it opens.
     pub(in crate::tui) subagents: super::subagents::Subagents,
-    /// Where the last frame painted the subagent list's rows, and which row
-    /// the first of them is.
     pub(in crate::tui) subagent_rows: Option<(ratatui::layout::Rect, usize)>,
     turn_started_ms: Option<u64>,
     scroll_line_limit: usize,
@@ -362,8 +290,6 @@ impl TuiState {
             prompt_queue: PromptQueue::default(),
             quit_confirmation: QuitConfirmation::default(),
             rewind_confirmation: QuitConfirmation::default(),
-            // The reference folds collapsible tool results into their header
-            // until the operator expands them.
             tools_collapsed: true,
             folds: BTreeMap::new(),
             animation_frame: 0,
@@ -480,12 +406,6 @@ impl TuiState {
                 if entry.revision <= current.revision {
                     return Err(StateError::StaleRevision(entry.id));
                 }
-                // Streaming content only ever grows, but a settling effect
-                // replaces its accumulated stream with the authoritative
-                // terminal projection, so that rewrite must not be rejected.
-                // A running effect's output is patched with `replace` when it
-                // is not a prefix of the next (reference `make_json_patch`),
-                // so only messages and reasoning are held to growing.
                 if !entry.status.is_terminal()
                     && entry.kind != TranscriptKind::Effect
                     && !entry.text.starts_with(&current.text)
@@ -512,13 +432,10 @@ impl TuiState {
         }
     }
 
-    /// Queues one attention write for the next frame.
     pub fn attend(&mut self, effect: AttentionEffect) {
         self.pending_attention.push(effect);
     }
 
-    /// Reference `_on_session_title_changed`: the session title becomes the
-    /// tab's default title.
     pub fn retitle(&mut self, title: &str) {
         if let Some(effect) = self.notifier.set_default_title(title) {
             self.attend(effect);
@@ -529,8 +446,6 @@ impl TuiState {
         self.viewport = (width.max(1), height.max(1));
     }
 
-    /// Refreshes the live turn progress. Idle work clears it immediately, so a
-    /// stale indicator can never outlive the turn it described.
     pub fn sync_activity(&mut self, now_ms: u64) {
         self.quit_confirmation.expire(now_ms);
         if !self.waiting {
@@ -539,10 +454,7 @@ impl TuiState {
             return;
         }
         if self.turn_started_ms.is_none() {
-            // Failure muting is scoped to one turn: the same failure repeated
-            // by a later turn is new information and must be shown again.
             self.errors.clear();
-            // Reference `_ensure_loading_widget` mounts a fresh widget per turn.
             self.loading = super::loading::LoadingAnimation::default();
         }
         let started = *self.turn_started_ms.get_or_insert(now_ms);
@@ -582,8 +494,6 @@ impl TuiState {
         self.has_older_history() && self.scroll_offset >= self.scroll_line_limit
     }
 
-    /// Reference `create_resume_plan`: a resumed transcript shows its latest
-    /// `HISTORY_RESUME_TAIL_MESSAGES` entries and holds the rest back.
     pub fn window_history_tail(&mut self) {
         self.history_first_visible = self
             .entries
@@ -594,7 +504,6 @@ impl TuiState {
             .map(|entry| entry.id.clone());
     }
 
-    /// How many leading entries the window holds back.
     #[must_use]
     pub fn hidden_history(&self) -> usize {
         self.history_first_visible
@@ -604,15 +513,11 @@ impl TuiState {
             .unwrap_or_default()
     }
 
-    /// Reference `_has_older_history`: entries held back here, or a page the
-    /// server has not sent yet.
     #[must_use]
     pub fn has_older_history(&self) -> bool {
         self.hidden_history() > 0 || self.cursor_before.is_some()
     }
 
-    /// Reference `_history_backfill_remaining`: the count shown on the button,
-    /// known only once no page is left on the server.
     #[must_use]
     pub fn older_history_remaining(&self) -> Option<usize> {
         if self.cursor_before.is_some() {
@@ -621,9 +526,6 @@ impl TuiState {
         Some(self.hidden_history()).filter(|remaining| *remaining > 0)
     }
 
-    /// Reference `SessionWindowing.next_load_more_batch`: reveals the
-    /// `LOAD_MORE_BATCH_SIZE` entries above the oldest one shown. Answers
-    /// whether anything held back here was revealed.
     pub fn reveal_older_history(&mut self) -> bool {
         let hidden = self.hidden_history();
         if hidden == 0 {
@@ -660,27 +562,16 @@ impl TuiState {
         }
         self.entries = combined;
         self.cursor_before = cursor_before;
-        // A page fetched from the server is shown whole, as the reference
-        // mounts the batch it just loaded.
         self.history_first_visible = None;
         self.reindex();
         Ok(())
     }
 
-    /// A canonical resync: the snapshot replaces the server's entries, and
-    /// every entry this client wrote keeps the place it was anchored at.
-    /// Everything else is the operator's and survives, except what the
-    /// replaced revisions derived: the stream deltas, and the scroll position,
-    /// which returns to the newest entry. Nothing changes when the snapshot is
-    /// rejected.
     pub fn resync(&mut self, mut snapshot: TuiSnapshot) -> Result<(), StateError> {
-        // The window survives a resync while the entry it starts at does.
         let first_visible = self
             .history_first_visible
             .clone()
             .filter(|id| snapshot.entries.iter().any(|entry| &entry.id == id));
-        // A local copy of an entry the session published, a manual command's,
-        // gives way to the canonical one the snapshot now holds.
         let retained = self
             .local_entries
             .iter()
@@ -696,7 +587,6 @@ impl TuiState {
             })
             .cloned()
             .collect::<Vec<_>>();
-        // Entries written before any server entry keep their place at the top.
         let mut leading = 0;
         for position in &retained {
             let Some(entry) = self
@@ -727,7 +617,6 @@ impl TuiState {
         Ok(())
     }
 
-    /// The entry `id` names, when the transcript holds one.
     #[must_use]
     pub fn entry(&self, id: &str) -> Option<&TranscriptEntry> {
         self.entry_indexes
@@ -746,8 +635,6 @@ impl TuiState {
         self.diagnostics.push_back(message.into());
     }
 
-    /// Reference `InlineNotice.show`: replaces the notice, which hides itself
-    /// after `timeout_ms` or stays until hidden when there is none.
     pub fn show_inline_notice(
         &mut self,
         text: impl Into<String>,
@@ -797,7 +684,6 @@ impl TuiState {
         self.local_sequence = self.local_sequence.saturating_add(1);
         entry.id = format!("local-{}", self.local_sequence);
         let id = entry.id.clone();
-        // A running effect first drawn here appended all it streamed so far.
         if let Some(output) =
             super::transcript::running_output(&entry).filter(|output| !output.is_empty())
         {
@@ -813,8 +699,6 @@ impl TuiState {
         id
     }
 
-    /// Takes a local entry back out of the transcript. A later local entry
-    /// anchored after it is anchored where it was, so a resync still places it.
     pub fn remove_local(&mut self, entry_id: &str) {
         let Some(index) = self.entry_indexes.remove(entry_id) else {
             return;
@@ -859,8 +743,6 @@ impl TuiState {
         Ok(())
     }
 
-    /// Swaps a local entry for a newer projection of the same thing, keeping
-    /// its identifier and position. A settled entry stays as it settled.
     pub fn replace_local(
         &mut self,
         entry_id: &str,
@@ -880,8 +762,6 @@ impl TuiState {
         Ok(())
     }
 
-    /// Reference `set_stream_message`: a running effect keeps what its next
-    /// revision appended to its output, and a settled one drops it.
     fn track_stream(&mut self, index: usize, next: &TranscriptEntry) {
         if next.status.is_terminal() {
             self.effect_streams.remove(&next.id);
@@ -944,8 +824,6 @@ pub enum StateError {
     NonMonotonicStream(String),
 }
 
-/// The title a `session_title_updated` notice announces, which is what the
-/// reference event handler forwards to the tab title.
 fn session_title_update(entry: &TranscriptEntry) -> Option<&str> {
     match entry.source.server()? {
         PublicHistoryEntry::Notice {

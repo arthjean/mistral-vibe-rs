@@ -1,13 +1,3 @@
-//! The first-run onboarding flow: the reference's screen graph in place of a
-//! chat-transcript questionnaire.
-//!
-//! Reference `vibe/setup/onboarding/`. The flow is reached exactly the two
-//! ways the reference reaches it, `--setup` and an interactive launch with no
-//! resolvable credential, and terminates with one of five values whose exit
-//! paths [`exit_plan`] maps: a cancellation leaves nothing behind and exits
-//! cleanly, an unusable key variable exits with a failure, and every other
-//! path persists the chosen theme once, after the screens have closed.
-
 pub mod context;
 mod driver;
 pub mod model;
@@ -28,33 +18,19 @@ use super::setup::PersistedCredentialStore;
 use super::startup;
 use crate::{Arguments, CliError, CliTelemetryObserver};
 
-/// How the caller leaves the flow. Reference `run_onboarding` callers:
-/// `--setup` exits after any conclusion, and the interactive launch continues
-/// into the session only when the flow did not exit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OnboardingConclusion {
-    /// The process ends with this code, as a cancellation and an unusable key
-    /// variable do in the reference.
     Exit(u8),
-    /// The flow finished; the session may start.
     Continue,
 }
 
-/// What one terminating value does on the way out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExitPlan {
-    /// `Some` ends the process; `None` lets the caller continue.
     pub exit_code: Option<u8>,
-    /// The operator-facing conclusion, printed after the terminal restores.
     pub message: String,
-    /// Whether the chosen theme is written to the configuration, which every
-    /// path but a cancellation and an unusable key variable does.
     pub persist_theme: bool,
 }
 
-/// Reference `run_onboarding`'s match over the five terminating values. The
-/// sentences are this port's own; `NOTICE` keeps them permanently unequal to
-/// the reference's.
 #[must_use]
 pub fn exit_plan(outcome: &OnboardingOutcome, global_env_file: &Path) -> ExitPlan {
     match outcome {
@@ -99,14 +75,9 @@ pub fn exit_plan(outcome: &OnboardingOutcome, global_env_file: &Path) -> ExitPla
     }
 }
 
-/// The production ports: the shared credential store for the key, the
-/// configuration service for the provider entry and base URLs, and the
-/// console's `/whoami` for the tenant's hosts.
 struct ProductionPorts<'a> {
     store: &'a PersistedCredentialStore,
     workspace: &'a WorkspaceService,
-    /// Where the onboarding event goes. Absent when the transport could not be
-    /// built, which leaves onboarding working and silent.
     telemetry: Option<Arc<CliTelemetryObserver>>,
 }
 
@@ -122,9 +93,6 @@ impl OnboardingPorts for ProductionPorts<'_> {
         let report = self
             .store
             .persist_report(env_key, backend_is_mistral, api_key, custom_domain);
-        // Reference `send_onboarding_api_key_added`, raised for a Mistral
-        // provider on every completed save. No session exists yet, so the
-        // census reports none.
         if let Some(telemetry) = self.telemetry.as_ref() {
             for event in &report.telemetry {
                 let _ = telemetry.enqueue(
@@ -155,9 +123,6 @@ impl OnboardingPorts for ProductionPorts<'_> {
         let Some(gateway) = HttpWhoAmIGateway::production() else {
             return (provider, vibe_base_url.to_owned());
         };
-        // The screens wait on the lookup, as the reference's awaited
-        // `persist_credentials` holds its screen; the multi-threaded runtime
-        // keeps the other tasks running meanwhile.
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(resolve_tenant_domains(
                 &gateway,
@@ -170,10 +135,6 @@ impl OnboardingPorts for ProductionPorts<'_> {
     }
 }
 
-/// Runs the onboarding flow end to end: loads the context from the effective
-/// configuration, drives the screens, then takes the exit path the
-/// terminating value maps to, persisting the theme once on the paths that
-/// keep it.
 pub async fn run_onboarding(
     arguments: &Arguments,
     working_directory: &Path,
@@ -205,13 +166,6 @@ pub async fn run_onboarding(
     })
 }
 
-/// The context the screens run on, read from the workspace's configuration.
-///
-/// Reference `OnboardingContext.load` falls back to the shipped defaults
-/// rather than failing when the configuration cannot be read. The effective
-/// table is read unredacted: the public view redacts `api_key_env_var`, and
-/// the key would be persisted under `[redacted]` instead of the variable
-/// startup resolves.
 fn onboarding_context(workspace: &WorkspaceService) -> OnboardingContext {
     let config = workspace
         .layered_config()
@@ -225,9 +179,6 @@ fn global_env_file(vibe_home: &Path) -> PathBuf {
     vibe_core::config::global_env_file(vibe_home)
 }
 
-/// Writes the chosen theme once, after the screens have closed. Reference
-/// `run_onboarding` sets `/theme` through the orchestrator with the
-/// onboarding reason; a write that fails is reported, not fatal.
 fn persist_theme(workspace: &WorkspaceService, theme: &str) {
     let params = std::collections::BTreeMap::from([(
         "writes".to_owned(),
