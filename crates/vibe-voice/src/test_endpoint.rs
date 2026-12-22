@@ -1,6 +1,3 @@
-//! A scripted realtime transcription endpoint for tests: it accepts one
-//! websocket, plays a script against it, and records what the client sent.
-
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -11,21 +8,14 @@ use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
-/// One step of the endpoint's side of the conversation.
 #[derive(Clone, Debug)]
 pub(crate) enum EndpointStep {
-    /// Sends a JSON frame.
     Send(Value),
-    /// Reads client frames until one of this type arrives.
     ReadUntil(&'static str),
-    /// Closes the connection, recording what the client sent before it saw
-    /// the close.
     Close,
-    /// Reads client frames until the client closes.
     AwaitClose,
 }
 
-/// What the client sent.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EndpointRecord {
     pub(crate) path: String,

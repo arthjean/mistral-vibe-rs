@@ -1,28 +1,3 @@
-//! Differential oracle for what an audio session is resolved from.
-//!
-//! `scripts/parity/voice.py` drives the reference's own schema, projection and
-//! per-direction client over configuration documents the script authors, and
-//! records the resolved model, the resolved provider, the failure cause and the
-//! request each direction would put on the wire. This module replays that
-//! corpus against this build: every document is written to a scratch
-//! configuration, loaded through the layered store this port serves
-//! `config/read` from, and each answer is compared field by field.
-//!
-//! Failures are compared by cause, never by message. The corpus records the
-//! stage the reference failed at and the class of the exception it raised, and
-//! [`cause`] maps that pair onto a vocabulary this port answers in too, because
-//! `NOTICE` forbids committing the reference's own message text and a Rust
-//! error would not carry it anyway.
-//!
-//! The wire families are measured at the seam each side actually builds a
-//! request from: the corpus holds the URL the reference hands its websocket
-//! opener and the request it hands its HTTP sender, and this port answers with
-//! [`super::settings::TranscriptionSettings`],
-//! [`super::transcribe::RealtimeEndpoint`] and
-//! [`super::transcribe::session_update`], resolved per document, which is what
-//! a running session opens and sends. Where this build still answers something
-//! else, the ledger below names it rather than the replay passing quietly.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -50,22 +25,12 @@ use super::transcribe::{RealtimeEndpoint, session_update};
 mod behavior;
 
 const CORPUS_RELATIVE: &str = "crates/vibe-voice/tests/voice/corpus.json";
-/// The replay's line of the "Measured figures" table.
 const HEADING: &str = "voice parity:";
 const CAPTURE_SCRIPT: &str = "scripts/parity/voice.py";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 4;
-/// The comparison floor this replay commits to, so a regeneration that
-/// captured almost nothing fails instead of reporting a clean but empty run.
 const MINIMUM_SCENARIOS: usize = 200;
-/// The file the layered store reads a user document from.
 const CONFIG_FILE: &str = "config.toml";
 
-/// Every family the corpus declares and this replay reads. A family the
-/// capture adds without a reader here fails the replay by name rather than
-/// passing unread, and so does a family this replay expects and the corpus
-/// dropped.
 const FAMILIES: [&str; 12] = [
     "constants",
     "transcriptionResolution",
@@ -81,22 +46,8 @@ const FAMILIES: [&str; 12] = [
     "acpBridge",
 ];
 
-/// Keys the corpus carries that are not families: the pin, the layout, the
-/// prose-free note and the documents every family is measured over.
 const METADATA: [&str; 4] = ["schemaVersion", "reference", "note", "documents"];
 
-/// Cases where this build answers something other than the reference, each with
-/// the reason. A case that conforms while listed here fails the replay as a
-/// stale entry, and a case that diverges without an entry fails naming the
-/// family, the field, the case and the two values.
-///
-/// A key is `family/field/case`, and a trailing `*` covers every key that
-/// starts with the prefix, which is how a divergence that reproduces across
-/// every document is recorded once.
-///
-/// Every entry here is now an accepted divergence: EP-061, EP-062 and EP-063
-/// removed the pending rows their stories closed, and the staleness check is
-/// what forces a row out once its behavior conforms.
 const DIVERGENCES: &[(&str, &str)] = &[
     (
         "constants/providerApiKeyEnvVarDefault/*",
@@ -146,9 +97,6 @@ const DIVERGENCES: &[(&str, &str)] = &[
     ),
 ];
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[
     Note {
         scenarios: &["transcribe-provider-without-credential"],
@@ -171,8 +119,6 @@ const DEBT_NOTES: &[Note] = &[
     },
 ];
 
-/// The scenario and pointer the measured debt reads a divergence keyed
-/// `family/field/case` as: the case, and `/family/field`.
 fn gap_address(key: &str) -> Option<(&str, String)> {
     let mut parts = key.splitn(3, '/');
     let (Some(family), Some(field), Some(case)) = (parts.next(), parts.next(), parts.next()) else {
@@ -180,10 +126,6 @@ fn gap_address(key: &str) -> Option<(&str, String)> {
     };
     Some((case, format!("/{family}/{field}")))
 }
-
-// --------------------------------------------------------------------------
-// The corpus
-// --------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -243,9 +185,6 @@ struct SurfaceConstants {
     provider_name: String,
     api_base: String,
     api_key_env_var: String,
-    /// The per-entry defaults the reference fills a partial entry from. This
-    /// port materializes them inside its shipped entry instead, which is what
-    /// the comparison reads.
     model_field_defaults: Table,
     provider_field_defaults: Table,
 }
@@ -262,8 +201,6 @@ struct Vocabularies {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Playback {
-    /// The output device buffer, in milliseconds, the reference opens playback
-    /// with since it moved onto miniaudio.
     buffer_ms: u32,
     sample_width: u32,
 }
@@ -280,9 +217,6 @@ struct TranscriptionCase {
     #[serde(default)]
     provider: Option<AudioProvider>,
     validation_warnings: usize,
-    /// What projecting the whole `ConfigView` answered: `resolved`, the class
-    /// of the exception it raised, or `unbuilt` when the document never became
-    /// a configuration at all.
     config_view: String,
 }
 
@@ -304,11 +238,7 @@ struct SpeechCase {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Failure {
-    /// Where the reference gave up: building the configuration, resolving the
-    /// active alias, or resolving that entry's provider.
     stage: String,
-    /// The class it raised. Mapped to a cause rather than compared directly,
-    /// because a Rust error carries neither the class nor the message.
     r#type: String,
 }
 
@@ -348,9 +278,6 @@ struct FrameCase {
     speech: Option<SpeechFrame>,
 }
 
-/// A frame the reference opened carries its endpoint and headers; one it
-/// refused before the wire, because the credential resolved to nothing,
-/// carries a [`Refusal`] in their place.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TranscriptionFrame {
@@ -396,15 +323,12 @@ struct SpeechFrame {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Credential {
     env_var: String,
-    /// `environment` when the variable the provider names carried the
-    /// credential, `unset` when the provider names none. Never a value.
     #[expect(
         dead_code,
         reason = "the origin documents that the corpus holds no secret; the variable is what \
                   this port is compared on"
     )]
     source: String,
-    /// Why the provider resolved no credential, for an `unset` origin.
     #[serde(default)]
     #[expect(
         dead_code,
@@ -414,8 +338,6 @@ struct Credential {
     reason: Option<String>,
 }
 
-/// What stopped a frame before the wire: the class of the error event the
-/// realtime stream ended on, or of the exception the speech call raised.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Refusal {
@@ -451,24 +373,12 @@ fn corpus() -> Corpus {
     corpus
 }
 
-// --------------------------------------------------------------------------
-// The ledger
-// --------------------------------------------------------------------------
-
-/// Whether a ledger entry covers a divergence key: an exact match, or a
-/// `prefix*` entry the key starts with.
 fn covers(entry: &str, key: &str) -> bool {
     entry
         .strip_suffix('*')
         .map_or(entry == key, |prefix| key.starts_with(prefix))
 }
 
-/// Records one comparison, so a family reports a count and a divergence names
-/// itself instead of stopping at the first one.
-///
-/// A key is `family/field/case` rather than `family/case/field`, because a
-/// divergence in this corpus reproduces across documents for one field, and
-/// that ordering is what lets one ledger entry cover it.
 #[derive(Default)]
 struct Report {
     conformant: usize,
@@ -498,9 +408,6 @@ impl Report {
     }
 }
 
-/// What the ledger has to say about one family's report: the divergences it
-/// does not name, and the entries whose divergence no longer reproduces. A
-/// `prefix*` entry is stale once no observed divergence starts with its prefix.
 fn audit(
     report: &Report,
     family: &str,
@@ -528,9 +435,6 @@ fn audit(
     (unrecorded, stale)
 }
 
-/// Fails on any divergence the ledger does not name, and on any ledger entry
-/// whose divergence no longer reproduces, then reports the family's count; a
-/// divergence the ledger does not name falls to the measured `debt`.
 fn settle(debt: &mut Debt, report: &Report, family: &str) -> usize {
     let (unrecorded, stale) = audit(report, family, DIVERGENCES, debt);
     assert!(
@@ -550,11 +454,6 @@ fn settle(debt: &mut Debt, report: &Report, family: &str) -> usize {
     report.total
 }
 
-// --------------------------------------------------------------------------
-// This build's answers
-// --------------------------------------------------------------------------
-
-/// One configuration document, loaded the way the app-server loads a user's.
 struct Loaded {
     _enclosure: tempfile::TempDir,
     snapshot: Option<ConfigSnapshot>,
@@ -588,12 +487,6 @@ impl Loaded {
     }
 }
 
-/// The cause vocabulary both sides answer in.
-///
-/// The reference names a stage and an exception class; this port either fails
-/// the load or repairs the document and falls back. Mapping both onto the same
-/// three words is what makes the comparison one of causes rather than one of
-/// message text, which `NOTICE` forbids committing in the first place.
 fn cause(failure: Option<&Failure>) -> &'static str {
     match failure.map(|failure| failure.stage.as_str()) {
         None => "resolved",
@@ -604,9 +497,6 @@ fn cause(failure: Option<&Failure>) -> &'static str {
     }
 }
 
-/// The same vocabulary, read off this build. A load that fails rejected the
-/// document; anything else resolved, because the view falls back rather than
-/// refusing.
 fn port_cause(loaded: &Loaded) -> &'static str {
     if loaded.snapshot.is_none() {
         "documentRejected"
@@ -615,11 +505,6 @@ fn port_cause(loaded: &Loaded) -> &'static str {
     }
 }
 
-/// The output containers this build publishes for a `[[tts_models]]` entry.
-///
-/// The reference declares them as a literal on `TTSModelConfig.response_format`;
-/// this port declares the same closed set on the field schema `config/fields/read`
-/// serves, which is what a settings surface builds its choice list from.
 fn published_speech_output_formats() -> Option<Vec<String>> {
     let schema = vibe_core::config::registry::FIELDS
         .iter()
@@ -645,9 +530,6 @@ fn integer_at(view: &Value, pointer: &str) -> i64 {
     view.pointer(pointer).and_then(Value::as_i64).unwrap_or(0)
 }
 
-/// The URL a session would open and the frame it would send, built the way a
-/// running client builds them: from the transcription surface of the view the
-/// document publishes.
 struct PortTranscriptionFrame {
     endpoint: String,
     server_url: String,
@@ -656,20 +538,13 @@ struct PortTranscriptionFrame {
     sample_rate: i64,
     target_streaming_delay_ms: i64,
     credential_env_var: String,
-    /// Whether this port's voice manager refuses the recording before it
-    /// opens anything.
     refused: bool,
 }
 
-/// What every variable a capture document names resolves to during the
-/// capture: the oracle sets each one to a sentinel, so a named variable always
-/// carries a credential.
 fn capture_credentials() -> CredentialLookup {
     Arc::new(|_: &str| Some("parity-sentinel-credential".to_owned()))
 }
 
-/// The frame a session opened against `view` would carry, or nothing where the
-/// configuration resolves to no session at all.
 fn port_transcription_frame(view: &Value) -> Option<PortTranscriptionFrame> {
     let settings = TranscriptionSettings::from_config_view(view).ok()?;
     let config = RealtimeEndpoint::resolve(&settings).ok()?;
@@ -697,8 +572,6 @@ fn port_transcription_frame(view: &Value) -> Option<PortTranscriptionFrame> {
     })
 }
 
-/// The request a spoken summary would post, built the way the transport builds
-/// one: from the speech surface of the view the document publishes.
 struct PortSpeechFrame {
     method: &'static str,
     endpoint: String,
@@ -707,17 +580,12 @@ struct PortSpeechFrame {
     voice: String,
     response_format: String,
     credential_env_var: String,
-    /// Whether this port refuses the call before it builds a request. Its
-    /// speech manager has no such path: it sends whatever the provider's
-    /// variable resolves to (`resolve_credential` in `crate::speech`).
     refused: bool,
     body: Value,
 }
 
 fn port_speech_frame(view: &Value, input: &str) -> Option<PortSpeechFrame> {
     let settings = SpeechSettings::from_config_view(view).ok()?;
-    // The reference captures the frame from a client built without a
-    // metadata getter, whose mapping is the empty one.
     let request = SpeechRequest::resolve(&settings, input, &Vec::new()).ok()?;
     Some(PortSpeechFrame {
         method: "POST",
@@ -732,8 +600,6 @@ fn port_speech_frame(view: &Value, input: &str) -> Option<PortSpeechFrame> {
     })
 }
 
-/// One value of a captured body, as a string so a scalar of either side is
-/// compared by what it says rather than by which JSON type carried it.
 fn body_scalar(value: Option<&toml::Value>) -> String {
     match value {
         Some(toml::Value::String(text)) => text.clone(),
@@ -749,10 +615,6 @@ fn port_body_scalar(body: &Value, key: &str) -> String {
         None => String::new(),
     }
 }
-
-// --------------------------------------------------------------------------
-// The families
-// --------------------------------------------------------------------------
 
 fn defaults_view() -> Value {
     Loaded::from_document("")
@@ -812,9 +674,6 @@ fn run_constants(constants: &Constants, report: &mut Report) {
             &declared.api_key_env_var,
             &string_at(&view, &format!("/{view_key}/provider/apiKeyEnvVar")),
         );
-        // The reference names its shipped provider in the entry itself; this
-        // port publishes the provider it resolved, so the name is compared
-        // through the client the view declares.
         report.check(
             "constants",
             "providerClient",
@@ -839,8 +698,6 @@ fn run_constants(constants: &Constants, report: &mut Report) {
                 .to_owned(),
             &string_at(&view, &format!("/{view_key}/provider/apiBase")),
         );
-        // The reference defaults this field to the empty string and fills it
-        // per shipped provider; this port has no per-field rule to answer with.
         report.check(
             "constants",
             "providerApiKeyEnvVarDefault",
@@ -916,9 +773,6 @@ fn run_constants(constants: &Constants, report: &mut Report) {
         &string_at(&view, "/speech/model/responseFormat"),
     );
 
-    // The vocabularies. Where this build serves one member of a closed set, the
-    // member is what it answers with; where it serves none, it answers nothing
-    // and the ledger names the story that changes that.
     report.check(
         "constants",
         "audioClient",
@@ -926,10 +780,6 @@ fn run_constants(constants: &Constants, report: &mut Report) {
         &constants.vocabularies.audio_client,
         &vec![string_at(&view, "/transcription/provider/client")],
     );
-    // What a session opened on the shipped defaults would carry. The three
-    // values below used to be constants in the transport; they are read off the
-    // resolved session now, so the assertion is that the shipped configuration
-    // resolves what the reference ships rather than that a literal matches one.
     let port_frame =
         port_transcription_frame(&view).expect("the shipped defaults resolve a voice session");
     report.check(
@@ -939,9 +789,6 @@ fn run_constants(constants: &Constants, report: &mut Report) {
         &constants.vocabularies.transcription_encoding,
         &vec![port_frame.encoding.clone()],
     );
-    // US-214 published the vocabulary: the settings surface offers the speech
-    // model, and the `tts_models` schema declares the containers a chosen entry
-    // may name, which is what the reference's own literal declares.
     report.check(
         "constants",
         "speechOutputFormats",
@@ -1197,18 +1044,12 @@ fn run_speech_resolution(corpus: &Corpus, report: &mut Report) {
 fn run_wire_frames(corpus: &Corpus, report: &mut Report) {
     let index = documents(corpus);
     for case in &corpus.wire_frames {
-        // A document this port cannot load leaves no session to open, so there
-        // is no frame of its own to compare against the reference's.
         let Some(view) = Loaded::from_document(document(&index, &case.case)).view() else {
             continue;
         };
         let port = port_transcription_frame(&view)
             .unwrap_or_else(|| panic!("`{}` resolves a voice session", case.case));
         if let Some(frame) = case.transcription.as_ref() {
-            // From the v3 pin the reference refuses a stream whose credential
-            // resolves to nothing before it opens anything. This port refuses
-            // a recording on the rule its voice manager applies, over the
-            // variables the capture set.
             report.check(
                 "wireFrames",
                 "transcription.refused",
@@ -1253,8 +1094,6 @@ fn run_wire_frames(corpus: &Corpus, report: &mut Report) {
                 &frame.target_streaming_delay_ms,
                 &port.target_streaming_delay_ms,
             );
-            // The credential a session presents is the one the provider names,
-            // so the variable the session resolved under is what answers here.
             report.check(
                 "wireFrames",
                 "transcription.credentialEnvVar",
@@ -1262,9 +1101,6 @@ fn run_wire_frames(corpus: &Corpus, report: &mut Report) {
                 &frame.credential.env_var,
                 &port.credential_env_var,
             );
-            // The server the reference's client holds is the `api_base` of the
-            // provider it resolved, and so is the one this session is opened
-            // against.
             report.check(
                 "wireFrames",
                 "transcription.serverUrl",
@@ -1290,11 +1126,6 @@ fn run_wire_frames(corpus: &Corpus, report: &mut Report) {
         let Some(frame) = case.speech.as_ref() else {
             continue;
         };
-        // The reference's request is posted for a text the capture authored, so
-        // this port builds its own request for the same text and the two bodies
-        // are compared field for field.
-        // A refused request has no body, and the text it would have carried
-        // is then not compared, so any text builds this port's request.
         let input = body_scalar(frame.body.as_ref().and_then(|body| body.get("input")));
         let port = port_speech_frame(&view, &input)
             .unwrap_or_else(|| panic!("`{}` resolves a speech request", case.case));
@@ -1304,8 +1135,6 @@ fn run_wire_frames(corpus: &Corpus, report: &mut Report) {
             "`{}` records a request exactly when the call reached its sender",
             case.case
         );
-        // From the v3 pin the reference refuses a speech call whose credential
-        // resolves to nothing before it builds a request.
         report.check(
             "wireFrames",
             "speech.refused",
@@ -1369,7 +1198,6 @@ fn run_wire_frames(corpus: &Corpus, report: &mut Report) {
         let Some(body) = frame.body.as_ref() else {
             continue;
         };
-        // The body itself, which is what a summary is actually spoken through.
         for key in ["model", "input", "voice_id", "response_format", "stream"] {
             report.check(
                 "wireFrames",
@@ -1379,8 +1207,6 @@ fn run_wire_frames(corpus: &Corpus, report: &mut Report) {
                 &port_body_scalar(&port.body, key),
             );
         }
-        // The reference's client attaches its telemetry metadata to the same
-        // body; this port sends none, which the ledger records.
         report.check(
             "wireFrames",
             "speech.body.metadata",
@@ -1391,13 +1217,6 @@ fn run_wire_frames(corpus: &Corpus, report: &mut Report) {
     }
 }
 
-// --------------------------------------------------------------------------
-// The replay
-// --------------------------------------------------------------------------
-
-/// The corpus declares exactly the families this replay reads. A family the
-/// capture adds without a reader here fails by name rather than passing unread,
-/// which is the way a corpus silently outgrows its runner.
 #[test]
 fn every_declared_family_has_a_reader() {
     let path = repo_root().join(CORPUS_RELATIVE);
@@ -1419,9 +1238,6 @@ fn every_declared_family_has_a_reader() {
     );
 }
 
-/// The corpus is a corpus of documents, and every scenario names one of them.
-/// A capture that recorded a case with no document would compare this build
-/// against nothing.
 #[test]
 fn every_scenario_names_a_declared_document() {
     let corpus = corpus();
@@ -1443,8 +1259,6 @@ fn every_scenario_names_a_declared_document() {
     }
 }
 
-/// A failure is compared by cause, so the corpus has to carry causes the
-/// vocabulary knows and at least one of each kind the reference can produce.
 #[test]
 fn every_recorded_failure_maps_to_a_known_cause() {
     let corpus = corpus();
@@ -1517,10 +1331,6 @@ fn every_recorded_failure_maps_to_a_known_cause() {
     );
 }
 
-/// A divergence no ledger entry names is what the replay exists to fail on, and
-/// a ledger entry whose divergence stopped reproducing is a decision that
-/// outlived its cause. Both verdicts are computed by [`audit`], so they are
-/// asserted here rather than only through the corpus.
 #[test]
 fn the_ledger_fails_an_unrecorded_divergence_and_a_stale_entry() {
     let ledger: &[(&str, &str)] = &[
@@ -1616,11 +1426,7 @@ fn the_committed_corpus_replays_against_this_port() {
         "the corpus replays {scenarios} comparisons, below the {MINIMUM_SCENARIOS} floor; \
          regenerate it with {CAPTURE_SCRIPT}"
     );
-    // Every group of the measured debt covers exactly the differences it
-    // measured.
     debt.assert_settled();
-    // Every ledger entry is an `ACCEPTED` divergence `docs/parity.md`
-    // records, one comparison per difference; a gap is one comparison too.
     let gap_differences = debt.covered();
     let accepted = scenarios - conformant - gap_differences;
     vibe_core::parity::figures::assert_figures(
@@ -1638,9 +1444,6 @@ fn the_committed_corpus_replays_against_this_port() {
     );
 }
 
-/// The corpus is only an oracle for as long as it still describes the pinned
-/// reference. This probe recaptures it where the checkout is present and on the
-/// pin, and skips everywhere else naming the pin and the way back.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     let Some(root) = pinned_reference("voice") else {
@@ -1677,7 +1480,6 @@ fn the_committed_corpus_still_matches_the_pinned_reference() {
     );
 }
 
-/// A debt that covers nothing, for a test of the audit alone.
 fn no_debt() -> Debt {
     Debt::of(CORPUS_RELATIVE, HEADING, BTreeMap::new())
 }

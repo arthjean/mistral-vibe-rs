@@ -1,22 +1,3 @@
-//! The voice input lifecycle.
-//!
-//! Reference `VoiceManager` (`vibe/cli/voice_manager/voice_manager.py`) owns
-//! one recorder and one transcribe client. A start checks that a client
-//! exists and that the credential its provider names resolves, opens the
-//! microphone and moves to recording before anything connects, so the audio
-//! captured while the session opens is queued rather than lost. The
-//! transcription then runs beside the recording: text is relayed as it
-//! arrives, the session's identifier is recorded, and an error ends both. A
-//! stop flushes: the recorder ends its stream and the manager waits up to ten
-//! seconds for the transcription to finish. Once it has, a recording that
-//! produced no text says why: a long enough recording that never carried a
-//! signal points at the microphone, any other one reports that no speech was
-//! detected.
-//!
-//! Listeners are an event channel here. Every event carries the tag the
-//! recording was started under, so a caller that starts another recording can
-//! tell a late event from a current one.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -30,15 +11,11 @@ use crate::settings::{CredentialLookup, credential_missing};
 use crate::tracking::TranscriptionTracking;
 use crate::transcribe::{TranscribeClient, TranscribeEvent};
 
-/// Reference `TRANSCRIPTION_DRAIN_TIMEOUT`.
 pub const TRANSCRIPTION_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// What the manager reports when a transcription produced no text.
 pub const NO_SPEECH_NOTICE: &str = "No speech detected";
-/// What a stop reports when the transcription outlived the drain timeout.
 pub const TIMED_OUT_ERROR: &str = "Transcription timed out";
 
-/// Reference `TranscribeState`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TranscribeState {
     #[default]
@@ -58,8 +35,6 @@ impl TranscribeState {
     }
 }
 
-/// Reference `VoiceManagerListener`'s callbacks, and the telemetry events the
-/// manager logs, in the order they happen.
 #[derive(Clone, Debug, PartialEq)]
 pub enum VoiceEvent {
     State { tag: u64, state: TranscribeState },
@@ -69,20 +44,13 @@ pub enum VoiceEvent {
     Telemetry(TelemetryRecord),
 }
 
-/// What one start reads from the configuration as it stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StartRequest {
-    /// The caller's name for this recording, carried on every event it
-    /// produces.
     pub tag: u64,
-    /// Reference `transcription.model.sample_rate`.
     pub sample_rate: u32,
-    /// Reference `transcription.provider.api_key_env_var`.
     pub api_key_env_var: String,
 }
 
-/// Reference `RecordingStartError`: why a start was refused, which the caller
-/// reports as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordingStartError(pub String);
 
@@ -92,7 +60,6 @@ impl std::fmt::Display for RecordingStartError {
     }
 }
 
-/// A stop or a cancellation that arrived while the microphone was opening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pending {
     Stop,
@@ -103,8 +70,6 @@ enum Pending {
 struct Inner {
     state: TranscribeState,
     tag: u64,
-    /// Which recording the running task belongs to, so a task that outlived
-    /// its recording settles nothing.
     run: u64,
     starting: bool,
     pending: Option<Pending>,
@@ -127,7 +92,6 @@ impl Shared {
         let _ = self.events.send(event);
     }
 
-    /// Reference `_set_state`: listeners hear of a change only.
     fn set_state(&self, inner: &mut Inner, state: TranscribeState) {
         if inner.state == state {
             return;
@@ -139,7 +103,6 @@ impl Shared {
         });
     }
 
-    /// Reference `_run_transcription`'s normal end.
     fn finish(&self, run: u64) {
         let mut inner = lock(&self.inner);
         if inner.run != run {
@@ -165,8 +128,6 @@ impl Shared {
         self.emit(VoiceEvent::Telemetry(inner.tracking.done_event()));
     }
 
-    /// Reference `_run_transcription`'s failure path: the recorder is
-    /// cancelled, the manager returns to idle, and the error is reported.
     fn fail(&self, run: u64, message: String) {
         let mut inner = lock(&self.inner);
         if inner.run != run {
@@ -180,16 +141,12 @@ impl Shared {
     }
 }
 
-/// Reference `VoiceManager`.
 #[derive(Clone)]
 pub struct VoiceManager {
     shared: Arc<Shared>,
 }
 
 impl VoiceManager {
-    /// A manager over `recorder` and `client`; `client` is `None` when the
-    /// configuration resolved no transcription surface, which every start then
-    /// reports. Events are sent on `events`.
     #[must_use]
     pub fn new(
         recorder: Arc<dyn AudioRecorder>,
@@ -206,8 +163,6 @@ impl VoiceManager {
         )
     }
 
-    /// The same manager waiting `drain_timeout` for a stopped transcription,
-    /// so a test can reach the timeout without waiting out the reference's.
     #[must_use]
     pub(crate) fn with_drain_timeout(
         recorder: Arc<dyn AudioRecorder>,
@@ -233,25 +188,16 @@ impl VoiceManager {
         lock(&self.shared.inner).state
     }
 
-    /// Whether a start is opening the microphone.
     #[must_use]
     pub fn is_starting(&self) -> bool {
         lock(&self.shared.inner).starting
     }
 
-    /// Reference `peak`.
     #[must_use]
     pub fn peak(&self) -> f32 {
         self.shared.recorder.peak()
     }
 
-    /// Reference `start_recording`. A manager already recording, or already
-    /// opening the microphone, ignores the start.
-    ///
-    /// # Errors
-    ///
-    /// No transcribe client, a credential its provider names that does not
-    /// resolve, or a recorder that cannot open.
     pub async fn start_recording(&self, request: StartRequest) -> Result<(), RecordingStartError> {
         let client = {
             let mut inner = lock(&self.shared.inner);
@@ -316,9 +262,6 @@ impl VoiceManager {
         Ok(())
     }
 
-    /// Reference `stop_recording`: the stream is flushed, the transcription
-    /// is given [`TRANSCRIPTION_DRAIN_TIMEOUT`] to finish, and the manager
-    /// returns to idle.
     pub async fn stop_recording(&self) {
         let (run, task) = {
             let mut inner = lock(&self.shared.inner);
@@ -332,9 +275,6 @@ impl VoiceManager {
             self.shared.set_state(&mut inner, TranscribeState::Flushing);
             (inner.run, inner.task.take())
         };
-        // The recorder stops and the duration is recorded under one lock, as
-        // the reference does both before its transcription task can run
-        // again: the task's ending reads that duration.
         let shared = Arc::clone(&self.shared);
         let stopped = tokio::task::spawn_blocking(move || {
             let mut inner = lock(&shared.inner);
@@ -378,7 +318,6 @@ impl VoiceManager {
         self.shared.set_state(&mut inner, TranscribeState::Idle);
     }
 
-    /// Reference `cancel_recording`.
     pub fn cancel_recording(&self) {
         let mut inner = lock(&self.shared.inner);
         if inner.starting {
@@ -398,8 +337,6 @@ impl VoiceManager {
         self.shared.emit(VoiceEvent::Telemetry(event));
     }
 
-    /// Reference `close`: a running recording is cancelled and its
-    /// transcription awaited.
     pub async fn close(&self) {
         let task = lock(&self.shared.inner).task.take();
         self.cancel_recording();
@@ -440,8 +377,6 @@ async fn run_transcription(
             () = &mut run, if !finished => finished = true,
         }
     };
-    // The session ends with the error that ended it, before the recorder is
-    // touched.
     drop(run);
     match failure {
         Some(message) => shared.fail(run_id, message),
@@ -461,15 +396,11 @@ fn start_error(error: RecorderError) -> RecordingStartError {
     })
 }
 
-/// Reference `_mic_access_hint`: where the operating system grants microphone
-/// access, on the two platforms that gate it.
 #[must_use]
 pub fn mic_access_hint() -> &'static str {
     mic_access_hint_for(&vibe_core::telemetry::platform_id())
 }
 
-/// The hint [`mic_access_hint`] gives on `platform`, a
-/// [`vibe_core::telemetry::platform_id`] value.
 #[must_use]
 pub fn mic_access_hint_for(platform: &str) -> &'static str {
     match platform {
@@ -479,7 +410,6 @@ pub fn mic_access_hint_for(platform: &str) -> &'static str {
     }
 }
 
-/// Reference `_no_audio_detected_message`.
 #[must_use]
 pub fn no_audio_detected_message() -> String {
     format!(

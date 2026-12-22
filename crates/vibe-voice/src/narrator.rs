@@ -1,24 +1,8 @@
-//! Narrator lifecycle pinned to the reference `NarratorManager` and
-//! `TurnSummaryTracker`.
-//!
-//! The manager is a pure state machine over turn events. Summaries and playback
-//! are effects the caller executes, and every late result carries the generation
-//! that produced it so a cancelled turn can never speak.
-//!
-//! It also holds the reference's `ReadAloudTrackingState`
-//! (`vibe/cli/narrator_manager/telemetry.py:9-30`) and queues the three
-//! read-aloud events off it, at the same three points the reference raises
-//! them: where a summary is asked for, where playback starts and where the
-//! session ends. The caller drains the queue into the session's telemetry
-//! client, as it drains the voice manager's.
-
 use std::time::{Duration, Instant};
 
 use vibe_core::telemetry::TelemetryRecord;
 use vibe_core::telemetry::records::{ReadAloudStatus, ReadAloudTrigger};
 
-/// Reference `ReadAloudTrackingState`: when the summary was asked for, when
-/// playback started, and the identifier both report.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ReadAloudTracking {
     session_id: String,
@@ -27,7 +11,6 @@ struct ReadAloudTracking {
 }
 
 impl ReadAloudTracking {
-    /// Reference `reset`: a fresh identifier and a fresh request reading.
     fn reset(&mut self) {
         self.session_id = vibe_core::session_id::generate_session_id(None);
         self.requested_at = Some(Instant::now());
@@ -38,7 +21,6 @@ impl ReadAloudTracking {
         self.play_started_at = Some(Instant::now());
     }
 
-    /// Reference `time_to_first_read_s`: 0.0 when either reading is missing.
     fn time_to_first_read(&self) -> Duration {
         match (self.play_started_at, self.requested_at) {
             (Some(started), Some(requested)) => started.saturating_duration_since(requested),
@@ -46,14 +28,12 @@ impl ReadAloudTracking {
         }
     }
 
-    /// Reference `elapsed_since_play_s`: 0.0 when playback never started.
     fn elapsed_since_play(&self) -> Duration {
         self.play_started_at
             .map_or(Duration::ZERO, |started| started.elapsed())
     }
 }
 
-/// Reference `NarratorState`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum NarratorState {
     #[default]
@@ -73,7 +53,6 @@ impl NarratorState {
     }
 }
 
-/// Reference `TurnSummaryData`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct TurnData {
     user_message: String,
@@ -82,10 +61,8 @@ struct TurnData {
     error: Option<String>,
 }
 
-/// What the caller must execute for the narrator to progress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NarratorEffect {
-    /// Reference `TurnSummaryTracker._generate_summary`.
     Summarize {
         generation: u64,
         user_message: String,
@@ -93,25 +70,22 @@ pub enum NarratorEffect {
         error: Option<String>,
         message_id: Option<String>,
     },
-    /// Reference `_speak_summary`.
-    Speak { generation: u64, text: String },
-    /// Reference `cancel`: stop any summary task and audio playback.
+    Speak {
+        generation: u64,
+        text: String,
+    },
     Stop,
 }
 
-/// Reference `NarratorManager`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NarratorManager {
     enabled: bool,
-    /// Reference `tts_client is not None`.
     speech_available: bool,
     state: NarratorState,
     generation: u64,
     data: Option<TurnData>,
-    /// The generation whose summary or playback is still outstanding.
     outstanding: Option<u64>,
     tracking: ReadAloudTracking,
-    /// The events produced but not yet handed to the telemetry client.
     telemetry: Vec<TelemetryRecord>,
 }
 
@@ -140,7 +114,6 @@ impl NarratorManager {
         }
     }
 
-    /// The read-aloud events produced since the last drain.
     pub fn take_telemetry(&mut self) -> Vec<TelemetryRecord> {
         std::mem::take(&mut self.telemetry)
     }
@@ -155,8 +128,6 @@ impl NarratorManager {
         self.enabled
     }
 
-    /// Reference `sync`: a configuration change cancels first, then rebuilds the
-    /// summary and speech ports.
     pub fn sync(&mut self, enabled: bool, speech_available: bool) -> Option<NarratorEffect> {
         let effect = self.cancel();
         self.enabled = enabled;
@@ -164,7 +135,6 @@ impl NarratorManager {
         effect
     }
 
-    /// Reference `on_turn_start`: a disabled narrator tracks nothing.
     pub fn on_turn_start(&mut self, user_message: &str) {
         if !self.enabled {
             self.data = None;
@@ -177,14 +147,12 @@ impl NarratorManager {
         });
     }
 
-    /// Reference `on_user_message`.
     pub fn on_user_message(&mut self, message_id: &str) {
         if let Some(data) = self.data.as_mut() {
             data.message_id = Some(message_id.to_owned());
         }
     }
 
-    /// Reference `on_assistant_text`: empty fragments are dropped.
     pub fn on_assistant_text(&mut self, content: &str) {
         if content.is_empty() {
             return;
@@ -194,22 +162,16 @@ impl NarratorManager {
         }
     }
 
-    /// Reference `on_turn_error`.
     pub fn on_turn_error(&mut self, message: &str) {
         if let Some(data) = self.data.as_mut() {
             data.error = Some(message.to_owned());
         }
     }
 
-    /// Reference `on_turn_cancel`: a cancelled turn is never summarized.
     pub fn on_turn_cancel(&mut self) {
         self.data = None;
     }
 
-    /// Reference `on_turn_end`. The tracker asks for the summary of every turn
-    /// it saw end, so a narrator without a speech client still sends the
-    /// request; nothing waits on its answer, which the reference's
-    /// `_on_turn_summary` meets with a return to an idle it never left.
     pub fn on_turn_end(&mut self) -> Option<NarratorEffect> {
         let data = self.data.take()?;
         if !self.enabled {
@@ -227,8 +189,6 @@ impl NarratorManager {
         }
         self.state = NarratorState::Summarizing;
         self.outstanding = Some(self.generation);
-        // Reference `on_turn_end`: the tracking record is reset and the
-        // request event raised where the summary is asked for.
         self.tracking.reset();
         self.telemetry.push(TelemetryRecord::ReadAloudRequested {
             read_aloud_session_id: self.tracking.session_id.clone(),
@@ -237,9 +197,6 @@ impl NarratorManager {
         Some(summarize)
     }
 
-    /// Reference `_on_turn_summary`: a stale summary, or no summary at all,
-    /// returns to idle. An empty one is still spoken, as the reference tests
-    /// only for `None`.
     pub fn apply_summary(
         &mut self,
         generation: u64,
@@ -257,7 +214,6 @@ impl NarratorManager {
         }
     }
 
-    /// Reference `_speak_summary` once audio starts.
     pub fn playback_started(&mut self, generation: u64) {
         if self.outstanding == Some(generation) {
             self.state = NarratorState::Speaking;
@@ -269,9 +225,6 @@ impl NarratorManager {
         }
     }
 
-    /// Reference `_on_playback_finished`: a session that was speaking ends as
-    /// completed, and one that never reached playback ends silently, as the
-    /// reference's state guard does.
     pub fn settle(&mut self, generation: u64) {
         if self.outstanding != Some(generation) {
             return;
@@ -283,8 +236,6 @@ impl NarratorManager {
         self.state = NarratorState::Idle;
     }
 
-    /// Reference `_speak_summary`'s exception path: the session ends as an
-    /// error naming the failure's class.
     pub fn fail(&mut self, generation: u64, error_type: impl Into<String>) {
         if self.outstanding != Some(generation) {
             return;
@@ -303,8 +254,6 @@ impl NarratorManager {
         });
     }
 
-    /// Reference `cancel`, which reports the session it interrupted whenever
-    /// the machine was not already idle.
     pub fn cancel(&mut self) -> Option<NarratorEffect> {
         self.data = None;
         if self.state == NarratorState::Idle && self.outstanding.is_none() {
@@ -318,15 +267,12 @@ impl NarratorManager {
         Some(NarratorEffect::Stop)
     }
 
-    /// Reference `close`: shutdown cancels and then disables further work.
     pub fn shutdown(&mut self) -> Option<NarratorEffect> {
         let effect = self.cancel();
         self.enabled = false;
         effect
     }
 
-    /// Reference `NarratorStatus._tick` at animation step `frame`: a
-    /// shrinking block while summarizing, dancing bars while speaking.
     #[must_use]
     pub fn status_line(&self, frame: u64) -> Option<String> {
         const SHRINK_FRAMES: [&str; 8] = ["█", "▇", "▆", "▅", "▄", "▃", "▂", "▁"];
@@ -361,8 +307,6 @@ mod narrator_tests {
         assert_eq!(narrator.status_line(0), None);
     }
 
-    /// Reference `TurnSummaryTracker.end_turn` still asks for the summary;
-    /// the narrator never leaves idle, and the answer settles nothing.
     #[test]
     fn missing_speech_keeps_the_turn_successful_and_silent() {
         let mut narrator = NarratorManager::new(true, false);
@@ -408,7 +352,6 @@ mod narrator_tests {
                 text: "wrote the parser".to_owned(),
             })
         );
-        // The reference only reports speaking once audio starts.
         assert_eq!(narrator.state(), NarratorState::Summarizing);
         narrator.playback_started(1);
         assert_eq!(narrator.state(), NarratorState::Speaking);
@@ -420,7 +363,6 @@ mod narrator_tests {
         assert_eq!(narrator.state(), NarratorState::Idle);
     }
 
-    /// The wire names one run produced, in order.
     fn event_names(narrator: &mut NarratorManager) -> Vec<&'static str> {
         narrator
             .take_telemetry()
@@ -429,8 +371,6 @@ mod narrator_tests {
             .collect()
     }
 
-    /// US-012: the three read-aloud events are raised where the reference
-    /// raises them, and the identifier is the same across one run.
     #[test]
     fn a_spoken_summary_reports_the_three_read_aloud_events() {
         let mut narrator = enabled_manager();
@@ -469,8 +409,6 @@ mod narrator_tests {
         );
     }
 
-    /// US-012: a summary that never played reports nothing, and a run the
-    /// operator interrupted reports the reference's cancelled spelling.
     #[test]
     fn a_run_that_never_played_reports_no_completion() {
         let mut narrator = enabled_manager();
@@ -496,8 +434,6 @@ mod narrator_tests {
         );
     }
 
-    /// US-012: a playback failure reports the error status with a class, and
-    /// the elapsed measures stay at zero when playback never started.
     #[test]
     fn a_failed_playback_reports_an_error_and_zero_elapsed() {
         let mut narrator = enabled_manager();
@@ -575,8 +511,6 @@ mod narrator_tests {
         let mut narrator = enabled_manager();
         narrator.on_turn_start("first");
         narrator.on_turn_end().expect("summary");
-        // Reference `_on_turn_summary` tests for `None` only, so an empty
-        // summary still reaches the speech client.
         assert_eq!(
             narrator.apply_summary(1, Some(String::new())),
             Some(NarratorEffect::Speak {

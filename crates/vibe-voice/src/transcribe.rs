@@ -1,17 +1,3 @@
-//! Realtime transcription.
-//!
-//! Reference `MistralTranscribeClient.transcribe`
-//! (`vibe/cli/transcribe/mistral_transcribe_client.py`) hands the recorder's
-//! stream to the Mistral SDK's realtime transcription, which opens a websocket
-//! on `{api_base}/v1/audio/transcriptions/realtime?model=...`, waits for the
-//! session to be created, sends the session's audio format and streaming
-//! delay, then streams the audio while it reads events back
-//! (`mistralai/extra/realtime/transcription.py`). The client maps those events
-//! onto four: the session's identifier, a piece of text, the end of the
-//! transcription, and an error. An end-of-stream flush refused because no
-//! audio was captured is read as the benign end it is, and a frame the SDK's
-//! models would refuse is skipped as the SDK skips an unknown event.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -33,20 +19,11 @@ use crate::capture::AudioStream;
 use crate::identity::{MetadataGetter, metadata_header, user_agent};
 use crate::settings::{CredentialLookup, TranscriptionSettings, resolve_credential};
 
-/// The websocket client's opening deadline, which is the `websockets`
-/// library's own default.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// The path the realtime transcription endpoint is served under, appended to
-/// whatever path the configured `api_base` already carries.
 const REALTIME_PATH: &str = "/v1/audio/transcriptions/realtime";
-/// Reference `_EMPTY_RECORDING_MARKER`: what the endpoint says when it refuses
-/// to flush a recording that never sent a byte.
 const EMPTY_RECORDING_MARKER: &str = "before sending any audio bytes";
-/// What `_extract_error_message` reads from an error frame it cannot read a
-/// message from.
 const GENERIC_ERROR: &str = "Realtime transcription error";
 
-/// Reference `TranscribeEvent`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TranscribeEvent {
     SessionCreated { request_id: String },
@@ -57,8 +34,6 @@ pub enum TranscribeEvent {
 
 pub type TranscribeFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// Reference `TranscribeClientPort`: the recorder's stream in, events out, the
-/// returned future settling once the transcription is over.
 pub trait TranscribeClient: Send + Sync + 'static {
     fn transcribe(
         &self,
@@ -67,8 +42,6 @@ pub trait TranscribeClient: Send + Sync + 'static {
     ) -> TranscribeFuture;
 }
 
-/// Where and how a realtime session is opened, resolved from the configured
-/// model and provider before anything connects.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RealtimeEndpoint {
     pub url: Url,
@@ -78,13 +51,6 @@ pub struct RealtimeEndpoint {
 }
 
 impl RealtimeEndpoint {
-    /// Reference `RealtimeTranscription._build_url` and the scheme swap in
-    /// `connect`: the realtime path under the provider's `api_base`, the
-    /// model merged into its query, `https` read as `wss` and `http` as `ws`.
-    ///
-    /// # Errors
-    ///
-    /// An `api_base` that is not a URL, or names a scheme no websocket runs on.
     pub fn resolve(settings: &TranscriptionSettings) -> Result<Self, String> {
         let mut url = Url::parse(&settings.api_base)
             .map_err(|error| format!("Voice API URL is invalid: {error}"))?;
@@ -115,7 +81,6 @@ impl RealtimeEndpoint {
         })
     }
 
-    /// Reference `RealtimeConnection.update_session`.
     #[must_use]
     pub fn session_update(&self) -> String {
         session_update(
@@ -126,7 +91,6 @@ impl RealtimeEndpoint {
     }
 }
 
-/// The `session.update` frame, in the SDK's field order.
 #[must_use]
 pub fn session_update(encoding: &str, sample_rate: u32, target_streaming_delay_ms: u32) -> String {
     json!({
@@ -142,16 +106,12 @@ pub fn session_update(encoding: &str, sample_rate: u32, target_streaming_delay_m
     .to_string()
 }
 
-/// [`TranscribeClient`] over the realtime websocket.
 pub struct RealtimeTranscribeClient {
     endpoint: RealtimeEndpoint,
     credential: SecretString,
     metadata: MetadataGetter,
 }
 
-/// Reference `_create_real_voice_manager`: the client the active transcription
-/// model and its provider resolve to, with the key the provider names read
-/// once, or `None` for a configuration that resolves no model.
 #[must_use]
 pub fn client_from_view(
     view: &Value,
@@ -165,11 +125,6 @@ pub fn client_from_view(
 }
 
 impl RealtimeTranscribeClient {
-    /// Reference `MistralTranscribeClient.__init__`.
-    ///
-    /// # Errors
-    ///
-    /// An endpoint [`RealtimeEndpoint::resolve`] refuses.
     pub fn new(
         settings: &TranscriptionSettings,
         credential: String,
@@ -187,12 +142,6 @@ impl RealtimeTranscribeClient {
         &self.endpoint
     }
 
-    /// The headers the opening request carries: the credential, the client's
-    /// identity and the request metadata.
-    ///
-    /// # Errors
-    ///
-    /// A credential or metadata value no header can carry.
     pub fn request(
         &self,
     ) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request, String> {
@@ -260,14 +209,6 @@ impl TranscribeClient for RealtimeTranscribeClient {
     }
 }
 
-/// One realtime session over an open socket.
-///
-/// Reference `RealtimeTranscription.transcribe_stream`: the frames read while
-/// waiting for the session are replayed in order once the session update is
-/// sent, then the live frames follow, and the session ends at its first
-/// `transcription.done` or `error`. A connection the endpoint closes ends the
-/// iteration with nothing more to report, as the `websockets` iterator ends on
-/// a normal close.
 async fn run_session(
     mut socket: RealtimeSocket,
     update: &str,
@@ -344,9 +285,6 @@ async fn run_session(
     }
 }
 
-/// Reference `MistralTranscribeClient.transcribe`'s mapping of one parsed
-/// event, answering whether it ends the session. A frame the SDK's models
-/// refuse is the SDK's `UnknownRealtimeEvent`, which the client skips.
 fn relay(frame: &Value, events: &mpsc::UnboundedSender<TranscribeEvent>) -> bool {
     match frame.get("type").and_then(Value::as_str) {
         Some("session.created") if valid_session(frame) => {
@@ -383,10 +321,6 @@ fn relay(frame: &Value, events: &mpsc::UnboundedSender<TranscribeEvent>) -> bool
     }
 }
 
-/// Reference `_recv_handshake`: frames are read until the session is created
-/// or the endpoint reports an error, and every frame read on the way is kept
-/// for the session to replay. An error during the handshake is reported by
-/// `_extract_error_message`, whatever shape the rest of the frame has.
 async fn wait_for_session(socket: &mut RealtimeSocket) -> Result<Vec<Value>, String> {
     let mut initial = Vec::new();
     loop {
@@ -424,8 +358,6 @@ pub fn session_request_id(value: &Value) -> String {
         .to_owned()
 }
 
-/// A text or binary frame read as JSON; anything else, and a frame that is
-/// not JSON, is skipped as the SDK skips an unknown event.
 #[must_use]
 pub fn message_json(message: &Message) -> Option<Value> {
     match message {
@@ -435,8 +367,6 @@ pub fn message_json(message: &Message) -> Option<Value> {
     }
 }
 
-/// Reference `_extract_error_message`: the message when it is text, the
-/// `detail` it carries when it is an object, and a fixed reading otherwise.
 fn handshake_error_message(value: &Value) -> String {
     match value.pointer("/error/message") {
         Some(Value::String(message)) => message.clone(),
@@ -448,8 +378,6 @@ fn handshake_error_message(value: &Value) -> String {
     }
 }
 
-/// The SDK's `RealtimeTranscriptionError` model: a message that is text or an
-/// object, and an integer code.
 fn valid_error_message(frame: &Value) -> Option<&Value> {
     let error = frame.get("error")?;
     let message = error.get("message")?;
@@ -457,7 +385,6 @@ fn valid_error_message(frame: &Value) -> Option<&Value> {
         .then_some(message)
 }
 
-/// The SDK's `RealtimeTranscriptionSessionCreated` model.
 fn valid_session(frame: &Value) -> bool {
     let Some(session) = frame.get("session") else {
         return false;
@@ -473,9 +400,6 @@ fn valid_session(frame: &Value) -> bool {
             .is_none_or(|delay| delay.is_null() || is_integer(Some(delay)))
 }
 
-/// The SDK's `TranscriptionStreamDone` model: `language` is required and
-/// nullable, and `usage` takes any object since every field it names is
-/// optional.
 fn valid_done(frame: &Value) -> bool {
     frame.get("model").is_some_and(Value::is_string)
         && frame.get("text").is_some_and(Value::is_string)

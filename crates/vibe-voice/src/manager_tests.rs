@@ -1,7 +1,3 @@
-//! The voice manager over a scripted recorder and a scripted transcribe
-//! client, which is everything a recording does short of the hardware and the
-//! network.
-
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,7 +9,6 @@ use super::*;
 use crate::capture::{AudioRecorder, AudioStream, RecorderError};
 use crate::transcribe::{TranscribeClient, TranscribeEvent, TranscribeFuture};
 
-/// A recorder whose outcome every test sets.
 #[derive(Default)]
 pub(crate) struct ScriptedRecorder {
     pub(crate) refusal: Mutex<Option<RecorderError>>,
@@ -72,13 +67,10 @@ impl AudioRecorder for ScriptedRecorder {
     }
 }
 
-/// What the scripted client does, in order.
 #[derive(Clone, Debug)]
 pub(crate) enum ClientStep {
     Emit(TranscribeEvent),
-    /// Waits for the recorder's stream to end.
     AwaitAudioEnd,
-    /// Never settles.
     Hang,
 }
 
@@ -152,7 +144,6 @@ fn drain(receiver: &mut mpsc::UnboundedReceiver<VoiceEvent>) -> Vec<VoiceEvent> 
     events
 }
 
-/// The listener calls a run produced, with telemetry reduced to its name.
 fn outline(events: &[VoiceEvent]) -> Vec<String> {
     events
         .iter()
@@ -222,8 +213,6 @@ async fn a_recording_without_text_reports_that_no_speech_was_detected() {
     );
 }
 
-/// Reference `_no_audio_detected_message`: a long enough recording that never
-/// carried a signal points at the microphone, and is reported as an error.
 #[tokio::test]
 async fn a_silent_recording_points_at_the_microphone() {
     let recorder = ScriptedRecorder::with_signal(false, Duration::from_millis(500));
@@ -253,8 +242,6 @@ async fn a_silent_recording_points_at_the_microphone() {
     assert_eq!(*recording_duration, Some(Duration::from_millis(500)));
 }
 
-/// A recording stopped before it could deliver a block says nothing about the
-/// microphone.
 #[tokio::test]
 async fn a_short_silent_recording_only_reports_no_speech() {
     let recorder = ScriptedRecorder::with_signal(false, Duration::from_millis(499));
@@ -398,7 +385,6 @@ async fn a_transcription_that_outlives_the_drain_timeout_is_abandoned() {
     );
 }
 
-/// Every event carries the tag its recording was started under.
 #[tokio::test]
 async fn events_carry_the_recording_tag() {
     let recorder = ScriptedRecorder::with_signal(true, Duration::from_secs(1));

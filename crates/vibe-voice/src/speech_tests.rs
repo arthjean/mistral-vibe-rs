@@ -1,5 +1,3 @@
-//! The speech transport, driven end to end with no device and no gateway.
-
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -15,7 +13,6 @@ use super::*;
 
 const FIXTURE_SUMMARY: &str = "wrote the parser";
 
-/// The published view a document declaring one speech surface produces.
 fn speech_view(model: Value, provider: Value) -> Value {
     json!({"speech": {"model": model, "provider": provider}})
 }
@@ -30,7 +27,6 @@ fn speech_settings(api_base: &str) -> SpeechSettings {
     }
 }
 
-/// A one-second-silence WAV, which is what a speech response carries.
 fn fixture_wav() -> Vec<u8> {
     let samples: Vec<i16> = (0..64).map(|index| index * 100).collect();
     let mut data = Vec::new();
@@ -56,10 +52,6 @@ fn fixture_wav() -> Vec<u8> {
     container.extend_from_slice(&body);
     container
 }
-
-// --------------------------------------------------------------------------
-// The scripted device and the scripted transport
-// --------------------------------------------------------------------------
 
 struct DropFlag {
     dropped: Arc<AtomicBool>,
@@ -91,8 +83,6 @@ impl ScriptedOutput {
         })
     }
 
-    /// A device that accepts the buffer and never reaches its end, so a test can
-    /// cancel or overlap a playback that is still running.
     fn holding() -> Arc<Self> {
         Arc::new(Self {
             completes: false,
@@ -202,12 +192,6 @@ async fn next_event(manager: &mut SpeechManager) -> SpeechEvent {
     .expect("a scripted speech event")
 }
 
-// --------------------------------------------------------------------------
-// US-211: the request
-// --------------------------------------------------------------------------
-
-/// The provider's endpoint, the model, the voice and the output format all come
-/// from the configured entry rather than from a constant.
 #[test]
 fn the_request_is_built_from_the_configured_entry() {
     let settings = SpeechSettings::from_config_view(&speech_view(
@@ -239,7 +223,6 @@ fn the_request_is_built_from_the_configured_entry() {
     );
 }
 
-/// A gateway served below a path prefix keeps it.
 #[test]
 fn a_provider_path_prefix_is_kept_under_the_speech_path() {
     let request = SpeechRequest::resolve(
@@ -268,8 +251,6 @@ fn an_endpoint_that_is_not_a_url_is_reported_rather_than_posted_to() {
     assert!(error.contains("wss"), "{error}");
 }
 
-/// A document declaring no speech model is what leaves the reference with a null
-/// client, so the reason names the two keys the operator has to write.
 #[test]
 fn a_configuration_declaring_no_speech_model_resolves_to_an_error() {
     let error = SpeechSettings::from_config_view(&speech_view(
@@ -281,14 +262,12 @@ fn a_configuration_declaring_no_speech_model_resolves_to_an_error() {
     assert!(error.contains("active_tts_model"), "{error}");
 }
 
-/// What one captured request carried.
 struct CapturedRequest {
     line: String,
     authorization: Option<String>,
     body: Value,
 }
 
-/// A gateway that answers one speech request and reports what it received.
 async fn one_shot_gateway(status: &str, response: String) -> (String, JoinHandle<CapturedRequest>) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -346,9 +325,6 @@ async fn one_shot_gateway(status: &str, response: String) -> (String, JoinHandle
     (base, server)
 }
 
-/// The whole request path, from the resolved configuration to the bytes the
-/// player is handed: the summary is posted to the configured endpoint with the
-/// configured voice and format, and the response payload is base64-decoded.
 #[tokio::test]
 async fn a_summary_is_posted_to_the_configured_endpoint_and_decoded() {
     let audio = fixture_wav();
@@ -382,7 +358,6 @@ async fn a_summary_is_posted_to_the_configured_endpoint_and_decoded() {
     );
 }
 
-/// A refused request is reported without the endpoint or the credential.
 #[tokio::test]
 async fn a_refused_request_is_reported_by_status() {
     let (base, server) = one_shot_gateway("503 Service Unavailable", "{}".to_owned()).await;
@@ -402,8 +377,6 @@ async fn a_refused_request_is_reported_by_status() {
     assert!(!error.message.contains("fixture-credential"), "{error:?}");
 }
 
-/// A configuration that resolves to no client answers where the summary was
-/// spoken, so the narrator settles instead of waiting, and nothing is posted.
 #[tokio::test]
 async fn an_unresolved_configuration_settles_the_generation_without_posting() {
     let mut manager =
@@ -421,12 +394,6 @@ async fn an_unresolved_configuration_settles_the_generation_without_posting() {
     assert!(error.message.contains("tts_models"), "{error:?}");
 }
 
-// --------------------------------------------------------------------------
-// US-212: the playback
-// --------------------------------------------------------------------------
-
-/// The decoded buffer reaches the device and the exhausted buffer settles the
-/// generation that asked for it.
 #[tokio::test]
 async fn decoded_audio_is_played_and_its_completion_settles_the_turn() {
     let client = ScriptedClient::answering(Ok(fixture_wav()));
@@ -457,7 +424,6 @@ async fn decoded_audio_is_played_and_its_completion_settles_the_turn() {
     );
 }
 
-/// A payload that is not a supported container never reaches the device.
 #[tokio::test]
 async fn an_undecodable_payload_is_reported_and_opens_no_device() {
     let output = ScriptedOutput::playing();
@@ -466,8 +432,6 @@ async fn an_undecodable_payload_is_reported_and_opens_no_device() {
         output.clone(),
     );
     manager.speak(2, FIXTURE_SUMMARY.to_owned());
-    // Reference `_speak_summary`: the endpoint answered, so the narration is
-    // speaking before the player refuses the payload.
     assert_eq!(
         next_event(&mut manager).await,
         SpeechEvent::PlaybackStarted { generation: 2 }
@@ -485,7 +449,6 @@ async fn an_undecodable_payload_is_reported_and_opens_no_device() {
     assert_eq!(output.starts(), 0, "no device was opened");
 }
 
-/// A host with no output device says so, under the reference's class name.
 #[tokio::test]
 async fn an_absent_output_device_is_reported_by_cause() {
     let output = ScriptedOutput::failing(PlaybackError::NoOutputDevice(
@@ -514,9 +477,6 @@ async fn an_absent_output_device_is_reported_by_cause() {
     assert_eq!(output.starts(), 1);
 }
 
-/// Reference `AlreadyPlayingError`: the second summary is still spoken and
-/// enters the speaking state, then the player refuses it and the running
-/// playback keeps its stream.
 #[tokio::test]
 async fn a_second_playback_is_rejected_while_one_runs() {
     let output = ScriptedOutput::holding();
@@ -527,7 +487,6 @@ async fn a_second_playback_is_rejected_while_one_runs() {
         next_event(&mut manager).await,
         SpeechEvent::PlaybackStarted { generation: 1 }
     );
-    // The device opens right after the speaking state is entered.
     for _ in 0..200 {
         if output.starts() == 1 {
             break;
@@ -553,8 +512,6 @@ async fn a_second_playback_is_rejected_while_one_runs() {
     assert!(!output.dropped.load(Ordering::Acquire));
 }
 
-/// Reference `cancel`: playback stops before the state machine returns to idle,
-/// and the superseded generation answers nothing.
 #[tokio::test]
 async fn cancelling_stops_playback_and_answers_nothing() {
     let output = ScriptedOutput::holding();
@@ -582,8 +539,6 @@ async fn cancelling_stops_playback_and_answers_nothing() {
     );
 }
 
-/// A summary whose turn was superseded while the request was in flight plays
-/// nothing at all.
 #[tokio::test]
 async fn a_superseded_request_never_reaches_the_device() {
     let gate = Arc::new(Notify::new());
@@ -597,13 +552,6 @@ async fn a_superseded_request_never_reaches_the_device() {
     assert_eq!(manager.try_next_event(), None);
 }
 
-// --------------------------------------------------------------------------
-// US-213: the configuration
-// --------------------------------------------------------------------------
-
-/// Reference `NarratorManager.sync`: the client is rebuilt from the
-/// configuration as it stands, so an edit reaches the next turn and a
-/// configuration that stops resolving takes the speaking state with it.
 #[test]
 fn a_configuration_change_is_read_again_into_the_next_turn() {
     let mut manager =

@@ -10,8 +10,6 @@ fn an_identity_resampler_passes_every_frame_through() {
 
 #[test]
 fn downsampling_keeps_the_target_rate_across_blocks() {
-    // 48 kHz to 16 kHz: one frame out for every three in, whatever the block
-    // boundaries are.
     let mut resampler = LinearResampler::new(48_000, 16_000);
     let input = (0..4_800)
         .map(|index| (index % 300) as i16)
@@ -47,7 +45,6 @@ fn the_meter_reports_the_block_peak_and_latches_a_signal() {
     meter.observe(&[0, 0, 0]);
     assert!(!meter.has_signal());
     assert!(meter.peak().abs() < f32::EPSILON);
-    // 32 over 32 767 is just below the floor, 33 just above it.
     meter.observe(&[32, -32]);
     assert!(!meter.has_signal());
     meter.observe(&[-33]);

@@ -1,22 +1,3 @@
-//! Audio output: WAV decoding and playback of a decoded buffer.
-//!
-//! Reference `AudioPlayer` (`vibe/cli/audio_player/audio_player.py`) decodes
-//! the container with `wave` (`vibe/cli/audio_player/utils.py`) and opens the
-//! default output device through miniaudio at the container's own sample rate
-//! and channel count, in signed 16-bit frames and 200 ms blocks, and
-//! miniaudio converts that stream into whatever the device runs. It reports
-//! four causes: a second playback while one runs, an absent backend, an absent
-//! device and a container it cannot decode (`audio_player_port.py`).
-//!
-//! This module reproduces that shape over CPAL. Decoding is a pure function
-//! that runs before any device is opened, so an undecodable payload never
-//! reaches the audio layer. CPAL opens a device only in a configuration the
-//! device offers, so the conversion miniaudio performs is done here, before
-//! playback starts: the decoded frames are mapped onto the device's channels
-//! and resampled linearly to its rate. The device is addressed through
-//! [`AudioOutput`] so the speech path is exercised in a test that has neither a
-//! backend nor a device.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -28,31 +9,19 @@ use tokio::sync::watch;
 
 use crate::capture::{LinearResampler, block_frames};
 
-/// Reference `DEFAULT_BUFFER_MS`: the length of one output block.
 pub const PLAYBACK_BUFFER_MS: u32 = 200;
-/// The sample format the decoded stream is played in.
 pub const PLAYBACK_SAMPLE_FORMAT: &str = "int16";
-/// Reference `DEFAULT_SAMPLE_WIDTH`: the byte width of one such sample.
 pub const PLAYBACK_SAMPLE_WIDTH: u32 = 2;
 
-/// Reference `AlreadyPlayingError`, `AudioBackendUnavailableError`,
-/// `NoAudioOutputDeviceError` and `UnsupportedAudioFormatError`, kept as causes
-/// rather than as message text so a caller can decide by kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlaybackError {
-    /// A second playback was requested while one was still running.
     AlreadyPlaying,
-    /// No audio backend answered at all.
     BackendUnavailable(String),
-    /// A backend answered and named no output device.
     NoOutputDevice(String),
-    /// The payload is not a container this port can decode.
     UnsupportedFormat(String),
 }
 
 impl PlaybackError {
-    /// The class name the reference's exception carries, which is what a
-    /// read-aloud failure reports as its error type.
     #[must_use]
     pub const fn class_name(&self) -> &'static str {
         match self {
@@ -81,25 +50,14 @@ impl std::fmt::Display for PlaybackError {
     }
 }
 
-/// What `decode_wav` answers: the three values the container carries, read from
-/// it rather than assumed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecodedAudio {
     pub sample_rate: u32,
     pub channels: u16,
-    /// The frames the container's data chunk holds, as read.
     pub pcm: Vec<u8>,
-    /// The same bytes read as interleaved 16-bit frames, which is how the
-    /// reference's player hands them to its `SIGNED16` device whatever width
-    /// the container declared; a trailing odd byte is padded with the silence
-    /// the player pads its last block with.
     pub samples: Vec<i16>,
 }
 
-/// Why a payload is not a container `decode_wav` reads, named by the class the
-/// reference's `wave` module raises: `Error` for a container it refuses,
-/// `EOFError` for one that ends inside a header it needs, and `RuntimeError`
-/// for a chunk that claims to extend past the container.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WavError {
     pub class: &'static str,
@@ -132,8 +90,6 @@ impl std::fmt::Display for WavError {
     }
 }
 
-/// Python's `wave._Chunk` header: a name, a declared size, and where the
-/// content starts in the parent.
 struct Chunk {
     name: [u8; 4],
     size: usize,
@@ -141,8 +97,6 @@ struct Chunk {
 }
 
 impl Chunk {
-    /// Reads a chunk header from `parent`, as `_Chunk.__init__` does: four
-    /// name bytes and a little-endian size, or `EOFError`.
     fn open(parent: &mut Window<'_>) -> Result<Self, WavError> {
         let name = parent.read(4);
         let name: [u8; 4] = name.try_into().map_err(|_| WavError::truncated())?;
@@ -156,20 +110,14 @@ impl Chunk {
     }
 }
 
-/// A reader over the bytes inside one chunk, positioned in its parent.
 struct Window<'a> {
     bytes: &'a [u8],
-    /// Where the window's content starts in `bytes`.
     start: usize,
-    /// The declared content size.
     size: usize,
-    /// How much of the content has been consumed, padding included.
     position: usize,
 }
 
 impl Window<'_> {
-    /// `_Chunk.read`: at most `wanted` bytes, never past the declared size nor
-    /// the payload, consuming the pad byte once an odd-sized chunk is read out.
     fn read(&mut self, wanted: usize) -> &[u8] {
         if self.position >= self.size {
             return &[];
@@ -191,8 +139,6 @@ impl Window<'_> {
         data
     }
 
-    /// `_Chunk.seek(n, 1)`: a move past the declared size raises
-    /// `RuntimeError`, which `wave` does not catch.
     fn skip(&mut self, count: usize) -> Result<(), WavError> {
         let target = self.position.saturating_add(count);
         if target > self.size {
@@ -205,8 +151,6 @@ impl Window<'_> {
         Ok(())
     }
 
-    /// The window over `chunk`'s content. Its reads go through this one, so
-    /// they stop where this window's declared content does.
     fn child(&self, chunk: &Chunk) -> Window<'_> {
         let end = self.start.saturating_add(self.size).min(self.bytes.len());
         Window {
@@ -220,19 +164,10 @@ impl Window<'_> {
 
 const WAVE_FORMAT_PCM: u16 = 0x0001;
 const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
-/// `KSDATAFORMAT_SUBTYPE_PCM` as its little-endian bytes.
 const SUBTYPE_PCM: [u8; 16] = [
     0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
 ];
 
-/// Reference `decode_wav` (`vibe/cli/audio_player/utils.py`), which reads the
-/// payload with Python's `wave` module: the rate, the channel count and every
-/// frame of the first data chunk, at whatever sample width the format chunk
-/// declares.
-///
-/// # Errors
-///
-/// A payload `wave.open` refuses, named by the class it raises.
 pub fn decode_wav(payload: &[u8]) -> Result<DecodedAudio, WavError> {
     let mut file = Window {
         bytes: payload,
@@ -284,14 +219,10 @@ pub fn decode_wav(payload: &[u8]) -> Result<DecodedAudio, WavError> {
     })
 }
 
-/// Where `_Chunk.skip` leaves the parent, counted from the chunk's content:
-/// past the whole content and its pad byte, however much of it was read.
 fn chunk_span(chunk: &Chunk) -> usize {
     chunk.size.saturating_add(chunk.size % 2)
 }
 
-/// `Wave_read._read_fmt_chunk`: the channel count, the rate and the frame
-/// size.
 fn read_format(window: &mut Window<'_>) -> Result<(u16, u32, usize), WavError> {
     let header = window.read(14);
     if header.len() < 14 {
@@ -328,8 +259,6 @@ fn read_format(window: &mut Window<'_>) -> Result<(u16, u32, usize), WavError> {
     Ok((channels, sample_rate, usize::from(channels) * width))
 }
 
-/// A running playback: completion is observed through `finished`, and the
-/// device stays open as long as the value lives.
 pub struct Playback {
     finished: watch::Receiver<bool>,
     _resource: Box<dyn Send>,
@@ -349,13 +278,7 @@ impl Playback {
     }
 }
 
-/// The output device, behind a seam a test can script.
 pub trait AudioOutput: Send + Sync + 'static {
-    /// Opens the default output device and starts playing `audio`.
-    ///
-    /// # Errors
-    ///
-    /// No backend, no device, or a device that refuses every stream.
     fn start(&self, audio: DecodedAudio) -> Result<Playback, PlaybackError>;
 }
 
@@ -388,14 +311,11 @@ impl CompletionSignal {
     }
 }
 
-/// [`AudioOutput`] over the default CPAL host.
 pub struct CpalAudioOutput;
 
 impl AudioOutput for CpalAudioOutput {
     fn start(&self, audio: DecodedAudio) -> Result<Playback, PlaybackError> {
         let host = cpal::default_host();
-        // Reference `_guard_audio_output`: a host that lists no playback
-        // device, or cannot list them at all, has no output.
         let listed = host
             .output_devices()
             .map_err(|error| PlaybackError::NoOutputDevice(error.to_string()))?
@@ -477,11 +397,6 @@ impl AudioOutput for CpalAudioOutput {
     }
 }
 
-/// The decoded frames in the device's layout: each device channel takes the
-/// source channel of the same index, the last one when the source has fewer,
-/// or the mean of every source channel for a mono device; each channel is then
-/// resampled to the device's rate. Miniaudio performs the same two
-/// conversions behind the reference's stream.
 #[must_use]
 pub fn convert_for_device(
     audio: &DecodedAudio,
@@ -496,7 +411,6 @@ pub fn convert_for_device(
         for (index, channel) in channels.iter_mut().enumerate() {
             let sample = if device_channels == 1 && source_channels > 1 {
                 let sum = frame.iter().map(|sample| i32::from(*sample)).sum::<i32>();
-                // The mean of int16 values is an int16 value.
                 (sum / i32::try_from(source_channels).unwrap_or(1)) as i16
             } else {
                 frame[index.min(source_channels - 1)]
@@ -510,8 +424,6 @@ pub fn convert_for_device(
             let mut output = Vec::new();
             let mut resampler = LinearResampler::new(audio.sample_rate, device_rate);
             resampler.process(channel, &mut output);
-            // The last source frame is only emitted by the next block; there
-            // is none, so it is appended as is.
             if audio.sample_rate != device_rate
                 && let Some(last) = channel.last()
             {
@@ -552,11 +464,6 @@ fn output_format_rank(format: SampleFormat) -> Option<usize> {
         .position(|candidate| *candidate == format)
 }
 
-/// The configuration the device is opened in: one that runs at the
-/// container's rate when the device offers it, the container's channel count
-/// and int16 first; the device's default when it is writable; any writable
-/// configuration at its highest rate otherwise. Every one but the first is
-/// resampled into.
 fn select_output_config(
     device: &cpal::Device,
     sample_rate: u32,
@@ -624,9 +531,6 @@ where
         })
 }
 
-/// Reference `_playback_generator`: the buffer is written frame by frame and
-/// the exhausted tail is padded with silence, which is where completion is
-/// raised.
 pub(crate) fn write_frames<T: Sample + FromSample<i16>>(feed: &Feed, output: &mut [T]) {
     let device_channels = feed.device_channels.max(1);
     let mut consumed = 0;

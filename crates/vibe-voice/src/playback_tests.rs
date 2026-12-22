@@ -1,14 +1,9 @@
-//! Decoding and frame writing, both measurable without an audio device.
-
 use super::*;
 
-/// A 16-bit PCM WAVE container, built the way a speech response carries one.
 fn wav(sample_rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {
     wav_with(sample_rate, channels, 16, 1, samples, &[])
 }
 
-/// The same container with a declared bit depth, a declared format tag and an
-/// optional chunk sitting between the header and the data.
 fn wav_with(
     sample_rate: u32,
     channels: u16,
@@ -47,8 +42,6 @@ fn wav_with(
                 .to_le_bytes(),
         );
         body.extend_from_slice(extra_chunk);
-        // RIFF pads an odd-sized chunk to an even boundary, which is the rule
-        // the decoder walks the container by.
         if extra_chunk.len() % 2 == 1 {
             body.push(0);
         }
@@ -64,8 +57,6 @@ fn wav_with(
     container
 }
 
-/// Reference `decode_wav`: the rate, the channel count and the payload are read
-/// off the container rather than assumed from the shipped defaults.
 #[test]
 fn the_container_supplies_the_rate_the_channels_and_the_payload() {
     let samples = [1_i16, -1, 2_000, -2_000];
@@ -79,8 +70,6 @@ fn the_container_supplies_the_rate_the_channels_and_the_payload() {
     assert_eq!(mono.channels, 1);
 }
 
-/// A container that carries chunks between its header and its data is still
-/// decoded from the two chunks that matter.
 #[test]
 fn a_chunk_between_the_header_and_the_data_is_skipped() {
     let decoded = decode_wav(&wav_with(16_000, 1, 16, 1, &[7_i16, 8], b"INFOfixture"))
@@ -89,8 +78,6 @@ fn a_chunk_between_the_header_and_the_data_is_skipped() {
     assert_eq!(decoded.samples, [7_i16, 8]);
 }
 
-/// A payload Python's `wave` module refuses is refused by the class it raises,
-/// before any device is addressed: `decode_wav` opens nothing at all.
 #[test]
 fn an_unsupported_payload_is_refused_by_cause() {
     let mp3 = [
@@ -101,7 +88,6 @@ fn an_unsupported_payload_is_refused_by_cause() {
         decode_wav(&[]).map_err(|error| error.class),
         Err("EOFError")
     );
-    // A compressed tag, which `wave` refuses too.
     let compressed = wav_with(16_000, 1, 16, 0x0055, &[1_i16], &[]);
     assert_eq!(
         decode_wav(&compressed).map_err(|error| error.class),
@@ -109,8 +95,6 @@ fn an_unsupported_payload_is_refused_by_cause() {
     );
 }
 
-/// Reference `decode_wav` reads every width `wave` reads and hands the bytes
-/// on as they are, so a 24-bit container decodes to its raw frames.
 #[test]
 fn any_declared_width_is_read_as_raw_frames() {
     let deep = wav_with(16_000, 1, 24, 1, &[1_i16, 2, 3], &[]);
@@ -136,8 +120,6 @@ fn feed(
     )
 }
 
-/// The buffer is written frame by frame, a mono source is heard on every device
-/// channel, and the exhausted tail is silence rather than a repeat.
 #[test]
 fn frames_are_written_until_the_buffer_is_exhausted() {
     let (source, mut finished) = feed(vec![10_i16, 20, 30], 1, 2);
@@ -154,14 +136,11 @@ fn frames_are_written_until_the_buffer_is_exhausted() {
         "the exhausted buffer raises its completion"
     );
 
-    // A second callback on an exhausted buffer keeps writing silence rather than
-    // replaying the payload.
     let mut output = [7_i16; 2];
     write_frames(&source, &mut output);
     assert_eq!(output, [0, 0]);
 }
 
-/// A stereo source keeps its channels where the device has them.
 #[test]
 fn a_multi_channel_source_keeps_its_channels() {
     let (source, _finished) = feed(vec![1_i16, 2, 3, 4], 2, 2);
@@ -170,7 +149,6 @@ fn a_multi_channel_source_keeps_its_channels() {
     assert_eq!(output, [1, 2, 3, 4]);
 }
 
-/// The three playback constants are the reference's own.
 #[test]
 fn the_playback_constants_match_the_reference() {
     assert_eq!(PLAYBACK_BUFFER_MS, 200);
@@ -178,8 +156,6 @@ fn the_playback_constants_match_the_reference() {
     assert_eq!(PLAYBACK_SAMPLE_WIDTH, 2);
 }
 
-/// A container at a rate and channel count the device does not run is
-/// converted rather than refused, as miniaudio converts it.
 #[test]
 fn a_container_is_converted_to_the_device_layout() {
     let mono = DecodedAudio {
@@ -188,8 +164,6 @@ fn a_container_is_converted_to_the_device_layout() {
         pcm: Vec::new(),
         samples: vec![0, 100, 200, 300],
     };
-    // Twice the rate on two channels: every frame is interpolated, then
-    // heard on both channels.
     assert_eq!(
         convert_for_device(&mono, 48_000, 2),
         [
@@ -209,10 +183,6 @@ fn a_container_is_converted_to_the_device_layout() {
     );
 }
 
-/// A default output device commonly names configurations in formats the stream
-/// builder refuses, and one of those is what a real host selected before the
-/// format became part of the selection. Only a format this port writes is
-/// eligible, and the reference's own `int16` is preferred over the rest.
 #[test]
 fn only_a_writable_sample_format_is_eligible_and_int16_comes_first() {
     for refused in [

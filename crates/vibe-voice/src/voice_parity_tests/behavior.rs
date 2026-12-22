@@ -1,16 +1,3 @@
-//! The behavior families: what the reference's audio stack does past
-//! resolution, replayed against this crate over the same scripted stand-ins.
-//!
-//! `scripts/parity/voice_behavior.py` drives the reference's recorder meter,
-//! player, WAV decoder, realtime client, dictation and read-aloud managers and
-//! turn summary service with every device, socket and endpoint scripted, and
-//! records what each one did. Each reader below plays the same script against
-//! this crate's counterpart and compares the record field by field. A text the
-//! reference authors is held in the corpus as its length and SHA-256 only, so
-//! this port's text is reduced the same way before it is compared. The
-//! `acpBridge` family is read by the editor adapter, which owns the bridge, in
-//! `crates/vibe-acp/src/agent/voice/voice_parity_tests.rs`.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,27 +34,13 @@ use crate::transcribe::{
     RealtimeTranscribeClient, TranscribeClient, TranscribeEvent, TranscribeFuture,
 };
 
-/// What the oracle writes in place of a version string and a credential.
 const VERSION_MARK: &str = "<version>";
 const CREDENTIAL_MARK: &str = "<credential>";
-/// The credential the transcription replay opens with, replaced by
-/// [`CREDENTIAL_MARK`] before its header is compared.
 const CREDENTIAL: &str = "fixture-replay-credential";
-/// The request identifier every scripted session announces, authored by the
-/// oracle.
 const REQUEST_ID: &str = "fixture-request";
-/// The detail an unavailable backend is raised with, authored by the oracle.
 const BACKEND_DETAIL: &str = "fixture backend detail";
-/// The drain timeout the oracle patches in, so a stop that outlives it settles
-/// at once.
 const SHORT_DRAIN_TIMEOUT: Duration = Duration::from_millis(50);
-/// How long a step is given to settle before it is observed, standing for the
-/// oracle's loop turns.
 const SETTLE: Duration = Duration::from_millis(40);
-
-// --------------------------------------------------------------------------
-// The corpus
-// --------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -178,17 +151,8 @@ pub(super) struct NarrationCase {
     request: Option<Value>,
 }
 
-// --------------------------------------------------------------------------
-// Shared readings
-// --------------------------------------------------------------------------
-
-/// The platform the committed corpus was captured on. The reference words a
-/// microphone failure for its host (`_mic_access_hint`), so a replay on another
-/// host swaps its own hint for the corpus platform's before reducing the text.
 const CORPUS_PLATFORM: &str = "linux";
 
-/// A text reduced the way the oracle reduces one the reference authored: its
-/// length in code points and its SHA-256.
 pub(super) fn prose(text: &str) -> Value {
     let text = &as_on_corpus_platform(text);
     json!({
@@ -214,9 +178,6 @@ fn normalize(text: &str) -> String {
         .replace(env!("CARGO_PKG_VERSION"), VERSION_MARK)
 }
 
-/// A telemetry record as the oracle records the reference's: the event name,
-/// the sorted property keys, the identifying values, an error message as
-/// prose, and every duration as whether it is null.
 fn telemetry_record(record: &TelemetryRecord) -> Value {
     let attributes = record
         .attributes(None)
@@ -271,7 +232,6 @@ fn no_credentials() -> CredentialLookup {
     Arc::new(|_: &str| None)
 }
 
-/// A WAV payload a scripted speech client answers with, decodable at once.
 fn fixture_wav() -> Vec<u8> {
     let data = [0_i16, 1, 2, 3]
         .iter()
@@ -295,8 +255,6 @@ fn fixture_wav() -> Vec<u8> {
     payload
 }
 
-/// The scripted wave payload the oracle builds for a playback case: a
-/// container at `rate` on `channels` channels.
 fn wav_at(rate: u32, channels: u16) -> Vec<u8> {
     let mut payload = fixture_wav();
     payload[22..24].copy_from_slice(&channels.to_le_bytes());
@@ -304,11 +262,6 @@ fn wav_at(rate: u32, channels: u16) -> Vec<u8> {
     payload
 }
 
-// --------------------------------------------------------------------------
-// captureSignal, audioDevices, decodeWav
-// --------------------------------------------------------------------------
-
-/// Reference `AudioRecorder._process_audio` against [`SignalMeter::observe`].
 pub(super) fn run_capture_signal(cases: &[SignalCase], report: &mut Report) {
     for case in cases {
         let meter = SignalMeter::default();
@@ -333,7 +286,6 @@ pub(super) fn run_capture_signal(cases: &[SignalCase], report: &mut Report) {
     }
 }
 
-/// The miniaudio name of this port's frame format.
 fn miniaudio_format(format: &str) -> &'static str {
     match format {
         "int16" => "SIGNED16",
@@ -341,10 +293,6 @@ fn miniaudio_format(format: &str) -> &'static str {
     }
 }
 
-/// What the reference asks miniaudio to open, against what this port's
-/// stream contract and decoder answer: the recorder delivers its documented
-/// frames at the requested rate, and the player opens the container's own
-/// rate and channel count.
 pub(super) fn run_audio_devices(cases: &[DeviceCase], report: &mut Report) {
     for case in cases {
         let opened = match case.kind.as_str() {
@@ -387,8 +335,6 @@ pub(super) fn run_audio_devices(cases: &[DeviceCase], report: &mut Report) {
     }
 }
 
-/// Reference `decode_wav`, which is Python's `wave` module, against
-/// [`decode_wav`] over the oracle's authored payloads.
 pub(super) fn run_decode_wav(cases: &[WavCase], report: &mut Report) {
     for case in cases {
         let payload = base64::engine::general_purpose::STANDARD
@@ -411,12 +357,6 @@ pub(super) fn run_decode_wav(cases: &[WavCase], report: &mut Report) {
     }
 }
 
-// --------------------------------------------------------------------------
-// transcribeStream
-// --------------------------------------------------------------------------
-
-/// The metadata the oracle's transcription client is opened with, authored by
-/// the oracle, so the header's serialization is what is compared.
 fn transcribe_metadata() -> MetadataGetter {
     Arc::new(|| {
         vec![
@@ -511,9 +451,6 @@ async fn stream_case(
     (events, record.frames, path, headers)
 }
 
-/// Reference `MistralTranscribeClient.transcribe` over the SDK's realtime
-/// client, against [`RealtimeTranscribeClient`], both facing the same
-/// scripted server.
 pub(super) fn run_transcribe_stream(cases: &[StreamCase], report: &mut Report) {
     let runtime = runtime();
     for case in cases {
@@ -537,12 +474,6 @@ pub(super) fn run_transcribe_stream(cases: &[StreamCase], report: &mut Report) {
     }
 }
 
-// --------------------------------------------------------------------------
-// voiceManager
-// --------------------------------------------------------------------------
-
-/// The oracle's scripted recorder: one queued block, a scripted signal and
-/// duration, and every call it received.
 struct ScriptedRecorder {
     start_error: Option<RecorderError>,
     has_signal: bool,
@@ -597,9 +528,6 @@ impl AudioRecorder for ScriptedRecorder {
     }
 }
 
-/// The oracle's scripted transcribe client. An exception the reference's
-/// client raises reaches the manager the way an error event does, which is
-/// the only failure this port's client reports.
 struct ScriptedTranscription(Vec<Value>);
 
 impl TranscribeClient for ScriptedTranscription {
@@ -731,8 +659,6 @@ async fn voice_case(case: &VoiceCase) -> VoiceObservation {
     }
 }
 
-/// Reference `VoiceManager` against [`VoiceManager`], over the same scripted
-/// recorder and client.
 pub(super) fn run_voice_manager(cases: &[VoiceCase], report: &mut Report) {
     let runtime = runtime();
     for case in cases {
@@ -776,13 +702,6 @@ pub(super) fn run_voice_manager(cases: &[VoiceCase], report: &mut Report) {
     }
 }
 
-// --------------------------------------------------------------------------
-// narrator
-// --------------------------------------------------------------------------
-
-/// The oracle's scripted speech client: it records what it was asked to say
-/// and answers with a decodable payload, or fails with the class the oracle
-/// raises.
 struct ScriptedSpeech {
     fail: bool,
     spoken: Mutex<Vec<String>>,
@@ -808,8 +727,6 @@ impl SpeechClient for ScriptedSpeech {
     }
 }
 
-/// The oracle's scripted player: it plays until told to finish, or refuses
-/// with the class the oracle names.
 struct ScriptedOutput {
     fail: Option<String>,
     played: AtomicUsize,
@@ -842,9 +759,6 @@ impl AudioOutput for ScriptedOutput {
     }
 }
 
-/// The narrator and its speech transport driven the way both adapters drive
-/// them: an effect is executed, a summary answer and a speech event are fed
-/// back, and every state the machine passes through is observed.
 struct NarratorDriver {
     narrator: NarratorManager,
     speech: SpeechManager,
@@ -887,8 +801,6 @@ impl NarratorDriver {
                         self.pending.push_back((generation, Some(summary)));
                     }
                     Some(Value::Object(answer)) if answer.contains_key("hang") => {}
-                    // A summary that failed reaches the narrator as no summary
-                    // at all, as the reference's tracker reports it.
                     _ => self.pending.push_back((generation, None)),
                 }
             }
@@ -993,9 +905,6 @@ async fn narrator_case(case: &NarratorCase) -> NarratorObservation {
     }
 }
 
-/// The states a listener of the reference heard, as transitions: a listener
-/// is told of every `_set_state` call, including one that names the state it
-/// is already in, which is no transition at all.
 fn transitions(states: &[String]) -> Vec<String> {
     let mut transitions: Vec<String> = Vec::new();
     let mut last = "idle";
@@ -1008,9 +917,6 @@ fn transitions(states: &[String]) -> Vec<String> {
     transitions
 }
 
-/// Reference `NarratorManager` and `TurnSummaryTracker` against
-/// [`NarratorManager`] and [`SpeechManager`], over the same scripted summary,
-/// speech client and player.
 pub(super) fn run_narrator(cases: &[NarratorCase], report: &mut Report) {
     let runtime = runtime();
     for case in cases {
@@ -1042,17 +948,10 @@ pub(super) fn run_narrator(cases: &[NarratorCase], report: &mut Report) {
     }
 }
 
-// --------------------------------------------------------------------------
-// narrationService
-// --------------------------------------------------------------------------
-
-/// The credential the default provider's variable carries during the replay.
 const NARRATION_CREDENTIAL: &str = "fixture-narration-credential";
 
 type Exchange = (String, Value);
 
-/// Answers one chat completion with `status` and `body`, and hands back the
-/// request head and its JSON body; a run that never calls leaves it waiting.
 async fn one_shot(status: u16, body: Value) -> (String, tokio::task::JoinHandle<Exchange>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let base = format!("http://{}/v1", listener.local_addr().expect("an address"));
@@ -1112,10 +1011,6 @@ fn completion(content: &Value) -> Value {
     })
 }
 
-/// The request as the oracle records the reference's: the system prompt is
-/// this port's own prose, so only its role and presence are compared. The
-/// user agent is not part of it: from the v3 pin the reference sets it inside
-/// the Harness adapters, past the Python seam the oracle reads.
 fn request_record(body: &Value) -> Value {
     let messages = body["messages"]
         .as_array()
@@ -1147,7 +1042,6 @@ fn request_record(body: &Value) -> Value {
     })
 }
 
-/// Blanks the system prompt's prose, which this port authors itself.
 fn without_system_prose(request: &Value) -> Value {
     let mut request = request.clone();
     if let Some(messages) = request["messages"].as_array_mut() {
@@ -1197,7 +1091,6 @@ async fn narration_case(case: &NarrationCase) -> (Option<String>, Option<Value>)
     );
     let text = |key: &str| case.params.get(key).and_then(Value::as_str);
     let session_id = "fixture-session";
-    // The metadata the app-server builds for `narration/summarize`.
     let metadata = TelemetryContext::default()
         .request_metadata(
             Some(session_id),
@@ -1211,8 +1104,6 @@ async fn narration_case(case: &NarrationCase) -> (Option<String>, Option<Value>)
         error: text("error"),
     };
     let summary = summarize(&providers, &context, &input, &metadata).await;
-    // A run that never called leaves the server waiting, which is how no
-    // request is told from one.
     let request = match tokio::time::timeout(SETTLE * 5, server).await {
         Ok(Ok((_head, body))) => Some(request_record(&body)),
         _ => None,
@@ -1220,9 +1111,6 @@ async fn narration_case(case: &NarrationCase) -> (Option<String>, Option<Value>)
     (summary, request)
 }
 
-/// Reference `NarrationService.summarize` against
-/// [`vibe_core::narration::summarize`] with the metadata the app-server
-/// builds, both answered by a scripted completion.
 pub(super) fn run_narration_service(cases: &[NarrationCase], report: &mut Report) {
     let runtime = runtime();
     for case in cases {

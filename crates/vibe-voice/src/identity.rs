@@ -1,39 +1,22 @@
-//! How an audio request names its sender.
-//!
-//! Both reference audio clients identify themselves as the Mistral client does
-//! (`get_user_agent("mistral")`, `vibe/utils/http.py:215-220`) and attach the
-//! mapping their metadata getter returns: an empty mapping for a caller that
-//! supplies none, which is what the editor adapter does, and
-//! `build_audio_request_metadata` for the terminal
-//! (`vibe/cli/audio_request_metadata.py:11-25`). The realtime request carries
-//! it JSON-encoded in `x-metadata`, the speech request in its body.
-
 use serde_json::{Map, Value};
 use vibe_core::pycompat::{self, Dumps};
 
-/// The version every audio request reports, the workspace's own.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Reference `get_user_agent(Backend.MISTRAL)`.
 #[must_use]
 pub fn user_agent() -> String {
     format!("mistral-client-python/Mistral-Vibe/{}", VERSION)
 }
 
-/// What one audio request attaches as its metadata, in the order the
-/// reference builds it.
 pub type RequestMetadata = Vec<(String, String)>;
 
-/// Where an audio client reads its metadata from at the moment it sends.
 pub type MetadataGetter = std::sync::Arc<dyn Fn() -> RequestMetadata + Send + Sync>;
 
-/// A getter for the empty mapping, which is the reference's `dict` default.
 #[must_use]
 pub fn no_metadata() -> MetadataGetter {
     std::sync::Arc::new(Vec::new)
 }
 
-/// Reference `build_audio_request_metadata`.
 #[must_use]
 pub fn audio_request_metadata(
     session_id: &str,
@@ -55,7 +38,6 @@ pub fn audio_request_metadata(
     metadata
 }
 
-/// The metadata as a JSON object, for a request body.
 #[must_use]
 pub fn metadata_object(metadata: &RequestMetadata) -> Value {
     Value::Object(
@@ -66,9 +48,6 @@ pub fn metadata_object(metadata: &RequestMetadata) -> Value {
     )
 }
 
-/// The metadata as Python's `json.dumps` writes it, which is the header value
-/// the reference sends: `", "` and `": "` separators, insertion order, and
-/// every character outside ASCII escaped.
 #[must_use]
 pub fn metadata_header(metadata: &RequestMetadata) -> String {
     pycompat::dumps(&metadata_object(metadata), Dumps::DEFAULT)

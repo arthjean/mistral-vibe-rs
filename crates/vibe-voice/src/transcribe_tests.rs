@@ -1,5 +1,3 @@
-//! The realtime client against a scripted endpoint.
-
 use std::sync::Arc;
 
 use serde_json::json;
@@ -29,7 +27,6 @@ fn client(endpoint: &ScriptedEndpoint) -> RealtimeTranscribeClient {
     .expect("a client")
 }
 
-/// Runs one transcription over `chunks` and answers every event it produced.
 async fn transcribe(client: &RealtimeTranscribeClient, chunks: &[&[u8]]) -> Vec<TranscribeEvent> {
     let (audio_tx, audio_rx) = tokio::sync::mpsc::unbounded_channel();
     for chunk in chunks {
@@ -113,8 +110,6 @@ async fn audio_is_streamed_and_the_events_are_mapped() {
     assert_eq!(record.frames[1]["audio"], "AQID");
 }
 
-/// Reference `_EMPTY_RECORDING_MARKER`: a flush refused because nothing was
-/// captured ends the transcription rather than failing it.
 #[tokio::test]
 async fn an_empty_recording_refusal_is_the_end() {
     let endpoint = ScriptedEndpoint::start(vec![
@@ -132,8 +127,6 @@ async fn an_empty_recording_refusal_is_the_end() {
     endpoint.finish().await;
 }
 
-/// Reference `str(event.error.message)`: an object message is reported as
-/// Python prints the `dict`, where the handshake would have read its `detail`.
 #[tokio::test]
 async fn an_error_frame_ends_the_transcription_with_its_message() {
     let endpoint = ScriptedEndpoint::start(vec![
@@ -159,9 +152,6 @@ async fn an_error_frame_ends_the_transcription_with_its_message() {
     endpoint.finish().await;
 }
 
-/// Reference: a normal close ends the `websockets` iteration, so the SDK's
-/// event loop ends with nothing more to report, before or after the
-/// recording finished.
 #[tokio::test]
 async fn a_closed_connection_ends_without_an_event() {
     let endpoint = ScriptedEndpoint::start(vec![
@@ -236,8 +226,6 @@ fn the_endpoint_and_the_session_frame_come_from_the_configured_entry() {
     assert_eq!(update["session"]["target_streaming_delay_ms"], 750);
 }
 
-/// A gateway served below a path prefix keeps it, and a query it carries is
-/// merged with the model rather than replaced.
 #[test]
 fn a_provider_path_prefix_and_query_are_kept() {
     let mut settings = transcription_settings("https://gateway.fixture.invalid/audio/?tenant=a");
@@ -260,9 +248,6 @@ fn an_endpoint_that_is_not_a_url_is_reported_rather_than_opened() {
     assert!(error.contains("ftp"), "{error}");
 }
 
-/// Reference `resolve_api_key(env_var) or ""`: an unnamed variable leaves the
-/// key empty, a named one is read, and only a named one that resolves to
-/// nothing refuses a recording.
 #[test]
 fn the_credential_is_read_under_the_variable_the_provider_names() {
     let lookup: CredentialLookup = Arc::new(|name: &str| {
