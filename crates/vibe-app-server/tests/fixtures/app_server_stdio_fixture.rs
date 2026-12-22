@@ -1,24 +1,3 @@
-//! Serves this port's app server over stdio, the way the reference's
-//! `vibe-app-server` entry point does, so a differential oracle can drive both
-//! through the same script.
-//!
-//! This is a test fixture, not a shipped binary: the distribution keeps
-//! `vibe-app-server` unpublished (row 1 of `docs/parity.md`). It reads what the
-//! `vibe-acp` binary reads from its environment: the vibe home, the provider
-//! endpoint and the credential variable, which `VIBE_ORACLE_CREDENTIAL`
-//! renames from `MISTRAL_API_KEY`.
-//!
-//! With `VIBE_ORACLE_KEYRING` set, it also serves the MCP catalog, over a
-//! credential store kept in that JSON file (`{service: {account: secret}}`),
-//! the same file the reference reads through its oracle keyring backend in
-//! `scripts/parity/mcp_catalog.py`.
-//!
-//! A Teleport run summarizes with the driver's own provider, and the Vibe Code
-//! links persist under the vibe home. With `VIBE_ORACLE_TELEMETRY` set, the
-//! events the server raises itself are delivered the way the reference
-//! delivers them, which `scripts/parity/teleport.py` captures; it stays off
-//! otherwise, so no other oracle sees a datalake request it never scripted.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
@@ -49,18 +28,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .ok_or("VIBE_HOME must name the fixture's vibe home")?;
     let working_directory = std::env::current_dir()?;
-    // Reference `vibe-app-server --experimental-harness | --legacy-harness`.
     let flags: Vec<String> = std::env::args().skip(1).collect();
     let harness = HarnessSelection::resolve(
         flags.iter().any(|flag| flag == "--experimental-harness"),
         flags.iter().any(|flag| flag == "--legacy-harness"),
     );
-    // The workspace resolves `session_logging` from the configuration, so the
-    // driver writes turns where the workspace lists and resumes them.
     let workspace =
         WorkspaceService::for_runtime_session_root(vibe_home.join("sessions"), &working_directory);
-    // Reference `vibe-app-server` brings the configuration forward before it
-    // composes anything, as the interactive start does.
     workspace.migrate_configuration()?;
     let session_root = workspace
         .persists_runtime_sessions()
@@ -72,9 +46,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let api_base = dotenv
         .variable("VIBE_API_BASE")
         .ok_or("VIBE_API_BASE must name the scripted completions endpoint")?;
-    // A scenario whose active provider is not Mistral names the variable its
-    // turns authenticate with, so the fixture starts without a Mistral key as
-    // the reference does.
     let credential = dotenv
         .variable("VIBE_ORACLE_CREDENTIAL")
         .unwrap_or_else(|| "MISTRAL_API_KEY".to_owned());
@@ -133,11 +104,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Delivers the events the server raises itself to the datalake path on the
-/// Mistral provider's own server, gated as the reference gates them: telemetry
-/// on, and a Mistral provider whose key resolves. Plain HTTP is accepted here
-/// because the oracle's backend is a loopback listener, which the shipped
-/// client refuses as a target.
 struct LoopbackTelemetry {
     config: LayeredConfig,
     dotenv: DotenvValues,
@@ -204,7 +170,6 @@ impl ClientTelemetry for LoopbackTelemetry {
 
 type Entries = BTreeMap<String, BTreeMap<String, String>>;
 
-/// The oracle's credential store: one JSON file both implementations read.
 struct FileKeyring(PathBuf);
 
 impl FileKeyring {

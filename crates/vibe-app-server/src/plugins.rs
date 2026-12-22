@@ -1,15 +1,3 @@
-//! The plugins a unified session resolves, pins and runs.
-//!
-//! Reference `vibe/app_server/_plugins.py` (`resolve_session_plugins`,
-//! `UnifiedPluginProvider`, the `plugin/info` projection),
-//! `vibe/app_server/plugin_catalog.py` (the `/plugins` catalog) and the
-//! package store of the reference harness
-//! (`harness/runtimes/python/.../vibe/plugins/_store.py`). A session's plugins
-//! are resolved from the installed roots, each package is copied into a
-//! content-addressed checkout under the session storage root, and the set the
-//! session runs is resolved again from those checkouts, so a session outlives
-//! the plugin being edited or uninstalled.
-
 mod catalog;
 mod issues;
 mod mcp;
@@ -38,61 +26,34 @@ pub(crate) use mcp::plugin_server_configs;
 pub use mcp::{McpDiscoveryRecord, RecordingMcpDiscovery, plugin_mcp_sources};
 use package_store::PackageStore;
 
-/// Where one session looks for plugins and keeps their runtime files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginSources {
-    /// Every open project's `.vibe/plugins` directory that exists.
     pub project_roots: Vec<PathBuf>,
-    /// `{vibe_home}/plugins` when the user source is enabled and it exists.
     pub user_roots: Vec<PathBuf>,
     pub vibe_home: PathBuf,
-    /// The session storage root, under which `plugins/` holds the package
-    /// checkouts and each session's `${PLUGIN_DATA}`.
     pub storage_root: PathBuf,
-    /// Where discovery was rooted, published as `plugin/info`'s `workdir`.
     pub workdir: PathBuf,
-    /// The MCP server names the configuration holds, which a plugin server
-    /// may not reuse.
     pub configured_mcp_names: BTreeSet<String>,
 }
 
-/// The ports that connect a plugin set's remote sources. Either may be
-/// absent, which leaves the tool catalog empty.
 #[derive(Clone, Copy, Default)]
 pub struct PluginPorts<'a> {
     pub mcp_discovery: Option<&'a dyn PluginMcpDiscovery>,
     pub connector_catalog: Option<&'a dyn PluginConnectorCatalog>,
 }
 
-/// Everything one session knows about its plugins. Reference `SessionPlugins`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionPlugins {
     pub materialized: MaterializedPluginSet,
-    /// The catalog the session runs.
     pub snapshot: ResolvedPluginSnapshot,
     pub workdir: PathBuf,
-    /// Per-route status after a re-pin; a route absent here is live.
     pub routes: BTreeMap<PluginRouteKey, PluginRouteStatus>,
-    /// Where each plugin was installed as of the last scan.
     pub installed_roots: BTreeMap<String, PathBuf>,
-    /// The scope each installed plugin resolved at, which the checkouts are
-    /// resolved under again.
     pub installed_scopes: BTreeMap<String, SkillScope>,
-    /// What resolving the installed tree reported when the session started,
-    /// which the runtime snapshot lists: the reference derives the session's
-    /// runtime from that resolve, ahead of the pin, and a reload does not
-    /// derive it again.
     pub installed_issues: Vec<PluginConfigIssue>,
-    /// The plugin skills that same derivation listed, by alias, which the
-    /// runtime snapshot keeps publishing across reloads.
     pub runtime_skills: Vec<(String, vibe_core::extensions::SkillDefinition)>,
-    /// The plugin owning each namespace in that derivation.
     pub runtime_owners: BTreeMap<String, String>,
-    /// The library search paths that derivation hands the commands a session
-    /// runs (reference `_runtime.py`, the unified harness `env`).
     pub runtime_environment: BTreeMap<String, String>,
-    /// The plugin MCP servers `/mcp` lists, filled in by
-    /// [`plugin_mcp_sources`] once discovery recorded what each answered.
     pub mcp_sources: Vec<crate::resources::PluginMcpSource>,
 }
 
@@ -103,8 +64,6 @@ impl SessionPlugins {
     }
 }
 
-/// Resolves and materializes the installed plugin tree. Reference
-/// `resolve_session_plugins` and `_resolve_installed`.
 pub async fn resolve_installed(
     sources: &PluginSources,
     ports: PluginPorts<'_>,
@@ -149,19 +108,11 @@ async fn materialize(
     .await
 }
 
-/// Resolves, pins and binds a new session's plugins through a
-/// [`RecordingMcpDiscovery`], run to completion on a thread and runtime of its
-/// own so a caller on the request loop can wait for it, as the reference's
-/// `session/start` waits for its plugin discovery. The session's own
-/// connection to each plugin server follows, as the reference hands them to
-/// its runtime. `None` when that runtime could not be built.
 #[must_use]
 pub fn start_discovering(sources: &PluginSources, session_id: &str) -> Option<SessionPlugins> {
     bind_discovering(sources, session_id, None)
 }
 
-/// Rescans the installed roots and re-pins the session to what it finds in
-/// place of `previous`, run as [`start_discovering`] runs a new session's.
 #[must_use]
 pub fn reload_discovering(
     sources: &PluginSources,
@@ -171,7 +122,6 @@ pub fn reload_discovering(
     bind_discovering(sources, session_id, Some(previous))
 }
 
-/// [`bind`] as [`start_discovering`] and [`reload_discovering`] run it.
 fn bind_discovering(
     sources: &PluginSources,
     session_id: &str,
@@ -210,14 +160,6 @@ pub(crate) fn block_on_own_runtime<T: Send>(
     })
 }
 
-/// Resolves the installed roots, pins each package into its checkout and
-/// binds the session to the set resolved from those checkouts.
-///
-/// A new session runs the catalog that set derives. A reload, which names the
-/// set it replaces as `previous`, is reference `UnifiedPluginProvider.rescan`
-/// followed by the re-pin `config/write` performs: the tools `previous`
-/// published stay pinned, each route reports whether its source still offers
-/// it, and the runtime derived when the session started is kept.
 async fn bind(
     sources: &PluginSources,
     session_id: &str,
@@ -276,7 +218,6 @@ async fn bind(
     }
     .resolve();
     for plugin in &resolution.plugins {
-        // Plugins are promised a writable `${PLUGIN_DATA}`: create it up front.
         let _ = fs::create_dir_all(&plugin.data_root);
     }
     resolution.issues.extend(pin_issues);

@@ -1,7 +1,3 @@
-//! The requests a connection puts to its client, and the answers it reads
-//! back: callbacks a turn waits on, raised, replayed to a client that
-//! attaches, and settled by the client's response.
-
 use super::*;
 use crate::server::session_callbacks::RaisedCallback;
 
@@ -33,12 +29,6 @@ impl ServerConnection {
         })
     }
 
-    /// The frames a completed attachment puts on the wire.
-    ///
-    /// A newly attached client is handed the whole session as a sequenced
-    /// `session/snapshot`, then any callback still open is replayed to it: the
-    /// question was delivered to whoever was attached before, so without the
-    /// replay the new client would wait on a turn it cannot unblock.
     pub(crate) fn attachment_frames(&mut self, session_id: &str) -> Vec<Vec<u8>> {
         let mut sessions = self.server.lock_sessions();
         let Some(session) = sessions.get_mut(session_id) else {
@@ -54,7 +44,6 @@ impl ServerConnection {
         let Some((canonical_session_id, callback, turn_id)) = open else {
             return frames;
         };
-        // A kind this connection cannot answer is not replayed to it.
         if !self.answers_callback(callback.kind) {
             return frames;
         }
@@ -78,9 +67,6 @@ impl ServerConnection {
         frames
     }
 
-    /// Whether this connection's client answers callbacks of `kind`. A
-    /// connector authorization is put to none: the reference refuses to raise
-    /// one rather than emit a callback the client has no way to close.
     fn answers_callback(&self, kind: EngineCallbackKind) -> bool {
         let supported = match kind {
             EngineCallbackKind::Approval => CallbackKind::Approval,
@@ -90,8 +76,6 @@ impl ServerConnection {
         self.capabilities.callback_kinds.contains(&supported)
     }
 
-    /// Mints a callback through `request` and routes the client's answer back
-    /// to the turn that is waiting for it.
     fn deliver_callback(
         &mut self,
         session_id: &str,

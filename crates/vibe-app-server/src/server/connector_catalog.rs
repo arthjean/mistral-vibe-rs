@@ -1,12 +1,3 @@
-//! The `connector_catalog/*` methods and the `connectors/*` methods the
-//! reference answers through the same service (reference
-//! `ConnectorCatalogService`, `vibe/app_server/connector_catalog.py`).
-//!
-//! A session resolves the catalog it opens with before its first connector
-//! operation, as the reference resolves it while building the session, and
-//! accepting a catalog reroutes the session's connectors: its route revision
-//! advances and its runtime is published after the answer.
-
 use crate::connector_catalog::{
     self as catalog, CACHE_FILE, CatalogProvider, ConnectorSelection, Disposition, ResolvedCatalog,
 };
@@ -14,11 +5,9 @@ use crate::vocabulary::McpSourceStatus;
 
 use super::*;
 
-/// How long a cached catalog stays fresh, in seconds.
 const CATALOG_TTL_SECONDS: i64 = 600;
 
 impl AppServer {
-    /// The provider the configuration resolves, with the snapshot it read.
     fn connector_provider(
         &self,
     ) -> Result<(vibe_core::config::ConfigSnapshot, Option<CatalogProvider>), ProtocolFault> {
@@ -36,8 +25,6 @@ impl AppServer {
         self.workspace.vibe_home().join(CACHE_FILE)
     }
 
-    /// Reference `_read_catalog_for_provider`: memory while fresh, then the
-    /// cache, never the network.
     fn cached_connector_catalog(
         &self,
         provider: Option<&CatalogProvider>,
@@ -63,8 +50,6 @@ impl AppServer {
         }
     }
 
-    /// Reference `resolve_catalog`: the cached catalog unless `force`, the
-    /// bootstrap fetched, resolved and cached otherwise.
     async fn resolve_connector_catalog(
         &self,
         provider: &CatalogProvider,
@@ -82,18 +67,6 @@ impl AppServer {
         Ok(resolved)
     }
 
-    /// Resolves the catalog `session_id` opens with, once, and publishes its
-    /// tools. A catalog that cannot be had leaves the session with none, as
-    /// the reference logs it and starts anyway.
-    ///
-    /// The legacy reference resolves the catalog twice while it opens a
-    /// session, once to build the registry and once to bind it, so a bootstrap
-    /// that fails is fetched a second time. A unified session resolves it once
-    /// and keeps why it failed, which its MCP view reports as `connectorError`
-    /// (`_resolve_connectors_background` and `_connector_load_failed` in
-    /// `vibe/app_server/_unified_harness_backend_adapter.py`). Answers the
-    /// `runtime/updated` that failure publishes, which the caller sends once
-    /// the opening is answered.
     pub(crate) async fn open_session_connectors(
         &self,
         session_id: &str,
@@ -146,16 +119,11 @@ impl AppServer {
         if let Some(session) = self.lock_sessions().get_mut(session_id) {
             session.connectors.accept(resolved, selection);
             session.connectors.announce = unified;
-            // A registry the session cannot publish into is a session whose
-            // tool surface is gone, which nothing here can repair.
             let _ = session.connectors.publish_tools(&session.tools);
         }
         Ok(None)
     }
 
-    /// Reference `reconfigure_connectors` on the legacy backend, which
-    /// refuses while the session runs a turn and keeps the candidate for the
-    /// turn's end. Answers the accepted state.
     fn accept_connector_catalog(
         &self,
         session_id: &str,
@@ -177,9 +145,6 @@ impl AppServer {
         Ok(state)
     }
 
-    /// The catalog a session accepted while its turn ran, applied now that
-    /// the turn ended, with the runtime it makes: reference `server.py`
-    /// converges the pending connector selection on `turn/completed`.
     pub(crate) fn converge_connectors(&self, session_id: &str) -> Option<Vec<u8>> {
         {
             let mut sessions = self.lock_sessions();
@@ -203,8 +168,6 @@ impl AppServer {
         Ok(session.connectors.view())
     }
 
-    /// Reference `_mutation_response`, with the session's runtime published
-    /// after it.
     fn connector_mutation_batch(
         &self,
         request_id: RequestId,
@@ -237,9 +200,6 @@ impl AppServer {
         }
     }
 
-    /// One `connector_catalog/*` or `connectors/*` call. `root` is the
-    /// session the connection is attached to, which a call naming none may
-    /// still act on.
     pub(crate) async fn execute_connector_call(
         &self,
         request_id: RequestId,
@@ -307,9 +267,6 @@ impl AppServer {
         outcome.unwrap_or_else(|fault| fault.into_batch(request_id))
     }
 
-    /// Reference `_read`: the cached catalog, the configuration's
-    /// selections, the targeted session's accepted state and the console
-    /// link managing the account's connectors.
     async fn connector_catalog_read(
         &self,
         request_id: RequestId,
@@ -349,8 +306,6 @@ impl AppServer {
         ))
     }
 
-    /// Reference `_refresh_request`: the bootstrap is fetched again and
-    /// cached, and a targeted session accepts it.
     async fn connector_catalog_refresh(
         &self,
         request_id: RequestId,
@@ -396,8 +351,6 @@ impl AppServer {
         ))
     }
 
-    /// Reference `_toggle`: the configuration records the toggle, and a
-    /// targeted session accepts the selection it makes.
     async fn connector_catalog_toggle(
         &self,
         request_id: RequestId,
@@ -453,7 +406,6 @@ impl AppServer {
             tool_name,
             &catalog::catalog_sources(resolved.as_ref()),
         );
-        // A toggle naming no session may not reroute the one attached.
         if session_id.is_none()
             && let Some(root) = &root
         {
@@ -520,8 +472,6 @@ impl AppServer {
         ))
     }
 
-    /// Reference `request_connector_auth` on the legacy backend: the source
-    /// has to exist and wait on an authorization the client can act on.
     fn connector_auth_target(
         &self,
         session_id: &str,
@@ -560,8 +510,6 @@ impl AppServer {
         ))
     }
 
-    /// Reference `_connector_auth_url`: the authorization page for a
-    /// connector, or `None` when the provider does not hand one out.
     async fn connector_auth_url(&self, raw_connector_id: &str) -> Option<String> {
         let (_, provider) = self.connector_provider().ok()?;
         let provider = provider?;
@@ -582,7 +530,6 @@ impl AppServer {
         if !response.status().is_success() {
             return None;
         }
-        // The SDK's `AuthURLResponse` requires the page and its lifetime.
         let payload = response.json::<Value>().await.ok()?;
         payload
             .get("ttl")
@@ -593,9 +540,6 @@ impl AppServer {
             .map(str::to_owned)
     }
 
-    /// Reference `_request_auth` and `_broker_authorization`: the request is
-    /// answered, then `connector_catalog/authRequired` and either
-    /// `connector_catalog/authUrl` or `connector_catalog/authFailed` follow.
     async fn connector_auth_request(
         &self,
         request_id: RequestId,
@@ -668,7 +612,6 @@ impl AppServer {
         })
     }
 
-    /// Reference `_compat_read`: the accepted sources, counted.
     async fn connectors_read(
         &self,
         request_id: RequestId,
@@ -686,8 +629,6 @@ impl AppServer {
         Ok(success_batch(request_id, result_map([("counts", counts)])))
     }
 
-    /// Reference `_compat_refresh`: a refresh of the session, answered with
-    /// the tools the named connector publishes enabled.
     async fn connectors_refresh(
         &self,
         request_id: RequestId,
@@ -731,7 +672,6 @@ impl AppServer {
             request_id,
             result_map([("toolCount", json!(tool_count)), ("runtime", runtime)]),
         )];
-        // The refresh's own `runtime/updated` follows the answer.
         outbound.extend(refreshed.outbound.into_iter().skip(1));
         Ok(DispatchBatch {
             outbound,
@@ -740,8 +680,6 @@ impl AppServer {
         })
     }
 
-    /// Reference `_compat_auth_read`: the authorization page of a connector
-    /// waiting on one.
     async fn connectors_auth_read(
         &self,
         request_id: RequestId,
@@ -755,7 +693,6 @@ impl AppServer {
     }
 }
 
-/// Reference `ConnectorCatalogMutationResponse`.
 fn mutation_result(
     catalog_revision: Option<&str>,
     selection_revision: Option<&str>,
@@ -781,7 +718,6 @@ fn mutation_result(
     ])
 }
 
-/// Seconds since the epoch, the cache's clock.
 fn connector_clock() -> i64 {
     i64::try_from(now_millis() / 1000).unwrap_or(i64::MAX)
 }

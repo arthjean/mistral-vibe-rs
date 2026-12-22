@@ -4,10 +4,6 @@ use vibe_core::config::{ConfigPaths, LayeredConfig, registry};
 
 use super::profiles;
 
-/// `allowed_models` matches model names, so the profile admits its model by the
-/// name it is served under (`vibe/core/agents/models.py:141`): composed over
-/// the shipped defaults, it runs on that model and pins nothing the list
-/// excludes.
 #[test]
 fn the_lean_profile_admits_its_own_model_by_name() {
     let temporary = tempfile::tempdir().expect("temporary root");

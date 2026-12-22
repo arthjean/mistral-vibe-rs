@@ -1,11 +1,3 @@
-//! A unified session's queue of turns to come.
-//!
-//! Reference `SessionTurnQueue` (`harness/runtimes/python/.../vibe/_turn_queue.py`)
-//! and the queue methods of the harness session (`vibe/_session.py`): a
-//! process-local FIFO the session drains whenever it is idle, paused when a
-//! turn fails or is interrupted, whose items a client can replace, remove, or
-//! fold into the running turn as steering.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -20,27 +12,21 @@ use super::{
     success_bytes,
 };
 
-/// Reference `TURN_QUEUE_MAX_ITEMS`.
 const MAX_ITEMS: usize = 32;
 
-/// One queued turn: what the client sent, as prepared, and what it runs.
 #[derive(Debug, Clone)]
 struct Record {
     id: String,
     created_at: u64,
-    /// The request's parameters, which an idempotency key answers for.
     params: Value,
-    /// The entries as prepared, in their public shape.
     entries: Vec<Value>,
 }
 
-/// The queue a session keeps in memory.
 #[derive(Debug, Default)]
 pub(crate) struct TurnQueue {
     items: Vec<Record>,
     paused: bool,
     idempotency: BTreeMap<String, Record>,
-    /// The turn each steered item was folded into.
     steered: BTreeMap<String, String>,
 }
 
@@ -49,7 +35,6 @@ impl TurnQueue {
         self.items.is_empty()
     }
 
-    /// Reference `pause`: only a queue holding items pauses.
     pub(crate) fn pause(&mut self) -> bool {
         if self.items.is_empty() || self.paused {
             return false;
@@ -81,7 +66,6 @@ impl TurnQueue {
         self.items.iter().position(|record| record.id == id)
     }
 
-    /// The queue as the session state publishes it.
     fn public_items(&self) -> Vec<Value> {
         self.items
             .iter()
@@ -96,8 +80,6 @@ impl TurnQueue {
     }
 }
 
-/// Reference `_project_queued_entry` and `project_loop_queue`: a queued
-/// user entry without what the host appended to it.
 fn public_entry(entry: &Value) -> Value {
     let mut entry = entry.clone();
     if entry["role"] == "user" {
@@ -118,7 +100,6 @@ fn not_found(id: &str) -> ProtocolFault {
     )
 }
 
-/// The entry's text blocks, joined as the reference joins them.
 fn text_of(content: &Value) -> String {
     content
         .as_array()
@@ -131,9 +112,6 @@ fn text_of(content: &Value) -> String {
 }
 
 impl AppServer {
-    /// Reference `_prepared_queue_params`: each entry in its public shape,
-    /// the user entry carrying the bodies of the skills it invokes, the
-    /// files it mentions and the `/loop` instructions.
     fn prepare_queue_entries(
         &self,
         unified: &UnifiedSession,
@@ -204,8 +182,6 @@ impl AppServer {
         Ok(prepared)
     }
 
-    /// Reference `_drain_turn_queue`: an idle session starts its next queued
-    /// turn.
     pub(crate) fn drain_unified_queue(&self, session: &Arc<UnifiedSession>) -> Option<BegunTurn> {
         let record = {
             let mut host = session.host();
@@ -250,7 +226,6 @@ impl AppServer {
     }
 }
 
-/// Mirrors the queue into the session state and publishes the change.
 pub(crate) fn publish_queue(session: &UnifiedSession) -> Vec<Vec<u8>> {
     let (items, paused) = {
         let host = session.host();
@@ -266,8 +241,6 @@ pub(crate) fn publish_queue(session: &UnifiedSession) -> Vec<Vec<u8>> {
 }
 
 impl ServerConnection {
-    /// Reference `enqueue_turn`, `replace_queued_turn`, `read_turn_queue`,
-    /// `remove_queued_turn`, `resume_turn_queue` and `steer_queued_turn`.
     pub(in crate::server) fn unified_queue(
         &mut self,
         request: ServerRequest,
@@ -405,8 +378,6 @@ impl ServerConnection {
         }
     }
 
-    /// Reference `steer_queued_turn`: a queued item's user entry joins the
-    /// running turn as steering, and leaves the queue.
     fn unified_queue_steer(
         &mut self,
         request: &ServerRequest,

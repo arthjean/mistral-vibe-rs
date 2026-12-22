@@ -1,25 +1,3 @@
-//! Differential oracle for a session's rollout from its first configuration
-//! read to the end of its lookup.
-//!
-//! `scripts/parity/experiments.py` builds sessions the way the reference's app
-//! server builds one, through `HarnessProcess.build_unified_session_context`
-//! and the Unified Harness adapter's `initialize_experiments`, over a gate
-//! document and an eval cache seed, and records the `startup` family into
-//! `crates/vibe-app-server/tests/experiments/corpus.json`. Since v3.0.0 the
-//! reference restores nothing on resume, so every case opens a new session.
-//! This module replays
-//! each case through [`SessionExperiments`] end to end: the cache applied when
-//! the enrollment is built, the decision whether a new session waits on its
-//! lookup for a model, the lookup itself against a loopback eval endpoint, and
-//! what the configuration and the cache hold afterward. Only the recapture
-//! probe at the bottom skips when the checkout is absent or off-pin.
-//!
-//! Two inputs are rebuilt rather than copied. The cache seed is recorded by its
-//! age, because the capture ran against a fixed clock and this replay runs
-//! against the wall clock, so the entry is written at the same distance from
-//! now. The document gains the loopback endpoint in its `[experiments]` table,
-//! where the capture answered the request one call before the connection.
-
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -37,18 +15,11 @@ use super::SessionExperiments;
 use super::tests::{EvalStub, credentials, service};
 
 const CORPUS_RELATIVE: &str = "crates/vibe-app-server/tests/experiments/corpus.json";
-/// The replay's line of the "Measured figures" table.
 const HEADING: &str = "experiments startup parity:";
 const CAPTURE_SCRIPT: &str = "scripts/parity/experiments.py";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the capture
-/// script.
 const CORPUS_SCHEMA_VERSION: u64 = 2;
-/// Keys the corpus carries that are not families.
 const METADATA: [&str; 3] = ["schemaVersion", "reference", "note"];
-/// The credential the capture's Mistral provider resolves to, whose digest
-/// keys the seeded entry.
 const ORACLE_KEY: &str = "oracle-mistral-sentinel";
-/// Every field a case authored, and every field both sides answer.
 const INPUTS: [&str; 3] = ["document", "cached", "live"];
 const ANSWERS: [&str; 5] = [
     "startConfig",
@@ -57,26 +28,16 @@ const ANSWERS: [&str; 5] = [
     "awaitingAfterLookup",
     "cachedAfterLookup",
 ];
-/// The configuration fields a case reads, `STARTUP_FIELDS` in the capture.
 const FIELDS: [&str; 4] = [
     "system_prompt_id",
     "managed_shell_tools_enabled",
     "smart_approve_available",
     "experimental_enable_registry_skills",
 ];
-/// The comparison floor, so a regeneration that captured almost nothing fails
-/// instead of reporting a clean but empty run.
 const MINIMUM_COMPARISONS: usize = 75;
 
-/// Comparisons where this build answers something other than the reference,
-/// keyed `startup/{field}/{case}` as a divergence prints, each with the
-/// reason. A divergence no entry names fails the replay, and so does an entry
-/// whose divergence stopped reproducing.
 const DIVERGENCES: &[(&str, &str)] = &[];
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[
     Note {
         scenarios: &["*"],
@@ -102,7 +63,6 @@ const DEBT_NOTES: &[Note] = &[
     },
 ];
 
-/// Why a session that opened on a cached eval reads otherwise after its lookup.
 const LIVE_VARIANTS_APPLY: &str = "v3.0.0 applies the live eval's variants to the open \
                                    session's configuration once the lookup lands \
                                    (_apply_experiment_variants in \
@@ -138,7 +98,6 @@ fn corpus() -> Map<String, Value> {
     corpus
 }
 
-/// A user the lookup resolves, so the response it answers is stored.
 struct OracleUser;
 
 impl IdentityResolver for OracleUser {
@@ -159,7 +118,6 @@ impl IdentityResolver for OracleUser {
     }
 }
 
-/// An account read that answers nothing, as the capture's does.
 struct NoAccount;
 
 impl WhoAmIResolver for NoAccount {
@@ -181,8 +139,6 @@ fn now_seconds() -> i64 {
         })
 }
 
-/// The fields a case reads off one configuration load, with whether the
-/// configuration reports a session still waiting on its lookup.
 fn read_configuration(service: &crate::workspace::WorkspaceService) -> (Value, bool) {
     let snapshot = service
         .layered_config()
@@ -202,7 +158,6 @@ fn read_configuration(service: &crate::workspace::WorkspaceService) -> (Value, b
     (Value::Object(fields), snapshot.awaiting_experiment_model)
 }
 
-/// What the cache holds for the capture's credential.
 fn cached_payload(vibe_home: &std::path::Path) -> Value {
     fs::read_to_string(vibe_home.join(EVAL_CACHE_FILE_NAME))
         .ok()
@@ -216,7 +171,6 @@ fn cached_payload(vibe_home: &std::path::Path) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// One case driven through [`SessionExperiments`], answered field by field.
 async fn port_case(case: &Map<String, Value>) -> Map<String, Value> {
     let live = case.get("live").map(Value::to_string).unwrap_or_default();
     let stub = EvalStub::start(live).await;
@@ -278,9 +232,6 @@ async fn port_case(case: &Map<String, Value>) -> Map<String, Value> {
     let mut answers = Map::new();
     let (start_config, _) = read_configuration(&service);
     answers.insert("startConfig".to_owned(), start_config);
-    // The lookup runs on this current-thread runtime only once the test
-    // yields, so this read sees the decision before the lookup could settle,
-    // as the capture read the loop's flag before it started the task.
     experiments.start(&session_id);
     let (_, awaiting) = read_configuration(&service);
     assert_eq!(
@@ -387,8 +338,6 @@ async fn the_committed_corpus_replays_against_this_port() {
          regenerate it with {CAPTURE_SCRIPT}"
     );
     debt.assert_settled();
-    // A comparison that differs is either decided in `DIVERGENCES` or a gap
-    // of the measured debt; any other has failed above.
     vibe_core::parity::figures::assert_figures(
         HEADING,
         "crates/vibe-app-server/tests/experiments/corpus.json",
@@ -404,9 +353,6 @@ async fn the_committed_corpus_replays_against_this_port() {
     );
 }
 
-/// The corpus is only an oracle for as long as it still describes the pinned
-/// reference. This probe recaptures it where the checkout is present and on the
-/// pin, and skips everywhere else naming the pin and the way back.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     let Some(root) = vibe_core::parity::replay::pinned_reference("experiments startup") else {

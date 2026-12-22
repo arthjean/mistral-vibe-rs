@@ -1,6 +1,3 @@
-//! What opening a session composes: the project MCP activation it schedules,
-//! the tool filters it reads, and the history it hydrates.
-
 use super::*;
 
 #[test]
@@ -36,8 +33,6 @@ tool_timeout_sec = 2
     let mut connection = server.connect(TransportKind::InProcess);
     initialize(&mut connection);
 
-    // A grant for the session lasts for the process, as the reference's
-    // `trust_for_session` does, so the untrusted session opens first.
     let untrusted = connection.dispatch(&request(
         2,
         "session/start",
@@ -71,11 +66,6 @@ tool_timeout_sec = 2
     ));
 }
 
-/// The configuration file is a shared surface with the reference, so the
-/// two filter lists it carries reach the session the same way: the
-/// allowlist stands when the client asks for none, the denylist
-/// concatenates onto what the client sent, and an entry that does not
-/// compile is reported rather than applied.
 #[test]
 fn session_start_reads_the_configured_tool_filters_and_reports_a_broken_entry() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -149,8 +139,6 @@ fn session_start_reads_the_configured_tool_filters_and_reports_a_broken_entry() 
         "the broken entry must be named: {reported:?}"
     );
 
-    // US-090: the same problem is on the runtime snapshot, named by the file
-    // it came from, and the rest of the answer is still whole.
     let runtime = call_for(&mut connection, 4, "runtime/read", "filtered")["runtime"].clone();
     let issues = runtime["issues"].as_array().expect("issues is a list");
     assert!(
@@ -170,10 +158,6 @@ fn session_start_reads_the_configured_tool_filters_and_reports_a_broken_entry() 
     assert!(runtime["config"]["activeModel"].is_object());
 }
 
-/// The path the `vibe` binary and the ACP adapter actually take: they build
-/// a [`crate::client::SessionOptions`] and never a raw params object, so a
-/// run without `--enabled-tools` must leave the configured allowlist
-/// standing, the way the reference passes `None` for an absent flag.
 #[test]
 fn a_client_that_asks_for_no_allowlist_keeps_the_configured_one() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -216,7 +200,6 @@ fn a_client_that_asks_for_no_allowlist_keeps_the_configured_one() {
     assert_eq!(intent.enabled_tools, ["read_file", "serena_*"]);
 }
 
-/// The options a client sends when the operator passed no tool flag.
 fn default_session_options() -> crate::client::SessionOptions {
     crate::client::SessionOptions {
         working_directory: String::new(),
@@ -242,9 +225,6 @@ fn default_session_options() -> crate::client::SessionOptions {
     }
 }
 
-/// A session attached from persisted state runs under the same
-/// configuration a fresh one does, so the filter lists reach it there too
-/// rather than only on the `session/start` path.
 #[test]
 fn an_attached_runtime_session_carries_the_configured_tool_filters() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -253,7 +233,6 @@ fn an_attached_runtime_session_carries_the_configured_tool_filters() {
     let vibe_home = temporary.path().join("home");
     fs::create_dir_all(&working_directory).expect("workspace");
     fs::create_dir_all(&vibe_home).expect("user config directory");
-    // The user file, which applies whatever the workspace trust decision is.
     fs::write(
         vibe_home.join("config.toml"),
         "disabled_tools = [\"serena_*\"]\n",
@@ -275,8 +254,6 @@ fn an_attached_runtime_session_carries_the_configured_tool_filters() {
     let server = AppServer::with_workspace_service(workspace);
     let mut connection = server.connect(TransportKind::InProcess);
     initialize(&mut connection);
-    // Selecting an agent attaches the persisted session to this connection,
-    // which is the path that rebuilds the intent from stored state.
     connection.dispatch(&request(
         2,
         "session/agent/update",
@@ -290,14 +267,9 @@ fn an_attached_runtime_session_carries_the_configured_tool_filters() {
         .get("attached")
         .map(|session| session.intent.clone())
         .expect("the session attached");
-    // The `ask` agent adds its own entry, and the configured one survives
-    // the agent overlay rather than being replaced by it.
     assert_eq!(intent.disabled_tools, ["exit_plan_mode", "serena_*"]);
 }
 
-/// Reference edge case: a tool whose prerequisite is missing is absent from
-/// the surface rather than published and failed at call time, and the
-/// session says which tool it withheld.
 #[test]
 fn a_tool_whose_prerequisite_is_missing_is_withheld_and_named() {
     let server =
@@ -431,7 +403,6 @@ fn session_start_hydrates_bounded_public_resume_history() {
     let entries = result["state"]["history"]
         .as_array()
         .expect("public history");
-    // The resume checkpoint is the newest entry and counts toward the limit.
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0]["content"][0]["text"], "latest answer");
     assert_eq!(entries[1]["kind"], "resume");
@@ -452,12 +423,6 @@ fn session_start_hydrates_bounded_public_resume_history() {
     );
 }
 
-/// US-261: a description an operator wrote under a tools directory replaces the
-/// one the session publishes to the model, and the later search path wins.
-///
-/// The surface read here is the one `SessionToolExecutor::definitions` sends:
-/// `session/start` composes the registry, and `available` is the call that
-/// turns it into the tool list of the next turn.
 #[test]
 fn session_start_publishes_the_descriptions_an_operator_wrote() {
     let temporary = tempfile::tempdir().expect("temporary workspace");
@@ -532,8 +497,6 @@ fn session_start_publishes_the_descriptions_an_operator_wrote() {
         "a blank file must not publish a blank description"
     );
 
-    // The source is re-read per publication, so a file written while the
-    // session is open reaches the next turn.
     fs::write(
         project_prompts.join("write_file.md"),
         "write a file, per project",

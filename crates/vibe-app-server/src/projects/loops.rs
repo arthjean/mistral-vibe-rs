@@ -1,9 +1,3 @@
-//! Scheduled loops: a prompt a session re-runs on an interval.
-//!
-//! The feature is independent of everything else the service does. It keeps its
-//! own store, its own identifiers and its own notion of what is due, and touches
-//! a session only through the identifier a fire is attributed to.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -94,8 +88,6 @@ pub(super) fn parse_interval(value: &str) -> Result<u64, ProjectsServiceError> {
     })
 }
 
-/// The loops `path` holds, an absent file holding none. A loop that was
-/// running when its process stopped is scheduled again: nothing runs it now.
 pub(super) fn load_loops(
     path: &Path,
 ) -> Result<BTreeMap<String, ScheduledLoop>, ProjectsServiceError> {
@@ -112,7 +104,6 @@ pub(super) fn load_loops(
     Ok(loops)
 }
 
-/// `loops` as pretty JSON, replacing `path` atomically and owner-only.
 fn write_loop_store(path: &Path, loops: &BTreeMap<String, ScheduledLoop>) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -144,9 +135,6 @@ impl ProjectsService {
         Ok(Self::over_loops(load_loops(&path)?, path, None))
     }
 
-    /// The service over `loops`, which `loop_store` holds. `loop_store_error`
-    /// is why the store could not be read, which every loop call then
-    /// answers with.
     pub(super) fn over_loops(
         loops: BTreeMap<String, ScheduledLoop>,
         loop_store: PathBuf,
@@ -289,8 +277,6 @@ impl ProjectsService {
     ) -> Result<ProjectsDispatch, ProjectsServiceError> {
         self.ensure_loop_store_ready()?;
         let session_id = required_string(params, "sessionId")?;
-        // Reference `LoopManager.create`: the interval is read first, then
-        // the prompt, trimmed.
         let interval = params
             .get("interval")
             .and_then(Value::as_str)
@@ -389,7 +375,6 @@ impl ProjectsService {
         let session_id = required_string(params, "sessionId")?;
         let loop_id = required_string(params, "loopId")?;
         let removed = self.mutate_loops(|loops| {
-            // Reference `LoopManager.delete` sees only the session's own loops.
             let scheduled = loops
                 .get(loop_id)
                 .filter(|scheduled| scheduled.session_id == session_id)
@@ -411,9 +396,6 @@ impl ProjectsService {
         )]))
     }
 
-    /// The loops, refused once a holder panicked: a panic inside
-    /// [`Self::mutate_loops`] skips its rollback, so a poisoned map may hold a
-    /// change the store never received.
     fn lock_loops(
         &self,
     ) -> Result<std::sync::MutexGuard<'_, BTreeMap<String, ScheduledLoop>>, ProjectsServiceError>
@@ -423,8 +405,6 @@ impl ProjectsService {
             .map_err(|_| ProjectsServiceError::StatePoisoned)
     }
 
-    /// Applies `change` to the loops and writes the result to the store, as
-    /// one step: when either fails, the loops are what they were before.
     pub(super) fn mutate_loops<T>(
         &self,
         change: impl FnOnce(&mut BTreeMap<String, ScheduledLoop>) -> Result<T, ProjectsServiceError>,

@@ -1,27 +1,15 @@
-//! Background titles of a unified session.
-//!
-//! Reference `_maybe_schedule_title_generation` and `_generate_title`
-//! (`harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_session.py`):
-//! every state the session publishes ticks the cadence, at most one title
-//! runs at a time, and a title that lands renames the session as `auto`
-//! unless it was renamed meanwhile.
-
 use super::*;
 use vibe_harness::state::SessionStatus;
 use vibe_harness::title::{TitleCadence, TitleRoute, count_model_steps, latest_compaction_id};
 
-/// What a session keeps of its titles.
 #[derive(Default)]
 pub(crate) struct TitleWork {
-    /// Where titles are asked for; `None` in a session that is not titled.
     pub(crate) route: Option<Arc<TitleRoute>>,
     cadence: TitleCadence,
     running: bool,
 }
 
 impl UnifiedSession {
-    /// Ticks the cadence on the state `publication` carries, starting a title
-    /// when one is due.
     pub(crate) fn tick_title(self: &Arc<Self>, publication: &Publication) {
         let turn_completing = publication.state.session.status == SessionStatus::Idle;
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
@@ -35,8 +23,6 @@ impl UnifiedSession {
             if titles.running {
                 return;
             }
-            // The sink publishes with the core locked, so the state is read
-            // from the publication.
             let state = &publication.state;
             let entries = state.entries.clone();
             let title = state.session.title.clone();
@@ -73,7 +59,6 @@ impl UnifiedSession {
         });
     }
 
-    /// Reference `_generate_title` once the model answered.
     fn land_title(&self, title: &str) {
         let publication = {
             let mut titles = lock(&self.titles);

@@ -9,8 +9,6 @@ use vibe_harness::gate::AskFuture;
 
 use super::*;
 
-/// Answers every approval with `answer`, or closes it when there is none,
-/// and remembers what each one asked about.
 #[derive(Default)]
 struct RecordingApprover {
     answer: Option<Value>,
@@ -45,8 +43,6 @@ impl Approver for RecordingApprover {
     }
 }
 
-/// The agent the shells' guard carries, which the gate never consults: it
-/// decides a call without asking anyone.
 struct Unasked;
 
 impl ApprovalAgent for Unasked {
@@ -55,7 +51,6 @@ impl ApprovalAgent for Unasked {
     }
 }
 
-/// A gate over a session that publishes `available` and configures nothing.
 fn gate(available: &[&str]) -> UnifiedGate {
     let available: Vec<String> = available.iter().map(|name| (*name).to_owned()).collect();
     UnifiedGate {
@@ -68,8 +63,6 @@ fn gate(available: &[&str]) -> UnifiedGate {
     }
 }
 
-/// A gate over a session whose shells answer every command with their
-/// context here and record approvals in `store`.
 fn shells(store: &PermissionStore, rules: &[(&str, PermissionContext)]) -> UnifiedGate {
     let registry = ToolRegistry::new(1024);
     registry.set_guard(ToolGuard::new(store.clone(), Arc::new(Unasked)));
@@ -167,8 +160,6 @@ async fn a_session_with_only_powershell_asks_its_rules_for_a_command() {
         let verdict = gate(&[shell])
             .check(&action("file_system.bash"), &approver)
             .await;
-        // The call reaches the shell's configured `ask`, whose callback the
-        // approver closed, rather than being refused by policy.
         assert_eq!(approver.asked().len(), 1, "{shell} was not asked");
         assert_eq!(verdict, refused_by_callback(), "{shell}");
     }
@@ -251,7 +242,6 @@ async fn a_shell_that_reads_nothing_leaves_a_sibling_scope_to_ask() {
     );
     let approver = RecordingApprover::default();
     gate.check(&action("file_system.bash"), &approver).await;
-    // The sibling's scope alone, and no fallback that would widen it.
     assert_eq!(approver.asked(), [wire(&[scope("ls")])]);
 }
 
@@ -275,7 +265,6 @@ async fn shells_that_both_scope_a_command_are_asked_about_the_union_once() {
         approver.asked(),
         [wire(&[scope("ls"), scope("Get-ChildItem")])]
     );
-    // Every shell recorded the whole approval, so the same call runs unasked.
     let second = gate.check(&action("file_system.bash"), &approver).await;
     assert_eq!(second, ran("config"));
     assert_eq!(approver.asked().len(), 1);
@@ -292,7 +281,6 @@ async fn a_command_no_shell_reads_is_approved_as_written() {
             ("powershell", PermissionContext::deferred()),
         ],
     );
-    // A command no shell's default allowlist holds, which would clear it.
     let call = ToolAction {
         arguments: json!({"command": "./deploy.sh"}),
         ..action("file_system.bash")
@@ -307,7 +295,6 @@ async fn a_command_no_shell_reads_is_approved_as_written() {
     let second = gate.check(&call, &approver).await;
     assert_eq!(second, ran("config"));
     assert_eq!(approver.asked().len(), 1);
-    // The approval named the command, never the shells themselves.
     for shell in ["bash", "powershell"] {
         assert_eq!(store.tool_permission(shell), None, "{shell}");
     }
@@ -356,7 +343,6 @@ async fn a_permanent_approval_is_kept_for_every_shell_unless_it_names_nothing_la
         ],
     );
     let approver = RecordingApprover::approving("approve_permanently");
-    // A blank command, a process that dies with the session, and a command.
     for (builtin, arguments) in [
         ("file_system.bash", json!({"command": " "})),
         (
@@ -392,15 +378,12 @@ async fn a_start_that_picks_its_environment_is_asked_about_unscoped() {
         ..action("process.start")
     };
     let approver = RecordingApprover::approving_for_session();
-    // A store that authorized no working directory has none a start could
-    // match, so any `cwd` is somewhere else.
     for call in [
         start(json!({"command": "ls", "env": {"DEBUG": "1"}})),
         start(json!({"command": "ls", "cwd": "/elsewhere"})),
     ] {
         assert_eq!(gate.check(&call, &approver).await, ran("user"));
     }
-    // Neither answer granted the command, which still asks about its scope.
     gate.check(&start(json!({"command": "ls"})), &approver)
         .await;
     assert_eq!(
@@ -468,7 +451,6 @@ async fn a_permanent_approval_writes_only_what_each_allowlist_reads_back() {
             Ok(())
         }
     }));
-    // A command, a blank one, and a scope no shell allowlist reads.
     let mixed = vec![
         scope("ls"),
         PermissionRequirement::exact_command(" "),
@@ -483,7 +465,6 @@ async fn a_permanent_approval_writes_only_what_each_allowlist_reads_back() {
         shell.check(&action("file_system.bash"), &approver).await,
         ran("user")
     );
-    // Any other tool reads every scope back, and still no blank pattern.
     let reader = shells(&store, &[("read_file", PermissionContext::asking(mixed))]);
     let read = ToolAction {
         arguments: json!({"path": "notes.txt"}),

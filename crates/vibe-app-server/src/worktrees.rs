@@ -1,13 +1,3 @@
-//! The worktree half of the app-server contract: which worktrees a checkout
-//! has, which one a session was asked to open in, and what taking one back
-//! answers.
-//!
-//! The lifecycle itself is `vibe_core::worktree::lifecycle`, which speaks
-//! paths. This module converts in both directions: a wire `worktree` is turned
-//! into a core request, the directory that request resolves is what the
-//! session runs in, and listings and removals are shaped for the wire
-//! (`vibe/app_server/_worktree_session.py`, `vibe/app_server/_host.py:774-912`).
-
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -22,21 +12,13 @@ use vibe_core::worktree::{
 
 use crate::host::expand_home;
 
-/// The worktree a `session/start` asks to run in.
-///
-/// Tagged on `kind`, as the reference discriminates its three protocol models
-/// (`vibe/app_server/protocol.py:317-335`). `branch` is required on the
-/// creating variant there, so it is not optional here either.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum WorktreeInput {
-    /// A worktree the checkout already has, named by the directory to run in.
     #[serde(rename = "existing")]
     Existing { cwd: String },
-    /// A worktree to create under the managed root before the session opens.
     #[serde(rename = "create")]
     Create { branch: String, name: String },
-    /// A worktree to create under a name the naming model picks from `prompt`.
     #[serde(rename = "auto")]
     Auto {
         #[serde(default)]
@@ -45,8 +27,6 @@ pub(crate) enum WorktreeInput {
 }
 
 impl WorktreeInput {
-    /// The request in the lifecycle's vocabulary, refusing the empty strings
-    /// the reference's `min_length=1` refuses.
     pub(crate) fn request(&self) -> Result<WorktreeRequest, String> {
         let required = |field: &str, value: &str| {
             if value.is_empty() {
@@ -77,34 +57,19 @@ impl WorktreeInput {
     }
 }
 
-/// Where a session start resolved to, and what a failed start has to undo.
 #[derive(Debug, Default)]
 pub(crate) struct WorktreeResolution {
-    /// The directory the session moves to, or [`None`] when it stays where it
-    /// asked to be.
     pub(crate) cwd: Option<String>,
-    /// The worktree this resolution raised, when it raised one.
     pub(crate) prepared: Option<PreparedWorktree>,
-    /// The attachment hold that keeps retention off the worktree until the
-    /// session registers as its holder.
     pub(crate) pending_hold: Option<PendingSessionHold>,
 }
 
 impl WorktreeResolution {
-    /// The worktree this start created, which is the one a session that never
-    /// ran a turn takes back on close.
     pub(crate) fn created(&self) -> Option<&PreparedWorktree> {
         self.prepared.as_ref().filter(|worktree| worktree.created)
     }
 }
 
-/// Resolves a start's `worktree` into the directory the session runs in.
-///
-/// A start that asks for none still takes an attachment hold when it opens
-/// inside a managed worktree, so retention sees it occupied before the session
-/// registers (`vibe/app_server/_worktree_session.py:76-89`). `requested` is the
-/// client's working directory, the process directory when it named none.
-/// `suggest` answers the naming model's name for an `auto` request.
 pub(crate) fn resolve(
     input: Option<&WorktreeInput>,
     requested: Option<&str>,
@@ -135,9 +100,6 @@ pub(crate) fn resolve(
     })
 }
 
-/// Why a `worktree` could not name a directory to run in. Every variant
-/// reaches the client as `invalid_params`, as the reference translates its git
-/// failures at the session boundary.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SelectionError {
     #[error("{0}")]
@@ -146,9 +108,6 @@ pub(crate) enum SelectionError {
     Lifecycle(#[from] LifecycleError),
 }
 
-/// The workspace roots a session moved into a worktree keeps: the worktree
-/// first, then every root the client authorized besides the checkout it moved
-/// out of (`vibe/app_server/_worktree_session.py:236-255`).
 pub(crate) fn moved_roots(cwd: &str, previous: Option<&str>, roots: &[String]) -> Vec<String> {
     let previous = resolve_request_path(Path::new(previous.unwrap_or(".")));
     let moved = resolve_request_path(Path::new(cwd));
@@ -163,25 +122,11 @@ pub(crate) fn moved_roots(cwd: &str, previous: Option<&str>, roots: &[String]) -
     kept
 }
 
-/// Why a `worktree` is refused on every call that reopens a recorded session.
-///
-/// A saved session already runs in a directory; accepting a new one here would
-/// pull it away from a transcript whose paths point at the old location
-/// (`vibe/app_server/_worktree_session.py:176-189`).
 pub(crate) const REOPEN_REFUSAL: &str =
     "a worktree can be requested only when a session is started, not when one is reopened";
 
-/// The diagnostics file a worktree the app-server could not take back is
-/// reported against.
 pub(crate) const WORKTREE_LABEL: &str = "worktree";
 
-/// What `workspace/git/worktrees/list` answers for `cwd`.
-///
-/// A retained worktree's session is listed against the repository it came
-/// from, so a session whose worktree was reclaimed still finds its project. A
-/// path in no repository, or a host without git, lists nothing rather than
-/// refusing, because an app server is expected to run without either
-/// (`vibe/app_server/_host.py:774-836`).
 pub(crate) fn list_response(
     cwd: &Path,
     include_details: bool,
@@ -247,9 +192,6 @@ struct Details {
     changes: Vec<(String, Option<Value>)>,
 }
 
-/// What the listing adds only for a caller that displays it: per branch, the
-/// lines changed since its merge base, counted in one checkout, and the
-/// branch the main checkout is on (`vibe/app_server/_host.py:845-882`).
 fn details(cwd: &Path, worktrees: &[LinkedWorktree], managed: &ManagedRoot) -> Details {
     let Ok(checkout) = WorktreeRepository::open(cwd, managed) else {
         return Details {
@@ -276,26 +218,13 @@ fn details(cwd: &Path, worktrees: &[LinkedWorktree], managed: &ManagedRoot) -> D
     }
 }
 
-/// How a client asked `workspace/git/worktrees/remove` to remove.
 pub(crate) struct RemoveRequest<'a> {
-    /// Discard the work without saving a snapshot.
     pub(crate) force: bool,
-    /// Whether a forced removal deletes the branch, the record's own answer
-    /// when [`None`].
     pub(crate) delete_branch: Option<bool>,
-    /// The session the asking connection is attached to.
     pub(crate) session_id: Option<&'a str>,
-    /// Answer what a removal would do, without removing anything.
     pub(crate) inspect: bool,
 }
 
-/// What `workspace/git/worktrees/remove` answers for `cwd`.
-///
-/// A worktree that stays is an ordinary result for the client to display, not
-/// an error, so a failed removal answers `kept_error` with the reason. Whether Vibe
-/// created the branch and how many other sessions hold the worktree are read
-/// before anything is released, so even a kept worktree reports them
-/// (`vibe/app_server/_host.py:961-1018`).
 pub(crate) fn remove_response(cwd: &Path, managed: &ManagedRoot, request: &RemoveRequest) -> Value {
     let cwd = resolve_request_path(cwd);
     let Some(held) = ManagedWorktree::at(managed, &cwd) else {
@@ -326,9 +255,6 @@ pub(crate) fn remove_response(cwd: &Path, managed: &ManagedRoot, request: &Remov
     }
 }
 
-/// What `workspace/git/worktrees/reap` answers for `cwd`: the removal's
-/// outcome, or `kept_cancelled` when the requester withdrew the request
-/// (`vibe/app_server/_host.py:1021-1043`).
 pub(crate) fn reap_response(
     cwd: &Path,
     managed: &ManagedRoot,
@@ -350,8 +276,6 @@ pub(crate) fn reap_response(
     }
 }
 
-/// Withdraws the pending reap of the worktree `cwd` sits in, which a
-/// directory outside every managed worktree has none of.
 pub(crate) fn cancel_reap(
     cwd: &Path,
     managed: &ManagedRoot,
@@ -364,7 +288,6 @@ pub(crate) fn cancel_reap(
     }
 }
 
-/// Reference `WorkspaceWorktreeReapResponse`.
 fn reaped(release: &WorktreeRelease) -> Value {
     json!({
         "outcome": release.outcome.as_str(),
@@ -375,7 +298,6 @@ fn reaped(release: &WorktreeRelease) -> Value {
     })
 }
 
-/// Reference `WorkspaceWorktreeRemoveResponse`.
 fn removal(
     release: &WorktreeRelease,
     branch_created: Option<bool>,
@@ -387,8 +309,6 @@ fn removal(
     answer
 }
 
-/// A worktree kept because the operation on it failed, which is reported as
-/// kept rather than as a fault: the work is still there.
 fn kept_error(error: &WorktreeError) -> Value {
     json!({
         "outcome": "kept_error",
@@ -399,18 +319,6 @@ fn kept_error(error: &WorktreeError) -> Value {
     })
 }
 
-/// Turns a checkout this host cannot enumerate into an empty listing.
-///
-/// Neither reason is a client error: a directory outside a repository has no
-/// worktrees, and an app server must work on a host lacking git entirely.
-/// What `workspace/git/checkouts` answers: the git view of each repository a
-/// project links (reference `git_checkouts_response`,
-/// `vibe/app_server/_host.py:929-1093`).
-///
-/// A path unknown to git is omitted, a repository git fails to read comes
-/// back with the reason, and the repository holding `session_cwd`,
-/// the deepest one containing it or one of its checkouts, is marked primary
-/// and probed there rather than at its own root.
 pub(crate) fn checkouts_response(
     repo_local_paths: &[String],
     session_cwd: Option<&Path>,
@@ -518,11 +426,6 @@ pub(crate) fn swallow_missing_checkout<T>(
     }
 }
 
-/// Expands a leading `~` and resolves the result, as the reference resolves
-/// every path a client hands it (`vibe/app_server/_host.py:349-351`).
-///
-/// A path that does not exist yet cannot be canonicalized, and is answered as
-/// given rather than dropped: the caller reports the path it was asked about.
 fn resolve_request_path(path: &Path) -> PathBuf {
     let expanded = expand_home(path);
     vibe_core::platform::canonicalize(&expanded).unwrap_or(expanded)

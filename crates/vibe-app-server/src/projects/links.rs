@@ -1,27 +1,3 @@
-//! The session-less `projectLinks/*` surface.
-//!
-//! Reference `ProjectLinksController` (`vibe/app_server/_project_links.py`):
-//! every method is keyed on a `rootPath` the caller holds rather than on a
-//! session, which is what lets a picker run before a session exists. It reads
-//! and writes the store a session's Teleport picker shares
-//! ([`ProjectsStore`]), so a link saved on either side is the one the other
-//! sees.
-//!
-//! Two readings of a directory are in play, as in the reference. The
-//! inspection behind `resolveRoot`, `inspectRoot`, `save` and `unlink` accepts
-//! any directory and describes its Git checkout when it has one. The picker
-//! and the two mutations that reach Vibe Code (`picker/*`, `create`, `link`)
-//! need what a Teleport run needs, a checkout with a GitHub remote and a
-//! commit, and refuse anything else as an invalid request.
-//!
-//! Failures are classified the way the reference classifies them: no Mistral
-//! key, or a Vibe Code answer naming the key or a 401 or 403, is
-//! `unauthorized`; any other Vibe Code failure is `internal_error` with a
-//! message that carries nothing the service answered; a root that cannot be
-//! linked is `invalid_params`; and a store write that fails where the
-//! reference does not catch it is `internal_error` with the operating
-//! system's own report. The sentences are this port's own.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -37,8 +13,6 @@ use crate::vibe_code::http::Project;
 use crate::vibe_code::is_project_linked_to_repo;
 use crate::workspace::WorkspaceService;
 
-/// Why a `projectLinks/*` call was refused, under the code the reference
-/// answers it with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Failure {
     Unauthorized(String),
@@ -74,8 +48,6 @@ const NO_KEY: &str = "No Mistral API key is set.";
 const REMOTE_CHANGED: &str =
     "The repository's GitHub remote is not the one the link was prepared for.";
 
-/// Serves one `projectLinks/*` call against the store and configuration of
-/// `workspace`'s vibe home.
 pub(crate) async fn dispatch(
     workspace: &WorkspaceService,
     method: &str,
@@ -105,8 +77,6 @@ pub(crate) async fn dispatch(
                 .await
         }
         "projectLinks/link" => {
-            // The name a caller sends is required and never written: the link
-            // takes the validated project's own.
             text(params, "projectName")?;
             links
                 .link(text(params, "rootPath")?, text(params, "projectId")?)
@@ -136,8 +106,6 @@ pub(crate) async fn dispatch(
     }
 }
 
-/// A parameter the reference declares as a string of at least one character.
-/// Whitespace counts, as it does there: a blank name reaches the service.
 fn text<'a>(params: &'a BTreeMap<String, Value>, key: &str) -> Result<&'a str, Failure> {
     params
         .get(key)
@@ -152,8 +120,6 @@ struct ProjectLinks<'a> {
 }
 
 impl ProjectLinks<'_> {
-    /// Every saved link, grouped by project in the order the store first
-    /// names each. Local state only, so no credential is needed.
     async fn list(&self) -> Value {
         let mut groups: Vec<(String, Vec<PathBuf>)> = Vec::new();
         for link in self.store.list_project_links() {
@@ -195,9 +161,6 @@ impl ProjectLinks<'_> {
         }
     }
 
-    /// The root and its saved link. A checkout link whose remote no longer
-    /// matches is dropped; a failed drop is reported in its own field rather
-    /// than failing the call.
     async fn inspect_root(&self, root_path: &str) -> Value {
         let inspected = match inspect_directory(&expand_home(Path::new(root_path))).await {
             Ok(inspected) => inspected,
@@ -244,8 +207,6 @@ impl ProjectLinks<'_> {
         })
     }
 
-    /// The first candidate page, with the saved checkout link reconciled
-    /// against the current remote.
     async fn picker_load(&self, root_path: &str) -> Result<Value, Failure> {
         const METHOD: &str = "projectLinks/picker/load";
         let (repo_root, git) = eligible_root(root_path).await?;
@@ -282,9 +243,6 @@ impl ProjectLinks<'_> {
         }))
     }
 
-    /// The pages after `cursor`, read until one shows a project this
-    /// repository can use, which is focused. A page past the first knows no
-    /// saved link, so nothing on it is recommended.
     async fn picker_load_more(&self, root_path: &str, cursor: &str) -> Result<Value, Failure> {
         const METHOD: &str = "projectLinks/picker/loadMore";
         let (_, git) = eligible_root(root_path).await?;
@@ -321,9 +279,6 @@ impl ProjectLinks<'_> {
         }))
     }
 
-    /// Creates a project for the checkout's GitHub remote and links the
-    /// checkout to it. The first page is read before anything is created, as
-    /// the picker the reference builds for it does.
     async fn create(
         &self,
         root_path: &str,
@@ -355,8 +310,6 @@ impl ProjectLinks<'_> {
         self.save_checkout_link(&repo_root, &git, &project)
     }
 
-    /// Links the checkout to a project the caller names, once the project is
-    /// known to exist, to be writable and to list this repository.
     async fn link(&self, root_path: &str, project_id: &str) -> Result<Value, Failure> {
         const METHOD: &str = "projectLinks/link";
         let (repo_root, git) = eligible_root(root_path).await?;
@@ -390,10 +343,6 @@ impl ProjectLinks<'_> {
         self.save_checkout_link(&repo_root, &git, &project)
     }
 
-    /// Saves a link the caller already chose, without asking Vibe Code. A
-    /// directory with no GitHub remote gets a directory link; a checkout
-    /// with one gets a checkout link, provided its remote is still the one
-    /// the caller prepared the link for.
     async fn save(
         &self,
         root_path: &str,
@@ -436,10 +385,6 @@ impl ProjectLinks<'_> {
         Ok(link_view(&link, &inspected.path))
     }
 
-    /// Drops the link saved for the root. A root that no longer resolves, a
-    /// checkout moved or deleted, drops the link saved for its closest
-    /// ancestor instead, so a stranded link stays removable. A drop that does
-    /// not land is not reported: the answer is always that it is unlinked.
     async fn unlink(&self, root_path: &str) -> Value {
         match inspect_directory(&expand_home(Path::new(root_path))).await {
             Ok(inspected) => {
@@ -469,7 +414,6 @@ impl ProjectLinks<'_> {
         json!({"unlinked": true})
     }
 
-    /// The Vibe Code endpoint, read from the configuration as it stands now.
     fn service(&self) -> Result<Service, Failure> {
         let config = self
             .workspace
@@ -500,9 +444,6 @@ impl ProjectLinks<'_> {
     }
 }
 
-/// Reference `_api_error`: a Vibe Code failure that names the key or a 401
-/// or 403 is the caller's to fix; any other is reported without repeating
-/// what the service answered.
 fn api_failure(message: &str, method: &str) -> Failure {
     let lowered = message.to_lowercase();
     if lowered.contains("api key")
@@ -521,8 +462,6 @@ fn ineligible(detail: &str) -> String {
     format!("This directory cannot be linked to a Vibe Code project: {detail}")
 }
 
-/// Reference `_resolve_root`: the checkout a Teleport run would read, and
-/// the root its link is keyed on.
 async fn eligible_root(root_path: &str) -> Result<(PathBuf, GitRepoInfo), Failure> {
     let path = expand_home(Path::new(root_path));
     let refuse = |message: String| Failure::Invalid(ineligible(&message));
@@ -540,7 +479,6 @@ async fn eligible_root(root_path: &str) -> Result<(PathBuf, GitRepoInfo), Failur
     Ok((repo_root, git))
 }
 
-/// What `resolveRoot` reports of a directory.
 struct Inspected {
     path: PathBuf,
     git: Option<DirectoryGit>,
@@ -554,7 +492,6 @@ struct DirectoryGit {
 }
 
 impl Inspected {
-    /// A `ProjectLinksInspectedDirectory`.
     fn view(&self) -> Value {
         json!({
             "directoryPath": self.path.to_string_lossy(),
@@ -569,10 +506,6 @@ impl Inspected {
     }
 }
 
-/// Reference `_read_inspected_directory`: an existing directory, described
-/// by the checkout it sits in when it sits in one. A directory in no
-/// repository, or in a bare one, is a plain directory; one that does not
-/// exist, is not a directory or whose repository cannot be read is refused.
 async fn inspect_directory(path: &Path) -> Result<Inspected, String> {
     let directory = vibe_core::platform::canonicalize(path)
         .map_err(|error| format!("{} cannot be read: {error}", path.display()))?;
@@ -613,7 +546,6 @@ async fn inspect_directory(path: &Path) -> Result<Inspected, String> {
     })
 }
 
-/// Whether the checkout `path` sits in has a commit; `false` outside one.
 async fn has_commits(path: &Path) -> bool {
     match GitRepository::open(path).await {
         Ok(repository) => repository.has_commits().await,
@@ -621,15 +553,12 @@ async fn has_commits(path: &Path) -> bool {
     }
 }
 
-/// Python's `Path.name`: the last component, empty for the root.
 fn directory_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
-/// Reference `_inspection_from_git_info`: a checkout the picker resolved,
-/// described from what the Teleport reading saw.
 fn checkout_view(repo_root: &Path, git: &GitRepoInfo) -> Value {
     json!({
         "directoryPath": repo_root.to_string_lossy(),
@@ -643,12 +572,10 @@ fn checkout_view(repo_root: &Path, git: &GitRepoInfo) -> Value {
     })
 }
 
-/// A `ProjectLinksSavedLink`.
 fn saved_summary(link: &ProjectLink) -> Value {
     json!({"projectId": link.project_id(), "projectName": link.project_name()})
 }
 
-/// A `ProjectLinkMutationResponse`.
 fn link_view(link: &ProjectLink, directory: &Path) -> Value {
     json!({
         "link": {
@@ -659,15 +586,10 @@ fn link_view(link: &ProjectLink, directory: &Path) -> Value {
     })
 }
 
-/// Reference `_is_project_visible_in_picker`.
 fn visible(project: &Project, repo_url: &str) -> bool {
     repo_url.is_empty() || is_project_linked_to_repo(project, repo_url)
 }
 
-/// A `ProjectLinksPickerCandidates` page (reference `_candidate_page` over
-/// `rank_project_items`): the writable projects that list this repository,
-/// the saved one first, then single-repository matches, then the rest, each
-/// by name. The first is recommended unless the saved project is elsewhere.
 fn candidate_page(
     projects: &[Project],
     repo_url: &str,

@@ -55,8 +55,6 @@ impl StartupHost {
         TrustStore::for_vibe_home(&self.paths.vibe_home)
     }
 
-    /// The store sessions are saved in: where `session_logging` says, which a
-    /// trusted project's configuration may move (reference `VibeConfig`).
     fn session_store(&self) -> SessionStore {
         let trusted = self
             .trust_store()
@@ -68,10 +66,6 @@ impl StartupHost {
         )
     }
 
-    /// Whether the working directory is trusted, and otherwise the prompt a
-    /// client shows about it. Reference `_resolve_workspace_trust` over
-    /// `read_workspace_trust`: a session grant counts as trust, and a folder
-    /// declined earlier is asked about again rather than refused.
     #[must_use]
     pub fn inspect_workspace_trust(&self) -> WorkspaceTrustInspection {
         let store = self.trust_store();
@@ -90,10 +84,6 @@ impl StartupHost {
         }
     }
 
-    /// Records `decision` about the directory `prompt` asked about, as
-    /// [`decide_workspace_trust`] records one, and answers whether that
-    /// directory is trusted afterward. Reference `_resolve_workspace_trust`
-    /// hands the dialog's answer to that same decision.
     pub fn decide_workspace_trust(
         &self,
         prompt: &WorkspaceTrustPrompt,
@@ -148,12 +138,6 @@ impl StartupHost {
         }
     }
 
-    /// Builds the session service for an interactive start, bringing the
-    /// configuration files forward first.
-    ///
-    /// This is the startup step the reference runs before its orchestrator
-    /// composes anything. A migration that cannot write is not fatal: its
-    /// warning rides on every later configuration snapshot.
     pub fn into_workspace(
         self,
         project_trusted: bool,
@@ -169,7 +153,6 @@ impl StartupHost {
 }
 
 impl WorkspaceTrustDecision {
-    /// The wire name of a decision. Reference `WorkspaceTrustDecision`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         self.core().as_str()
@@ -201,9 +184,6 @@ impl WorkspaceTrustDecision {
 }
 
 impl WorkspaceTrustPrompt {
-    /// The dialog's view of a prompt: the files it names, where decisions
-    /// persist, and the choices a client offers, which never include a session
-    /// grant.
     fn from_core(prompt: trust::WorkspaceTrustPrompt, settings_path: PathBuf) -> Self {
         let decisions = trust::available_decisions(&prompt, false)
             .into_iter()
@@ -237,8 +217,6 @@ impl WorkspaceTrustPrompt {
     }
 }
 
-/// Why a workspace trust request was refused, which the app server answers as
-/// `invalid_params` with no further detail, as upstream's `WorkspaceTrustError`.
 #[derive(Debug, Error)]
 pub enum WorkspaceTrustError {
     #[error("There is no workspace trust decision to make here")]
@@ -251,10 +229,6 @@ pub enum WorkspaceTrustError {
     Io(std::io::Error),
 }
 
-/// Reference `read_workspace_trust`: the trust `cwd` resolves to, and the
-/// prompt a client would show about it while it is untrusted. The details
-/// are `None` when there is nothing to ask, which is a workspace that holds
-/// no file a trust decision would unlock.
 #[must_use]
 pub fn read_workspace_trust(store: &TrustStore, cwd: &Path) -> serde_json::Map<String, Value> {
     let resolved = trust::resolve(cwd);
@@ -272,13 +246,6 @@ pub fn read_workspace_trust(store: &TrustStore, cwd: &Path) -> serde_json::Map<S
     answer
 }
 
-/// Reference `decide_workspace_trust`: a decision the current prompt offers is
-/// recorded, and the trust it leaves is read back.
-///
-/// # Errors
-///
-/// When nothing is undecided about `cwd`, when its prompt does not offer
-/// `decision`, or when the trust file cannot be created.
 pub fn decide_workspace_trust(
     store: &TrustStore,
     cwd: &Path,
@@ -289,9 +256,6 @@ pub fn decide_workspace_trust(
     Ok(read_workspace_trust(store, &resolved))
 }
 
-/// Records `decision` about the already resolved `cwd` when the prompt the
-/// store builds for it now offers that decision, which is the write both a
-/// startup dialog and a `workspace/trust/decision` request make.
 fn record_trust_decision(
     store: &TrustStore,
     cwd: &Path,
@@ -310,8 +274,6 @@ fn record_trust_decision(
     })
 }
 
-/// Reference `read_untrusted_config_dirs`: the configuration directories a
-/// trusted `cwd` holds that are declined on their own, and where to undo it.
 #[must_use]
 pub fn read_untrusted_config_dirs(
     store: &TrustStore,
@@ -350,9 +312,6 @@ pub enum StartupHostError {
     },
 }
 
-/// Reference `message_preview` over a saved session: its first user message
-/// that was not injected, cut at 160 characters, or `None` for a session that
-/// holds none.
 #[must_use]
 pub fn saved_session_preview(session_root: &Path, session_id: &str) -> Option<String> {
     crate::server::message_preview(
@@ -419,8 +378,6 @@ mod tests {
 
         let written = fs::read_to_string(&prompt.settings_path).expect("persisted settings");
         let cwd = vibe_core::platform::canonicalize(root.path()).expect("canonical workspace");
-        // The store records the form a user types: no Windows verbatim prefix,
-        // and backslashes escaped inside the TOML basic string.
         let cwd = cwd.to_string_lossy();
         let cwd = cwd
             .strip_prefix(r"\\?\")

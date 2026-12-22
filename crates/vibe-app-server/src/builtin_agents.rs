@@ -3,14 +3,8 @@ use std::path::Path;
 use toml::{Table, Value as TomlValue};
 use vibe_core::extensions::{AgentKind, AgentProfile, ExtensionSource};
 
-/// The builtin profile that stays out of the picker until the configuration
-/// offers it or a session is started under it
-/// (`vibe/core/agents/manager.py:37-56` and `:96-107`).
 pub(crate) const SMART_APPROVE: &str = "smart-approve";
 
-/// Where a builtin sits in reference `BUILTIN_AGENTS`, and after every
-/// builtin for any other name. The sort that uses it is stable, so agents of
-/// equal rank keep the order they arrive in.
 pub(crate) fn declaration_rank(name: &str) -> usize {
     const ORDER: [&str; 7] = [
         "ask",
@@ -112,10 +106,6 @@ pub(crate) fn profiles(vibe_home: &Path) -> Vec<AgentProfile> {
                 ("tools", edit_permissions),
             ]),
         ),
-        // Reference `SMART_APPROVE` (`vibe/core/agents/models.py:100-108`):
-        // no permission override, because the classifier that gates each call
-        // belongs to the Unified Harness. On the legacy harness, which is the
-        // only one this port runs, its calls are approved the ordinary way.
         builtin_agent(
             SMART_APPROVE,
             "Smart Approve",

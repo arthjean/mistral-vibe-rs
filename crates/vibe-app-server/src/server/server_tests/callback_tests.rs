@@ -1,11 +1,5 @@
-//! Callbacks end to end: delivery, refusal, cancellation, validation, and the
-//! handoff that rebinds an open one onto a new session identifier.
-
 use super::*;
 
-/// US-173: the wire's `injectInvokedSkill` reaches the deferred driver
-/// work on both methods, with the reference defaults: true on `turn/steer`
-/// and false on `session/context/inject`.
 #[test]
 fn the_invoked_skill_flag_reaches_the_deferred_driver_work() {
     let server = AppServer::default();
@@ -154,7 +148,6 @@ fn stale_mutations_and_duplicate_callbacks_leave_runtime_unchanged() {
             .get("session-1")
             .expect("session")
             .event_watermark,
-        // The callback entry, then the blocked session.
         event_id_before_callback + 2
     );
     let callback_request = decode_frame(callback_request.last().expect("callback delivery"))
@@ -192,13 +185,10 @@ fn stale_mutations_and_duplicate_callbacks_leave_runtime_unchanged() {
             "output": {
                 "type": "approval",
                 "decision": {"type": "approve"},
-                // The reference approval output declares an operator note,
-                // so a client sending one is answered rather than rejected.
                 "feedback": "keep the scope tight"
             }
         }),
     ));
-    // The answer, then the `session/updated` the resumed status publishes.
     assert_eq!(first.outbound.len(), 2);
     assert_eq!(
         server
@@ -331,8 +321,6 @@ fn rejected_callback_delivery_cancels_the_owned_turn_once() {
             value: Some("Client did not accept callback delivery".to_owned()),
         },]
     );
-    // Reference `reject_callback`: the refusal settles the callback and the
-    // turn ends as failed once it stops, so nothing is published yet.
     assert!(batch.outbound.is_empty());
     let session = server.session("session-1").expect("session");
     assert_eq!(session.pending_callback, None);
@@ -617,9 +605,6 @@ fn answered_delivery_ignores_a_late_negative_acknowledgment() {
     );
 }
 
-/// The reference declares no plan-review field on a callback detail, so the
-/// port's marker becomes the notice entry the reference publishes and the
-/// detail that reaches the client carries only the declared keys.
 #[test]
 fn a_plan_review_becomes_a_notice_and_leaves_the_callback_detail_conformant() {
     let server = AppServer::default();
@@ -691,8 +676,6 @@ fn a_plan_review_becomes_a_notice_and_leaves_the_callback_detail_conformant() {
             file_path: "/workspace/plan.md".to_owned()
         }
     );
-    // Reference `_project_plan_review_started` relates the notice to nothing,
-    // as the agent loop corpus records.
     assert_eq!(notice.0.related_entry_id, None);
 
     let detail = history
@@ -1085,8 +1068,6 @@ fn another_connection_cannot_mutate_an_unattached_session() {
         "session/read",
         json!({"sessionId": "session-1"}),
     ));
-    // Another connection's session is read from the saved sessions (reference
-    // `_host.py`), and one never saved is not among them.
     assert!(matches!(
         decode_frame(&read.outbound[0]).expect("refused response"),
         Envelope::Error(ErrorResponse {

@@ -1,21 +1,10 @@
-//! What a unified turn runs with: the model, the prompt, the tools and the
-//! gate over them, the session's skills and the request metadata.
-//!
-//! Reference `_build_unified_runtime` (`vibe/app_server/_runtime.py`) and
-//! `_build_unified_system_instructions`
-//! (`vibe/app_server/_unified_harness_backend_adapter.py`), composed afresh
-//! for every turn so a configuration written meanwhile is read.
-
 use crate::server::attachment::{published_tool_names, publishes};
 
 use super::*;
 
-/// Each subagent type the prompt offers, with the profile overrides it runs
-/// under.
 type AgentProfiles = Vec<(String, Map<String, Value>)>;
 
 impl AppServer {
-    /// What the session runs on, as a turn pins it: the model and its level.
     pub(crate) fn unified_pins(&self, session_id: &str) -> SessionPins {
         let model = self.workspace.active_model_alias();
         let thinking = self
@@ -64,7 +53,6 @@ impl AppServer {
         let disabled = session.intent.disabled_tools.clone();
         let scope = crate::server::turns::prompt_scope(session, None);
         let compact_threshold = session.context_window;
-        // Reference `_build_unified_runtime`: `max_turns or 1_000`.
         let max_iterations = session
             .intent
             .max_turns
@@ -120,8 +108,6 @@ impl AppServer {
             .clone()
             .ok_or_else(|| ProtocolFault::internal("no model provider is configured"))?;
         let cwd = PathBuf::from(&unified.cwd);
-        // Reference `derive_config` under `ToolGate.CLASSIFIER`: the
-        // classifier runs on the smart-approve utility model, learned at open.
         let smart = smart_approve
             .then(|| {
                 self.workspace.session_utility(
@@ -184,15 +170,7 @@ impl AppServer {
             });
         lock(&unified.titles).route = title_route;
         let skills = self.unified_skills(&unified.id);
-        // Reference `_build_unified_runtime` (`vibe/app_server/_runtime.py`)
-        // and `vibe_tool_groups` (`vibe/app_server/_provided_tools.py`): the
-        // question and the todo list follow the session's tool roster, the
-        // scratchpad and `cron` read its filters themselves, and
-        // `skills::direct_tool` offers `skill` only when a skill is.
         let published = publishes(&enabled, &disabled);
-        // Reference `_build_unified_runtime`: one command environment serves
-        // the shell tool and `process.*`, configured through the `shell` key of
-        // the tool it names.
         let host = vibe_core::tools::shell::HostShells::detect();
         let command_environment = host.command_environment();
         let configured_shell = self
@@ -251,12 +229,6 @@ impl AppServer {
         })
     }
 
-    /// What the system prompt of a root session in `scope` is built from:
-    /// the core's sections over the host's instructions and the session's
-    /// catalogs, with the subagent types and the instructions each runs
-    /// under. Reference `_build_unified_system_instructions` for the host
-    /// half, with the variant table `build_vibe_code_system_instructions`
-    /// reads (an unknown variant is the `cli` one).
     fn unified_prompt_context(
         &self,
         session_id: &str,
@@ -423,8 +395,6 @@ impl AppServer {
         (context, agent_types)
     }
 
-    /// The skills a unified session reads: its plugins' model-invocable ones,
-    /// by their qualified names, then the root's own.
     fn unified_skills(&self, session_id: &str) -> Vec<(String, String)> {
         let mut skills: Vec<(String, String)> = self
             .session_plugins(session_id)
@@ -453,9 +423,6 @@ impl AppServer {
     }
 }
 
-/// Where a plugin skill's file sits inside the package the session mounted:
-/// the reference lists a skill under its plugin's package root, which is
-/// where the session reads it from, rather than where it was installed.
 fn packaged_path(plugins: &crate::plugins::SessionPlugins, alias: &str, path: &Path) -> PathBuf {
     let namespace = alias
         .split_once(':')

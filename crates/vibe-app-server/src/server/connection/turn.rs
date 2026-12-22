@@ -1,11 +1,3 @@
-//! The turn methods a connection answers: starting one, steering it, injecting
-//! context between them, interrupting one and settling a callback.
-//!
-//! Every mutation of a running turn goes through the same three checks, which
-//! [`ServerConnection::mutate_active_turn`] states once: the connection is
-//! attached, the session exists, and the turn the client expects is the one that
-//! is running.
-
 use super::*;
 use crate::server::projection::session_preview;
 use crate::server::session_callbacks::{
@@ -15,7 +7,6 @@ use crate::server::session_callbacks::{
 use crate::server::turns::preview_updated_frame;
 use crate::server::unified::params::CallbackResultParams;
 
-/// Reference `CallbackResultParams`, as the routing validated it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CallbackResultRequest {
@@ -24,12 +15,9 @@ struct CallbackResultRequest {
     result: CallbackResultParams,
 }
 
-/// What an accepted steer answers.
 #[derive(Clone, Copy)]
 pub(super) enum SteerAnswer {
-    /// The turn steered, as this port's adapters read it.
     Turn,
-    /// Reference `turn/steer`: the event the steer follows.
     LastEvent,
 }
 
@@ -43,8 +31,6 @@ impl ServerConnection {
         let mut params = from_params::<TurnStartParams>(&request.params)?;
         let scheduled = scheduled_loop_turn(&params.user_display_content)
             .map_err(ProtocolFault::invalid_params)?;
-        // Reference `TurnStartParams` puts no floor under the message: a blank
-        // prompt is a turn like any other (`vibe -p "   "` runs one).
         let mut prompt = content_text(&params.input);
         if let Some(batch) = self.attachment_error(request.id.clone(), &params.session_id) {
             return Ok(batch);
@@ -71,8 +57,6 @@ impl ServerConnection {
                 "Session cannot start another turn",
             ));
         }
-        // Reference `SessionExecution.begin`: a manual command holds the
-        // session until it settles.
         if let Some(operation) = &session.shell_operation {
             return Err(ProtocolFault::plain(
                 ProtocolErrorCode::Conflict,
@@ -156,16 +140,12 @@ impl ServerConnection {
         })
     }
 
-    /// Makes `session` run a new turn, the one a request or the queue
-    /// started: the turn is recorded and the session is running.
     pub(super) fn open_turn(
         &self,
         session: &mut SessionRuntime,
         injected: bool,
         queue_item_id: Option<String>,
     ) -> Result<PublicTurn, ProtocolFault> {
-        // A fork a rewind left unwritten is written by its first turn, which
-        // reads its transcript back from the store.
         if let Some(published) = self.server.workspace.publish_draft(&session.id)? {
             session.persisted = Some(published);
         }
@@ -197,13 +177,6 @@ impl ServerConnection {
         Ok(turn)
     }
 
-    /// Reference `_accepted_user_activity_result` and, before it,
-    /// `_pin_session_active_model`: a turn the client asked for pins the
-    /// session's model and bumps the session, both recorded with it.
-    ///
-    /// Answers whether the pin changed and the `session/updated` that
-    /// publishes the bump, which [`Self::user_activity_frames`] puts after the
-    /// runtime the pin changed.
     pub(super) fn accept_user_activity(
         &self,
         session: &mut SessionRuntime,
@@ -213,9 +186,6 @@ impl ServerConnection {
         Ok((pinned, self.bump_session(session, now)?))
     }
 
-    /// Reference `_pin_session_active_model`: a session that records itself
-    /// keeps the model it first took a turn with. Answers whether that
-    /// changed.
     pub(super) fn pin_session_model(
         &self,
         session: &mut SessionRuntime,
@@ -223,8 +193,6 @@ impl ServerConnection {
         if !self.server.workspace.persists_runtime_sessions() {
             return Ok(false);
         }
-        // The model the session's own configuration runs, its agent's
-        // overrides applied, which is what the reference pins.
         let Some(alias) = self
             .server
             .workspace
@@ -249,8 +217,6 @@ impl ServerConnection {
         Ok(true)
     }
 
-    /// Reference `_persist_accepted_user_activity_metadata`: the session is
-    /// bumped, and a session that records itself publishes the bump.
     pub(super) fn bump_session(
         &self,
         session: &mut SessionRuntime,
@@ -259,8 +225,6 @@ impl ServerConnection {
         bump_session(&self.server.workspace, session, now).map_err(ProtocolFault::internal)
     }
 
-    /// The frames an accepted turn publishes after its answer: the runtime a
-    /// new pin changed, then the bump.
     pub(super) fn user_activity_frames(
         &self,
         session_id: &str,
@@ -276,8 +240,6 @@ impl ServerConnection {
         self.steer_turn(request, SteerAnswer::Turn)
     }
 
-    /// Folds the request's input into the active turn, answered as `answer`
-    /// says.
     pub(super) fn steer_turn(
         &mut self,
         request: ServerRequest,
@@ -346,10 +308,6 @@ impl ServerConnection {
         let timestamp = now_millis();
         session.context.push(content.clone());
         session.updated_at = timestamp;
-        // Reference `TurnController.inject`: context joins the conversation
-        // unseen, a message is published as the harness's own entry. Either
-        // is recorded with the session at once, as the reference's loop saves
-        // it, unless a skill it invokes still has to be read at the next turn.
         let persist = !params.inject_invoked_skill;
         if !params.as_message {
             let persisted = persist
@@ -493,9 +451,6 @@ impl ServerConnection {
         })
     }
 
-    /// Reference `callback/result` (`_callback_result` in
-    /// `vibe/app_server/_handler.py`): an error rejects the callback, an
-    /// output answers it, and the answer carries the session's watermark.
     pub(super) fn reference_callback_result(
         &mut self,
         request: ServerRequest,
@@ -535,8 +490,6 @@ impl ServerConnection {
             .lock_sessions()
             .get(&session_id)
             .map_or(0, |session| session.event_watermark);
-        // The settlement is published before the answer, which carries its
-        // last event, as the reference awaits it inside the handler.
         outbound.push(success_bytes(
             request.id,
             result_map([
@@ -551,8 +504,6 @@ impl ServerConnection {
         })
     }
 
-    /// Reference `TurnController.answer_callback`: answers the frames and
-    /// work settling the callback produced, none for a repeated answer.
     fn answer_named_callback(
         &mut self,
         session_id: &str,
@@ -612,8 +563,6 @@ impl ServerConnection {
         Ok(settled)
     }
 
-    /// Reference `TurnController.reject_callback`, for a callback the client
-    /// names by its identifier.
     fn reject_named_callback(
         &mut self,
         session_id: &str,
@@ -660,8 +609,6 @@ impl ServerConnection {
         Ok(((!status.is_empty()).then_some(status), deferred))
     }
 
-    /// Reference `_mark_callback_answered`: the delivery's acknowledgement
-    /// no longer decides anything once the callback is settled.
     fn mark_callback_answered(&mut self, session_id: &str, callback_id: &str) {
         for route in self.pending_server_requests.values_mut() {
             if route.session_id == session_id && route.callback_id == callback_id {
@@ -692,9 +639,6 @@ impl ServerConnection {
             .clone()
             .ok_or_else(|| ProtocolFault::new(ProtocolErrorCode::StaleTurn, "Turn is stale"))?;
         let Some(callback) = &session.pending_callback else {
-            // A client that retries an answer the server already settled reads
-            // `duplicate` when it sends the same one, and a conflict when it
-            // sends a different one for the same callback.
             let kind =
                 validate_callback_output(&params.output).map_err(ProtocolFault::invalid_params)?;
             let Some(resolved) = session.resolved_callbacks.get(&params.callback_id) else {
@@ -722,9 +666,6 @@ impl ServerConnection {
         }
         let kind = validate_callback_output_against_request(&params.output, callback)
             .map_err(ProtocolFault::invalid_params)?;
-        // The answer is published as the union the reference declares, so a
-        // body that passed the checks above but is not one of its two forms is
-        // rejected rather than echoed back in the answered state.
         let output =
             serde_json::from_value::<CallbackOutput>(params.output.clone()).map_err(|_| {
                 ProtocolFault::invalid_params("Callback output does not match the protocol union")
@@ -755,9 +696,6 @@ impl ServerConnection {
         })
     }
 
-    /// Applies a mutation to the turn a request names, behind the checks every
-    /// one of them shares: the connection is attached, the session exists, and
-    /// the turn the client expects is the one that is running.
     pub(super) fn mutate_active_turn(
         &mut self,
         request_id: RequestId,
@@ -807,9 +745,6 @@ impl ServerConnection {
     }
 }
 
-/// Reference `_persist_accepted_user_activity_metadata`: the session's
-/// `bumped_at` moves forward to `now`, is recorded with the session, and is
-/// published as `session/updated` when the session records itself.
 pub(crate) fn bump_session(
     workspace: &crate::workspace::WorkspaceService,
     session: &mut SessionRuntime,
@@ -820,8 +755,6 @@ pub(crate) fn bump_session(
     if !workspace.persists_runtime_sessions() {
         return Ok(None);
     }
-    // The accepted turn is recorded with the session, written or not, so
-    // a listing orders by it after a restart.
     let store = workspace.session_store();
     if let Ok(mut hydrated) = store.open(&session.id) {
         store
@@ -843,20 +776,12 @@ pub(crate) fn bump_session(
     )))
 }
 
-/// A callback answer that passed its checks: its kind, the output as sent,
-/// which a repeated answer is compared against, and its public form.
 struct CheckedAnswer {
     kind: EngineCallbackKind,
     output: Value,
     public: CallbackOutput,
 }
 
-/// Reference `answer_callback`: the pending callback `route` names settles
-/// with `answer`, the session runs again, and the turn resumes with the
-/// answer, or stops when the answer cancels it. `publish_entries` also
-/// publishes the settled callback entry and the effect it gated running
-/// again, which a stdio client reads and the port's adapters do not.
-/// Answers the frames, then the work, both addressed to `route`'s session.
 fn settle_answer(
     session: &mut SessionRuntime,
     route: &CallbackRoute,

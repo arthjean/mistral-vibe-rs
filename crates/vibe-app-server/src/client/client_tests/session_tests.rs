@@ -1,6 +1,3 @@
-//! Opening a session through the in-process client: the diagnostics it reports
-//! once, the trust transition it honors, and the images it validates.
-
 use super::*;
 
 #[test]
@@ -127,9 +124,6 @@ async fn a_mid_session_grant_keeps_the_project_file_verdict_for_writes() {
         )
         .await
         .expect("workspace trust commits");
-    // Reference `BaseConfigLayer` keeps the verdict the project layer was
-    // loaded with, so a mid-session grant reaches the project roots but not
-    // the project file: it is neither offered as a target nor written.
     let granted = service
         .public_call("config/fields/read", json!({"sessionId": session_id}))
         .expect("granted config reads");
@@ -159,7 +153,6 @@ async fn a_mid_session_grant_keeps_the_project_file_verdict_for_writes() {
         ""
     );
 
-    // A session that starts in the now trusted folder reads and writes it.
     session_options.session_id = Some("trust-config-next".to_owned());
     let next = service
         .start_session(&session_options)

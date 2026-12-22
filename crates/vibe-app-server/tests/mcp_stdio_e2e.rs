@@ -59,9 +59,6 @@ impl CompletionProvider for ModelSelectsMcp {
                             call_id,
                             content,
                             is_error: false, .. } if call_id == "call-1"
-                            // Reference `_parse_call_result`: structured
-                            // content wins over the text blocks, and the model
-                            // reads the rendered `MCPToolResult`.
                             && content.starts_with("ok: True\nserver: stdio:")
                             && content.ends_with(
                                 "\ntool: echo\ntext: None\nstructured: {'echo': 'rust'}"
@@ -89,8 +86,6 @@ impl CompletionProvider for ModelSelectsMcp {
     }
 }
 
-/// Keeps every event the turn emitted, so the call the engine published for a
-/// real remote tool can be read rather than assumed.
 #[derive(Default)]
 struct RecordsEvents {
     envelopes: Mutex<Vec<EventEnvelope>>,
@@ -106,9 +101,6 @@ impl EventObserver for RecordsEvents {
     }
 }
 
-/// A session over `temporary` whose one MCP server, `fixture`, is launched by
-/// `command` and has completed discovery: the source is enabled and the
-/// first page of its tools is registered.
 async fn discovered_fixture(
     temporary: &tempfile::TempDir,
     command: &str,
@@ -124,8 +116,6 @@ async fn discovered_fixture(
         )
         .await
         .expect("workspace trust");
-    // An MCP tool raises no granular requirement, so an operator who trusts the
-    // server grants the tool itself for the session.
     policy.set_tool_permission("fixture_echo", PermissionMode::Always);
     let tools = ToolRegistry::default();
     let backend = CoreResourceBackend::default();
@@ -139,10 +129,6 @@ async fn discovered_fixture(
             tools: tools.clone(),
         })
         .expect("resource session");
-    // The vibe home sits inside its own parent, as a real one does: project
-    // discovery stops at the directory holding the vibe home, so a home that is
-    // a direct child of the working directory would end the walk before the
-    // project file is seen.
     let config_home = temporary.path().join("home/.vibe");
     std::fs::create_dir_all(&config_home).expect("config home");
     std::fs::create_dir_all(temporary.path().join(".vibe")).expect("project config directory");
@@ -154,9 +140,6 @@ async fn discovered_fixture(
                 "transport".to_owned(),
                 toml::Value::String("stdio".to_owned()),
             ),
-            // The list form is used as written; a string is split as a POSIX
-            // shell would, which consumes the backslashes of a Windows path in
-            // the reference as in this port.
             (
                 "command".to_owned(),
                 toml::Value::Array(vec![toml::Value::String(command.to_owned())]),
@@ -213,21 +196,13 @@ async fn discovered_fixture(
         "discovery warned: {:?}",
         dispatch.signals.warnings
     );
-    // The answer declares no state of its own; what the backend learned travels
-    // on the signals, which is what the runtime snapshot is composed from.
     let integrations = dispatch
         .signals
         .integrations
         .as_ref()
         .expect("discovery reports the integration state");
-    // Reference `project_mcp_sources` reserves `connected` for a signed-in
-    // OAuth server; a reachable stdio server is `enabled`.
     assert_eq!(integrations.mcp["sources"][0]["status"], json!("enabled"));
 
-    // The v2.26.0 reference read the first page of `tools/list` and never
-    // followed `nextCursor`, as its in-process MCP client oracle measured
-    // before v3.0.0 moved that client into the Unified Harness, so the tool
-    // the fixture holds back for its second page stays unpublished.
     assert_eq!(
         tools.list().len(),
         1,
@@ -243,10 +218,6 @@ async fn production_stdio_server_reaches_model_registry_and_effect_lifecycle() {
     let descendant_file = temporary.path().join("descendant-leaked");
     let (backend, tools) =
         discovered_fixture(&temporary, env!("CARGO_BIN_EXE_vibe-mcp-stdio-fixture")).await;
-    // Discovery is what teaches the registry where a tool comes from, and the
-    // published name no longer says it: `fixture_echo` joins the alias to a
-    // sanitized tool name, so only the registration knows the server published
-    // `echo`.
     assert_eq!(
         tools.remote_origin("fixture_echo"),
         Some(RemoteToolOrigin::mcp("echo").from_provider("fixture"))
@@ -288,9 +259,6 @@ async fn production_stdio_server_reaches_model_registry_and_effect_lifecycle() {
         assert!(seen[0].iter().any(|tool| tool.name == "fixture_echo"));
     }
 
-    // A registration that carries the origin proves linkage, not reachability:
-    // the call the engine emitted for this turn is what the projection reads,
-    // so it is read here as the turn actually published it.
     let call = {
         let envelopes = observed.envelopes.lock().expect("observed events");
         envelopes
@@ -368,18 +336,9 @@ async fn production_stdio_server_reaches_model_registry_and_effect_lifecycle() {
     );
 }
 
-/// The variable that tells a re-executed copy of this binary it is the child
-/// [`a_bare_command_starts_through_its_cmd_shim`] runs under its own `PATH`.
 #[cfg(windows)]
 const SHIM_CHILD: &str = "VIBE_MCP_SHIM_CHILD";
 
-/// US-014 (Windows support): a server configured by a bare name starts
-/// through the `.cmd` shim `PATH` and `PATHEXT` resolve it to, as `npx`
-/// resolves to `npx.cmd`, and completes its handshake.
-///
-/// The search reads this process's `PATH`, which a test cannot write
-/// (`unsafe_code` is forbidden), so the test re-executes itself with the
-/// shim's directory in front and the child runs the discovery.
 #[cfg(windows)]
 #[test]
 fn a_bare_command_starts_through_its_cmd_shim() {

@@ -1,26 +1,11 @@
-//! The saved-session methods: listing, resuming, continuing, forking, rewinding,
-//! retitling, clearing and deleting.
-//!
-//! `vibe_core::storage` owns the transcript on disk. What is here is the
-//! boundary shape, the parameters each method reads, and the runtime attachment
-//! a resumed session hands back to the server.
-
 use super::config::config_map;
 use super::*;
 
 impl WorkspaceService {
-    /// Where the store writes a session it names `directory`.
     pub(crate) fn session_path(&self, directory: &str) -> PathBuf {
         self.paths.session_root.join(directory)
     }
 
-    /// The transcript `session_id` holds now: the fork a rewind left unwritten
-    /// when there is one, and the stored session otherwise.
-    ///
-    /// # Errors
-    ///
-    /// Answers `NotFound` for a session neither holds, and reports any other
-    /// storage failure.
     pub(crate) fn load_session(
         &self,
         session_id: &str,
@@ -36,18 +21,11 @@ impl WorkspaceService {
         })
     }
 
-    /// Whether `session_id` is a fork no turn has written to disk yet.
     #[must_use]
     pub(crate) fn is_draft(&self, session_id: &str) -> bool {
         lock(&self.drafts).contains_key(session_id)
     }
 
-    /// Forks `source` before the message at `keep_messages` without writing
-    /// the fork, which stays in memory until [`Self::publish_draft`].
-    ///
-    /// Reference `AgentLoop._reset_session`: the fork keeps the stable suffix
-    /// of the identifier it continues (`vibe/core/session/session_id.py`) and
-    /// names that session its parent.
     pub(crate) fn fork_draft(
         &self,
         source: &HydratedSession,
@@ -68,13 +46,6 @@ impl WorkspaceService {
         Ok(draft)
     }
 
-    /// Writes the draft fork `session_id` names, which is what its first save
-    /// does upstream. Answers `None` when the session is not a draft.
-    ///
-    /// # Errors
-    ///
-    /// Reports the storage failure, leaving the draft in place so a later save
-    /// can try again.
     pub(crate) fn publish_draft(
         &self,
         session_id: &str,
@@ -95,16 +66,6 @@ impl WorkspaceService {
         Ok(Some(published))
     }
 
-    /// Keeps the messages before `keep_messages` under the same identifier and
-    /// writes them, even when none are left.
-    ///
-    /// Reference `RewindManager.rewind_to_message` with `inplace`: the
-    /// truncated history is saved with `allow_empty`, so a draft fork rewound
-    /// in place is written here for the first time.
-    ///
-    /// # Errors
-    ///
-    /// Reports the storage failure.
     pub(crate) fn truncate_session(
         &self,
         session_id: &str,
@@ -139,8 +100,6 @@ impl WorkspaceService {
         Ok(hydrated)
     }
 
-    /// Forgets a draft fork, which is what closing a session nobody typed into
-    /// leaves of it upstream: nothing.
     pub(crate) fn discard_draft(&self, session_id: &str) {
         if lock(&self.drafts).remove(session_id).is_some() {
             self.continuity.remove(session_id);
@@ -219,8 +178,6 @@ impl WorkspaceService {
             Ok(()) | Err(StorageError::SessionNotFound(_)) => {}
             Err(error) => return Err(storage_error(error)),
         }
-        // Reference `_record_last_session`: the terminal's pointer names the
-        // session it closed, once that session was written at all.
         if self.session_logging.enabled
             && self
                 .store
@@ -234,12 +191,6 @@ impl WorkspaceService {
         Ok(())
     }
 
-    /// Refuses a `worktree` on a method that reopens a recorded session.
-    ///
-    /// A saved session was recorded against a directory, and resolving a
-    /// request here would mint a worktree and reopen it somewhere else. The
-    /// reference refuses both methods for the same reason
-    /// (`vibe/app_server/_worktree_session.py:176-189`).
     fn refuse_worktree_request(
         params: &BTreeMap<String, Value>,
     ) -> Result<(), WorkspaceServiceError> {
@@ -264,7 +215,6 @@ impl WorkspaceService {
                 config_map(params.get("config"))?,
             )
             .map_err(|error| match error {
-                // Reference `SavedSessions.resolve` (`vibe/core/session/saved_sessions.py`).
                 StorageError::SessionNotFound(selector) => {
                     WorkspaceServiceError::NotFound(format!("Session not found: {selector}"))
                 }
@@ -305,17 +255,7 @@ impl WorkspaceService {
         ))
     }
 
-    /// The refusal a continuation reports, told apart by where the launch stands.
-    ///
-    /// A directory under the managed worktree root has its own answer: it is a
-    /// fresh worktree that has simply not been used yet, and saying so is what
-    /// keeps the operator from reading an empty history as a lost one. The
-    /// reference appends the same distinction to the same failure, testing the
-    /// working directory against `WORKTREES_DIR`
-    /// (`vibe/app_server/_runtime.py:640-648`). The sentence is this port's own.
     fn continuation_error(&self, cwd: &str, error: StorageError) -> WorkspaceServiceError {
-        // Reference `_resolve_continue_session_id` names where it looked and
-        // for which directory.
         let mapped = match error {
             StorageError::NoSessions => WorkspaceServiceError::NotFound(format!(
                 "No previous sessions found in {} for cwd={cwd}",
@@ -338,14 +278,6 @@ impl WorkspaceService {
         ))
     }
 
-    /// Reference `SessionRuntime.fork`: the saved copy of `source` under
-    /// `new_id`, through the first `keep` messages when a turn anchors it,
-    /// naming `source` its parent and with nothing spent yet.
-    ///
-    /// # Errors
-    ///
-    /// Answers `NotFound` for a source nothing saved, and reports any other
-    /// storage failure.
     pub(crate) fn fork_saved_session(
         &self,
         source: &str,
@@ -369,14 +301,6 @@ impl WorkspaceService {
         Ok(hydrated)
     }
 
-    /// Reference `_history_clear`: the conversation continues under a rotated
-    /// identifier with nothing said yet and no parent, since what it continues
-    /// was discarded. Nothing is written until the next save, and the session
-    /// it replaces stays on disk, so `vibe --resume` can still reach it.
-    ///
-    /// # Errors
-    ///
-    /// Reports the storage failure.
     pub(crate) fn clear_session(
         &self,
         source: &HydratedSession,
@@ -425,7 +349,6 @@ impl WorkspaceService {
         Ok((profile, hydrated))
     }
 
-    /// Records `profile` as the one the saved session runs.
     fn write_session_agent(
         &self,
         session_id: &str,
@@ -444,18 +367,10 @@ impl WorkspaceService {
     }
 }
 
-/// The identity the reference gives a message that carries none of its own:
-/// its position in the list and its role. Mirrors the fallback of
-/// `history_message_id` (`vibe/app_server/_projection.py:830-831`).
 pub(crate) fn history_entry_id(index: usize, role: &str) -> String {
     format!("history:{index}:{role}")
 }
 
-/// The position the reference numbers `index` by.
-///
-/// The reference's message list always opens with the system prompt, which a
-/// stored transcript here leaves out, so a position read from one counts one
-/// further. A list that does open with the prompt is already numbered alike.
 pub(crate) fn reference_message_index(messages: &[ModelMessage], index: usize) -> usize {
     if matches!(messages.first(), Some(ModelMessage::System { .. })) {
         index
@@ -464,11 +379,6 @@ pub(crate) fn reference_message_index(messages: &[ModelMessage], index: usize) -
     }
 }
 
-/// Which stored message `entry_id` names, among the ones a rewind may target.
-///
-/// Reference `history_user_message_index` (`vibe/app_server/_projection.py:834`):
-/// only a user message the operator wrote is rewindable, and it is named by its
-/// own identity, or by its position when it carries none.
 pub(crate) fn rewind_entry_index(messages: &[ModelMessage], entry_id: &str) -> Option<usize> {
     messages
         .iter()

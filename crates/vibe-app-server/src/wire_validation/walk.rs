@@ -1,6 +1,3 @@
-//! The walk of an input over a schema node, which collects every issue
-//! pydantic-core would and builds the value it would produce.
-
 use serde_json::{Number, Value};
 use vibe_core::pycompat::{self, pydantic};
 use vibe_protocol::PathSegment;
@@ -11,7 +8,6 @@ use super::{Issue, custom};
 #[derive(Default)]
 pub(super) struct Walk {
     pub(super) issues: Vec<Issue>,
-    /// Whether the model being validated refuses infinities and NaN.
     finite: Vec<bool>,
 }
 
@@ -24,7 +20,6 @@ impl Walk {
         });
     }
 
-    /// The scalar a coercion read, or nothing once its refusal is recorded.
     fn read<T>(&mut self, read: Result<T, pydantic::Refusal>, path: &[PathSegment]) -> Option<T> {
         match read {
             Ok(value) => Some(value),
@@ -68,8 +63,6 @@ impl Walk {
         let before = self.issues.len();
         self.finite.push(!model.allow_inf_nan);
         let mut output = serde_json::Map::new();
-        // A key no field consumed is extra: with `AliasChoices`, the second of
-        // two spellings given together is one.
         let mut consumed = Vec::new();
         for field in &model.fields {
             let found = field
@@ -200,14 +193,11 @@ impl Walk {
                 lt,
             } => {
                 let value = self.read(pydantic::integer(input, *strict), path)?;
-                // Bounds compare the integer exactly while it fits a float's
-                // mantissa, which every bound the reference declares does.
                 #[expect(
                     clippy::cast_precision_loss,
                     reason = "bounds are small integers the reference declares"
                 )]
                 let reading = value as f64;
-                // Past the 64-bit range the value saturates, as a float does.
                 let saturated =
                     i64::try_from(value).unwrap_or(if value < 0 { i64::MIN } else { i64::MAX });
                 self.bounds(reading, *ge, *gt, *le, *lt, path)
@@ -484,7 +474,6 @@ impl Walk {
     }
 }
 
-/// A bound as Python prints it: an integral bound without a fractional part.
 fn number_text(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 1e15 {
         format!("{value:.0}")

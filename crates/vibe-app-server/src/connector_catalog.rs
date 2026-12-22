@@ -1,14 +1,3 @@
-//! The account connector catalog a host owns: discovery, the cache it
-//! persists, the selection the configuration makes, and the views
-//! `connector_catalog/read` and `connector_catalog/refresh` publish.
-//!
-//! Reference `vibe/app_server/connector_catalog.py`. The bootstrap is fetched
-//! from the Mistral provider's server, bounded and validated into a catalog
-//! whose revision hashes what a session would route; the catalog is cached per
-//! provider fingerprint for ten minutes, in memory and in
-//! `connector_bootstrap_cache.json` under the Vibe home. A read never fetches:
-//! it answers what memory or the cache hold, or `not_loaded`.
-
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use toml::Value as TomlValue;
@@ -34,7 +23,6 @@ use sources::source_status;
 const DEFAULT_BASE_URL: &str = "https://api.mistral.ai";
 const MAX_PUBLIC_NAME_CHARACTERS: usize = 256;
 
-/// The account the catalog is read for.
 #[derive(Debug, Clone)]
 pub(crate) struct CatalogProvider {
     pub(crate) fingerprint: String,
@@ -49,9 +37,6 @@ pub(crate) struct ResolvedTool {
     pub(crate) input_schema: Map<String, Value>,
 }
 
-/// What a connector waits on before a session can use it, reference
-/// `ConnectorAuthAction` (`vibe/app_server/_session_backend_port.py`): an
-/// action type the catalog does not know reads as `Unknown`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ConnectorAuthAction {
@@ -73,7 +58,6 @@ pub(crate) struct ResolvedConnector {
 }
 
 impl ResolvedConnector {
-    /// The connector's diagnostics as one sentence, or `None` without any.
     fn diagnostic(&self) -> Option<String> {
         (!self.diagnostics.is_empty()).then(|| self.diagnostics.join("; "))
     }
@@ -86,39 +70,18 @@ pub(crate) struct ResolvedCatalog {
     pub(crate) connectors: Vec<ResolvedConnector>,
 }
 
-/// The catalog a session accepted and how its routes stand.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SessionConnectors {
     pub(crate) accepted: Option<(ResolvedCatalog, ConnectorSelection)>,
     pub(crate) route_revision: u64,
-    /// Whether the catalog the session opens with was resolved yet. The
-    /// reference resolves it while it builds the session; this port does it
-    /// once the session is attached, before its opening is answered.
     pub(crate) opened: bool,
-    /// Whether the session holds a connector registry, which reference
-    /// `_build_connector_registry` builds for a Mistral provider with a
-    /// credential whatever `enable_connectors` says. Without one the runtime
-    /// publishes no connector total.
     pub(crate) registry: bool,
-    /// The account the session's connector tools call the gateway with.
     pub(crate) account: Option<CatalogProvider>,
-    /// A catalog accepted while a turn ran, which the session converges on
-    /// once the turn ends (reference `_accept_candidate` and the
-    /// `turn/completed` convergence in `vibe/app_server/server.py`).
     pub(crate) pending: Option<(ResolvedCatalog, ConnectorSelection)>,
-    /// Why a unified session's catalog could not be loaded, which its MCP
-    /// view reports as `connectorError` until a catalog is accepted.
     pub(crate) load_error: Option<String>,
-    /// Whether a unified session accepted its opening catalog unannounced.
-    /// The reference resolves it in the background and parks the session's
-    /// reconfiguration until the next turn starts, which then publishes
-    /// `runtime/updated` (`_resolve_connectors_background` and
-    /// `_announce_runtime` in
-    /// `vibe/app_server/_unified_harness_backend_adapter.py`).
     pub(crate) announce: bool,
 }
 
-/// Where a read found the catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Disposition {
     Memory,
@@ -136,7 +99,6 @@ impl Disposition {
     }
 }
 
-/// `json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))`.
 fn canonical_json(value: &Value) -> String {
     pycompat::dumps(
         value,
@@ -149,7 +111,6 @@ fn canonical_json(value: &Value) -> String {
     )
 }
 
-/// Reference `normalize_connector_alias`.
 pub(crate) fn normalize_connector_alias(name: &str) -> String {
     let normalized = name
         .chars()
@@ -181,8 +142,6 @@ fn is_mistral(provider: &toml::Table) -> bool {
         == "mistral"
 }
 
-/// Reference `get_mistral_provider`: the active provider if Mistral serves
-/// it, else the first Mistral provider configured.
 fn mistral_provider(snapshot: &ConfigSnapshot) -> Option<toml::Table> {
     snapshot
         .active_provider()
@@ -190,7 +149,6 @@ fn mistral_provider(snapshot: &ConfigSnapshot) -> Option<toml::Table> {
         .or_else(|| snapshot.entries("providers").into_iter().find(is_mistral))
 }
 
-/// The Mistral provider's API base, which its identity is read under.
 pub(crate) fn connector_api_base(snapshot: &ConfigSnapshot) -> Option<String> {
     mistral_provider(snapshot)?
         .get("api_base")
@@ -198,8 +156,6 @@ pub(crate) fn connector_api_base(snapshot: &ConfigSnapshot) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Whether the configuration turns connectors on (`enable_connectors`,
-/// true by default).
 pub(crate) fn connectors_enabled(snapshot: &ConfigSnapshot) -> bool {
     snapshot
         .effective
@@ -208,8 +164,6 @@ pub(crate) fn connectors_enabled(snapshot: &ConfigSnapshot) -> bool {
         .unwrap_or(true)
 }
 
-/// Reference `_resolve_provider`: connectors enabled, a Mistral provider and
-/// a credential for it.
 pub(crate) fn resolve_provider(
     snapshot: &ConfigSnapshot,
     resolve_key: impl Fn(&str) -> Option<String>,
@@ -219,8 +173,6 @@ pub(crate) fn resolve_provider(
         .flatten()
 }
 
-/// The Mistral provider with its credential, whether or not connectors are
-/// enabled: what a session's connector registry is built for.
 pub(crate) fn mistral_account(
     snapshot: &ConfigSnapshot,
     resolve_key: impl Fn(&str) -> Option<String>,
@@ -247,13 +199,9 @@ pub(crate) fn mistral_account(
     })
 }
 
-/// Why a bootstrap could not become a catalog. The message is what the
-/// refresh publishes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CatalogError(pub(crate) String);
 
-/// Reference `_connector_readiness`: the catalog's own word for how a
-/// connector stands, `ready` where a session would read it connected.
 fn readiness(connector: &ResolvedConnector) -> Value {
     match source_status(true, connector.ready, Some(connector.auth_action)) {
         McpSourceStatus::Connected => json!("ready"),
@@ -261,7 +209,6 @@ fn readiness(connector: &ResolvedConnector) -> Value {
     }
 }
 
-/// Reference `_project_catalog`.
 pub(crate) fn catalog_view(catalog: Option<&ResolvedCatalog>, disposition: Disposition) -> Value {
     json!({
         "disposition": disposition.as_str(),

@@ -1,12 +1,6 @@
-//! Deleting a saved session, with whatever links to it.
-//!
-//! Reference `_delete_session` (`vibe/app_server/server.py`).
-
 use super::*;
 
 impl ServerConnection {
-    /// Reference `_delete_session`: the root cannot be deleted from under
-    /// itself, and any other session is removed with whatever links to it.
     pub(super) fn delete_saved_session(
         &self,
         request: &ServerRequest,
@@ -16,9 +10,6 @@ impl ServerConnection {
         self.delete_transcript(request, &session_id, false)
     }
 
-    /// Reference `delete` on the unified host: a session the harness stores is
-    /// removed from its store, and any other from the legacy transcripts,
-    /// where a missing one is reported.
     pub(in crate::server::connection) fn unified_delete_session(
         &self,
         request: &ServerRequest,
@@ -32,9 +23,6 @@ impl ServerConnection {
         self.delete_transcript(request, &session_id, true)
     }
 
-    /// Deletes the saved transcript of `session_id` with whatever links to
-    /// it, unless a connection holds it. A missing transcript is reported
-    /// when `report_missing`, and quietly deleted otherwise.
     fn delete_transcript(
         &self,
         request: &ServerRequest,

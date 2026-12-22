@@ -1,12 +1,3 @@
-//! The session side of `vibeCode/*`: what a [`VibeCodeController`] reads and
-//! drives of the session that owns it, and the dispatch that runs its calls
-//! off the request loop.
-//!
-//! The execution slot is the session's: a Teleport run holds it the way a
-//! turn, a manual command or a compaction does, and every one of them is
-//! refused while another holds it (reference `SessionExecution`,
-//! `vibe/app_server/_execution.py`).
-
 use super::*;
 use crate::projects::store::{ProjectLink, ProjectsStore};
 use crate::vibe_code::{
@@ -16,10 +7,8 @@ use vibe_core::events::ModelMessage;
 use vibe_core::provider::{AssistantMessage, ProviderInput};
 use vibe_core::telemetry::TelemetryRecord;
 
-/// Where the frames a call publishes after it answered go.
 pub type FrameSink = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
-/// What the client that issued a call declared about itself.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ClientLaunch {
     pub entrypoint: String,
@@ -34,8 +23,6 @@ struct SessionHost {
 }
 
 impl SessionHost {
-    /// The link store of the vibe home this server reads, which the
-    /// session-less `projectLinks/*` surface shares.
     fn link_store(&self) -> ProjectsStore {
         ProjectsStore::in_home(self.server.workspace.vibe_home())
     }
@@ -46,8 +33,6 @@ impl SessionHost {
     }
 }
 
-/// What holds the session's execution slot, as the reference names it in a
-/// refusal: the kind, then the identifier.
 pub(super) fn active_execution(session: &SessionRuntime) -> Option<String> {
     if let Some(turn_id) = &session.active_turn {
         return Some(format!("turn {turn_id}"));
@@ -116,8 +101,6 @@ impl Host for SessionHost {
             .unwrap_or_else(|| self.session_id.clone())
     }
 
-    /// The transcript as the session's model reads it: the system message
-    /// the session composed, then what the store holds.
     fn messages(&self) -> Vec<ModelMessage> {
         let Some((id, persisted, system)) = self.with_session(|session| {
             (
@@ -244,9 +227,6 @@ impl Host for SessionHost {
 }
 
 impl AppServer {
-    /// Runs one `vibeCode/*` call against the session's controller. A
-    /// Teleport start answers through `deliver` before its run begins, so the
-    /// answer always precedes the run's first event.
     pub(crate) async fn execute_vibe_code(
         &self,
         request_id: RequestId,
@@ -336,7 +316,6 @@ impl AppServer {
         }
     }
 
-    /// [`Self::reset_vibe_code`] off the request loop, when a runtime runs one.
     pub(crate) fn spawn_vibe_code_reset(&self, session_id: &str) {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let server = self.clone();
@@ -345,8 +324,6 @@ impl AppServer {
         }
     }
 
-    /// Reference `VibeCodeController.reset`, for a session that is going
-    /// away: its runs stop and its picker is dropped.
     async fn reset_vibe_code(&self, session_id: &str) {
         let controller = self
             .lock_sessions()
@@ -365,7 +342,6 @@ impl AppServer {
     }
 }
 
-/// A fresh controller for a session being registered.
 pub(crate) fn new_controller() -> Arc<VibeCodeController> {
     Arc::new(VibeCodeController::default())
 }

@@ -1,11 +1,3 @@
-//! The MCP servers a session's plugins declare: their catalog names, how a
-//! session discovers and connects to each, and what `/mcp` lists about them.
-//!
-//! Reference `PluginMCPCatalog` and `_RecordingDiscovery`
-//! (`vibe/app_server/_plugin_mcp.py`), `RegistryMCPDiscovery`
-//! (`vibe/core/plugins/_catalog.py`) and `merge_plugin_mcp_into_catalog`
-//! (`vibe/app_server/_runtime.py`).
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -18,13 +10,6 @@ use vibe_core::plugins::native::PluginMcpServerDefinition;
 use super::SessionPlugins;
 use vibe_core::sync::lock;
 
-/// The MCP servers a session's plugins declare, as `/mcp` lists them: under
-/// their catalog names, sorted by them, with what `records` holds for each and
-/// the session's connection `connections` holds. A declared source id is its
-/// catalog name unless a second plugin declared it too, when each takes a
-/// digest-suffixed form (reference `PluginMCPCatalog.bind` over
-/// `_catalog_names`, and `sources`, which reports a server never discovered
-/// as `unavailable`).
 #[must_use]
 pub fn plugin_mcp_sources(
     plugins: &SessionPlugins,
@@ -52,10 +37,6 @@ pub fn plugin_mcp_sources(
     sources
 }
 
-/// The configuration a session connects to each plugin MCP server with, by
-/// the catalog name a unified session's provided group is named after
-/// (reference `merge_plugin_mcp_into_catalog`, which runs each under that
-/// name).
 pub(crate) fn plugin_server_configs(
     plugins: &SessionPlugins,
 ) -> BTreeMap<String, vibe_core::mcp::McpServerConfig> {
@@ -70,7 +51,6 @@ pub(crate) fn plugin_server_configs(
         .collect()
 }
 
-/// Each plugin MCP server definition with its catalog name.
 fn catalog_names(plugins: &SessionPlugins) -> Vec<(&PluginMcpServerDefinition, Option<String>)> {
     use vibe_core::plugins::naming::{ToolGroupIdentity, resolve_tool_group_names};
     let definitions = &plugins.materialized.resolution.mcp_servers;
@@ -90,15 +70,6 @@ fn catalog_names(plugins: &SessionPlugins) -> Vec<(&PluginMcpServerDefinition, O
         .collect()
 }
 
-/// The session's own connection to every plugin MCP server whose catalog name
-/// no configured server holds, keyed by plugin and source id. Reference
-/// `merge_plugin_mcp_into_catalog` hands those servers to the unified
-/// harness, whose runtime discovers each through every page of `tools/list`
-/// and reports it `enabled`, or `unavailable` with the code of its failure
-/// (`_resolve_server` in
-/// `harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_mcp_runtime.py`).
-/// An OAuth server awaits its authorization, as one without credentials does
-/// there: this port keeps no plugin credentials to send it.
 pub(super) async fn connect_plugin_servers(
     plugins: &SessionPlugins,
     configured: &BTreeSet<String>,
@@ -166,19 +137,12 @@ fn plugin_mcp_transport(server: &PluginMcpServer) -> &str {
     }
 }
 
-/// What discovering one plugin MCP server answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpDiscoveryRecord {
-    /// `connected`, `needs_auth` or `unavailable`.
     pub status: &'static str,
     pub tools: Vec<(String, Option<String>)>,
 }
 
-/// Discovers a plugin MCP server by connecting to it once and listing its
-/// tools, recording each outcome by plugin and source id (reference
-/// `RegistryMCPDiscovery` wrapped in `_RecordingDiscovery`). An OAuth server
-/// is reported as awaiting authorization: this port keeps no plugin
-/// credentials to send it.
 #[derive(Default)]
 pub struct RecordingMcpDiscovery {
     factory: vibe_core::mcp::DefaultMcpPeerFactory,

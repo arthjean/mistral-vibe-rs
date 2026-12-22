@@ -3,47 +3,27 @@ use crate::session_lifecycle::{DeleteSessionError, delete_session_transactionall
 use crate::workspace::WorkspaceDispatch;
 use std::path::PathBuf;
 
-/// What the session layer does around a workspace method.
-///
-/// The dispatcher used to test the method name at six points spread over three
-/// phases, and twice for the same method. Every rule is stated once here, so the
-/// flow below reads one plan instead of re-deriving it as it goes.
 #[derive(Clone, Copy)]
 struct MethodPlan {
     dispatch: Dispatch,
-    /// What the answer needs before it reaches the wire, in the order the
-    /// reference applies it.
     after: &'static [After],
 }
 
-/// Which entry point of the workspace service answers the method.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Dispatch {
-    /// The service answers from the process configuration alone.
     Plain,
-    /// The service answers against the attached session's directory and trust,
-    /// so a project file the session can see participates in the layering.
     SessionScoped,
-    /// The service answers with the agents the addressed session sees, or the
-    /// ones a session opened in the server's directory would.
     AgentScoped,
 }
 
-/// One step the server applies to a workspace answer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum After {
-    /// The agent the runtime now runs under, written back to the saved session.
     PersistAgent,
-    /// The checkpoint log of the session a clear continues under, which starts
-    /// with no message for a turn to be numbered against.
     ClearCheckpointLog,
-    /// The runtime and the stripped-image count a configuration answer carries.
     ConfigContext,
-    /// The active agent an agent listing reports alongside the catalog.
     ActiveAgent,
 }
 
-/// The plan for `method`.
 fn plan(method: &str) -> MethodPlan {
     match method {
         "session/agent/update" => MethodPlan {
@@ -78,16 +58,12 @@ fn plan(method: &str) -> MethodPlan {
     }
 }
 
-/// What a workspace method answered: its result, and the frames that follow
-/// the response.
 pub(super) struct Answered {
     pub(super) result: BTreeMap<String, Value>,
     pub(super) then: Vec<Vec<u8>>,
 }
 
 pub(super) fn dispatch(connection: &mut ServerConnection, request: ServerRequest) -> DispatchBatch {
-    // Deleting is the one method that does not answer from a dispatch: it runs
-    // a transaction across two stores and reports what the transaction did.
     if request.method == "session/delete" {
         let target_session_id = target_session_id(&request);
         return delete_session(connection, request, target_session_id.as_deref());
@@ -103,8 +79,6 @@ pub(super) fn dispatch(connection: &mut ServerConnection, request: ServerRequest
     }
 }
 
-/// Serves a workspace method other than `session/delete`, answering the
-/// batch that refuses it when it is refused.
 pub(super) fn answer(
     connection: &mut ServerConnection,
     request: ServerRequest,
@@ -131,8 +105,6 @@ pub(super) fn answer(
         .map_err(|error| internal_error_batch(request.id.clone(), &error))?;
     for step in plan.after {
         let session_id = match step {
-            // A clear continues under a new identifier, whose log starts empty;
-            // the session it replaced keeps the log its turns are numbered by.
             After::ClearCheckpointLog => result_session_id.as_deref(),
             _ => target_session_id.as_deref(),
         };
@@ -142,15 +114,10 @@ pub(super) fn answer(
         apply_after(connection, *step, session_id, &request, &mut dispatch)
             .map_err(|error| internal_error_batch(request.id.clone(), &error))?;
     }
-    // A read with no session is the host's, which also reports how the
-    // harness was chosen (`_read_config` in `vibe/app_server/_host.py`); the
-    // root's own read leaves both fields at their defaults.
     if request.method == "config/read" && target_session_id.is_none() {
         for (field, value) in connection.server.harness_selection().config_read_fields() {
             dispatch.result.insert(field.to_owned(), value);
         }
-        // It also counts the hooks a session opened at `cwd` would load, under
-        // that directory's trust as it stands now.
         let cwd = request
             .params
             .get("cwd")
@@ -166,8 +133,6 @@ pub(super) fn answer(
             json!(workspace.session_hooks(&cwd, trusted, &[]).count()),
         );
     }
-    // A session's read reports the hooks its runtime loaded (reference
-    // `_config_read` over `project_diagnostics`), not the files as they stand.
     if request.method == "config/read"
         && let Some(session_id) = target_session_id.as_deref()
         && let Some(session) = connection.server.lock_sessions().get(session_id)
@@ -176,8 +141,6 @@ pub(super) fn answer(
             .result
             .insert("hooksCount".to_owned(), json!(session.hooks.count()));
     }
-    // A mutation that took effect is followed by the runtime it produced
-    // (`runtime_updated` in `_dispatch_backend_config`).
     let runtime_updated = match request.method.as_str() {
         "config/reload" => true,
         "config/write" | "config/model/write" => {
@@ -190,10 +153,6 @@ pub(super) fn answer(
         }
         _ => false,
     };
-    // Reference `_config_reload` and `_config_write` rebuild the runtime with
-    // `reload_hooks=True` when the request asks for a runtime reload, which a
-    // reload does unless told otherwise, a write only when told to, and a
-    // model pick always.
     let reload_runtime = request.params.get("reloadRuntime").and_then(Value::as_bool);
     let reload_hooks = match request.method.as_str() {
         "config/reload" => reload_runtime != Some(false),
@@ -206,7 +165,6 @@ pub(super) fn answer(
             .server
             .reload_session_hooks(session_id)
             .map_err(|error| internal_error_batch(request.id.clone(), &error))?;
-        // The answer carries the runtime the reload produced.
         if dispatch.result.contains_key("runtime")
             && let Some(snapshot) = connection.server.runtime_snapshot(session_id)
         {
@@ -217,9 +175,6 @@ pub(super) fn answer(
     if runtime_updated && let Some(session_id) = target_session_id.as_deref() {
         then.extend(connection.runtime_updated_frame(session_id));
     }
-    // The snapshot follows the answer rather than preceding it: the reference
-    // flushes what attachment buffered once the response is on the wire, so the
-    // client reads its state after the call it made.
     if let Some(session_id) = newly_attached {
         then.extend(connection.attachment_frames(&session_id));
     }
@@ -229,7 +184,6 @@ pub(super) fn answer(
     })
 }
 
-/// Runs the method through the entry point its plan names.
 fn dispatch_workspace(
     connection: &ServerConnection,
     request: &ServerRequest,
@@ -248,8 +202,6 @@ fn dispatch_workspace(
                     project_trusted,
                     project_file_trust,
                 ),
-            // A connection with no session attached has no project layer to
-            // read, so the process configuration answers on its own.
             None => workspace.dispatch(&request.method, &request.params),
         },
         Dispatch::AgentScoped => {
@@ -259,8 +211,6 @@ fn dispatch_workspace(
                     .lock_sessions()
                     .get(session_id)
                     .map(|session| connection.server.agent_workspace(session)),
-                // Reference `_list_agents` reads the host's directory under
-                // the trust it holds now.
                 None => {
                     let cwd = vibe_core::trust::resolve(workspace.working_directory());
                     let trusted =
@@ -278,9 +228,6 @@ fn dispatch_workspace(
     }
 }
 
-/// The directory and the trust a scoped dispatch layers over: the working
-/// directory's trust, which moves with a decision, and the project file's,
-/// which the session resolved when it started.
 fn session_scope(
     connection: &ServerConnection,
     target_session_id: Option<&str>,
@@ -295,8 +242,6 @@ fn session_scope(
     })
 }
 
-/// Binds the runtime a dispatch attached, reporting the identifier when the
-/// connection had not seen it before.
 fn attach_runtime(
     connection: &mut ServerConnection,
     dispatch: &WorkspaceDispatch,
@@ -318,7 +263,6 @@ fn attach_runtime(
     Ok(Some(attachment.id.clone()))
 }
 
-/// Applies one plan step to the answer.
 fn apply_after(
     connection: &ServerConnection,
     step: After,
@@ -331,10 +275,6 @@ fn apply_after(
             update_runtime_agent(connection, request);
             Ok(())
         }
-        // The session a clear continues under starts with an empty list, so
-        // its log starts empty too.
-        // A cleared list keeps only the system prompt, which the log's turn
-        // numbering counts (`vibe/core/types.py` `MessageList.reset`).
         After::ClearCheckpointLog => reset_checkpoint_log(connection, session_id, 1),
         After::ConfigContext => {
             enrich_config_response(connection, session_id, &request.method, dispatch);
@@ -429,11 +369,6 @@ fn delete_session(
     }
 }
 
-/// Names the agent the addressed session runs, rather than the one a fresh
-/// session would.
-///
-/// The catalog service knows what is installed; only the server knows which
-/// profile this session is running, and `AgentsListResponse.active` is that one.
 fn enrich_active_agent(
     connection: &ServerConnection,
     session_id: &str,
@@ -447,8 +382,6 @@ fn enrich_active_agent(
     if let Some(summary) = summary {
         dispatch.result.insert("active".to_owned(), summary);
     }
-    // Reference `project_unified_agent_summaries`: a Unified Harness session
-    // keeps `plan` out of the picker it lists, whatever it runs.
     if connection.server.unified_session(session_id).is_some()
         && let Some(Value::Array(agents)) = dispatch.result.get_mut("agents")
     {
@@ -456,21 +389,12 @@ fn enrich_active_agent(
     }
 }
 
-/// Fills in the parts of a configuration answer only the server can compose.
-///
-/// The configuration service knows what it wrote; the runtime a client reads
-/// the result from is assembled from three owners, and the images a model can
-/// no longer read are counted against the session's own history. Both are added
-/// here so the service stays session-agnostic.
 fn enrich_config_response(
     connection: &ServerConnection,
     session_id: &str,
     method: &str,
     dispatch: &mut WorkspaceDispatch,
 ) {
-    // A read reports the configuration as it stands; a write also reports the
-    // runtime the write produced, which the legacy backend has always applied
-    // by the time it answers (`RuntimeMutationStatus.APPLIED`).
     let runtime = method != "config/read";
     if runtime && let Some(snapshot) = connection.server.runtime_snapshot(session_id) {
         dispatch.result.insert("runtime".to_owned(), snapshot);
@@ -484,9 +408,6 @@ fn enrich_config_response(
     );
 }
 
-/// Empties the session's checkpoint log because the message list it is
-/// numbered against was replaced, reopening a turn at `message_count` when one
-/// was running.
 pub(super) fn reset_checkpoint_log(
     connection: &ServerConnection,
     session_id: &str,
@@ -506,10 +427,6 @@ pub(super) fn reset_checkpoint_log(
         .map_err(|error| ServerError::Resource(error.to_string()))
 }
 
-/// Reference `switch_agent` on a Unified Harness session, which keeps no
-/// legacy transcript to record the profile in: the profile is resolved from
-/// the session's catalog and the session's settings follow it, which the
-/// next turn's environment reads.
 fn switch_unified_agent(
     connection: &ServerConnection,
     request: ServerRequest,
@@ -553,9 +470,6 @@ fn switch_unified_agent(
     }
 }
 
-/// The profile a `session/agent/update` switches to: reference
-/// `AgentSwitchParams` names it `agentName`, and this port's own clients send
-/// `name` (`WorkspaceService::agent_update`).
 fn agent_name(request: &ServerRequest) -> Option<&str> {
     request
         .params

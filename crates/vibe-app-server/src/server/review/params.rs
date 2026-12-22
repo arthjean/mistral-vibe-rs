@@ -1,23 +1,3 @@
-//! The six review requests, validated the way the reference's models validate
-//! them.
-//!
-//! Reference `ReviewStateParams`, `ReviewBaselineParams`,
-//! `ReviewTurnDiffParams`, `ReviewHunksParams` and `ReviewMutationParams`
-//! (`vibe/app_server/protocol.py`), over the owner and target unions of
-//! `vibe/app_server/review.py`, all read by `validate_wire`: camelCase names
-//! only, unknown fields refused at every level, every violation reported rather
-//! than the first, and integers read leniently. A client reads the rejection's
-//! `issues` by path, so the paths and the count are the contract; the
-//! sentences are this port's own.
-//!
-//! What pydantic's lax mode takes as an integer is taken here too: a boolean, a
-//! float with no fractional part, and a string holding decimal digits (with
-//! single underscores between them and an optional all-zero fraction) once its
-//! surrounding whitespace is stripped. An integer too large for the type the
-//! engine numbers by is not refused, because the reference's are unbounded; it
-//! saturates, and a value past every identifier the log hands out names
-//! nothing, which is what such a value names upstream too.
-
 use serde_json::{Map, Value};
 use vibe_core::checkpoints::{Owner, RegionId, ReviewTarget};
 use vibe_core::pycompat::pydantic;
@@ -25,15 +5,11 @@ use vibe_protocol::{InvalidParamsIssue, PathSegment};
 
 use std::collections::BTreeMap;
 
-/// One validated review request.
 pub(crate) struct ReviewRequest {
-    /// The session it names.
     pub(crate) session_id: String,
-    /// What it asks.
     pub(crate) call: ReviewCall,
 }
 
-/// What a review request asks.
 pub(crate) enum ReviewCall {
     State,
     Baseline { path: String },
@@ -44,18 +20,11 @@ pub(crate) enum ReviewCall {
 }
 
 impl ReviewCall {
-    /// Whether this call decides something, and so needs an idle session.
     pub(crate) const fn is_mutation(&self) -> bool {
         matches!(self, Self::Approve(_) | Self::Revert(_))
     }
 }
 
-/// Validates `params` for `method`, one of the six review methods.
-///
-/// # Errors
-///
-/// Answers every violation the reference's model reports, in its order: the
-/// declared fields in declaration order, then each unknown field.
 pub(crate) fn parse(
     method: &str,
     params: &BTreeMap<String, Value>,
@@ -133,10 +102,8 @@ fn child(path: &[PathSegment], field: &str) -> Vec<PathSegment> {
     path
 }
 
-/// The owner union's members, by their `kind` tag.
 const OWNER_TAGS: &[&str] = &["agent", "manual"];
 
-/// The target union's members, by their `kind` tag.
 const TARGET_TAGS: &[&str] = &[
     "region",
     "regions",
@@ -147,7 +114,6 @@ const TARGET_TAGS: &[&str] = &[
     "lastTurns",
 ];
 
-/// Collects the violations of one request.
 #[derive(Default)]
 struct Checker {
     issues: Vec<InvalidParamsIssue>,
@@ -165,11 +131,6 @@ impl Checker {
         self.report(child(parent, field), "Field required");
     }
 
-    /// Reports every field of `object` that `declared` does not name.
-    ///
-    /// The envelope holds a request's parameters in key order, so several
-    /// unknown fields are reported in that order rather than in the order the
-    /// client wrote them.
     fn extras(&mut self, object: &Map<String, Value>, declared: &[&str], parent: &[PathSegment]) {
         for key in object.keys() {
             if !declared.contains(&key.as_str()) {
@@ -197,8 +158,6 @@ impl Checker {
         }
     }
 
-    /// An integer field, read leniently, and required unless `ge_zero` is
-    /// the only thing wrong with it.
     fn integer(
         &mut self,
         object: &Map<String, Value>,
@@ -224,7 +183,6 @@ impl Checker {
         }
     }
 
-    /// The member of a tagged union `value` names, with its fields.
     fn member<'a>(
         &mut self,
         value: &'a Value,
@@ -396,15 +354,10 @@ impl Checker {
     }
 }
 
-/// A turn or edit identifier from an integer the reference would accept.
-///
-/// The log numbers both from zero up, so a negative value and one past the
-/// type's range both become one no log entry carries.
 fn identifier(value: i128) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
 
-/// A slot or ordinal position, on the same terms as [`identifier`].
 fn position(value: i128) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
 }

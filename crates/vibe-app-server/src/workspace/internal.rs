@@ -1,13 +1,3 @@
-//! The saved-session operations this port's own clients reach in process.
-//!
-//! The terminal client and the editor adapter predate the reference's session
-//! surface and still read the shapes this port first answered: a page of
-//! summaries, the stored transcript by offset, and a hydrated session with its
-//! metadata and messages. They are addressed as `internal/<method>` over an
-//! in-process connection only (`crate::server::INTERNAL_METHOD_PREFIX`), so no stdio
-//! client reaches them, and the reference methods of the same names are
-//! answered by `server/connection/saved.rs`.
-
 use super::config::config_map;
 use super::sessions::{hydrated_result, runtime_attachment};
 use super::*;
@@ -51,7 +41,6 @@ impl WorkspaceService {
         let session_id = required_string(params, "sessionId")?;
         let offset = usize_param(params, "offset", 0, 0, usize::MAX)?;
         let limit = usize_param(params, "limit", 100, 1, 500)?;
-        // A fork a rewind left unwritten is read where it is held.
         let draft = lock(&self.drafts).get(session_id).map(|draft| {
             draft
                 .messages
@@ -118,8 +107,6 @@ impl WorkspaceService {
                 now_millis(),
             )
             .map_err(storage_error)?;
-        // Reference `SessionRuntime.fork` saves the copy with fresh
-        // statistics: the fork has spent nothing yet.
         if let Some(keep_messages) = keep_messages {
             hydrated = self
                 .store
@@ -193,10 +180,6 @@ impl WorkspaceService {
         Ok(WorkspaceDispatch::result([("deleted", json!(true))]))
     }
 
-    /// Reference `_history_clear`: the conversation continues under a rotated
-    /// identifier with nothing said yet, and the session it replaces is left on
-    /// disk untouched, so `vibe --resume` can still reach it. The new session
-    /// records no parent, because what it continues was discarded.
     pub(super) fn history_clear(
         &self,
         params: &BTreeMap<String, Value>,
@@ -226,9 +209,6 @@ impl WorkspaceService {
     }
 }
 
-/// How many stored messages a fork anchored at the user message `message_id`
-/// keeps: that message and the turn it opened. Reference `_messages_for_fork`
-/// (`vibe/app_server/_runtime.py`).
 fn fork_point(messages: &[ModelMessage], message_id: &str) -> Result<usize, WorkspaceServiceError> {
     let anchor = messages
         .iter()

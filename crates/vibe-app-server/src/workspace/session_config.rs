@@ -1,18 +1,6 @@
-//! What a session opened in a directory reads under its own scope: the
-//! configuration its directory, trust and roots select, and what it loads
-//! through it (hooks, plugin roots, MCP servers, tool filters and the census
-//! its start reports).
-//!
-//! Reference `HarnessFilesManager.for_session`: a session's roots are the ones
-//! the process opened followed by the ones the session lists.
-
 use super::*;
 
 impl WorkspaceService {
-    /// The configuration a session opened in `working_directory` reads: its
-    /// trust, the project-file verdict it pinned, and as additional roots the
-    /// ones this service opened beside its own directory, then
-    /// `add_directories`.
     pub(super) fn session_config(
         &self,
         working_directory: PathBuf,
@@ -20,8 +8,6 @@ impl WorkspaceService {
         project_file_trust: Option<bool>,
         add_directories: &[String],
     ) -> LayeredConfig {
-        // The directory the server runs in is an authorized root, not an
-        // opened project: only its trust makes it one.
         let roots = self
             .allowed_roots
             .iter()
@@ -35,9 +21,6 @@ impl WorkspaceService {
             .with_additional_roots(roots)
     }
 
-    /// The hooks a session in `working_directory` loads: every open project's
-    /// `.vibe/hooks.toml`, then the user's. Reference `load_hooks_from_fs`
-    /// over the session's `HarnessFilesManager`.
     #[must_use]
     pub fn session_hooks(
         &self,
@@ -57,11 +40,6 @@ impl WorkspaceService {
         crate::session_hooks::SessionHooks::load(&files, working_directory)
     }
 
-    /// Where a unified session opened in `working_directory` looks for
-    /// plugins, with the MCP server names its configuration already holds.
-    /// Reference `PluginResolver.from_harness_files` over the session's
-    /// harness files, rooted like [`Self::session_hooks`] so an untrusted
-    /// project contributes no plugin directory.
     #[must_use]
     pub fn plugin_sources(
         &self,
@@ -88,10 +66,6 @@ impl WorkspaceService {
         }
     }
 
-    /// Reference `emit_new_session_telemetry`'s four counts, read off the
-    /// same services a session is built from: the workspace instructions
-    /// file, every discovered skill, the MCP servers this session would
-    /// connect and the models the merged configuration declares.
     #[must_use]
     pub fn session_census(
         &self,
@@ -152,12 +126,6 @@ impl WorkspaceService {
             .map_err(config_error)
     }
 
-    /// The `enabled_tools` and `disabled_tools` lists the configuration carries
-    /// for a session opened in `working_directory`, in that order.
-    ///
-    /// The reference reads them from the same layered configuration the session
-    /// runs under, so the project file of the directory being opened counts,
-    /// not the one the service was constructed with.
     pub fn tool_filters_for_session(
         &self,
         working_directory: &Path,

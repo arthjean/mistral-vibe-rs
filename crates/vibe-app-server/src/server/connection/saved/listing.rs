@@ -1,16 +1,9 @@
-//! Listing the saved sessions: the ones a directory holds, newest first, a
-//! page at a time, and the one `--continue` would reopen.
-//!
-//! Reference `project_session_list` and `_session_roots`
-//! (`vibe/app_server/_host.py`).
-
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::*;
 
 impl ServerConnection {
-    /// Reference `project_session_list`.
     pub(super) fn list_sessions(
         &self,
         request: &ServerRequest,
@@ -25,8 +18,6 @@ impl ServerConnection {
         } = wire_validation::validate_params(&request.method, &request.params).map_err(rejected)?;
         let store = self.store();
         store.migrate_legacy().map_err(storage_fault)?;
-        // `cwds` is the union of what `cwd` matches for each entry, so an
-        // explicit empty list matches nothing.
         let requested: Vec<Option<String>> = match cwds {
             Some(cwds) => cwds.into_iter().map(Some).collect(),
             None => vec![cwd],
@@ -82,9 +73,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Reference `_continue_resume_sessions`: the sessions begun in or moved
-    /// to `cwd`, then the ones whose directory resolves to it, or maps onto it
-    /// from a retained worktree.
     pub(super) fn resume_sessions(
         &self,
         cwd: Option<&str>,
@@ -94,7 +82,6 @@ impl ServerConnection {
         let Some(cwd) = cwd else {
             return Ok(sessions);
         };
-        // Reference `Path(cwd).expanduser().resolve()`.
         let resolve = |cwd: &str| {
             vibe_core::platform::resolve_lenient(&vibe_core::platform::expand_home(Path::new(cwd)))
         };
@@ -123,8 +110,6 @@ impl ServerConnection {
         Ok(sessions)
     }
 
-    /// Reference `_continue_session_id`: the terminal's last session when the
-    /// page offers it, and otherwise the most recent one.
     pub(super) fn continue_session_id(&self, filtered: &[SessionInfo]) -> Option<String> {
         let first = filtered.first()?;
         let pointer = self
@@ -146,8 +131,6 @@ impl ServerConnection {
     }
 }
 
-/// Reference `_session_roots`: each session's furthest ancestor among the
-/// listed ones, or itself.
 fn session_roots(sessions: &[SessionInfo]) -> BTreeMap<String, String> {
     let parents: BTreeMap<&str, Option<&str>> = sessions
         .iter()
@@ -176,20 +159,16 @@ fn session_roots(sessions: &[SessionInfo]) -> BTreeMap<String, String> {
     roots
 }
 
-/// Most recently updated first, the identifier breaking a tie.
 fn sort_sessions(sessions: &mut [SessionInfo]) {
     sessions.sort_by(|left, right| {
         (&right.updated_at, &right.session_id).cmp(&(&left.updated_at, &left.session_id))
     });
 }
 
-/// Reference `_encode_session_cursor`.
 fn encode_session_cursor(session: &SessionInfo) -> String {
     URL_SAFE_NO_PAD.encode(format!("{}\0{}", session.updated_at, session.session_id))
 }
 
-/// Reference `_session_cursor_index`: past the session the cursor names, and
-/// past everything when it names none.
 fn session_cursor_index(sessions: &[SessionInfo], cursor: Option<&str>) -> usize {
     let Some(cursor) = cursor else {
         return 0;
@@ -210,8 +189,6 @@ fn session_cursor_index(sessions: &[SessionInfo], cursor: Option<&str>) -> usize
         .map_or(sessions.len(), |index| index + 1)
 }
 
-/// Reference `SessionListParams`; the pinned and archived filters are a
-/// unified host's own.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ListParams {

@@ -1,12 +1,3 @@
-//! The methods that address saved sessions: listing and reading them,
-//! reopening, forking, renaming, moving, clearing and deleting.
-//!
-//! The reference routes each one by whether the connection holds a root
-//! session (`vibe/app_server/server.py` `_dispatch_to_root` and
-//! `_dispatch_without_root`): the live session answers for itself, and the
-//! store answers for every other one (`vibe/app_server/_host.py`). A method the
-//! host does not serve needs a root, and without one the answer is a conflict.
-
 use super::*;
 use crate::wire_validation;
 use serde_json::Map;
@@ -22,8 +13,6 @@ mod reading;
 mod reopening;
 mod titles;
 
-/// Reference `_open_initial_session_locked`: what a method needing a root
-/// answers without one.
 pub(in crate::server) const NO_ROOT: &str =
     "This method needs a session: start, resume or continue one first";
 
@@ -38,8 +27,6 @@ impl ServerConnection {
             "session/turns/list" => self.turns_list(&request),
             "session/rename" => self.rename_session(&request),
             "session/title/update" => Err(self.unserved(&request.method)),
-            // Pinning belongs to the unified harness; the legacy one declines
-            // it before reading anything (`vibe/app_server/server.py:878`).
             "session/pin" => Err(ProtocolFault::plain(
                 ProtocolErrorCode::MethodNotFound,
                 format!("Method not found: {}", request.method),
@@ -59,8 +46,6 @@ impl ServerConnection {
         answered(id, outcome)
     }
 
-    /// Reference `LegacySessionStore.list_sessions`: the sessions an older
-    /// Vibe saved, as rows of a unified listing.
     pub(in crate::server) fn legacy_rows(&self, cwd: Option<&str>) -> Vec<Value> {
         let store = self.store();
         self.resume_sessions(cwd)
@@ -79,8 +64,6 @@ impl ServerConnection {
             .collect()
     }
 
-    /// Reference `LegacySessionStore.read_session`: a legacy session not
-    /// yet imported, previewed from its transcript.
     pub(in crate::server) fn legacy_state(
         &self,
         session_id: &str,
@@ -107,12 +90,10 @@ impl ServerConnection {
         Some(state)
     }
 
-    /// The transcript and settings of the legacy session `session_id`.
     pub(in crate::server) fn legacy_session(&self, session_id: &str) -> Option<HydratedSession> {
         self.load_saved(session_id).ok()
     }
 
-    /// The registry key of the session this connection is rooted in.
     pub(in crate::server) fn root_key(&self) -> Option<String> {
         let root = self.root.as_ref()?;
         let sessions = self.server.lock_sessions();
@@ -122,22 +103,17 @@ impl ServerConnection {
             .map(|_| root.clone())
     }
 
-    /// The identifier the root session answers to now.
     pub(in crate::server) fn root_id(&self) -> Option<String> {
         let root = self.root_key()?;
         let sessions = self.server.lock_sessions();
         sessions.get(&root).map(|session| session.id.clone())
     }
 
-    /// The identifier of the session this connection serves as its root,
-    /// which a rewind into a fork or a cleared history changes.
     #[must_use]
     pub fn root_session_id(&self) -> Option<String> {
         self.root_id()
     }
 
-    /// A method the host does not serve: the root answers it, and without one
-    /// the connection has nothing to answer with.
     fn unserved(&self, method: &str) -> ProtocolFault {
         if self.root_key().is_some() {
             ProtocolFault::plain(
@@ -149,15 +125,11 @@ impl ServerConnection {
         }
     }
 
-    /// The root's identifier, refused as a method addressed to the root is
-    /// when the connection holds none.
     pub(in crate::server) fn root_id_required(&self) -> Result<String, ProtocolFault> {
         self.root_id()
             .ok_or_else(|| ProtocolFault::plain(ProtocolErrorCode::Conflict, NO_ROOT))
     }
 
-    /// The root, which `session_id` has to name (reference
-    /// `_require_session`). Without a root the method was never the host's.
     fn require_root(&self, session_id: &str) -> Result<String, ProtocolFault> {
         let root = self.root_id_required()?;
         if root == session_id {
@@ -171,8 +143,6 @@ impl ServerConnection {
         self.server.workspace.session_store()
     }
 
-    /// `runtime/updated` for `session_id`, which a reopening publishes once
-    /// its answer is on the wire.
     pub(crate) fn runtime_updated_frame(&self, session_id: &str) -> Option<Vec<u8>> {
         let runtime = self.server.runtime_snapshot(session_id)?;
         Some(encode_notification(
@@ -182,26 +152,18 @@ impl ServerConnection {
     }
 }
 
-/// Which saved session a reopening names.
 #[derive(Clone, Copy)]
 enum Reopen {
     Resume,
     Continue,
 }
 
-// Each handler reads its parameters past the schema that validated them
-// (`wire_validation::validate_params`): only the fields it uses, each
-// defaulted as the reference model defaults it.
-
-/// The parameters of a method that names nothing but its session.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SessionParams {
     pub(super) session_id: String,
 }
 
-/// The start parameters a reopening's `agentConfig` spells, in the names the
-/// start path reads.
 pub(in crate::server) fn reopen_start_params(
     agent_config: &Map<String, Value>,
 ) -> BTreeMap<String, Value> {
@@ -241,12 +203,10 @@ pub(in crate::server) fn reopen_start_params(
     params
 }
 
-/// Reference `time_ms`.
 fn time_ms(value: Option<&str>) -> u64 {
     value.and_then(parse_iso_millis).unwrap_or_else(now_millis)
 }
 
-/// One `PublicSession` of a listing, as the host projects it.
 fn listed_session(store: &SessionStore, session: &SessionInfo, root: &str) -> Value {
     json!({
         "id": session.session_id,
@@ -273,7 +233,6 @@ fn listed_session(store: &SessionStore, session: &SessionInfo, root: &str) -> Va
     })
 }
 
-/// Reference `project_message_history` over a saved transcript.
 fn stored_history(session_id: &str, hydrated: &HydratedSession) -> Vec<PublicHistoryEntry> {
     let working_directory = hydrated.metadata.working_directory.clone();
     let mut history = persisted_projection(hydrated, u16::MAX, &working_directory).history;
@@ -283,8 +242,6 @@ fn stored_history(session_id: &str, hydrated: &HydratedSession) -> Vec<PublicHis
     history
 }
 
-/// Reference `message_preview`: the first thing the operator typed, cut at
-/// 160 characters.
 fn message_preview(messages: &[ModelMessage]) -> String {
     messages
         .iter()
@@ -299,7 +256,6 @@ fn message_preview(messages: &[ModelMessage]) -> String {
         .unwrap_or_default()
 }
 
-/// Reference `build_stored_public_state`.
 fn stored_state(session_id: &str, hydrated: &HydratedSession, history_limit: usize) -> Value {
     let metadata = &hydrated.metadata;
     let history = stored_history(session_id, hydrated);

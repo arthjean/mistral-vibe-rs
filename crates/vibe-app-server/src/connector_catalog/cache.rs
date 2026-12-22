@@ -1,7 +1,3 @@
-//! The catalog cache: one entry per provider fingerprint, fresh for ten
-//! minutes, in `connector_bootstrap_cache.json` under the Vibe home (reference
-//! `ConnectorCatalogCache` in `vibe/app_server/connector_catalog.py`).
-
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
@@ -12,11 +8,8 @@ use super::{ConnectorAuthAction, ResolvedCatalog, canonical_json, resolve_catalo
 const CACHE_FORMAT: i64 = 2;
 const CACHE_TTL_SECONDS: i64 = 10 * 60;
 const MAX_CACHE_ENTRY_BYTES: usize = 2 * 1024 * 1024;
-/// The cache file under the Vibe home (reference `CONNECTOR_BOOTSTRAP_CACHE_FILE`).
 pub(crate) const CACHE_FILE: &str = "connector_bootstrap_cache.json";
 
-/// Whether `catalog`'s cache entry stays within the bound a cache entry is
-/// read back under.
 pub(super) fn fits(catalog: &ResolvedCatalog) -> bool {
     canonical_json(&cache_entry(catalog, 0)).len() <= MAX_CACHE_ENTRY_BYTES
 }
@@ -58,7 +51,6 @@ const fn is_fresh(stored_at: i64, now: i64) -> bool {
     stored_at <= now && stored_at > now - CACHE_TTL_SECONDS
 }
 
-/// Reference `_parse_cache_entry`.
 fn parse_cache_entry(fingerprint: &str, entry: &Value, now: i64) -> Option<(ResolvedCatalog, i64)> {
     let object = entry.as_object()?;
     if canonical_json(entry).len() > MAX_CACHE_ENTRY_BYTES {
@@ -111,7 +103,6 @@ fn read_cache_entries(path: &Path) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// The fresh cached catalog for `fingerprint`, when the cache holds one.
 pub(crate) fn read_cache(
     path: &Path,
     fingerprint: &str,
@@ -120,9 +111,6 @@ pub(crate) fn read_cache(
     parse_cache_entry(fingerprint, read_cache_entries(path).get(fingerprint)?, now)
 }
 
-/// Writes `catalog` into the cache, dropping the stale entries of other
-/// providers, under the cache's lock and through a temporary file flushed and
-/// renamed over it (reference `ConnectorCatalogCache.write`).
 pub(crate) fn write_cache(
     path: &Path,
     catalog: &ResolvedCatalog,
@@ -138,7 +126,6 @@ pub(crate) fn write_cache(
         .filter(|(fingerprint, entry)| parse_cache_entry(fingerprint, entry, stored_at).is_some())
         .collect::<Map<_, _>>();
     entries.insert(catalog.fingerprint.clone(), entry);
-    // The entries are keyed by credential, so the file is owner-only.
     write_atomically(
         path,
         CACHE_FILE,

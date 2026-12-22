@@ -1,11 +1,3 @@
-//! The MCP catalog over the sessions this backend holds.
-//!
-//! Reference `MCPCatalogService` (`vibe/app_server/mcp_catalog.py`): every
-//! mutation is written to the configuration first, and the session it targets
-//! is then converged on what the configuration says, through the registry and
-//! the process-wide authentication service. A sessionless mutation only edits
-//! the configuration.
-
 use super::*;
 use crate::resources::mcp_catalog::{
     McpCatalogCall, McpCatalogError, McpCatalogNotify, McpCatalogOutcome, McpCatalogTarget,
@@ -17,8 +9,6 @@ use vibe_core::mcp::{
 };
 use vibe_protocol::ProtocolErrorCode;
 
-/// An authorization requirement a session's registry raised, waiting for the
-/// catalog to decide whether to publish it.
 pub(in crate::resources) struct PendingAuthRequired {
     session_id: String,
     name: String,
@@ -31,19 +21,11 @@ impl PendingAuthRequired {
     }
 }
 
-/// What `mcp_catalog/authRequired` is deduplicated on, reference
-/// `_auth_required_key`: a requirement is published once per session, server,
-/// descriptor revision and observed connection revision.
 pub(in crate::resources) type AuthRequiredKey = (String, String, String, Option<String>);
 
-/// Reference `project_mcp_sources`: what is not active in the session although
-/// the configuration names it.
 const INACTIVE_SOURCE: &str = "This MCP server is configured but not active in this session";
 
 impl CoreResourceBackend {
-    /// Every configured MCP server a session can call a tool through, in the
-    /// list `MCPState` declares. The session's connector rows are the app
-    /// server's to publish: `AppServer::overlay_session_connectors` adds them.
     pub(super) async fn mcp_state(&self, session: &CoreResourceSession) -> Value {
         let configured = self.session_mcp_configs(session).unwrap_or_default();
         project_mcp(
@@ -55,7 +37,6 @@ impl CoreResourceBackend {
         )
     }
 
-    /// The integration surface the runtime snapshot publishes for a session.
     pub(super) async fn integration_state(
         &self,
         session: &CoreResourceSession,
@@ -65,10 +46,6 @@ impl CoreResourceBackend {
         }
     }
 
-    /// The servers the session's configuration names, in its order.
-    ///
-    /// A session opened without a configuration store has only the servers it
-    /// was started with, which the registry holds.
     fn session_mcp_configs(
         &self,
         session: &CoreResourceSession,
@@ -84,9 +61,6 @@ impl CoreResourceBackend {
             .map_err(config_refusal)
     }
 
-    /// Points a session's registry at the authentication service, the
-    /// references its servers resolve to, the descriptor cache and the sink
-    /// its authorization requirements go to.
     pub(super) async fn wire_mcp_registry(
         &self,
         session: &CoreResourceSession,
@@ -127,9 +101,6 @@ impl CoreResourceBackend {
         session.mcp.configure_descriptor_cache(cache).await;
     }
 
-    /// Reference `_converge` and `authorization_changed`: rediscovers the
-    /// session's servers from its configuration, reaching again the ones
-    /// `invalidated` names, or all of them for a refresh.
     async fn converge(
         &self,
         session: &CoreResourceSession,
@@ -163,10 +134,6 @@ impl CoreResourceBackend {
         Ok(())
     }
 
-    /// Reference `accept_auth_required`, over what the session's registry
-    /// raised since the last call: a requirement is published when its server
-    /// still needs a sign-in under that descriptor revision and it was not
-    /// published already.
     pub(super) async fn accept_auth_required(
         &self,
         session: &CoreResourceSession,
@@ -213,8 +180,6 @@ impl CoreResourceBackend {
         accepted
     }
 
-    /// Reference `_clear_resolved_auth_required`: a session's projected
-    /// runtime moved, so what it was told needs a sign-in may be told again.
     pub(super) fn forget_auth_required(&self, session_id: &str) {
         lock(&self.mcp_auth_required_seen).retain(|(session, ..)| session != session_id);
     }
@@ -361,8 +326,6 @@ impl CoreResourceBackend {
         let mut result = BTreeMap::new();
         match &call {
             McpCatalogCall::Read { .. } | McpCatalogCall::Refresh { .. } => {
-                // Both name a session, which `target` resolved; reaching here
-                // would mean a session-less read, which the wire cannot express.
                 return Err(McpCatalogError::refused(
                     ProtocolErrorCode::NotFound,
                     "Session not found",
@@ -421,14 +384,10 @@ impl CoreResourceBackend {
                 return Ok(sessionless_outcome(result));
             }
         }
-        // Reference `_converge` resolves the catalog, which binds it, before
-        // finding no session to converge.
         self.bind_sessionless(&store).await?;
         Ok(sessionless_outcome(result))
     }
 
-    /// Binds the sessionless configuration's servers under the anonymous
-    /// owner every sessionless caller shares.
     async fn bind_sessionless(&self, store: &LayeredConfig) -> Result<(), McpCatalogError> {
         let configs = store
             .load()
@@ -474,8 +433,6 @@ fn session_store(session: &CoreResourceSession) -> Result<LayeredConfig, McpCata
     })
 }
 
-/// Reference `_login`'s `publish_url`: the URL goes out under the catalog's
-/// name and then under the alias older clients listen for.
 fn publish_auth_url(name: &str, notify: &McpCatalogNotify) -> vibe_core::auth::AuthUrlSink {
     let name = name.to_owned();
     let notify = notify.clone();
@@ -502,7 +459,6 @@ fn authentication_refusal(error: McpAuthenticationError) -> McpCatalogError {
     McpCatalogError::refused(ProtocolErrorCode::InvalidParams, redact(&error.to_string()))
 }
 
-/// The session log directory the effective configuration resolved.
 fn session_log_dir(effective: &toml::Table) -> Option<PathBuf> {
     effective
         .get("session_logging")?
@@ -512,8 +468,6 @@ fn session_log_dir(effective: &toml::Table) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Reference `project_mcp_sources` over the legacy runtime's `project_mcp`:
-/// every configured server in configuration order.
 fn project_mcp(
     configured: &[McpServerConfig],
     plugin_sources: &[crate::resources::PluginMcpSource],
@@ -609,8 +563,6 @@ fn project_mcp(
     })
 }
 
-/// Reference `format_tool_display_description`: the one line a tool row shows,
-/// without the `[alias] ` prefix a published MCP description carries.
 fn display_description(description: &str, source: &str) -> String {
     let prefix = format!("[{source}] ");
     description
@@ -623,10 +575,6 @@ fn display_description(description: &str, source: &str) -> String {
         .to_owned()
 }
 
-/// Refuses to toggle or remove a server a plugin owns: no configuration entry
-/// backs it, so writing one would create an entry of that name hiding the
-/// plugin's (reference `_reject_plugin_mutation`). A configured server of that
-/// name owns it outright.
 fn reject_plugin_mutation(
     session: &CoreResourceSession,
     name: &str,
@@ -653,9 +601,6 @@ fn reject_plugin_mutation(
     ))
 }
 
-/// Appends the rows of a unified session's plugin servers after the configured
-/// ones, skipping a name the configuration holds (reference
-/// `project_mcp_sources` over `_project_plugin_source`).
 fn project_plugin_sources(
     configured: &[McpServerConfig],
     plugin_sources: &[crate::resources::PluginMcpSource],
@@ -669,9 +614,6 @@ fn project_plugin_sources(
     push_plugin_sources(&held, plugin_sources, sources, discovery_errors);
 }
 
-/// Adds the plugin rows an `MCPState` value does not list yet, as
-/// [`project_plugin_sources`] lists them. A state projected before the
-/// session's plugins were bound, or without a backend, gains them here.
 pub(crate) fn overlay_plugin_sources(
     mcp: &mut Value,
     plugin_sources: &[crate::resources::PluginMcpSource],
@@ -706,11 +648,6 @@ pub(crate) fn overlay_plugin_sources(
     }
 }
 
-/// Each plugin server is listed through the session's own connection to it,
-/// with that connection's status, tools and error, and through what its
-/// discovery answered while the session holds no connection to it (reference
-/// `project_mcp_sources` and `_project_plugin_source` in
-/// `vibe/app_server/mcp_catalog.py`).
 fn push_plugin_sources(
     held: &[&str],
     plugin_sources: &[crate::resources::PluginMcpSource],
@@ -747,7 +684,6 @@ fn push_plugin_sources(
                     .map(|(name, description)| {
                         json!({
                             "name": name,
-                            // No alias to strip: only the first line is kept.
                             "description": description
                                 .as_deref()
                                 .unwrap_or_default()

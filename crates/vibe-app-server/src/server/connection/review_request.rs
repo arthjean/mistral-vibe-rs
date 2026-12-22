@@ -1,7 +1,3 @@
-//! Routing a review request to the session it names, behind the reference's
-//! guards. The guards and the answers are `crate::server::review`'s; what is
-//! here is which session a connection may ask about.
-
 use super::*;
 
 impl ServerConnection {
@@ -28,8 +24,6 @@ impl ServerConnection {
         let validated = review::validate(request)?;
         let (engine, active_turn) = {
             let sessions = self.server.lock_sessions();
-            // Reference `_require_session`: only the connection's own current
-            // session answers, under its current identifier.
             let session = sessions
                 .get(&validated.session_id)
                 .filter(|session| session.id == validated.session_id)
@@ -52,8 +46,6 @@ impl ServerConnection {
             return Err(review::busy(&turn_id));
         }
         let result = review::answer(&validated.call, engine.as_deref());
-        // A read reconciles a hand edit into the log, which is where the log
-        // can run out of room; the warning is published the way a turn's is.
         if let Some(engine) = &engine {
             self.server.publish_retention_notice(engine);
         }

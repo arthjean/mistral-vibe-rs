@@ -1,12 +1,3 @@
-//! The tools and callbacks a session runs when a person is at the other end.
-//!
-//! An interactive client answers three things the model can ask for: an
-//! approval, a set of questions ([`questions`]), and a verdict on a finished
-//! plan ([`plan_review`]). Each one leaves the engine as a request on the
-//! session's [`CallbackChannel`], is raised as a callback by the client's
-//! [`queue::CallbackQueue`], and comes back as a tool result or a policy
-//! decision. The request and answer shapes and the approval agents live here.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -41,27 +32,16 @@ pub(crate) enum InteractiveCallbackRequest {
         detail: Value,
         response: tokio::sync::oneshot::Sender<Result<Value, String>>,
     },
-    /// A tool asking for the transcript to be dropped and the session rotated
-    /// at the running turn's next cycle boundary.
-    ///
-    /// It crosses the same channel as a callback because it needs the same
-    /// thing a callback does: the identifier of the turn the server reserved,
-    /// which a tool handler knows nothing about.
     ClearContext {
         session_id: String,
         continuation: String,
         plan_file_path: Option<String>,
         response: tokio::sync::oneshot::Sender<Result<(), String>>,
     },
-    /// A tool asking which agent profile the session runs, which
-    /// `exit_plan_mode` reads before it asks the user anything.
     ActiveAgent {
         session_id: String,
         response: tokio::sync::oneshot::Sender<Option<String>>,
     },
-    /// A tool moving the session to another agent profile, which the running
-    /// turn's next request already runs under (reference
-    /// `InvokeContext.switch_agent_callback`).
     SwitchAgent {
         session_id: String,
         agent_name: String,
@@ -80,8 +60,6 @@ impl InteractiveCallbackRequest {
         }
     }
 
-    /// Whether the request only reads or steers the running turn, which
-    /// occupies no callback slot and so never waits behind an open one.
     pub(crate) fn is_turn_control(&self) -> bool {
         matches!(
             self,
@@ -90,7 +68,6 @@ impl InteractiveCallbackRequest {
     }
 }
 
-/// The channel each running turn takes its questions on, by session.
 pub(crate) type TurnRoutes = Arc<
     std::sync::Mutex<
         std::collections::HashMap<
@@ -100,12 +77,9 @@ pub(crate) type TurnRoutes = Arc<
     >,
 >;
 
-/// Where an interactive tool sends what it asks the client.
 #[derive(Clone)]
 pub(crate) enum CallbackChannel {
-    /// One queue every session of an in-process client shares.
     Shared(tokio::sync::mpsc::Sender<InteractiveCallbackRequest>),
-    /// The route of the session's running turn, which a stdio client answers.
     Routed(TurnRoutes),
 }
 
@@ -129,8 +103,6 @@ pub(crate) enum InteractiveCallbackResponse {
     Tool(tokio::sync::oneshot::Sender<Result<Value, String>>),
 }
 
-/// Approval agents that ask the client through `channel`, unless the session
-/// approves every call on its own.
 pub(crate) struct InteractiveApprovalFactory {
     pub(crate) channel: CallbackChannel,
 }
@@ -155,8 +127,6 @@ impl ApprovalAgent for ApproveInteractiveRequest {
         Box::pin(async { Ok(ApprovalDecision::ApproveOnce) })
     }
 
-    /// Reference `bypass_tool_permissions`: an auto-approving session never
-    /// consults the gate at all.
     fn attribution(&self, _tool: &str) -> vibe_core::tools::ToolApprovalSource {
         vibe_core::tools::ToolApprovalSource::Bypass
     }
@@ -237,19 +207,11 @@ pub(crate) fn approval_callback_detail(
     working_directory: Option<&std::path::Path>,
     remote: Option<&vibe_core::events::RemoteToolOrigin>,
 ) -> Value {
-    // The approval presents the effect it is gating, so the detail carries the
-    // same typed shape the effect entry will publish once the call is allowed,
-    // its paths shown against the same session directory and a proxied call
-    // presented as proxied.
     let effect =
         EffectDetail::for_gated_call(&request.tool, &request.input, remote, working_directory);
     json!({
         "kind": "approval",
         "effect": effect,
-        // Reference `ApprovalCallbackDetail.required_permissions` is a list of
-        // the requirement model itself, not of its labels: the client needs the
-        // scope and the two patterns to render what an "allow always" would
-        // grant.
         "requiredPermissions": request.requirements,
         "choices": [
             "approve",
@@ -258,22 +220,12 @@ pub(crate) fn approval_callback_detail(
             "deny",
             "cancel_turn",
         ],
-        // Reference `ApprovalCallbackDetail.related_entry_id`: the effect the
-        // approval gates, which is keyed on its tool call.
-        // Reference `ApprovalCallbackDetail.path_scope_choices`: how far an
-        // approval of an outside path may reach, offered by the server so the
-        // client never derives a grant itself.
         "pathScopeChoices": available_path_scopes(&request.requirements),
         "relatedEntryId": request.call_id,
-        // Reference `ApprovalCallbackDetail.reason` is left unset by the static
-        // per-tool gate, which is the only one this port raises.
         "reason": null,
     })
 }
 
-/// Reference `get_user_cancellation_message(OPERATION_CANCELLED)`: the tag
-/// is the contract, which marks the refusal as the user canceling, and the
-/// sentence inside it is this port's own.
 const OPERATION_CANCELLED: &str =
     "<user_cancellation>The user declined this call.</user_cancellation>";
 
@@ -285,8 +237,6 @@ pub(crate) fn approval_decision_from_output(
             "approval callback returned a non-approval output".to_owned(),
         ));
     }
-    // Reference `ApprovalDecision.path_scope`, checked against what was
-    // offered once the policy knows the requirements it grants.
     let path_scope = match output.pointer("/decision/pathScope") {
         None | Some(Value::Null) => None,
         Some(scope) => Some(
@@ -299,9 +249,6 @@ pub(crate) fn approval_decision_from_output(
         Some("approve") => Ok(ApprovalDecision::ApproveOnce),
         Some("approve_for_session") => Ok(ApprovalDecision::ApproveForSession(path_scope)),
         Some("approve_permanently") => Ok(ApprovalDecision::ApprovePermanently(path_scope)),
-        // Reference `_resolve_approval`: a refusal skips the call with the
-        // user's reason, or with the tagged operation-cancelled notice when
-        // they gave none, which ends the turn.
         Some("deny") => Ok(ApprovalDecision::Reject(
             output
                 .get("feedback")
@@ -318,9 +265,6 @@ pub(crate) fn approval_decision_from_output(
     }
 }
 
-/// Settles a request that reads or steers the running turn rather than
-/// asking the client anything: the server answers what it knows of the
-/// session, and the driver takes the control into the turn.
 pub(crate) fn settle_turn_control<D: super::TurnDriver + ?Sized>(
     server: &crate::server::AppServer,
     driver: &D,
@@ -408,8 +352,6 @@ pub(crate) fn fail_interactive_response(response: InteractiveCallbackResponse, m
     }
 }
 
-/// Reference `UserInputCallbackDetail.related_entry_id`: the effect the
-/// question was raised from, when the call carried an identifier.
 fn related_entry_id(call_id: String) -> Value {
     if call_id.is_empty() {
         Value::Null
@@ -418,7 +360,6 @@ fn related_entry_id(call_id: String) -> Value {
     }
 }
 
-/// Asks the client the question `detail` describes and waits for its answer.
 async fn request_interactive_tool_callback(
     sender: CallbackChannel,
     session_id: String,

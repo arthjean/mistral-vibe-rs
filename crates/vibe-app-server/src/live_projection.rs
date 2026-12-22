@@ -1,8 +1,3 @@
-//! Live projection of engine events into app-server notifications.
-//!
-//! The reducer keeps the last emitted shape of every history entry so a change
-//! is published as a JSON patch instead of a full replacement.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
@@ -36,9 +31,6 @@ pub(crate) enum AppServerUpdate {
         patch: Vec<JsonPatchOperation>,
         snapshot: ProjectionSnapshot,
     },
-    /// A session rotated under its running turn. The cause names the
-    /// notification: a compaction summarized the transcript, a clearing
-    /// dropped it.
     SessionHandoff {
         old_session_id: String,
         new_session_id: String,
@@ -47,14 +39,11 @@ pub(crate) enum AppServerUpdate {
         snapshot: ProjectionSnapshot,
         notice: HandoffNotice,
     },
-    /// A provider request the backend is retrying, so a client can say why the
-    /// turn is stalling instead of showing it as merely slow.
     Retrying {
         session_id: String,
         category: String,
         detail: String,
     },
-    /// Usage the engine reported mid-turn, recorded without a frame.
     Stats {
         session_id: String,
         turn_id: String,
@@ -62,30 +51,23 @@ pub(crate) enum AppServerUpdate {
         output_tokens: u64,
         cached_tokens: u64,
     },
-    /// A steer joined the transcript, which bumps the session.
-    SteerApplied { session_id: String },
-    /// A model step ran to completion, which may make a background title
-    /// due. The transport that runs the turn schedules it; no frame follows
-    /// from the update itself.
+    SteerApplied {
+        session_id: String,
+    },
     StepCompleted {
         session_id: String,
         turn_completing: bool,
     },
-    /// Tool calls the turn settled, counted without a frame. Calls settled
-    /// `after_turn` are counted once the turn's closing accounting is out.
     ToolCalls {
         session_id: String,
         turn_id: String,
         settled: vibe_core::engine::ToolCallTally,
         after_turn: bool,
     },
-    /// The point where the reference looks at the context size again: after
-    /// the first event its loop yields once a round trip's usage landed
-    /// (`_run_turn`), which publishes the accounting when the size moved.
-    StatsCheck { session_id: String, turn_id: String },
-    /// The operator's message of a session that had no preview yet, which
-    /// the reference publishes as the session's preview (`EventProjector.
-    /// _project_user_message`).
+    StatsCheck {
+        session_id: String,
+        turn_id: String,
+    },
     Preview {
         session_id: String,
         turn_id: String,
@@ -104,7 +86,6 @@ struct AppServerProjection {
     reducer: ProjectionReducer,
     entries: BTreeMap<String, PublicHistoryEntry>,
     summary_length: usize,
-    /// Usage landed since the reference last looked at the context size.
     stats_pending: bool,
 }
 
@@ -147,9 +128,6 @@ impl EventObserver for AppServerEventObserver {
             return Ok(());
         }
 
-        // Either shape of a finished compaction answers the same question the
-        // handoff notification asks next: how long the summary was. The first
-        // is what a transcript written before the boundary pair carries.
         if let EngineEvent::Compaction { summary } = &event.event {
             projection.summary_length = summary.chars().count();
         }
@@ -166,8 +144,6 @@ impl EventObserver for AppServerEventObserver {
                 .map_err(|_| "app-server update receiver is closed".to_owned())?;
             return Ok(());
         }
-        // A settled call is counted in two parts, around the accounting the
-        // reference may publish while its result event is read.
         let (settled, counted_after) = vibe_core::engine::ToolCallTally::settled_by(&event.event);
         let count_calls = |settled: vibe_core::engine::ToolCallTally,
                            after_turn: bool,
@@ -245,8 +221,6 @@ impl EventObserver for AppServerEventObserver {
                 .turn_id
                 .clone()
                 .ok_or_else(|| "session handoff has no active turn".to_owned())?;
-            // What the rotation itself wrote, the notice a clearing leaves, is
-            // published under the new identifier once the handoff is out.
             let written = snapshot
                 .history
                 .iter()
@@ -337,9 +311,6 @@ impl EventObserver for AppServerEventObserver {
                 })
                 .map_err(|_| "app-server update receiver is closed".to_owned())?;
         }
-        // The reference announces a call and settles its own turn outside the
-        // loop that looks at the context size, and announces calls while the
-        // reply streams, before its usage lands.
         let checks_stats = !matches!(
             event.event,
             EngineEvent::ToolCallAnnounced { .. }
@@ -367,14 +338,6 @@ impl EventObserver for AppServerEventObserver {
     }
 }
 
-/// The patch the reference sends for an entry that changed.
-///
-/// The reference projector names its operations by the event that caused
-/// them (`vibe/app_server/_projector.py`): streamed text and tool output are
-/// appended, anything else replaces the top-level field it changed whole, and
-/// every patch ends by stamping `/updatedAt`. Diffing the two shapes by
-/// top-level field reproduces those operations in the order the projector
-/// writes them.
 fn history_entry_patch(
     previous: &PublicHistoryEntry,
     current: &PublicHistoryEntry,
@@ -418,8 +381,6 @@ fn history_entry_patch(
             "state" => appended_at(before, after, &["outputText"]),
             _ => None,
         });
-        // Reference `link_subagent` names the child a delegation opened by
-        // replacing that one field of the effect's detail.
         let linked = before.filter(|_| key == "detail").and_then(|before| {
             let mut before = before.clone();
             let mut after = after.clone();
@@ -472,7 +433,6 @@ fn history_entry_patch(
     Ok(patch)
 }
 
-/// The top-level fields in the order the reference projector patches them.
 const FIELD_ORDER: [&str; 7] = [
     "content",
     "text",
@@ -483,8 +443,6 @@ const FIELD_ORDER: [&str; 7] = [
     "generationStatus",
 ];
 
-/// The text appended at `pointer` below a field, when that string grew and
-/// nothing else in the field changed.
 fn appended_at(before: &Value, after: &Value, pointer: &[&str]) -> Option<(String, String)> {
     let mut before = before.clone();
     let mut after = after.clone();
@@ -509,7 +467,6 @@ fn appended_at(before: &Value, after: &Value, pointer: &[&str]) -> Option<(Strin
     if text.is_empty() {
         return None;
     }
-    // Everything but the grown string has to be unchanged.
     *previous = Value::Null;
     *current = Value::Null;
     (before == after).then(|| {
@@ -525,8 +482,6 @@ fn escape_json_pointer(segment: &str) -> String {
     segment.replace('~', "~0").replace('/', "~1")
 }
 
-/// The frame one update publishes, or `None` for an update the reference
-/// keeps silent.
 pub(crate) fn app_server_notification(
     server: &AppServer,
     update: AppServerUpdate,
@@ -581,8 +536,6 @@ pub(crate) fn app_server_notification(
         } => serde_json::json!({
             "jsonrpc": "2.0",
             "method": notification_method("turn/retrying"),
-            // The reference does not sequence this one: it reports a wait, not
-            // a state change the client's projection has to order.
             "params": {"sessionId": session_id, "category": category, "detail": detail},
         }),
         AppServerUpdate::Stats {

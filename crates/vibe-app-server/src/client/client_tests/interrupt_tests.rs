@@ -1,6 +1,3 @@
-//! Interrupting a turn: what the driver may refuse, and what the canonical
-//! reservation does with the refusal.
-
 use super::*;
 
 struct RejectingInterruptDriver;

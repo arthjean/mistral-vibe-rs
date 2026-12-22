@@ -1,31 +1,13 @@
-//! `session/rewind/read` and `session/rewind`: taking a conversation back to
-//! one of the messages its operator wrote.
-//!
-//! Reference `_handler._rewind_read` and `_handler._rewind`
-//! (`vibe/app_server/_handler.py`), over `RewindManager.rewind_to_message`
-//! (`vibe/core/rewind/manager.py`). A rewind in place truncates the session it
-//! names and writes it; a fork keeps that session whole and moves the
-//! connection onto an unwritten successor, which its first turn writes.
-
 use super::*;
 use crate::workspace::{WorkspaceServiceError, reference_message_index, rewind_entry_index};
 use vibe_core::events::ModelMessage;
 
-/// The message a rewind goes back to.
 struct RewindTarget {
-    /// Its position in the stored transcript, which is where the transcript
-    /// is cut.
     stored: usize,
-    /// Its position in the reference's message list, which opens with the
-    /// system prompt: the number the checkpoint log opened that turn under
-    /// (`vibe/core/rewind/manager.py` addresses the log by it).
     turn: usize,
-    /// What the operator wrote there.
     message: String,
 }
 
-/// Reference `SessionRewindParams`, which `SessionRewindReadParams` is the
-/// first two fields of.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::server) struct RewindParams {
@@ -38,8 +20,6 @@ pub(in crate::server) struct RewindParams {
 }
 
 impl RewindParams {
-    /// Reads the parameters of `session/rewind` or `session/rewind/read` as
-    /// the reference's model for the method validates them.
     pub(in crate::server) fn read(request: &ServerRequest) -> Result<Self, ProtocolFault> {
         crate::wire_validation::validate_params(&request.method, &request.params).map_err(rejected)
     }
@@ -84,8 +64,6 @@ impl ServerConnection {
         let params = RewindParams::read(request)?;
         let mut sessions = self.server.lock_sessions();
         current_session(&sessions, &params.session_id)?;
-        // The registry keeps a session under the identifier it opened with,
-        // which is what the connection recorded when it attached.
         let key = sessions
             .key(&params.session_id)
             .map(ToOwned::to_owned)
@@ -104,9 +82,6 @@ impl ServerConnection {
         let session = sessions
             .get_mut(&key)
             .ok_or_else(|| session_missing("Session not found"))?;
-        // Reference `SessionExecution.reserve`: the entry is resolved before
-        // the reservation, so a rewind to an unknown entry answers `not_found`
-        // even while a turn runs.
         if let Some(turn_id) = &session.active_turn {
             return Err(ProtocolFault::new(
                 ProtocolErrorCode::Conflict,
@@ -142,8 +117,6 @@ impl ServerConnection {
         if params.inplace {
             session.persisted = Some(workspace.truncate_session(&params.session_id, index)?);
         } else {
-            // Reference `_save_messages` before `_reset_session`: the session
-            // being left is written whole, which only an unwritten fork is not.
             let source = match workspace.publish_draft(&params.session_id)? {
                 Some(published) => published,
                 None => workspace.load_session(&params.session_id)?,
@@ -174,11 +147,6 @@ impl ServerConnection {
         if let Some(review) = &session.review {
             review.drop_turns_from(turn);
         }
-        // Reference `replace_idle_with_history`: the entries before the one
-        // rewound to, rebound to the session that now holds them, then the
-        // checkpoint that marks the rewind. A resumed session holds only the
-        // latest page of its history live, so an entry older than that is
-        // kept from the transcript the rewind left instead.
         let session_id = session.id.clone();
         let mut kept = match (position, &session.persisted) {
             (Some(position), _) => {
@@ -221,11 +189,6 @@ impl ServerConnection {
         ))
     }
 
-    /// The message `params` names and what the operator wrote there.
-    ///
-    /// Reference `history_user_message_index`: a session nothing was written
-    /// to yet has no rewindable entry, which is the same refusal as an entry
-    /// it does not hold.
     fn rewind_target(&self, params: &RewindParams) -> Result<RewindTarget, ProtocolFault> {
         let messages = match self.server.workspace.load_session(&params.session_id) {
             Ok(hydrated) => hydrated.messages,
@@ -250,10 +213,6 @@ impl ServerConnection {
     }
 }
 
-/// The session `session_id` names, only under its current identifier.
-///
-/// Reference `RootSession.is_current`: an identifier a fork left behind no
-/// longer names the session, even though other methods still resolve it.
 fn current_session<'a>(
     sessions: &'a SessionRegistry,
     session_id: &str,
@@ -269,8 +228,6 @@ fn current_session<'a>(
         })
 }
 
-/// The paths the checkpoint log names, resolved against the session's
-/// directory as the reference reports them.
 fn absolute_paths(working_directory: &str, paths: Vec<String>) -> Vec<String> {
     paths
         .into_iter()

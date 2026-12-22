@@ -1,37 +1,24 @@
-//! The turns a session holds for later, as reference `TurnQueue`
-//! (`vibe/app_server/_turn_queue.py`) keeps them.
-//!
-//! A queued turn is the entries a client sent: context to inject and at most
-//! one user message, which starts the turn once the session is free. The queue
-//! also remembers every idempotency key it accepted, for the life of the
-//! session, so a client that retries an enqueue gets the item it already made.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-/// Reference `TURN_QUEUE_MAX_ITEMS`.
 pub(crate) const MAX_ITEMS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct QueuedTurn {
     pub(crate) id: String,
     pub(crate) created_at: u64,
-    /// The entries as `PublicQueuedTurn` publishes them.
     pub(crate) entries: Vec<Value>,
-    /// The request the item came from, which a retried key is compared with.
     request: Value,
 }
 
 impl QueuedTurn {
-    /// The user entry that starts the turn, when the item has one.
     pub(crate) fn user_entry(&self) -> Option<&Value> {
         self.entries
             .iter()
             .find(|entry| entry.get("role").and_then(Value::as_str) == Some("user"))
     }
 
-    /// The context entries injected before the turn starts.
     pub(crate) fn context_entries(&self) -> impl Iterator<Item = &Value> {
         self.entries
             .iter()
@@ -39,7 +26,6 @@ impl QueuedTurn {
     }
 }
 
-/// Why the queue refused a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum QueueRefusal {
     Full,
@@ -59,7 +45,6 @@ impl TurnQueue {
         self.items.is_empty()
     }
 
-    /// Reference `PublicTurnQueue`.
     pub(crate) fn public(&self) -> Value {
         json!({
             "items": self
@@ -76,8 +61,6 @@ impl TurnQueue {
         })
     }
 
-    /// Queues `entries`, or answers the item a repeated key already made.
-    /// The flag says whether the item is new.
     pub(crate) fn enqueue(
         &mut self,
         request: Value,
@@ -110,8 +93,6 @@ impl TurnQueue {
         Ok((item, true))
     }
 
-    /// Replaces the entries of a queued item, keeping its place, its
-    /// identifier and its creation time.
     pub(crate) fn replace(
         &mut self,
         id: &str,
@@ -144,7 +125,6 @@ impl TurnQueue {
         Ok((item, true))
     }
 
-    /// The item that runs next, unless the queue is paused.
     pub(crate) fn peek_next(&self) -> Option<&QueuedTurn> {
         if self.paused {
             return None;

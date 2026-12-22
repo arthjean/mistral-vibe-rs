@@ -1,6 +1,3 @@
-//! The `ask_user_question` tool: the questions a model puts to the user, what
-//! a valid set of them is, and the result an answer becomes.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -157,20 +154,12 @@ fn question_tool_output(
     Ok(answer_document(&published, false).into_output(json!({"kind": "user_question"})))
 }
 
-/// One answer as reference `UserAnswer` (`vibe/questions.py:58`) declares it.
-///
-/// The client answers over the wire in the camel case the request model
-/// aliases, and the result the model reads is the field names themselves, so
-/// the two spellings are separated here rather than passed through.
 struct PublishedAnswer {
     question: String,
     answer: String,
     is_other: bool,
 }
 
-/// Reference `UserQuestionResult` (`vibe/questions.py:66`) declares `answers`
-/// and `cancelled`, and the agent loop renders one field per line, with the
-/// answer list as Python's repr of a list of dictionaries.
 fn answer_document(answers: &[PublishedAnswer], cancelled: bool) -> Document {
     let answers = answers
         .iter()
@@ -250,21 +239,6 @@ fn required_output_string<'a>(value: &'a Value, key: &str) -> Result<&'a str, To
         .ok_or_else(|| ToolError::Execution(format!("interactive answer omitted string `{key}`")))
 }
 
-/// Directive coverage for `ask_user_question`, whose reference description
-/// this port must cover without reproducing (`NOTICE`).
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | The question carries structured options rather than free prose | "structured options" in the description |
-/// | One to four questions per call | "one to four questions" |
-/// | Each question has a header, a question text, and its options | the property descriptions plus `minItems` |
-/// | Two to four options per question | "two to four options", `minItems: 2` |
-/// | A free-text "Other" option is appended by the client | "an Other free-text choice is appended" |
-///
-/// The argument shape comes from the reference `UserQuestionRequest`, which is
-/// the one reference model configuring `alias_generator=to_camel` alongside
-/// `extra="forbid"`: its properties are camelCase where every other reference
-/// tool stays snake_case.
 pub(crate) fn interactive_question_spec() -> ToolSpec {
     let choice = ObjectSchema::new()
         .required(

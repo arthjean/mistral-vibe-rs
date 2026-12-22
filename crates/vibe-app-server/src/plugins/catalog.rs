@@ -1,11 +1,3 @@
-//! The catalogs a session's plugins publish: the `plugin/info` projection,
-//! the `/plugins` catalog, the flat component list both are built from, and
-//! the order of the skill catalogue.
-//!
-//! Reference `plugin_info` and `plugin_components_by_owner`
-//! (`vibe/app_server/_plugins.py`) and `catalog`
-//! (`vibe/app_server/plugin_catalog.py`).
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -19,10 +11,6 @@ use vibe_core::plugins::snapshot::PluginSourceKind;
 use super::SessionPlugins;
 use super::issues::plugin_issues;
 
-/// The skill catalogue a unified session publishes: its plugins' model
-/// invocable skills, plugin by plugin in name order, then their other skills,
-/// then every row `rows` holds that no plugin published. Reference
-/// `project_core_skills` over `core_plugins`.
 #[must_use]
 pub fn order_skill_rows(plugins: &SessionPlugins, rows: Vec<Value>) -> Vec<Value> {
     let skills = &plugins.runtime_skills;
@@ -52,7 +40,6 @@ pub fn order_skill_rows(plugins: &SessionPlugins, rows: Vec<Value>) -> Vec<Value
     catalogue
 }
 
-/// One entry of the flat component list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginComponent {
     pub kind: String,
@@ -72,8 +59,6 @@ impl PluginComponent {
     }
 }
 
-/// Every plugin's components, kept attributed to their owner, in snapshot
-/// order. Reference `plugin_components_by_owner`.
 #[must_use]
 pub fn plugin_components_by_owner(plugins: &SessionPlugins) -> Vec<(String, Vec<PluginComponent>)> {
     let resolution = &plugins.materialized.resolution;
@@ -207,8 +192,6 @@ pub fn plugin_components_by_owner(plugins: &SessionPlugins) -> Vec<(String, Vec<
         .collect()
 }
 
-/// The redacted configuration `plugin/info` publishes for an MCP server.
-/// Reference `_mcp_server_config`.
 fn mcp_server_config(server: &PluginMcpServer) -> Map<String, Value> {
     let mut config = Map::new();
     match server {
@@ -248,7 +231,6 @@ fn mcp_server_config(server: &PluginMcpServer) -> Map<String, Value> {
     config
 }
 
-/// The `plugin/info` catalog. Reference `plugin_info`.
 #[must_use]
 pub fn plugin_info(plugins: &SessionPlugins) -> Value {
     let pins: BTreeMap<&str, &str> = plugins
@@ -289,8 +271,6 @@ pub fn plugin_info(plugins: &SessionPlugins) -> Value {
     })
 }
 
-/// The `/plugins` catalog. Reference `catalog` in
-/// `vibe/app_server/plugin_catalog.py`.
 #[must_use]
 pub fn plugin_catalog(plugins: &SessionPlugins) -> Value {
     let resolution = &plugins.materialized.resolution;

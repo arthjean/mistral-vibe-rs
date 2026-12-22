@@ -1,16 +1,3 @@
-//! The programmatic surface: one process driving sessions without a client.
-//!
-//! [`HeadlessService`] owns an in-process client and a driver, and turns the
-//! calls a program makes into the same dispatch a connected editor would
-//! produce. Everything a person would answer interactively is answered here
-//! through the interactive tools instead, or refused.
-//!
-//! A session runs on one of two backends, each a [`SessionBackend`]: the
-//! driver behind the in-process connection ([`legacy`]), or the Unified
-//! Harness the server selected, which serves the sessions this service opened
-//! on it ([`unified`]). A call resolves its session's backend once and hands
-//! it the work.
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -37,37 +24,26 @@ use unified::UnifiedSessions;
 pub struct HeadlessService<D> {
     pub(super) client: InProcessClient,
     pub(super) driver: Arc<D>,
-    /// What the interactive tools of an interactive service ask, which the
-    /// queue raises as callbacks.
     pub(super) callback_requests: Option<tokio::sync::mpsc::Receiver<InteractiveCallbackRequest>>,
     pub(super) callbacks: CallbackQueue,
-    /// The sessions the Unified Harness serves, when the server selected it.
     pub(super) unified: Option<super::unified::UnifiedLink>,
 }
 
 type ClientFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ClientError>> + Send + 'a>>;
 
-/// What a turn's engine reports to, and the updates a client reads the turn
-/// through.
 type TurnUpdates = (
     Arc<dyn EventObserver>,
     tokio::sync::mpsc::Receiver<ProgrammaticUpdate>,
 );
 
-/// A field of the state a unified session publishes to its client, reference
-/// `ClientState`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PublishedField {
-    /// The session record, as `session/updated` replaces it.
     Session,
-    /// The history entries, oldest first.
     History,
-    /// The child sessions its delegations opened.
     ChildSessions,
 }
 
 impl PublishedField {
-    /// The field's name in the published state.
     pub(super) const fn key(self) -> &'static str {
         match self {
             Self::Session => "session",
@@ -77,22 +53,13 @@ impl PublishedField {
     }
 }
 
-/// The calls a session takes on the backend that runs it.
 trait SessionBackend {
-    /// The session as the server holds it, its history the one the backend
-    /// published.
     fn view(&mut self, session_id: &str) -> Result<SessionView, ClientError>;
 
-    /// The session's accounting and its context window, reference
-    /// `runtime.stats`.
     fn stats(&mut self, session_id: &str) -> Result<(AgentStatsSnapshot, u64), ClientError>;
 
-    /// One field of the state the session last published to this client
-    /// (reference `ClientState`), when it publishes one.
     fn published(&mut self, session_id: &str, field: PublishedField) -> Option<Value>;
 
-    /// Starts `turn`, its images already prepared, and answers the turn it
-    /// reserved.
     fn reserve(
         &mut self,
         session_id: &str,
@@ -100,22 +67,18 @@ trait SessionBackend {
         images: PreparedImages,
     ) -> Result<TurnReservation, ClientError>;
 
-    /// The loop of `session_id` due at `now_seconds`, reserved, when the
-    /// client is the one that fires it.
     fn reserve_due_loop<'a>(
         &'a mut self,
         session_id: &'a str,
         now_seconds: u64,
     ) -> ClientFuture<'a, Option<ScheduledTurn>>;
 
-    /// Settles a reserved turn with the outcome its run produced.
     fn finish(
         &mut self,
         reservation: &TurnReservation,
         outcome: TurnOutcome,
     ) -> Result<ProgrammaticTurn, ClientError>;
 
-    /// Ends a reserved turn as failed, `error` as it is published.
     fn fail(
         &mut self,
         reservation: &TurnReservation,
@@ -128,7 +91,6 @@ trait SessionBackend {
         turn_id: &str,
     ) -> Result<InterruptOutcome, ClientError>;
 
-    /// Stops the run of `turn_id` where it runs.
     fn stop(&mut self, session_id: &str, turn_id: &str) -> Result<(), ClientError>;
 
     fn steer(
@@ -150,12 +112,8 @@ trait SessionBackend {
     fn close<'a>(&'a mut self, session_id: &'a str) -> ClientFuture<'a, ()>;
 }
 
-/// Runs a reserved turn of one session to its end, off the service: the
-/// driver runs a turn of a legacy session, and a unified session runs its
-/// own, which is waited on.
 pub struct TurnRunner<D> {
     driver: Arc<D>,
-    /// The mirrors of the unified session the runner is for.
     unified: Option<Arc<super::unified::Shared>>,
 }
 
@@ -172,11 +130,6 @@ impl<D> TurnRunner<D>
 where
     D: TurnDriver,
 {
-    /// The turn `reservation` holds, run to its end.
-    ///
-    /// # Errors
-    ///
-    /// The turn failed, or its driver did.
     pub async fn run(
         &self,
         reservation: &TurnReservation,
@@ -308,21 +261,14 @@ where
         })
     }
 
-    /// The link that serves `session_id`, when it is a session this service
-    /// opened on the Unified Harness.
     fn unified_link(&self, session_id: &str) -> Option<&super::unified::UnifiedLink> {
         self.unified.as_ref().filter(|link| link.holds(session_id))
     }
 
-    /// Whether the Unified Harness serves `session_id`, which answers the
-    /// reference's session methods where a legacy session answers this
-    /// port's `internal/` ones.
     pub(super) fn is_unified(&self, session_id: &str) -> bool {
         self.unified_link(session_id).is_some()
     }
 
-    /// The backend that runs `session_id`: the Unified Harness for a session
-    /// this service opened on it, the driver for any other.
     fn backend(&mut self, session_id: &str) -> Box<dyn SessionBackend + Send + '_> {
         if self.is_unified(session_id)
             && let Some(link) = self.unified.as_mut()
@@ -332,8 +278,6 @@ where
                 server: &self.client.server,
             });
         }
-        // Not `self.legacy_sessions()`: the link the other branch returns
-        // stays borrowed here, so this one borrows the other fields only.
         Box::new(LegacySessions {
             client: &mut self.client,
             driver: &self.driver,
@@ -358,13 +302,10 @@ where
         })
     }
 
-    /// The unified session a call's parameters name, when they name one.
     fn unified_target(&self, method: &str, params: &Value) -> Option<String> {
         let link = self.unified.as_ref()?;
         match params.get("sessionId").and_then(Value::as_str) {
             Some(session_id) => self.is_unified(session_id).then(|| session_id.to_owned()),
-            // A session-optional read reaches the connection of the session
-            // this client opened, as the reference's single host answers it.
             None if !matches!(method, "session/resume" | "session/continue") => link.any_session(),
             None => None,
         }
@@ -383,7 +324,6 @@ where
         Ok(session_id)
     }
 
-    /// The configuration and session service this session composes over.
     #[must_use]
     pub fn workspace_service(&self) -> crate::workspace::WorkspaceService {
         self.client.workspace_service()
@@ -398,9 +338,6 @@ where
             .await
     }
 
-    /// The delegation this service's server sends `clientTool/*` requests
-    /// through. Attaching a write side to it is what lets an adapter answer
-    /// them for its own client.
     #[must_use]
     pub fn client_tools(&self) -> Arc<crate::client_tools::ClientToolBridge> {
         self.client.server.client_tools.clone()
@@ -411,8 +348,6 @@ where
         self.driver.clone()
     }
 
-    /// What runs a reserved turn of `session_id` to its end, off this
-    /// service.
     #[must_use]
     pub fn turn_runner(&self, session_id: &str) -> TurnRunner<D> {
         TurnRunner {
@@ -427,21 +362,14 @@ where
         self.backend(session_id).view(session_id)
     }
 
-    /// The accounting of `session_id` and its context window, reference
-    /// `runtime.stats`: what `stats/read` answers for a legacy session, and
-    /// what a unified session last published.
     pub fn stats(&mut self, session_id: &str) -> Result<(AgentStatsSnapshot, u64), ClientError> {
         self.backend(session_id).stats(session_id)
     }
 
-    /// One field of the state `session_id` last published to this client. A
-    /// legacy session publishes none.
     pub fn published_state(&mut self, session_id: &str, field: PublishedField) -> Option<Value> {
         self.backend(session_id).published(session_id, field)
     }
 
-    /// Opens a saved session on the Unified Harness, when it is selected and
-    /// `method` is a `session/resume` or a `session/continue`.
     fn open_unified(
         &mut self,
         method: &str,
@@ -511,10 +439,6 @@ where
             .with_driver(driver))
     }
 
-    /// The observer a turn's engine reports to, and the updates a client
-    /// reads the turn through. A legacy session's turn counts as started
-    /// once its reader is there, as the transport announces it; a unified
-    /// session publishes its own turn. Neither needs the service borrowed.
     pub fn turn_updates(
         &self,
         session_id: &str,
@@ -526,9 +450,6 @@ where
         }
     }
 
-    /// Reference `_schedule_title_generation_events`: an observer that starts
-    /// the background title each completed model step makes due. A client
-    /// running a turn on its own composes it with the observer it reads.
     pub fn title_scheduler(&self) -> Arc<dyn EventObserver>
     where
         D: 'static,
@@ -539,8 +460,6 @@ where
         })
     }
 
-    /// The callbacks raised since the last drain: the questions the
-    /// interactive tools asked, then those the unified sessions asked.
     pub fn drain_callbacks(&mut self) -> Vec<PublicHistoryEntry> {
         let unified = self
             .unified
@@ -559,10 +478,6 @@ where
         self.settle_callback(params, None)
     }
 
-    /// Settles a callback with `params` like [`Self::respond_callback`], but
-    /// fails the tool that raised it with `message`. Reference
-    /// `TurnController.reject_callback`: an answer the client gave that does
-    /// not fit the question.
     pub fn reject_callback(
         &mut self,
         params: Value,
@@ -650,8 +565,6 @@ where
             .map_err(ClientError::Server)
     }
 
-    /// Ends a reserved turn as failed, publishing `code` as the reason a client
-    /// branches on. [`turn_error_code`] classifies a driver failure into it.
     pub fn fail_reserved(
         &mut self,
         reservation: &TurnReservation,
@@ -661,8 +574,6 @@ where
         self.fail_reserved_with(reservation, super::public_turn_failure(code, message))
     }
 
-    /// Ends a reserved turn as failed with `error` as it is published, which
-    /// [`public_driver_error`] builds out of a driver failure.
     pub fn fail_reserved_with(
         &mut self,
         reservation: &TurnReservation,
@@ -700,8 +611,6 @@ where
         self.run_prompt(session_id, prompt, observer).await
     }
 
-    /// Runs a turn of `prompt` where `session_id` runs, `observer` hearing
-    /// its events, and settles it.
     async fn run_prompt(
         &mut self,
         session_id: &str,
@@ -729,19 +638,10 @@ where
         self.backend(session_id).interrupt(session_id, turn_id)
     }
 
-    /// Stops the turn that runs `turn_id` where it runs: the driver of a
-    /// legacy session, which settles the canonical turn itself, and the
-    /// unified session that runs its own.
-    ///
-    /// # Errors
-    ///
-    /// The driver or the session refused.
     pub fn interrupt_driver(&mut self, session_id: &str, turn_id: &str) -> Result<(), ClientError> {
         self.backend(session_id).stop(session_id, turn_id)
     }
 
-    /// Delivers `input` into the running turn: the canonical turn accepts it
-    /// first, so a stale or finished turn refuses it before the driver sees it.
     pub fn steer(
         &mut self,
         session_id: &str,
@@ -753,8 +653,6 @@ where
             .steer(session_id, turn_id, input, client_user_message_id)
     }
 
-    /// Hands `text` to the model as context for the next turn of an idle
-    /// session, without a user message of its own.
     pub fn inject_context(&mut self, session_id: &str, text: &str) -> Result<(), ClientError> {
         self.backend(session_id).inject_context(session_id, text)
     }
@@ -782,8 +680,6 @@ where
     }
 }
 
-/// Starts the background title a completed model step makes due, beside the
-/// rest of the turn.
 struct TitleScheduler<D> {
     server: AppServer,
     driver: Arc<D>,
@@ -795,8 +691,6 @@ where
 {
     fn observe(&self, event: &vibe_core::events::EventEnvelope) -> Result<(), String> {
         if let vibe_core::events::EngineEvent::StepCompleted { turn_completing } = event.event {
-            // No wire carries this client's frames: the title lands in the
-            // store and the session's state alone.
             super::schedule_title(
                 &self.server,
                 self.driver.as_ref(),

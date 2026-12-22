@@ -1,32 +1,3 @@
-//! A scripted HTTP server playing both an MCP resource and its OAuth
-//! authorization server.
-//!
-//! `scripts/parity/mcp_oauth.py` drives the reference's MCP OAuth client
-//! against this binary and `tests/mcp_oauth_parity_tests.rs` drives this
-//! port's, so both clients meet the same server. Every request is answered
-//! from a script and appended to a log, which is what both sides compare.
-//!
-//! The environment carries the inputs:
-//!
-//! - `VIBE_OAUTH_SCRIPT`: a JSON object whose `routes` maps `METHOD /path`
-//!   (the path without its query) to the reactions its successive requests
-//!   get; the last reaction repeats once the list is spent, and a route the
-//!   script does not name answers `404`.
-//! - `VIBE_OAUTH_LOG`: the JSON-lines log every request is appended to.
-//! - `VIBE_OAUTH_PORT_FILE`: where the bound address is written.
-//!
-//! A reaction is an object with a `status`, optional `headers`, and a body:
-//! `json` (sent as `application/json`) or `text` (sent as `text/plain`).
-//! Every string of a reaction has `{base}` replaced by `http://<address>`.
-//!
-//! The script may also carry an `mcp` object, which makes one path a working
-//! MCP endpoint: `path` names it, `tools` is what `tools/list` answers, and
-//! `token`, when present, is the bearer credential a request must carry. A
-//! request without it gets the route's scripted reactions, or a `401` whose
-//! challenge points at the protected-resource metadata; one with it is
-//! answered by JSON-RPC method, which is what `scripts/parity/mcp_catalog.py`
-//! needs to take a server from `needs_auth` to connected.
-
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -39,8 +10,6 @@ use serde_json::{Map, Value, json};
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
-/// Headers a client's HTTP stack adds on its own, which say nothing about the
-/// flow.
 const STACK_HEADERS: &[&str] = &[
     "host",
     "content-length",
@@ -128,8 +97,6 @@ impl Fixture {
         self.expand(&reactions[index])
     }
 
-    /// The answer of the scripted MCP endpoint, or `None` when the request is
-    /// not for it or lacks the credential and the routes decide.
     fn mcp(&self, request: &Request, path: &str) -> Option<Value> {
         let mcp = self.script.get("mcp")?;
         if mcp.get("path").and_then(Value::as_str) != Some(path) {
@@ -245,7 +212,6 @@ impl Fixture {
     }
 }
 
-/// The pairs of a query or a form body, decoded, in order.
 fn pairs(encoded: &str) -> Vec<(String, String)> {
     url::form_urlencoded::parse(encoded.as_bytes())
         .map(|(name, value)| (name.into_owned(), value.into_owned()))

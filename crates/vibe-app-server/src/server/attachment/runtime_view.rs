@@ -1,11 +1,6 @@
-//! A session's runtime as a client reads it: `runtime/read`, which
-//! `runtime/updated` also publishes, and the summary of its log.
-
 use super::*;
 
 impl AppServer {
-    /// The workspace as `session` sees its agents: its directory, trust and
-    /// roots, and the profiles its start forced.
     pub(crate) fn agent_workspace(&self, session: &SessionRuntime) -> WorkspaceService {
         self.workspace
             .scoped_to_agents(
@@ -18,9 +13,6 @@ impl AppServer {
             .with_seeded_skills(self.plugin_skill_seed_of(session))
     }
 
-    /// Replaces the connector rows of `mcp` with the ones the session's
-    /// accepted catalog, or the configuration alone, publishes (reference
-    /// `_project_mcp_connectors`), answering the session's connector counts.
     pub(crate) fn overlay_session_connectors(
         &self,
         session_id: &str,
@@ -67,11 +59,6 @@ impl AppServer {
         Some(counts)
     }
 
-    /// What a unified session's runtime lists differently: its servers' and
-    /// connectors' tools run inside the core, so the session's own tool rows
-    /// leave them out, and a server lists its tools in the order it published
-    /// them (reference `project_mcp_sources` over the harness runtime's
-    /// `SessionMCPSourceState`, where the legacy projection sorts them).
     fn unified_tool_rows(&self, session_id: &str, snapshot: &mut serde_json::Map<String, Value>) {
         let Some(registry) = lock(&self.resources).session_tool_registry(session_id) else {
             return;
@@ -115,14 +102,6 @@ impl AppServer {
         }
     }
 
-    /// The session's runtime as `runtime/read` answers and `runtime/updated`
-    /// publishes it, or `None` when the resource state cannot be read.
-    ///
-    /// Three owners contribute: the resource service holds the tool surface and
-    /// the integrations, the workspace service holds the configuration and the
-    /// catalogs, and the session itself holds its accounting. Composing here is
-    /// what makes the answer live rather than a fixed payload, and it is the
-    /// same composition the notification publishes.
     pub(crate) fn runtime_snapshot(&self, session_id: &str) -> Option<Value> {
         let mut snapshot = lock(&self.resources).runtime(session_id).ok()?;
         let (agents, active_agent, stats, context_window, pinned, hooks, plugins, tool_filters) = {
@@ -165,13 +144,7 @@ impl AppServer {
             .as_ref()
             .unwrap_or(&self.workspace)
             .runtime_projection(active_agent.as_deref());
-        // Discovery issues and configuration diagnostics are the same fact to a
-        // client: a file the session could not read cleanly.
-        // Reference `project_diagnostics` lists the hook issues first.
         if let Some(Value::Array(issues)) = snapshot.get_mut("issues") {
-            // A unified session lists the plugin issues first and the hook
-            // issues last (`vibe/app_server/_runtime.py`, the unified
-            // derivation's `issues`).
             if let Some(plugins) = &plugins {
                 let mut ordered = crate::plugins::runtime_plugin_issues(plugins);
                 ordered.append(issues);
@@ -186,8 +159,6 @@ impl AppServer {
             }
         }
         let mut config = projection.config;
-        // Reference `active_model_is_pinned`: a session that pinned its model
-        // holds it in its overrides.
         if pinned && let Some(fields) = config.as_object_mut() {
             fields.insert("activeModelPinned".to_owned(), json!(true));
         }
@@ -213,12 +184,6 @@ impl AppServer {
         Some(Value::Object(snapshot))
     }
 
-    /// How many images in the session's history the active model cannot read.
-    ///
-    /// A client shows this after a configuration change so the operator learns
-    /// that switching model dropped what the transcript already carries. A model
-    /// that reads images strips nothing, so the count is zero without walking
-    /// the history.
     pub(crate) fn stripped_history_images(&self, session_id: &str) -> usize {
         if self.workspace.active_model_supports_images() {
             return 0;
@@ -241,9 +206,6 @@ impl AppServer {
             .unwrap_or(0)
     }
 
-    /// The session's logging state as `SessionLogSummary` declares it
-    /// (reference `_session_log_summary`): a session is persisted once its
-    /// record is on disk, which is also when it has a path.
     pub(crate) fn session_log_summary(&self, session_id: &str) -> Value {
         let enabled = self.workspace.session_logging_enabled();
         if let Some(unified) = self.unified_session(session_id) {

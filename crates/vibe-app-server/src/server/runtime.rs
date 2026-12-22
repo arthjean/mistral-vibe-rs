@@ -1,10 +1,3 @@
-//! A session as the server holds it, and the frames that publish it.
-//!
-//! [`SessionRuntime`] is the whole of what the server knows about one session:
-//! its identity and aliases, the intent it runs under, the projection a client
-//! reads, the callback it may be blocked on, and its accounting. Everything a
-//! client sees of a session is composed from this.
-
 use super::*;
 use vibe_core::engine::ToolCallTally;
 use vibe_harness::reconcile::AgentStatsSnapshot;
@@ -32,17 +25,10 @@ pub(crate) struct SessionRuntime {
     pub(crate) compaction_pending: bool,
     pub(crate) pending_callback: Option<PendingCallback>,
     pub(crate) resolved_callbacks: BTreeMap<String, ResolvedCallback>,
-    /// Why a client refused the callback its running turn waits on, which
-    /// ends that turn as failed with this message.
     pub(crate) callback_rejection: Option<String>,
-    /// The manual command running in this session, which nothing else may
-    /// run beside.
     pub(crate) shell_operation: Option<ShellOperation>,
-    /// The Teleport run holding this session's execution slot.
     pub(crate) teleport_operation: Option<String>,
-    /// The session's Vibe Code picker and Teleport runs.
     pub(crate) vibe_code: Arc<crate::vibe_code::VibeCodeController>,
-    /// The connector catalog this session accepted and its route revision.
     pub(crate) connectors: crate::connector_catalog::SessionConnectors,
     pub(crate) context: Vec<String>,
     pub(crate) steering: Vec<String>,
@@ -53,90 +39,34 @@ pub(crate) struct SessionRuntime {
     pub(crate) created_at: u64,
     pub(crate) updated_at: u64,
     pub(crate) latest_turn: Option<PublicTurn>,
-    /// Every turn since the conversation was last replaced, oldest first, which
-    /// is what `PublicSessionState.turns` publishes. Reference
-    /// `SessionTurns.completed_turns` plus the active one; a rewind, a
-    /// compaction and a clearing all start it over.
     pub(crate) turns: Vec<PublicTurn>,
-    /// When a turn last started in this session. Reference
-    /// `SessionMetadata.bumped_at`, which a new session has none of.
     pub(crate) bumped_at: Option<u64>,
-    /// The alias of the model the configuration makes active when the session
-    /// opens, which `PublicSession.model` falls back to when the intent names
-    /// none.
     pub(crate) active_model_alias: Option<String>,
-    /// The `displayed_workdir` the configuration sets when the session opens,
-    /// which `PublicSession.cwd` shows in place of the working directory.
-    /// Reference `project_workdir`.
     pub(crate) displayed_workdir: Option<String>,
-    /// The model the session pinned when it first took a turn, or the one
-    /// its record stored. Reference `_pin_session_active_model`.
     pub(crate) pinned_model: Option<String>,
-    /// The agent profile this session runs, projected as `AgentSummary`.
-    ///
-    /// The intent carries the name; a client renders the profile, so the
-    /// summary is composed where the profile is resolved rather than looked up
-    /// again at every projection.
     pub(crate) agent_summary: Option<Value>,
     pub(crate) event_watermark: u64,
     pub(crate) stats: SessionStats,
-    /// The active model's compaction threshold, read once when the session
-    /// opens. Zero means no model declares one.
     pub(crate) context_window: u64,
-    /// The active model's prices, read with the threshold: every published
-    /// accounting carries them (reference `_apply_active_model_pricing`).
     pub(crate) pricing: (f64, f64, Option<f64>),
-    /// Whether the running turn started on a session with no preview, whose
-    /// first message then becomes it.
     pub(crate) preview_pending: bool,
     pub(crate) turn_queue: super::turn_queue::TurnQueue,
-    /// The five compaction keys, read once when the session opens, beside the
-    /// threshold the client renders. A turn carries them to the engine, where
-    /// the policy layer and the reactive recovery both read them.
     pub(crate) compaction: CompactionSettings,
     pub(crate) policy: PermissionStore,
     pub(crate) tools: ToolRegistry,
-    /// The scratchpad the session's runtime opened with its tools, which the
-    /// guard grants and the prompt names, and which goes when the runtime is
-    /// retired. A session whose scratchpad could not be opened has none.
     pub(crate) scratchpad: Option<Arc<Scratchpad>>,
-    /// The hooks the session loaded when it opened or last reloaded its
-    /// runtime.
     pub(crate) hooks: crate::session_hooks::SessionHooks,
-    /// The system message composed for the session's turns, with the scope
-    /// and the merged settings it was composed under. It is kept while both
-    /// hold and until the files it was read from reload: reference
-    /// `refresh_system_prompt` recomposes on those events rather than on every
-    /// turn, so a file edited mid-session waits for one of them.
     pub(crate) system_prompt: Option<ComposedPrompt>,
     pub(crate) persisted: Option<HydratedSession>,
     pub(crate) review: Option<Arc<ReviewManager>>,
-    /// The worktree this session's start created, which closing the session
-    /// takes back when no turn ever ran in it.
     pub(crate) created_worktree: Option<PreparedWorktree>,
-    /// Whether this session names itself in the background (reference
-    /// `auto_title_enabled`): a terminal or desktop client, with
-    /// `session_logging.generate_titles` on.
     pub(crate) auto_title: bool,
-    /// When the next background title is due.
     pub(crate) title_cadence: vibe_core::session_title::TitleCadence,
-    /// A title is being generated, so no other one starts.
     pub(crate) title_in_flight: bool,
-    /// The checkout a relocation granted session trust on, which the next
-    /// one gives back (reference `AgentLoop._trust_taken_by_move`).
     pub(crate) trust_taken_by_move: Option<std::path::PathBuf>,
 }
 
 impl SessionRuntime {
-    /// Drops every handle this session holds on its working directory: the
-    /// tools it registered and the review manager, which both keep the
-    /// workspace's root open.
-    ///
-    /// The workspace opens its root without `FILE_SHARE_DELETE` on Windows
-    /// (cap-std refuses to let a directory it confines be renamed or removed),
-    /// so a worktree the closing session is about to take back cannot be
-    /// deleted while either lives. The tool map is shared by every clone of
-    /// the registry, so it is emptied rather than replaced.
     pub(crate) fn release_workspace(&mut self) {
         for source in [
             vibe_core::tools::ToolSource::BuiltIn,
@@ -148,10 +78,6 @@ impl SessionRuntime {
         self.review = None;
     }
 
-    /// A freshly attached, idle session holding one attachment.
-    ///
-    /// Callers set the fields that vary by entry point: `persisted`,
-    /// `snapshot`, `aliases` and `updated_at`.
     pub(crate) fn new(
         id: String,
         working_directory: String,
@@ -216,8 +142,6 @@ impl SessionRuntime {
 }
 
 impl SessionRuntime {
-    /// Records a turn's latest state: the one `latestTurn` reads and the entry
-    /// of `turns` carrying the same identifier, appended the first time.
     pub(crate) fn record_turn(&mut self, turn: PublicTurn) {
         match self.turns.iter_mut().find(|known| known.id == turn.id) {
             Some(known) => known.clone_from(&turn),
@@ -226,23 +150,18 @@ impl SessionRuntime {
         self.latest_turn = Some(turn);
     }
 
-    /// Moves every turn this session holds onto `session_id`, which is what a
-    /// handoff does to the identity they are reported under.
     pub(crate) fn rebind_turns(&mut self, session_id: &str) {
         for turn in self.turns.iter_mut().chain(self.latest_turn.as_mut()) {
             session_id.clone_into(&mut turn.session_id);
         }
     }
 
-    /// The session's projection, opened empty when nothing was projected yet.
     pub(crate) fn projection(&mut self) -> &mut ProjectionSnapshot {
         let session_id = &self.id;
         self.snapshot
             .get_or_insert_with(|| empty_projection(session_id, None, LifecycleState::Completed))
     }
 
-    /// Starts the session over as one with nothing said yet, created `now`:
-    /// what a cleared history continues as.
     pub(crate) fn restart_fresh(&mut self, now: u64) {
         self.created_at = now;
         self.updated_at = now;
@@ -254,9 +173,6 @@ impl SessionRuntime {
         self.status = SessionStatus::Idle;
     }
 
-    /// Reference `replace_idle_with_history`: the projection holds `history`
-    /// under the session's identifier and runs no turn, and the turns start
-    /// over.
     pub(crate) fn replace_idle(&mut self, history: Vec<PublicHistoryEntry>) {
         let session_id = self.id.clone();
         let snapshot = self.projection();
@@ -269,52 +185,28 @@ impl SessionRuntime {
     }
 }
 
-/// The token and tool accounting one session publishes.
-///
-/// The reference keeps this on the agent loop and projects it into
-/// `AgentStatsSnapshot`; here it lives on the session because the loop runs in
-/// a driver the server does not own. The tool counters are derived from the
-/// projected history rather than counted twice, so a replayed snapshot and a
-/// live turn report the same numbers.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct SessionStats {
-    /// Reference `AgentStats.steps`: one per user message a turn appends and
-    /// one per provider round trip, counted once the round trip's work is
-    /// done, which is why the one in flight is held apart.
     pub(crate) steps: u64,
     pending_step: bool,
-    /// The operator's message of the turn in flight, which the reference
-    /// counts when it appends it, after the turn's opening accounting.
     pending_user_step: bool,
-    /// Whether the turn about to begin was started by the harness, whose
-    /// prompt the reference appends without counting a step.
     pub(crate) injected_turn: bool,
     pub(crate) session_prompt_tokens: u64,
     pub(crate) session_completion_tokens: u64,
     pub(crate) session_cached_tokens: u64,
     pub(crate) context_tokens: u64,
-    /// The context size the last published accounting carried.
     pub(crate) published_context_tokens: u64,
-    /// The last provider round trip's usage and duration, which is what the
-    /// reference means by the last turn (`AgentLoop._update_stats`).
     pub(crate) last_turn_prompt_tokens: u64,
     pub(crate) last_turn_completion_tokens: u64,
     pub(crate) last_turn_cached_tokens: u64,
     pub(crate) last_turn_duration_ms: u64,
     pub(crate) tokens_per_second: f64,
-    /// When the round trip being measured started.
     round_trip_started_at: u64,
-    /// How the session's tool calls settled (reference
-    /// `AgentStats.tool_calls_*`).
     pub(crate) tool_calls: ToolCallTally,
-    /// Calls the running turn abandoned at their gate, counted once the
-    /// turn's closing accounting is published.
     pub(crate) deferred_tool_calls: ToolCallTally,
 }
 
 impl SessionStats {
-    /// Records the usage one provider round trip reported, as the running
-    /// session totals.
     pub(crate) fn observe(&mut self, input_tokens: u64, output_tokens: u64, cached_tokens: u64) {
         self.count_user_message();
         if self.pending_step {
@@ -340,8 +232,6 @@ impl SessionStats {
         }
     }
 
-    /// Opens a turn, whose user message is a step of its own once the turn
-    /// appends it.
     pub(crate) fn begin_turn(&mut self) {
         self.pending_user_step = !std::mem::take(&mut self.injected_turn);
         self.round_trip_started_at = now_millis();
@@ -353,8 +243,6 @@ impl SessionStats {
         }
     }
 
-    /// Settles a turn: the round trip still in flight is counted, unless the
-    /// operator interrupted it, which the reference never counts.
     pub(crate) fn finish_turn(&mut self, interrupted: bool) {
         self.count_user_message();
         if interrupted {
@@ -366,15 +254,7 @@ impl SessionStats {
         }
     }
 
-    /// The accounting a reopened session resumes with. Reference
-    /// `_apply_stored_stats` (`vibe/app_server/_runtime.py`) restores the
-    /// `stats` its metadata saved. The step count is the one thing stored
-    /// under another meaning here, the engine's model calls, so it is counted
-    /// again from the transcript: one step per message the operator sent and
-    /// one per model reply.
     pub(crate) fn restored(hydrated: &vibe_core::storage::HydratedSession) -> Self {
-        // A session that saved no accounting, such as a fork, starts from zero
-        // however long its transcript is.
         if hydrated.metadata.statistics.is_empty() {
             return Self::default();
         }
@@ -422,26 +302,18 @@ impl SessionStats {
         }
     }
 
-    /// Counts the calls the turn abandoned at their gate.
     pub(crate) fn count_deferred_tool_calls(&mut self) {
         self.tool_calls = self
             .tool_calls
             .plus(std::mem::take(&mut self.deferred_tool_calls));
     }
 
-    /// Settles a failed turn: the round trip it failed in never completed, so
-    /// the reference loop (`vibe/core/agent_loop/_loop.py`) never counts it.
     pub(crate) fn abandon_turn(&mut self) {
         self.count_user_message();
         self.pending_step = false;
     }
 }
 
-/// The 17-field snapshot `AgentStatsSnapshot` declares.
-///
-/// A session with no completed turn reports zeros rather than omitting the
-/// last-turn fields, because a client renders them as numbers either way, and
-/// so does a session the registry no longer holds.
 pub(crate) fn public_stats(session: Option<&SessionRuntime>) -> Value {
     let owned;
     let stats = match session {
@@ -470,8 +342,6 @@ pub(crate) fn public_stats(session: Option<&SessionRuntime>) -> Value {
     })
 }
 
-/// Writes the active model's prices over a published snapshot, whose own
-/// accounting knows the counters and not what they cost.
 pub(crate) fn priced(mut stats: Value, (input, output, cached): (f64, f64, Option<f64>)) -> Value {
     if let Some(fields) = stats.as_object_mut() {
         fields.insert("inputPricePerMillion".to_owned(), json!(input));
@@ -481,17 +351,10 @@ pub(crate) fn priced(mut stats: Value, (input, output, cached): (f64, f64, Optio
     stats
 }
 
-/// Widens a counter for the float fields the wire declares, saturating rather
-/// than losing precision silently on a value no session reaches.
 pub(crate) fn as_f64(value: u64) -> f64 {
     u32::try_from(value).map_or(f64::from(u32::MAX), f64::from)
 }
 
-/// Publishes a fatal server-side problem as `error`.
-///
-/// The reference sends one before it drops a client whose background work
-/// raised, so the client learns why the stream stopped instead of only that it
-/// did.
 pub(crate) fn server_error_frame(message: &str) -> Vec<u8> {
     encode_notification(
         "error",
@@ -502,7 +365,6 @@ pub(crate) fn server_error_frame(message: &str) -> Vec<u8> {
     )
 }
 
-/// Publishes the session's accounting as a sequenced `session/statsUpdated`.
 pub(crate) fn stats_updated_frame(session: &mut SessionRuntime) -> Vec<u8> {
     session.stats.published_context_tokens = session.stats.context_tokens;
     let stats = priced(public_stats(Some(session)), session.pricing);
@@ -578,7 +440,6 @@ impl From<&SessionRuntime> for SessionView {
     }
 }
 
-/// A session's composed system message and what it was composed under.
 #[derive(Debug, Clone)]
 pub(crate) struct ComposedPrompt {
     pub(crate) scope: crate::workspace::SessionPromptScope,

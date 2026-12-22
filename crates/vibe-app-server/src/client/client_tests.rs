@@ -1,5 +1,3 @@
-//! The client's tests, grouped by the surface each one drives.
-
 pub use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -87,9 +85,6 @@ impl vibe_core::policy::ApprovalAgent for DenyEveryApproval {
     }
 }
 
-/// An approval agent answering with one fixed decision and recording what it
-/// was asked, so a test can tell a policy that granted outright from one that
-/// prompted.
 struct ScriptedApproval {
     decision: ApprovalDecision,
     asked: std::sync::Mutex<Vec<String>>,
@@ -115,12 +110,6 @@ impl ApprovalAgent for ScriptedApproval {
     }
 }
 
-/// A registry carrying the guard a session's builtin surface installs.
-///
-/// A turn publishes `task` behind whatever composition it finds on the
-/// registry, so a driver test that hands it a bare one is testing a session
-/// that never registered its tools. `settings` is the operator's `tools`
-/// document, which is where the `task` allowlist and denylist are read from.
 fn guarded_registry(
     settings: &str,
     decision: ApprovalDecision,
@@ -178,9 +167,6 @@ struct SubagentSelectingProvider {
     root_calls: AtomicUsize,
     child_calls: AtomicUsize,
     saw_task_definition: AtomicBool,
-    /// What the parent turn actually publishes for `task`, captured so the
-    /// reference argument shape is asserted from the live registration
-    /// rather than from the spec function in isolation.
     published_task_parameters: std::sync::Mutex<Option<Value>>,
     child_hid_task_definition: AtomicBool,
     child_inherited_restrictions: AtomicBool,
@@ -273,8 +259,6 @@ impl CompletionProvider for SubagentSelectingProvider {
                     tool_calls: vec![ModelToolCall {
                         id: "delegate-1".to_owned(),
                         name: "task".to_owned(),
-                        // `agent` is omitted so the reference default has
-                        // to reach the handler for the delegation to run.
                         arguments: r#"{"task":"inspect"}"#.to_owned(),
                         presentation: None,
                     }],
@@ -291,11 +275,6 @@ impl CompletionProvider for SubagentSelectingProvider {
                         content,
                         is_error: false,
                         ..
-                    // Reference `TaskResult` reaches the parent as one field
-                    // per line, so the delegation's answer is a line of the
-                    // tool message rather than the whole of it. The child
-                    // spends two assistant turns here, one calling tools and
-                    // one answering, and the reference counts exactly those.
                     } if call_id == "delegate-1"
                         && content == "response: child answer\nturns_used: 2\ncompleted: True"
                 )

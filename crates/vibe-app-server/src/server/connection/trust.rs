@@ -1,14 +1,3 @@
-//! `workspace/trust/status`, `workspace/trust/decision` and
-//! `workspace/trust/untrustedConfig`: what the trust store says about a
-//! directory, and the one write a client may make to it.
-//!
-//! Reference `_dispatch_workspace` (`vibe/app_server/_host.py`) for the two
-//! reads and a decision that names no session, and `_workspace_trust_decision`
-//! (`vibe/app_server/_handler.py`) for one that does. The reads answer about
-//! any directory, the server's own by default; a decision about a session is
-//! pinned to that session's working directory, refused while a grant would
-//! land mid-turn, and a grant re-derives the session's tool surface.
-
 use super::*;
 use crate::startup::{
     WorkspaceTrustDecision, WorkspaceTrustError, decide_workspace_trust,
@@ -16,15 +5,12 @@ use crate::startup::{
 };
 use vibe_core::trust::{self, TrustStore};
 
-/// Reference `WorkspaceTrustStatusParams` and
-/// `WorkspaceUntrustedConfigParams`: the directory a read is about.
 #[derive(Deserialize)]
 struct TrustReadParams {
     #[serde(default)]
     cwd: Option<String>,
 }
 
-/// Reference `WorkspaceTrustDecisionParams`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TrustDecisionParams {
@@ -36,7 +22,6 @@ struct TrustDecisionParams {
     session_id: Option<String>,
 }
 
-/// Reads one of the three literals the reference's model accepts.
 fn decision<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<WorkspaceTrustDecision, D::Error> {
@@ -45,15 +30,12 @@ fn decision<'de, D: serde::Deserializer<'de>>(
         .ok_or_else(|| serde::de::Error::custom(format!("unknown trust decision `{value}`")))
 }
 
-/// Reads the parameters of `request` as the reference's model for its method
-/// validates them.
 fn trust_params<T: serde::de::DeserializeOwned>(
     request: &ServerRequest,
 ) -> Result<T, ProtocolFault> {
     crate::wire_validation::validate_params(&request.method, &request.params).map_err(rejected)
 }
 
-/// A trust refusal, which upstream raises as `invalid_params` with no detail.
 fn refused(error: &WorkspaceTrustError) -> ProtocolFault {
     ProtocolFault::plain(ProtocolErrorCode::InvalidParams, error.to_string())
 }
@@ -68,7 +50,6 @@ impl ServerConnection {
         TrustStore::for_vibe_home(self.server.workspace.vibe_home())
     }
 
-    /// The directory a request names, or the one the server runs in.
     fn trust_directory(&self, cwd: Option<&str>) -> PathBuf {
         cwd.map_or_else(
             || self.server.workspace.working_directory().to_path_buf(),
@@ -112,10 +93,6 @@ impl ServerConnection {
         Ok(success_batch(request.id, answer.into_iter().collect()))
     }
 
-    /// Reference `_workspace_trust_decision`: the decision is pinned to the
-    /// session's own working directory, a grant waits for the session to be
-    /// idle, and a grant, unlike a decline, re-derives what the session reads
-    /// from its project and says so on `runtime/updated`.
     fn decide_session_trust(
         &mut self,
         id: RequestId,
@@ -159,9 +136,6 @@ impl ServerConnection {
         if !grant {
             return Ok(success_batch(id, answer.into_iter().collect()));
         }
-        // The project roots follow the new trust at once; the project file
-        // keeps the verdict the session started with, as upstream's layer
-        // cache does.
         let trusted = store.is_trusted(&target) == Some(true);
         if let Some(session) = self.server.lock_sessions().get_mut(session_id) {
             session.intent.trusted = trusted;
@@ -169,8 +143,6 @@ impl ServerConnection {
         self.server
             .refresh_session_workspace_tools(session_id)
             .map_err(|error| ProtocolFault::internal(error.to_string()))?;
-        // Reference `_workspace_trust_decision` reloads with `reload_hooks=True`,
-        // so a project's hooks run once its directory is trusted.
         self.server
             .reload_session_hooks(session_id)
             .map_err(|error| ProtocolFault::internal(error.to_string()))?;

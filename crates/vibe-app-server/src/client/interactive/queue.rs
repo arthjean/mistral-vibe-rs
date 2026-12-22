@@ -1,13 +1,3 @@
-//! The questions one client is asked for its sessions, from the moment a tool
-//! raises one until the client answers it.
-//!
-//! An in-process client and a stdio client take the same questions through the
-//! same states: a turn control settles at once, a question waits while its
-//! session has one open, and the rest is raised as a callback the client
-//! answers. Only the delivery differs, which the caller hands in. Reference
-//! `TurnController._request_approval` and `_request_user_input`
-//! (`vibe/app_server/_turns.py`).
-
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 
@@ -23,18 +13,12 @@ use super::{
 use crate::client::{ClientError, MAX_INTERACTIVE_CALLBACKS, TurnDriver};
 use crate::server::AppServer;
 
-/// What a client answered to a callback the queue raised.
 pub(crate) enum CallbackAnswer {
-    /// The output the client gave, which the question reads.
     Output(Value),
-    /// A refusal, with its reason: reference `reject_callback`, which fails the
-    /// turn.
     Refused(String),
 }
 
 impl CallbackAnswer {
-    /// The answer a settled callback carries: its output when the client
-    /// accepted it with one, and otherwise a refusal with the text it gave.
     pub(crate) fn resolved(accepted: bool, value: Option<&str>) -> Self {
         match value
             .filter(|_| accepted)
@@ -46,7 +30,6 @@ impl CallbackAnswer {
     }
 }
 
-/// A raised callback, and who waits on its answer.
 struct Pending {
     session_id: String,
     turn_id: String,
@@ -55,18 +38,11 @@ struct Pending {
 
 #[derive(Default)]
 pub(crate) struct CallbackQueue {
-    /// Questions waiting for their session's open callback to settle.
     backlog: VecDeque<InteractiveCallbackRequest>,
-    /// The raised callbacks, by identifier.
     pending: HashMap<String, Pending>,
 }
 
 impl CallbackQueue {
-    /// Raises what the backlog holds, then `incoming`, as far as each can be
-    /// raised now. `deliver` puts one callback before the client, from its
-    /// session, turn, kind, title and detail, and answers the identifier the
-    /// server gave it with what the delivery produced; the products come back
-    /// in the order the callbacks were raised.
     pub(crate) fn raise<D, T>(
         &mut self,
         server: &AppServer,
@@ -87,8 +63,6 @@ impl CallbackQueue {
         requests.extend(incoming);
         let mut raised = Vec::new();
         for request in requests {
-            // A control occupies no callback slot: it names the running turn
-            // and is settled at once, whatever callback is open.
             if request.is_turn_control() {
                 settle_turn_control(server, driver, request);
                 continue;
@@ -127,8 +101,6 @@ impl CallbackQueue {
                         InteractiveCallbackResponse::Approval(response),
                     )
                 }
-                // Reference `_request_user_input` titles every question it
-                // asks the same way, whichever tool asks it.
                 InteractiveCallbackRequest::Tool {
                     detail, response, ..
                 } => (
@@ -171,19 +143,10 @@ impl CallbackQueue {
         }
     }
 
-    /// Whether `callback_id` is a callback this queue raised and still waits
-    /// on.
     pub(crate) fn holds(&self, callback_id: &str) -> bool {
         self.pending.contains_key(callback_id)
     }
 
-    /// Hands `answer` to whoever waits on `callback_id`, when the queue raised
-    /// it.
-    ///
-    /// # Errors
-    ///
-    /// The output does not answer the approval it settles, which then cancels
-    /// the turn.
     pub(crate) fn answer(
         &mut self,
         callback_id: &str,
@@ -217,17 +180,12 @@ impl CallbackQueue {
         Ok(())
     }
 
-    /// Fails `callback_id` with `message`, when the queue raised it.
     pub(crate) fn fail_callback(&mut self, callback_id: &str, message: &str) {
         if let Some(pending) = self.pending.remove(callback_id) {
             fail_interactive_response(pending.response, message);
         }
     }
 
-    /// Fails every question of `session_id` (every session when `None`) with
-    /// `message`: the raised ones of `turn_id` (of any turn when `None`), and
-    /// the waiting ones, `incoming` included. Questions of other sessions keep
-    /// waiting.
     pub(crate) fn fail(
         &mut self,
         session_id: Option<&str>,

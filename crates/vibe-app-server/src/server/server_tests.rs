@@ -1,9 +1,3 @@
-//! The server's tests, and the harness they share.
-//!
-//! Every group below drives a real `ServerConnection` through the same
-//! `initialize`, `start_session` and `call` helpers, so a test reads as the
-//! sequence of requests a client would send.
-
 pub use super::*;
 use std::fs;
 use vibe_core::events::ApprovalDecisionType;
@@ -19,13 +13,9 @@ mod scratchpad_tests;
 mod session_tests;
 mod startup_tests;
 mod turn_tests;
-/// `SERVER_METHODS` is the reference contract a stdio client speaks; the
-/// methods only this port's in-process clients call stay out of its reach.
 mod wire_tests;
 mod worktree_tests;
 
-/// Registers one tool whose runtime prerequisite never holds, which is what
-/// a session-scoped tool does when the thing it drives is not there.
 struct UnavailablePrerequisiteTools;
 
 impl SessionToolFactory for UnavailablePrerequisiteTools {
@@ -169,8 +159,6 @@ fn initialize(connection: &mut ServerConnection) {
     assert_eq!(connection.state(), ConnectionState::Ready);
 }
 
-/// Completes the handshake with the capabilities a client declares,
-/// answering with the `InitializeResponse` the server sent.
 fn initialize_with(connection: &mut ServerConnection, capabilities: Value) -> Value {
     let batch = connection.dispatch(&request(
         1,
@@ -194,12 +182,10 @@ fn initialize_with(connection: &mut ServerConnection, capabilities: Value) -> Va
     response
 }
 
-/// Calls a session-scoped read and returns the result it answered with.
 fn call(connection: &mut ServerConnection, id: i64, method: &str) -> BTreeMap<String, Value> {
     call_for(connection, id, method, "session-1")
 }
 
-/// A call that names no session, as the host's own reads are sent.
 fn host_call(connection: &mut ServerConnection, id: i64, method: &str) -> BTreeMap<String, Value> {
     let batch = connection.dispatch(&request(id, method, json!({})));
     match decode_frame(&batch.outbound[0]).expect("an answer") {
@@ -227,7 +213,6 @@ fn start_session(connection: &mut ServerConnection) {
         "session/start",
         json!({"sessionId": "session-1", "workingDirectory": "/workspace"}),
     ));
-    // The answer, then the snapshot the attachment publishes.
     assert_eq!(batch.outbound.len(), 2);
     assert!(matches!(
         decode_frame(&batch.outbound[1]).expect("attachment frame"),

@@ -1,5 +1,3 @@
-//! A session's plugins from installed roots to the published catalogs.
-
 use std::fs;
 use std::path::Path;
 
@@ -119,9 +117,6 @@ async fn a_reload_picks_up_a_new_plugin() {
     assert!(plugin_reload_notices(&reloaded).is_empty());
 }
 
-/// What the pinned reference's `PluginPackageStore` leaves runnable in a
-/// checkout of the same tree: only a file the root `mcp.json` launches by a
-/// `./` command of a `stdio` server, normalized, and never a link.
 #[cfg(unix)]
 #[test]
 fn a_checkout_keeps_runnable_only_what_its_own_mcp_json_launches() {

@@ -1,12 +1,3 @@
-//! What a session's system prompt is composed from.
-//!
-//! Reference `AgentLoop._render_system_prompt` hands
-//! `get_universal_system_prompt` the configuration with the active agent's
-//! overrides applied, the session's skill and agent managers, its scratchpad,
-//! its headless flag, its working directory and its harness files. This module
-//! gathers the same inputs from the layered configuration and the extension
-//! catalog; [`vibe_core::system_prompt::compose`] turns them into the message.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,33 +16,22 @@ use vibe_core::system_prompt::{
 
 use super::WorkspaceService;
 
-/// The session a prompt is composed for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionPromptScope {
     pub working_directory: PathBuf,
     pub trusted: bool,
     pub add_directories: Vec<String>,
     pub project_file_trust: Option<bool>,
-    /// The agent profile the session runs, the configured default when `None`.
     pub agent: Option<String>,
-    /// The model the session runs instead of the configured one, named by
-    /// alias or by model name.
     pub model: Option<String>,
     pub headless: bool,
-    /// The session's scratchpad, which a subagent's session does not have.
     pub scratchpad: Option<PathBuf>,
-    /// The tools the session publishes, which decide the Windows shell rules.
     pub tool_names: Vec<String>,
-    /// A unified session's plugin skills, which the prompt lists in place of
-    /// the legacy builtins.
     pub skill_seed: Option<Arc<BTreeMap<String, vibe_core::extensions::SkillDefinition>>>,
 }
 
-/// The host facts the prompt states, which a test fixes rather than reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptHost {
-    /// The operator's home, which the dangerous directory table hangs off.
-    /// Reference `Path.home()`.
     pub home: Option<PathBuf>,
     pub current_date: String,
     pub platform: String,
@@ -59,7 +39,6 @@ pub struct PromptHost {
 }
 
 impl PromptHost {
-    /// This process's host, for a session publishing `tool_names`.
     #[must_use]
     pub fn detect(tool_names: &[String]) -> Self {
         Self {
@@ -89,12 +68,6 @@ impl From<ConfigError> for SystemPromptError {
 }
 
 impl WorkspaceService {
-    /// The system message `scope` opens every request with, on this host.
-    ///
-    /// # Errors
-    ///
-    /// A configuration that does not load, and a `system_prompt_id` that names
-    /// no prompt.
     pub fn session_system_prompt(
         &self,
         scope: &SessionPromptScope,
@@ -104,18 +77,11 @@ impl WorkspaceService {
         Ok(vibe_core::system_prompt::compose(&inputs).text())
     }
 
-    /// Everything the prompt of `scope` is composed from.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::session_system_prompt`].
     pub fn system_prompt_inputs(
         &self,
         scope: &SessionPromptScope,
         host: &PromptHost,
     ) -> Result<SystemPromptInputs, SystemPromptError> {
-        // A prompt identifier that names nothing refuses the configuration
-        // itself, so it is reported before anything else reads it.
         self.config.load().map_err(SystemPromptError::from)?;
         let agents = self
             .prompt_agents(scope)
@@ -133,8 +99,6 @@ impl WorkspaceService {
             .get(SYSTEM_PROMPT_SETTING)
             .and_then(TomlValue::as_str)
             .unwrap_or(DEFAULT_SYSTEM_PROMPT);
-        // Reference `load_prompt` searches the process's harness files, not
-        // the session's.
         let base = load_system_prompt(prompt_id, &self.config.harness_files().prompts_dirs())?;
         let harness = config.harness_files();
         let trust = vibe_core::trust::TrustStore::for_vibe_home(&self.paths.vibe_home);
@@ -175,14 +139,6 @@ impl WorkspaceService {
         })
     }
 
-    /// The merged configuration `scope` composes its prompt under, which a
-    /// session compares to decide whether the prompt it holds is still the
-    /// one it would compose: a configuration write or an experiment
-    /// assignment recomposes it, as reference `refresh_config` does.
-    ///
-    /// # Errors
-    ///
-    /// A configuration that does not load.
     pub fn system_prompt_settings(
         &self,
         scope: &SessionPromptScope,
@@ -193,7 +149,6 @@ impl WorkspaceService {
             .map_err(SystemPromptError::from)
     }
 
-    /// The agents a session in `scope` sees, which name its subagents.
     fn scope_agents(&self, scope: &SessionPromptScope) -> WorkspaceService {
         self.scoped_to_agents(
             scope.working_directory.clone(),
@@ -211,15 +166,6 @@ impl WorkspaceService {
         self.scope_agents(scope).available_agents()
     }
 
-    /// The model a session in `scope` runs, from its configuration with its
-    /// agent's overrides applied: the one `scope.model` names by alias or by
-    /// name, else the active one. Reference `get_active_model` over the
-    /// orchestrator the agent's profile layer was installed on. `None` when
-    /// the configuration declares neither.
-    ///
-    /// # Errors
-    ///
-    /// A configuration that does not load.
     pub fn session_model(
         &self,
         scope: &SessionPromptScope,
@@ -245,10 +191,6 @@ impl WorkspaceService {
             .or_else(|| routing.active_alias.as_deref().and_then(find)))
     }
 
-    /// Reference `get_vision_fallback_model` for the model `scope` runs:
-    /// none when it reads images, else the configured `vision_model`, else
-    /// the first model of its provider that reads them; with the provider
-    /// that serves it and the API settings a call to it runs under.
     pub fn session_vision(
         &self,
         scope: &SessionPromptScope,
@@ -285,9 +227,6 @@ impl WorkspaceService {
         ))
     }
 
-    /// Reference `select_utility_model` for `feature` under `scope`'s
-    /// configuration, once `ensure_utility_models_probed` has learned
-    /// whether a fast model is served when `probe` asks it to.
     pub fn session_utility(
         &self,
         scope: &SessionPromptScope,
@@ -320,8 +259,6 @@ impl WorkspaceService {
         .ok()
     }
 
-    /// The model `[utility_models]` names for `feature` in `scope`, when it
-    /// names one. Reference `VibeConfigSchema.get_utility_model`.
     pub fn session_utility_override(
         &self,
         scope: &SessionPromptScope,
@@ -334,8 +271,6 @@ impl WorkspaceService {
             .flatten()
     }
 
-    /// The layered configuration of `scope`: its directory, trust and roots,
-    /// with its agent's overrides applied.
     fn session_prompt_config(
         &self,
         scope: &SessionPromptScope,
@@ -346,8 +281,6 @@ impl WorkspaceService {
                 .default_agent_name()
                 .map_err(|error| SystemPromptError::Config(error.to_string()))?,
         };
-        // The profile the session runs applies whether or not the catalog
-        // still offers it, as the reference's installed profile layer does.
         let overrides = self
             .scope_agents(scope)
             .catalog()
@@ -365,8 +298,6 @@ impl WorkspaceService {
             .with_agent_overlay(overrides))
     }
 
-    /// The skills a session in `working_directory` may load, builtins
-    /// included. Reference `SkillManager.available_skills`.
     fn prompt_skills(&self, scope: &SessionPromptScope) -> Vec<PromptSkill> {
         let seeded = scope
             .skill_seed
@@ -391,8 +322,6 @@ impl WorkspaceService {
     }
 }
 
-/// The alias of the model a session runs: the one it overrides the
-/// configuration with, found by alias or by model name, else the active one.
 fn model_alias(view: &Value, model: Option<&str>) -> String {
     let overridden = model.and_then(|model| {
         view["models"].as_array()?.iter().find_map(|entry| {

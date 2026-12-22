@@ -1,11 +1,3 @@
-//! `session/shellCommand`: a command the user runs with `!` outside any turn.
-//!
-//! Reference `vibe/app_server/_shell.py` and `_shell_requests.py`. The command
-//! runs in the session's workspace behind a `shell` effect entry with no turn,
-//! its output streams into that entry, and its result joins the conversation
-//! as injected context the next turn reads. The injected message carries the
-//! whole run, which is what a reloaded session projects the entry back from.
-
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
@@ -15,25 +7,17 @@ use vibe_core::tools::config::ShellCommandConfig;
 
 use super::*;
 
-/// The tool name a manual command's effect publishes (reference
-/// `MANUAL_SHELL_TOOL_NAME`).
 const MANUAL_SHELL_TOOL_NAME: &str = "shell";
-/// How much of each stream the model reads when no `bash` limit is set.
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 16_000;
-/// How long a command runs when the request names no timeout.
 pub(super) const DEFAULT_TIMEOUT_SECONDS: f64 = 30.0;
-/// How often a running command is polled for output and for an interrupt.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-/// The command a session is running, which blocks anything else from
-/// running there until it settles (reference `SessionExecution`).
 #[derive(Debug, Clone)]
 pub(crate) struct ShellOperation {
     pub(crate) id: String,
     pub(crate) interrupted: Arc<AtomicBool>,
 }
 
-/// Reference `shell_effect_detail`.
 pub(super) fn shell_effect_detail(command: &str) -> EffectDetail {
     EffectDetail {
         tool_name: MANUAL_SHELL_TOOL_NAME.to_owned(),
@@ -77,7 +61,6 @@ fn whole_millis(duration_ms: &serde_json::Number) -> u64 {
         .unwrap_or_default()
 }
 
-/// Reference `shell_effect_state`: how a finished command settles its entry.
 pub(super) fn shell_effect_state(record: &ManualShellRecord) -> PublicEffectState {
     let duration_ms = whole_millis(&record.duration_ms);
     if record.interrupted {
@@ -125,8 +108,6 @@ pub(super) fn shell_effect_state(record: &ManualShellRecord) -> PublicEffectStat
     }
 }
 
-/// The effect entry a stored manual command projects back to, as reference
-/// `_append_injected_history` rebuilds it.
 pub(super) fn restored_shell_entry(
     session_id: &str,
     record: &ManualShellRecord,
@@ -149,8 +130,6 @@ pub(super) fn restored_shell_entry(
     }
 }
 
-/// How much of a stream the model reads: the operator's `bash` limit when it
-/// is a positive count (reference `manual_shell_output_limit`).
 fn output_limit(session: &SessionRuntime) -> usize {
     let limit = session
         .policy
@@ -164,7 +143,6 @@ fn output_limit(session: &SessionRuntime) -> usize {
     }
 }
 
-/// Cuts `text` to `limit` characters, marking the cut.
 fn capped(text: &str, limit: usize) -> String {
     match text.char_indices().nth(limit) {
         Some((cut, _)) => format!("{}\n... [truncated]", &text[..cut]),
@@ -172,8 +150,6 @@ fn capped(text: &str, limit: usize) -> String {
     }
 }
 
-/// The context the model reads after the user ran a command. The sections
-/// follow reference `manual_shell_context`; the wording is this port's own.
 pub(super) fn manual_shell_context(record: &ManualShellRecord, limit: usize) -> String {
     let stdout = capped(&record.stdout, limit);
     let stderr = capped(&record.stderr, limit);
@@ -202,8 +178,6 @@ pub(super) fn manual_shell_context(record: &ManualShellRecord, limit: usize) -> 
     sections.join("\n\n")
 }
 
-/// Reference `resolve_workspace_cwd`: the directory a command runs in,
-/// confined to the session's workspace.
 pub(super) fn resolve_workspace_cwd(
     root: &Path,
     requested: Option<&str>,
@@ -231,9 +205,6 @@ pub(super) fn resolve_workspace_cwd(
     Ok(cwd)
 }
 
-/// Decodes a stream as it arrives, holding back a character split across two
-/// reads and replacing what is not UTF-8 (Python's incremental decoder with
-/// `errors="replace"`).
 #[derive(Default)]
 struct StreamDecoder {
     pending: Vec<u8>,
@@ -278,7 +249,6 @@ impl StreamDecoder {
     }
 }
 
-/// What running a command produced.
 struct ShellRun {
     stdout: String,
     stderr: String,
@@ -287,9 +257,6 @@ struct ShellRun {
     interrupted: bool,
 }
 
-/// The shell a manual command runs under: reference `spawn_shell_command`,
-/// which drives `$SHELL -c` on POSIX and on Windows a detected Git Bash with
-/// `-c`, else `cmd.exe /d /c`.
 fn shell_spec(command: &str, cwd: &Path) -> ProcessSpec {
     let shell = vibe_core::tools::shell::HostShells::detect().legacy_shell();
     let mut spec = ProcessSpec::new(shell.executable, cwd);
@@ -299,8 +266,6 @@ fn shell_spec(command: &str, cwd: &Path) -> ProcessSpec {
         .chain([command.to_owned()])
         .collect();
     spec.max_output_bytes = usize::MAX;
-    // Reference `_shell_environment`: a non-interactive child whose pagers
-    // exit and whose output is UTF-8. `LC_ALL` would override `LC_CTYPE`.
     let environment: &[(&str, &str)] = if cfg!(windows) {
         &[
             ("CI", "true"),
@@ -330,8 +295,6 @@ fn shell_spec(command: &str, cwd: &Path) -> ProcessSpec {
     spec
 }
 
-/// Runs `command` to completion, a timeout or an interrupt, handing every
-/// decoded chunk to `observe` as it arrives (reference `ShellController.run`).
 async fn run_shell(
     command: &str,
     cwd: &Path,
@@ -413,9 +376,6 @@ async fn run_shell(
 }
 
 impl AppServer {
-    /// Runs one manual command the connection reserved, publishing its entry
-    /// through `notify` as it goes, and answers it once its result has joined
-    /// the conversation.
     #[allow(clippy::too_many_arguments)]
     pub async fn execute_shell_command(
         &self,
@@ -507,8 +467,6 @@ impl AppServer {
         }
     }
 
-    /// Answers an interrupt once the command it stops has settled, or at
-    /// the latest after `SETTLE_WAIT`.
     pub async fn answer_shell_interrupt(
         &self,
         request_id: RequestId,
@@ -543,7 +501,6 @@ impl AppServer {
         }
     }
 
-    /// Frees a session a command reserved and never ran.
     pub fn release_shell_operation(&self, session_id: &str, operation_id: &str) {
         if let Some(session) = self.lock_sessions().get_mut(session_id)
             && session
@@ -555,8 +512,6 @@ impl AppServer {
         }
     }
 
-    /// Opens the command's entry and answers the frame that publishes it,
-    /// with the flag an interrupt raises.
     fn start_shell_entry(
         &self,
         session_id: &str,
@@ -597,7 +552,6 @@ impl AppServer {
         Ok((frame, interrupted))
     }
 
-    /// Appends a chunk of output to the command's entry.
     fn append_shell_output(
         &self,
         session_id: &str,
@@ -628,7 +582,6 @@ impl AppServer {
         ))
     }
 
-    /// Settles the command's entry in `state` and releases the session.
     fn settle_shell_entry(
         &self,
         session_id: &str,
@@ -670,9 +623,6 @@ impl AppServer {
         ))
     }
 
-    /// Hands a finished command to the conversation as injected context,
-    /// saved with the run it reports, and answers the session's watermark.
-    /// A session that saves nothing leaves the context to its driver.
     fn inject_shell_result(
         &self,
         session_id: &str,
@@ -683,9 +633,6 @@ impl AppServer {
             .get_mut(session_id)
             .ok_or_else(|| session_missing("Session not found"))?;
         let content = manual_shell_context(&record, output_limit(session));
-        // Reference `_dispatch_shell_command` on the unified backend: the
-        // core reads the result as injected context, and its store keeps
-        // the settled entry rather than a legacy transcript.
         if let Some(unified) = self.unified_session(session_id) {
             let entry = session
                 .snapshot
@@ -714,11 +661,6 @@ impl AppServer {
         Ok((session.event_watermark, deferred))
     }
 
-    /// Appends injected content to the session's saved log, naming the
-    /// session on disk first when nothing was written yet: a message under
-    /// `message_id`, context as an injected turn, which a manual command's
-    /// result carries its run with. Answers whether the session records
-    /// itself at all.
     pub(super) fn persist_injected_message(
         &self,
         session: &SessionRuntime,
@@ -780,8 +722,6 @@ fn shell_entry<'a>(
         })
 }
 
-/// A sequenced history notification of a manual command, which belongs to
-/// no turn.
 fn shell_frame<const N: usize>(
     session: &mut SessionRuntime,
     method: &str,

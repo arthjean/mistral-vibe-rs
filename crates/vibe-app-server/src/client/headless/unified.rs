@@ -1,7 +1,3 @@
-//! The sessions the Unified Harness serves for this service: each call is a
-//! request on the session's own connection, and each turn runs on its own,
-//! reference `AppServerSession` (`vibe/app_server/session.py`).
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -21,8 +17,6 @@ pub(super) struct UnifiedSessions<'a> {
     pub(super) server: &'a AppServer,
 }
 
-/// An observer for a turn nothing engine-side reports on: a unified session
-/// publishes its turn itself.
 struct Unobserved;
 
 impl EventObserver for Unobserved {
@@ -31,15 +25,11 @@ impl EventObserver for Unobserved {
     }
 }
 
-/// A turn the session runs and publishes itself, read through the channel
-/// the link parked for it.
 pub(super) fn turn_updates(link: &UnifiedLink, turn_id: &str) -> Result<TurnUpdates, ClientError> {
     Ok((Arc::new(Unobserved), link.updates(turn_id)?))
 }
 
 impl UnifiedSessions<'_> {
-    /// Dispatches `method` on the connection of `session_id`, its answer
-    /// required now.
     pub(super) fn call(
         &mut self,
         session_id: &str,
@@ -51,8 +41,6 @@ impl UnifiedSessions<'_> {
             .now()
     }
 
-    /// Dispatches `method` on the connection of `session_id`, its answer and
-    /// whatever it deferred left for the caller to complete.
     pub(super) fn begin_call(
         &mut self,
         session_id: &str,
@@ -65,9 +53,6 @@ impl UnifiedSessions<'_> {
         Ok(PendingPublicCall::unified(self.server, method, dispatched))
     }
 
-    /// Reference `AppServerSession.respond_to_callback` and
-    /// `reject_callback`: the session takes the answer as a
-    /// `callback/result`.
     pub(super) fn answer(
         &mut self,
         session_id: &str,
@@ -103,8 +88,6 @@ impl SessionBackend for UnifiedSessions<'_> {
         Ok(view)
     }
 
-    /// Reference `runtime.stats` on a unified session: what its last
-    /// `session/statsUpdated` carried, and its runtime before that.
     fn stats(&mut self, session_id: &str) -> Result<(AgentStatsSnapshot, u64), ClientError> {
         if let Some(accounting) = self.link.accounting(session_id) {
             return Ok(accounting);
@@ -127,8 +110,6 @@ impl SessionBackend for UnifiedSessions<'_> {
         self.link.published(session_id, field)
     }
 
-    /// Reference `AppServerSession.act` up to its first event: `turn/start`,
-    /// after which the session runs the turn on its own.
     fn reserve(
         &mut self,
         session_id: &str,
@@ -160,7 +141,6 @@ impl SessionBackend for UnifiedSessions<'_> {
             .unified_reservation(session_id, &turn_id, turn)?)
     }
 
-    /// A unified session fires its loops on its own.
     fn reserve_due_loop<'a>(
         &'a mut self,
         _session_id: &'a str,
@@ -177,14 +157,11 @@ impl SessionBackend for UnifiedSessions<'_> {
         ProgrammaticTurn::settled(&reservation.turn_id, outcome)
     }
 
-    /// A unified session settles its own turns; one the client gave up on
-    /// before it ended is interrupted.
     fn fail(
         &mut self,
         reservation: &TurnReservation,
         _error: PublicError,
     ) -> Result<(), ClientError> {
-        // A turn that settled meanwhile has nothing left to interrupt.
         let _ = self.interrupt(&reservation.session_id, &reservation.turn_id);
         Ok(())
     }

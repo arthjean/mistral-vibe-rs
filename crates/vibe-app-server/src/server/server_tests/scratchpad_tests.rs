@@ -1,11 +1,5 @@
-//! The scratchpad a session's runtime owns: opened once with its tools, named
-//! by its prompt without touching the disk, and removed when the runtime ends
-//! (reference `vibe/core/agent_loop/_loop.py`, `init_scratchpad` at the loop's
-//! construction and `cleanup_scratchpad` in `aclose`).
-
 use super::*;
 
-/// The scratchpad `session_id`'s runtime holds.
 fn scratchpad_of(server: &AppServer, session_id: &str) -> PathBuf {
     server
         .lock_sessions()
@@ -15,9 +9,6 @@ fn scratchpad_of(server: &AppServer, session_id: &str) -> PathBuf {
         .expect("the session holds a scratchpad")
 }
 
-/// Reference `AgentLoop.aclose` removes the scratchpad on every runtime
-/// shutdown, so a client that goes away without `session/close` leaves none
-/// of its sessions' directories behind.
 #[test]
 fn a_dropped_connection_removes_the_scratchpads_of_its_sessions() {
     let server = AppServer::default();
@@ -42,8 +33,6 @@ fn a_dropped_connection_removes_the_scratchpads_of_its_sessions() {
     assert!(!second.exists(), "{}", second.display());
 }
 
-/// A unified session runs no agent loop, so it opens no scratchpad under the
-/// system temporary directory: its harness keeps its notes in its own store.
 #[test]
 fn a_unified_session_opens_no_scratchpad() {
     let temporary = crate::test_root::tempdir().expect("tempdir");
@@ -72,9 +61,6 @@ fn a_unified_session_opens_no_scratchpad() {
     );
 }
 
-/// The scope a prompt is composed for names the runtime's scratchpad, the one
-/// its guard grants, and building it creates nothing: a directory removed
-/// under the session stays removed.
 #[test]
 fn building_a_prompt_scope_touches_no_file() {
     let server = AppServer::default();
@@ -98,10 +84,6 @@ fn building_a_prompt_scope_touches_no_file() {
     assert!(!scratchpad.exists(), "{}", scratchpad.display());
 }
 
-/// A cleared history continues the same runtime under a new identifier, and
-/// reference `_reset_session` keeps that runtime's scratchpad: the new
-/// identifier opens no second directory, and the one the runtime holds goes
-/// when its connection does, so nothing named after either identifier stays.
 #[test]
 fn a_cleared_session_keeps_one_scratchpad_and_leaves_none_behind() {
     let temporary = tempfile::tempdir().expect("tempdir");

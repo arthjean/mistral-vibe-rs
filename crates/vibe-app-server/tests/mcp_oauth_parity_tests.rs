@@ -1,24 +1,3 @@
-//! Replays the committed MCP OAuth corpus against this port's OAuth client.
-//!
-//! `scripts/parity/mcp_oauth.py` captured the corpus from the pinned
-//! reference's `MCPAuthenticationService`, which signs in through
-//! `perform_oauth_login` and refreshes through the MCP SDK's
-//! `OAuthClientProvider`. Both sides meet `vibe-oauth-script-fixture`, a
-//! scripted server playing the MCP resource and its authorization server that
-//! logs every request, over a keyring held in memory and seeded per scenario,
-//! with a simulated browser answering each authorization URL through the
-//! loopback callback. A scenario compares every step's outcome, the revisions
-//! it left, the authorization URLs it published, what the browser got back and
-//! the keyring afterwards, plus every request the fixture received.
-//!
-//! The replay drives `vibe_core::mcp::McpAuthenticationService` over a
-//! `McpOAuthStore` backed by `MemoryKeyringBackend`. The callback pages are the
-//! only reference-authored text in the corpus; this port serves its own, so the
-//! replay requires their digests to differ. Every other difference has to fall
-//! under a `LEDGER` entry or the corpus's measured debt
-//! (`vibe_core::parity::debt`), and every entry and every debt group has to
-//! still reproduce.
-
 #![cfg(feature = "test-fixtures")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -47,7 +26,6 @@ use vibe_core::parity::debt::Debt;
 use vibe_core::parity::replay::{Capture, digest, pointer_matches, valued_differences};
 
 const CORPUS: &str = include_str!("mcp-oauth/corpus.json");
-/// The replay's line of the "Measured figures" table.
 const HEADING: &str = "MCP OAuth parity:";
 const FIXTURE: &str = env!("CARGO_BIN_EXE_vibe-oauth-script-fixture");
 const CAPTURE: Capture = Capture {
@@ -58,15 +36,9 @@ const CAPTURE: Capture = Capture {
 const SERVICE: &str = "ai.mistral.vibe";
 const STEP_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// A difference the replay accepts, and why.
 struct Divergence {
-    /// The scenario it applies to, or `*` for every one.
     scenario: &'static str,
-    /// A JSON pointer inside the scenario's observation, where a `*` segment
-    /// matches any one segment.
     pointer: &'static str,
-    /// Whether the reference's value and this port's are the difference the
-    /// entry describes.
     accepts: fn(Option<&Value>, Option<&Value>) -> bool,
     why: &'static str,
 }
@@ -94,10 +66,6 @@ const LEDGER: &[Divergence] = &[
           this port's name none",
     },
 ];
-
-// --------------------------------------------------------------------------
-// One scenario.
-// --------------------------------------------------------------------------
 
 struct Scenario {
     _root: tempfile::TempDir,
@@ -357,7 +325,6 @@ fn mask_pairs(pairs: &Value) -> Value {
     )
 }
 
-/// A host without any credential store.
 struct HeadlessKeyring;
 
 impl KeyringBackend for HeadlessKeyring {
@@ -371,10 +338,6 @@ impl KeyringBackend for HeadlessKeyring {
         Err(KeyringFailure::NoBackend)
     }
 }
-
-// --------------------------------------------------------------------------
-// The browser.
-// --------------------------------------------------------------------------
 
 #[derive(Clone)]
 struct Browser {
@@ -421,8 +384,6 @@ impl Browser {
                 }
             }
         };
-        // `settle` joins this thread, so a callback server that never answers
-        // ends the visit instead of the test.
         let _ = connection.set_read_timeout(Some(Duration::from_secs(60)));
         match target {
             Some(target) => connection
@@ -467,10 +428,6 @@ impl Browser {
         std::mem::take(&mut *self.visits.lock().unwrap())
     }
 }
-
-// --------------------------------------------------------------------------
-// Running one scenario against this port.
-// --------------------------------------------------------------------------
 
 fn generation(revision: &str) -> Value {
     json!(revision.rsplit(':').next().unwrap().parse::<u64>().unwrap())
@@ -657,10 +614,6 @@ async fn run_scenario(spec: &Value) -> Value {
     })
 }
 
-// --------------------------------------------------------------------------
-// Comparing.
-// --------------------------------------------------------------------------
-
 fn is_page(pointer: &str) -> bool {
     pointer.contains("/browser/") && pointer.contains("/page/")
 }
@@ -700,8 +653,6 @@ async fn every_scenario_matches_the_reference_capture() {
             .into_iter()
             .map(|difference| difference.pointer)
             .collect();
-        // The pages are the reference's own prose: they must differ, and only
-        // they may differ by right.
         let pages = found
             .iter()
             .filter(|pointer| is_page(pointer) && pointer.ends_with("/sha256"))
@@ -766,9 +717,6 @@ async fn every_scenario_matches_the_reference_capture() {
         failures.len(),
         failures.join("\n")
     );
-    // A scenario that differs differs only by the callback pages this port
-    // writes in its own words and by the two request headers reqwest fixes,
-    // both accepted divergences of row 11; a filtered run measures a subset.
     if only.is_none() {
         vibe_core::parity::figures::assert_figures(
             HEADING,

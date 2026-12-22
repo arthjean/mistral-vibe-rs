@@ -1,20 +1,8 @@
-//! The marks a unified host keeps beside each session, and its title.
-//!
-//! Reference `rename`, `pin`, `archive` and `mark_as_seen` on the unified
-//! host (`vibe/app_server/_unified_harness_backend_adapter.py`): the marks
-//! live in the session's metadata, an open session publishes what changed,
-//! and a stored one is rewritten in place. A mark that cannot be written is
-//! refused, open session or stored one; a title is the harness's, so the
-//! metadata that mirrors it is written at best (reference
-//! `_persist_session_metadata_best_effort`).
-
 use super::params::{MarkParams, RenameParams};
 use super::*;
 
-/// The fields a session mark answers with, or patches the session with.
 type MarkFields = Vec<(&'static str, Value)>;
 
-/// The change one of the mark methods asks for.
 #[derive(Clone, Copy)]
 enum Mark {
     Pin(bool),
@@ -31,8 +19,6 @@ impl Mark {
         }
     }
 
-    /// Applies the mark to `meta` and `marks`, answering the response fields
-    /// and the session patch it publishes.
     fn apply(
         self,
         meta: &mut Map<String, Value>,
@@ -51,7 +37,6 @@ impl Mark {
             Self::Archive(archived) => {
                 marks.archived_at = archived.then_some(now);
                 meta.insert("archived_at".to_owned(), mark_time(marks.archived_at));
-                // Archiving a session unpins it; restoring one leaves the pin.
                 if archived {
                     marks.pinned_at = None;
                     meta.insert("pinned_at".to_owned(), Value::Null);
@@ -73,7 +58,6 @@ impl Mark {
     }
 }
 
-/// The marks a session's metadata records.
 pub(super) fn marks_of(meta: &Map<String, Value>) -> SessionMarks {
     let millis = |key: &str| {
         meta.get(key)
@@ -94,16 +78,11 @@ pub(super) fn marks_of(meta: &Map<String, Value>) -> SessionMarks {
     }
 }
 
-/// A mark's time as the session metadata stores it.
 fn mark_time(at: Option<u64>) -> Value {
     at.map_or(Value::Null, |millis| json!(format_iso_millis(millis)))
 }
 
 impl UnifiedSession {
-    /// Rewrites the session's marks with `mark`, persists them, and publishes
-    /// the patch it makes when that changes what a client holds. Answers the
-    /// response fields and that frame; marks that cannot be persisted are
-    /// refused and left as they stood.
     fn remark(&self, mark: Mark) -> Result<(MarkFields, Option<Vec<u8>>), ProtocolFault> {
         let title = self.title_meta();
         let mut host = self.host();
@@ -123,7 +102,6 @@ impl UnifiedSession {
 }
 
 impl ServerConnection {
-    /// Reference `pin`, `archive` and `mark_as_seen` on the unified host.
     pub(in crate::server) fn unified_mark(
         &mut self,
         request: &ServerRequest,
@@ -144,8 +122,6 @@ impl ServerConnection {
         Ok(success_batch(request.id.clone(), fields_map(fields)))
     }
 
-    /// Reference `rename`: the harness retitles the session, as its owner
-    /// chose.
     pub(in crate::server) fn unified_rename(
         &mut self,
         request: &ServerRequest,
@@ -201,7 +177,6 @@ impl ServerConnection {
     }
 }
 
-/// The refusal of a mark the session metadata could not record.
 fn meta_fault(error: std::io::Error) -> ProtocolFault {
     ProtocolFault::internal(error.to_string())
 }

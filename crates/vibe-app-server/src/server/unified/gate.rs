@@ -1,13 +1,3 @@
-//! The approval gate of a unified session.
-//!
-//! Reference `_rust_tool_modes` (`vibe/app_server/_runtime.py`) and
-//! `UnifiedPermissionResolver` (`vibe/app_server/_unified_permissions.py`):
-//! a session that bypasses approvals runs every call; otherwise each builtin
-//! call is decided by the per-call rules of every session tool it stands for,
-//! the same rules and session grants the legacy backend reads, and a call
-//! those rules leave asking becomes one approval callback whose answer every
-//! one of those tools records.
-
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -30,8 +20,6 @@ use vibe_core::sync::lock;
 const DENIED_BY_POLICY: &str = "Tool execution denied by approval policy";
 const DENIED_BY_CALLBACK: &str = "Tool execution denied by approval callback";
 
-/// Reference `_ARGUMENT_TRANSLATORS`: the arguments a session tool reads for
-/// the call a builtin makes, only what its permission rules need.
 fn translated_arguments(builtin: &str, arguments: &Value) -> Value {
     let text = |key: &str| arguments.get(key).cloned().unwrap_or(Value::Null);
     match builtin {
@@ -64,49 +52,31 @@ fn translated_arguments(builtin: &str, arguments: &Value) -> Value {
     }
 }
 
-/// Decides a unified session's calls.
 pub(crate) struct UnifiedGate {
-    /// Whether the session skips approvals altogether.
     pub(crate) bypass: bool,
-    /// Whether the session's agent approves file edits on its own.
     pub(crate) edits: bool,
-    /// The session's own tools, whose rules decide a builtin call.
     pub(crate) tools: Option<ToolRegistry>,
-    /// The tools the session's profile and lists publish.
     pub(crate) available: Vec<String>,
-    /// The classifier a session under smart approve consults for each call
-    /// its rules leave asking.
     pub(crate) smart: Option<SmartGate>,
-    /// The routes of the groups the session's servers and connectors provide.
     pub(crate) provided: Arc<ProvidedRoutes>,
 }
 
-/// Reference `_classify_gate`: what smart approve reads and remembers.
 pub(crate) struct SmartGate {
     pub(crate) state: Arc<Mutex<SmartState>>,
     pub(crate) core: Arc<Mutex<SessionCore>>,
     pub(crate) classifier: Classifier,
-    /// The directories the session writes to, which the classifier trusts.
     pub(crate) roots: Vec<String>,
 }
 
-/// What the session's rules make of a call before anyone is asked.
 enum Resolved {
     Allow,
     Refuse(GateVerdict),
-    /// The rules ask about these requirements, none when nothing scopes the
-    /// call and an approval that outlasts it grants the tools themselves.
     Ask(Vec<PermissionRequirement>),
 }
 
-/// How the person answered an approval.
 enum Answer {
-    /// The call runs, and `remembered` when the approval outlasts it.
-    Approved {
-        remembered: bool,
-    },
+    Approved { remembered: bool },
     Declined,
-    /// The answer ends the turn instead.
     Ended(GateVerdict),
 }
 
@@ -119,8 +89,6 @@ impl ToolGate for UnifiedGate {
                 };
             }
             let builtin = action.tool_name.as_str();
-            // Reference `_rust_tool_modes` over the profile's overlay: an
-            // agent that sets the edit tools to `always` runs them by mode.
             if self.edits
                 && matches!(
                     builtin,
@@ -135,9 +103,6 @@ impl ToolGate for UnifiedGate {
                 return self.provided_gate(name, action, approver).await;
             }
             let Some(sources) = gated_sources(builtin) else {
-                // A provided tool: `ui.ask_user_question` is never gated, and
-                // Vibe's own tools run under their configured permission. So
-                // does a process call the start gate already settled.
                 return GateVerdict::Run {
                     approval: approval_record("execute", "always", "config"),
                 };
@@ -156,9 +121,6 @@ impl ToolGate for UnifiedGate {
 }
 
 impl UnifiedGate {
-    /// Reference `_resolve_provided_tool`: a server's or connector's tool has
-    /// no rules that read its call, so the permission configured under the
-    /// name the session publishes it as decides, asking by default.
     async fn provided_gate(
         &self,
         name: &str,
@@ -175,9 +137,6 @@ impl UnifiedGate {
         self.decide(&[name], invocation, action, approver).await
     }
 
-    /// The session tools `names` decide the call together: smart approve
-    /// classifies what their rules leave asking, and otherwise the person is
-    /// asked once about it.
     async fn decide(
         &self,
         names: &[&str],
@@ -212,7 +171,6 @@ impl UnifiedGate {
         }
     }
 
-    /// The tool's configured permission.
     fn permission(&self, name: &str) -> PermissionMode {
         self.tools
             .as_ref()
@@ -222,15 +180,6 @@ impl UnifiedGate {
             })
     }
 
-    /// Reference `UnifiedPermissionResolver.resolve`: what the rules of every
-    /// tool in `names` make of the call, and no one asked.
-    ///
-    /// A refusal from any of them refuses it. Otherwise whatever any of them
-    /// leaves uncovered is asked about at once, so a scope one tool reads
-    /// survives a sibling that reads nothing. A tool with nothing to say about
-    /// the call leaves it to its siblings, and when none of them clears or
-    /// scopes it either, it is asked about under its fallback scope, which
-    /// keeps an approval from granting the tools themselves.
     async fn resolve(
         &self,
         tools: &ToolRegistry,
@@ -245,8 +194,6 @@ impl UnifiedGate {
         let (mut cleared, mut scoped, mut unscoped) = (false, false, false);
         for name in names {
             match tools.resolve_permission(name, invocation.clone()).await {
-                // The rules let the call run outright, or a stored grant
-                // covers every requirement they raised.
                 Some(Ok(PermissionOutcome::Cleared { .. })) => cleared = true,
                 Some(Ok(PermissionOutcome::Refused(reason))) => {
                     return Resolved::Refuse(refused_by_policy(Some(reason)));
@@ -259,7 +206,6 @@ impl UnifiedGate {
                 Some(Err(error)) => {
                     return Resolved::Refuse(refused_by_policy(Some(error.to_string())));
                 }
-                // No rule reads the call, so its configured permission does.
                 None => match self.permission(name) {
                     PermissionMode::Always => cleared = true,
                     PermissionMode::Never => return Resolved::Refuse(refused_by_policy(None)),
@@ -285,10 +231,6 @@ impl UnifiedGate {
         }
     }
 
-    /// Reference `_resolve_start_with_hidden_environment`'s verdict on a
-    /// start that picks parts of its run no command rule reads: a shell that
-    /// refuses the command still refuses it, and otherwise the call is asked
-    /// about unscoped, so the answer releases this call alone.
     async fn resolve_hidden(
         &self,
         tools: &ToolRegistry,
@@ -310,14 +252,6 @@ impl UnifiedGate {
     }
 }
 
-/// Reference `_resolve_start_with_hidden_environment`: whether a
-/// `process.start` also picks its environment, or a working directory other
-/// than the one its shells run in, both of which reach the process unseen by
-/// any command rule.
-///
-/// The shells run in the session's working directory, the first root its
-/// store authorized; a store that authorized none has no directory a start
-/// could match.
 fn hides_environment(tools: &ToolRegistry, action: &ToolAction) -> bool {
     if action.tool_name != "process.start" {
         return false;
@@ -346,8 +280,6 @@ fn hides_environment(tools: &ToolRegistry, action: &ToolAction) -> bool {
 }
 
 impl SmartGate {
-    /// Reference `_classify_gate`: the session's rules first, then the
-    /// classifier for what they leave asking.
     async fn classify_gate(
         &self,
         tools: &ToolRegistry,
@@ -426,8 +358,6 @@ impl SmartGate {
                 message: smart::deny_message(&reason),
             };
         }
-        // Reference `_smart_escalate`: the person settles it, under the scope
-        // the rules would have asked with.
         match ask(
             tools,
             names,
@@ -462,9 +392,6 @@ impl SmartGate {
     }
 }
 
-/// Asks the person once about `requirements`, with the reason they are asked
-/// when there is one, and has every tool in `names` record an approval that
-/// outlasts the call.
 async fn ask(
     tools: &ToolRegistry,
     names: &[&str],
@@ -500,9 +427,6 @@ async fn ask(
             return Answer::Ended(GateVerdict::FailTurn { message });
         }
     };
-    // Reference `approval_grant_permissions`: the scope the person chose has
-    // to be one the approval offered, and a choice it did not offer fails the
-    // turn, as the store fails it for an approval of its own.
     match approval_path_scope(&requirements, selected) {
         Ok(scope) => {
             grant(
@@ -522,9 +446,6 @@ async fn ask(
     }
 }
 
-/// Reference `UnifiedPermissionResolver.grant`: every tool in `names` records
-/// the approval of `requirements` under `scope`, through the session's store,
-/// as an approval of its own would be recorded.
 async fn grant(
     tools: &ToolRegistry,
     names: &[&str],
@@ -533,8 +454,6 @@ async fn grant(
     scope: PathGrantScope,
     permanent: bool,
 ) {
-    // A builtin that scopes every call it can read has no honest grant of
-    // the tool itself: an approval carrying nothing releases that call alone.
     if requirements.is_empty() && fallback_argument(route).is_some() {
         return;
     }
@@ -542,8 +461,6 @@ async fn grant(
         return;
     };
     for name in names {
-        // Reference `_PROCESS_SESSION_GRANT_BUILTINS`: a process dies with
-        // the session, so nothing about it is kept.
         let lifetime = if permanent && route != "process.write" {
             GrantLifetime::PermanentWithin(allowlist_scopes(name))
         } else {
@@ -556,9 +473,6 @@ async fn grant(
     }
 }
 
-/// Reference `BaseTool.allowlist_scopes`: a shell reads command prefixes and
-/// path grants back from its allowlist, and every other tool, a provided one
-/// included, reads every scope.
 fn allowlist_scopes(name: &str) -> &'static [PermissionScope] {
     if SHELLS.contains(&name) {
         &[
@@ -570,10 +484,6 @@ fn allowlist_scopes(name: &str) -> &'static [PermissionScope] {
     }
 }
 
-/// Reference `_covered`: whether `name` already granted the fallback scope,
-/// through a stored approval or, for a command, through the allowlist a
-/// permanent one wrote. The tool's own rules never read that entry back:
-/// they match a parsed command, and this call parsed to nothing.
 async fn granted(tools: &ToolRegistry, name: &str, fallback: &PermissionRequirement) -> bool {
     let Some(guard) = tools.guard() else {
         return false;
@@ -611,7 +521,6 @@ fn refused_by_callback() -> GateVerdict {
     }
 }
 
-/// A smart-approve decision that lets the call run, with its note.
 fn smart_run(note: Option<String>) -> GateVerdict {
     GateVerdict::Run {
         approval: smart::noted(
@@ -621,9 +530,6 @@ fn smart_run(note: Option<String>) -> GateVerdict {
     }
 }
 
-/// Reference `resolve_agent_types` for one agent file: the instructions its
-/// child runs under (`agent_instructions`) and the ceiling its tools are held
-/// to (`rust_agent_tool_ceiling`), from the profile's overrides.
 pub(crate) fn declared_agent_type(
     name: &str,
     overrides: &serde_json::Map<String, Value>,
@@ -726,8 +632,6 @@ pub(crate) fn declared_agent_type(
     }
 }
 
-/// Reference `RUST_BUILTIN_TOOL_SOURCES`, every builtin with the session
-/// tools it stands for.
 const BUILTINS: [(&str, &[&str]); 10] = [
     ("file_system.read_file", &["read_file"]),
     ("file_system.write_file", &["write_file"]),
@@ -741,16 +645,10 @@ const BUILTINS: [(&str, &[&str]); 10] = [
     ("process.stop", SHELLS),
 ];
 
-/// Reference `_SHELL_TOOL_SOURCES`.
 const SHELLS: &[&str] = &["bash", "powershell", "git_bash"];
 
-/// Reference `_PROCESS_UNGATED_BUILTINS`: the reads and the stop of a process
-/// the `process.start` gate already let run, which widen nothing.
 const UNGATED: [&str; 3] = ["process.output", "process.list", "process.stop"];
 
-/// The session tools whose rules decide a call to `builtin`, or `None` for a
-/// call that is not theirs to decide: an ungated process call, or a tool the
-/// session provides.
 fn gated_sources(builtin: &str) -> Option<&'static [&'static str]> {
     if UNGATED.contains(&builtin) {
         return None;
@@ -761,8 +659,6 @@ fn gated_sources(builtin: &str) -> Option<&'static [&'static str]> {
         .map(|(_, sources)| *sources)
 }
 
-/// Reference `vibe_tool_names`: the tools of `sources` the session
-/// publishes, sorted.
 fn vibe_tool_names<'a>(sources: &[&'a str], available: &[String]) -> Vec<&'a str> {
     let mut names: Vec<&str> = sources
         .iter()
@@ -773,9 +669,6 @@ fn vibe_tool_names<'a>(sources: &[&'a str], available: &[String]) -> Vec<&'a str
     names
 }
 
-/// Reference `_FALLBACK_SCOPES`: the argument a call to `builtin` is scoped
-/// to when no session tool could read it, the command as written for a shell
-/// call or a start and the process for a write.
 fn fallback_argument(builtin: &str) -> Option<&'static str> {
     match builtin {
         "file_system.bash" | "process.start" => Some("command"),
@@ -784,9 +677,6 @@ fn fallback_argument(builtin: &str) -> Option<&'static str> {
     }
 }
 
-/// The exact scope a call no session tool could read is asked about under,
-/// or `None` when its arguments carry nothing to scope it to: no command at
-/// all, or a process id the harness never minted.
 fn fallback_scope(builtin: &str, arguments: &Value) -> Option<PermissionRequirement> {
     let key = fallback_argument(builtin)?;
     let scope = arguments.get(key)?.as_str()?;
@@ -796,9 +686,6 @@ fn fallback_scope(builtin: &str, arguments: &Value) -> Option<PermissionRequirem
     Some(PermissionRequirement::exact_command(scope))
 }
 
-/// Reference `_PROCESS_ID`: an id as the harness mints one,
-/// `process-<hex>-<hex>` (`vibe_harness::processes::process_id`), which
-/// matches itself and nothing else.
 fn is_process_id(text: &str) -> bool {
     let hex = |part: &str| {
         !part.is_empty()
@@ -811,7 +698,6 @@ fn is_process_id(text: &str) -> bool {
         .is_some_and(|(session, call)| hex(session) && hex(call))
 }
 
-/// The gate a session opened with these settings runs.
 pub(crate) fn session_gate(
     bypass: bool,
     edits: bool,

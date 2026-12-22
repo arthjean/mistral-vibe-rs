@@ -1,6 +1,3 @@
-//! The tool schemas the interactive surface publishes, and the failure
-//! vocabulary a driver classifies into.
-
 use super::*;
 use vibe_core::llm::error::{
     BackendError, BackendErrorSource, CallFailure, PayloadSummary, WrappedCause,
@@ -37,8 +34,6 @@ fn backend_error(status: u16, body: &str) -> BackendError {
     }
 }
 
-/// A classified failure publishes the provider and the model it came from,
-/// as `public_error` reads them off the failure and its cause.
 #[test]
 fn a_classified_failure_publishes_its_provider_and_model() {
     let error = classified(CallFailure::IncompleteStream {
@@ -50,8 +45,6 @@ fn a_classified_failure_publishes_its_provider_and_model() {
     assert_eq!(public.details, json!({"provider": "mistral", "model": "m"}));
 }
 
-/// A turn error is classified from the failure's type, so rewording a
-/// message never moves the code a client branches on.
 #[test]
 fn driver_failures_classify_into_the_reference_error_vocabulary() {
     for (error, expected) in [
@@ -122,12 +115,6 @@ fn driver_failures_classify_into_the_reference_error_vocabulary() {
     }
 }
 
-/// The two argument conventions the reference publishes side by side.
-///
-/// `ask_user_question` takes its model from `UserQuestionRequest`, the one
-/// reference argument model configuring `alias_generator=to_camel`, so its
-/// properties are camelCase. Every other reference tool stays snake_case,
-/// and both conventions must coexist in one published surface.
 #[test]
 fn the_interactive_schema_is_camel_case_while_the_file_tools_stay_snake_case() {
     let questions = interactive_question_spec().input_schema;
@@ -137,7 +124,6 @@ fn the_interactive_schema_is_camel_case_while_the_file_tools_stay_snake_case() {
     }
     assert!(questions["properties"].get("footerNote").is_some());
 
-    // `footerNote` is nullable through `anyOf`, never an array-form type.
     let footer = &questions["properties"]["footerNote"];
     assert_eq!(
         footer["anyOf"],
@@ -146,13 +132,11 @@ fn the_interactive_schema_is_camel_case_while_the_file_tools_stay_snake_case() {
     assert_eq!(footer["default"], Value::Null);
     assert!(footer.get("type").is_none());
 
-    // No `minLength` survives: the reference publishes none.
     assert!(
         !questions.to_string().contains("minLength"),
         "the reference publishes no minLength on this schema"
     );
 
-    // The reference defaults reach the model as published values.
     assert_eq!(question["header"]["default"], "");
     assert_eq!(question["multiSelect"]["default"], false);
     assert_eq!(question["hideOther"]["default"], false);
@@ -161,7 +145,6 @@ fn the_interactive_schema_is_camel_case_while_the_file_tools_stay_snake_case() {
         ""
     );
 
-    // The same session publishes snake_case argument keys elsewhere.
     let directory = tempfile::tempdir().expect("workspace");
     let workspace =
         Arc::new(vibe_core::workspace::Workspace::open(directory.path()).expect("workspace"));
@@ -189,8 +172,6 @@ fn the_interactive_schema_is_camel_case_while_the_file_tools_stay_snake_case() {
     }
 }
 
-/// `exit_plan_mode` takes no arguments, and the reference publishes that
-/// as two keys: no `required`, no `additionalProperties`.
 #[test]
 fn the_plan_review_schema_is_the_bare_reference_object() {
     assert_eq!(
@@ -199,8 +180,6 @@ fn the_plan_review_schema_is_the_bare_reference_object() {
     );
 }
 
-/// `minItems: 2` on the options array is what makes an under-specified
-/// question fail, and the failure names the question that caused it.
 #[tokio::test]
 async fn a_question_with_a_single_option_fails_naming_its_index() {
     let (sender, _receiver) = tokio::sync::mpsc::channel::<InteractiveCallbackRequest>(1);

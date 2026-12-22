@@ -1,32 +1,15 @@
-//! `session/rewind` and `session/rewind/read` on a unified root.
-//!
-//! Reference `_rewind`, `rewind_fork` and the `session/rewind/read` arm of
-//! `_dispatch_session_extension` (`vibe/app_server/_unified_harness_backend_adapter.py`):
-//! a rewind is anchored on a user message of the public history, the harness
-//! truncates its conversation before it (in place) or forks the conversation
-//! that precedes it into a new root, and the host's file snapshots answer
-//! what a restore puts back.
-
 use super::*;
 use crate::server::connection::rewind::RewindParams;
 
-/// Reference `_rewind` pages: the history and turns an in-place rewind
-/// answers with.
 const INPLACE_LIMIT: usize = 500;
-/// Reference `rewind_fork`'s `history_limit`.
 const FORK_LIMIT: usize = 200;
 
-/// The user message that anchors a rewind.
 struct Anchor {
-    /// Reference `PublicMessageEntry.text`.
     text: String,
-    /// The user entries before it, oldest first.
     earlier: Vec<String>,
 }
 
 impl ServerConnection {
-    /// Reference `session/rewind/read`: which files a rewind to the entry
-    /// would restore.
     pub(in crate::server) fn unified_rewind_read(
         &self,
         request: &ServerRequest,
@@ -45,7 +28,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Reference `_rewind` and `rewind_fork`.
     pub(in crate::server) fn unified_rewind(
         &mut self,
         request: &ServerRequest,
@@ -111,8 +93,6 @@ impl ServerConnection {
         })
     }
 
-    /// Reference `rewind_fork`: the conversation before the anchor becomes a
-    /// new root whose parent is the source, which keeps every turn.
     fn rewind_into_fork(
         &mut self,
         request: &ServerRequest,
@@ -215,7 +195,6 @@ impl ServerConnection {
     }
 }
 
-/// Reference `_require_session`: a rewind names the session it runs on.
 fn require_root(unified: &UnifiedSession, params: &RewindParams) -> Result<(), ProtocolFault> {
     if unified.id == params.session_id {
         return Ok(());
@@ -223,7 +202,6 @@ fn require_root(unified: &UnifiedSession, params: &RewindParams) -> Result<(), P
     Err(unknown_session(&params.session_id))
 }
 
-/// Reference `_require_settled`.
 fn require_settled(unified: &UnifiedSession) -> Result<(), ProtocolFault> {
     match &unified.host().running {
         None => Ok(()),
@@ -239,7 +217,6 @@ fn require_settled(unified: &UnifiedSession) -> Result<(), ProtocolFault> {
     }
 }
 
-/// Reference `_rewound_entry`: the public user message `entry_id` names.
 fn anchor(unified: &UnifiedSession, entry_id: &str) -> Result<Anchor, ProtocolFault> {
     let state = unified.peek_state(None);
     let history = state["history"]
@@ -272,7 +249,6 @@ fn anchor(unified: &UnifiedSession, entry_id: &str) -> Result<Anchor, ProtocolFa
     })
 }
 
-/// Reference `_user_entry_ids`.
 fn user_entry_ids(history: &Value) -> Vec<String> {
     history
         .as_array()

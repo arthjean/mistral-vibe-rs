@@ -1,15 +1,5 @@
-//! The session methods a connection answers: opening one, reading it, writing
-//! its settings, compacting it and closing it.
-//!
-//! Opening is the largest of them, and it runs in three phases, each of which
-//! can refuse: what the client asked for and the transcript it attaches to, the
-//! policy and tools the session runs under, and the registration that makes it
-//! addressable.
-
 use super::*;
 
-/// What a closing session leaves for its connection to let go of once the
-/// registry lock is released.
 pub(super) struct Retired {
     pub(super) session_id: String,
     working_directory: PathBuf,
@@ -18,13 +8,6 @@ pub(super) struct Retired {
 }
 
 impl Retired {
-    /// Retires `session` under the registry lock. A worktree this session
-    /// created and never ran a turn in is taken back, so a start the client
-    /// abandoned leaves nothing behind; any other worktree only loses this
-    /// session as a holder
-    /// (`vibe/app_server/_legacy_session_backend.py:923-941`). The runtime's
-    /// scratchpad goes with it, which reference `AgentLoop.aclose` removes on
-    /// every shutdown.
     pub(super) fn of(session: &mut SessionRuntime) -> Self {
         let unstarted_worktree =
             session.created_worktree.is_some() && session.latest_turn.is_none();
@@ -41,13 +24,6 @@ impl Retired {
 }
 
 impl ServerConnection {
-    /// Reports what the session's tool surface could not honor: a filter entry
-    /// that does not compile, and a registered tool whose runtime prerequisite
-    /// does not hold.
-    ///
-    /// Both are published on `diagnostics/list` rather than failing the session:
-    /// the reference drops an uncompilable pattern and withholds an unavailable
-    /// tool, and neither is a reason to refuse to start.
     pub(super) fn record_tool_surface_diagnostics(
         &self,
         intent: &SessionIntent,
@@ -78,11 +54,6 @@ impl ServerConnection {
         }
     }
 
-    /// Reports the skill files discovery could not load.
-    ///
-    /// Reference `project_diagnostics` reads `skill_manager.config_issues` into
-    /// the `diagnostics/list` response, so a typo in frontmatter is a message
-    /// naming the file rather than a skill that silently disappeared.
     pub(super) fn record_skill_diagnostics(&self) {
         let issues = self.server.workspace.skill_issues();
         if issues.is_empty() {
@@ -99,11 +70,6 @@ impl ServerConnection {
         answered(id, self.start_session(request))
     }
 
-    /// Opens a session and answers with the state a client reads it through.
-    ///
-    /// The work runs in three phases, each of which can refuse: what the client
-    /// asked for and the transcript it attaches to, the policy and tools the
-    /// session runs under, and the registration that makes it addressable.
     fn start_session(&mut self, request: ServerRequest) -> Result<DispatchBatch, ProtocolFault> {
         let mut params = from_params::<SessionStartParams>(&request.params)?;
         let (session_id, state, mcp_configs) = self.start_in_worktree(&mut params)?;
@@ -118,9 +84,6 @@ impl ServerConnection {
         Ok(batch)
     }
 
-    /// Opens the session a start asks for in the directory its `worktree`
-    /// resolves to, taking back what the resolution did when the start
-    /// fails. Answers what [`Self::open_resolved_session`] does.
     pub(in crate::server) fn start_in_worktree(
         &mut self,
         params: &mut SessionStartParams,
@@ -130,22 +93,10 @@ impl ServerConnection {
             .inspect_err(|_| self.undo_worktree(&resolution))
     }
 
-    /// The worktree lifecycle over the managed root this server's vibe home
-    /// holds.
     pub(crate) fn session_worktrees(&self) -> SessionWorktrees {
         SessionWorktrees::new(self.server.workspace.managed_worktrees())
     }
 
-    /// Resolves a start's `worktree` into the directory the session runs in,
-    /// and answers what a failed start has to undo.
-    ///
-    /// The request is cleared once it resolves, so nothing downstream reads a
-    /// directory decision that was already made. Resolution is synchronous: an
-    /// await point here would let a pipelined follow-up overtake the session
-    /// attachment, and a cancellation landing mid-creation would strand the
-    /// worktree git still makes. An `auto` request asks the naming model first,
-    /// bounded to two seconds, which is the one wait the reference also takes
-    /// before it resolves (`vibe/core/session/worktrees.py:119-151`).
     pub(crate) fn resolve_worktree(
         &self,
         params: &mut SessionStartParams,
@@ -153,16 +104,10 @@ impl ServerConnection {
         let Some(input) = params.worktree.take() else {
             return Ok(WorktreeResolution::default());
         };
-        // `session/start` also carries the two reopening intents this port
-        // spells as flags, and both hand the session the directory their
-        // recorded session was written against, which a worktree request would
-        // move out from under it (`vibe/app_server/_worktree_session.py:176-189`).
         if params.resume.is_some() || params.continue_session {
             return Err(ProtocolFault::invalid_params(worktrees::REOPEN_REFUSAL));
         }
         let provider = self.server.utility_provider.clone();
-        // What the client declared about itself, as the session's own
-        // requests report it (`vibe/app_server/_runtime.py:1257`).
         let launch = self.launch.clone();
         let resolution = worktrees::resolve(
             Some(&input),
@@ -188,12 +133,6 @@ impl ServerConnection {
         Ok(resolution)
     }
 
-    /// Takes back what a failed start did, and only that: the attachment hold,
-    /// and a worktree this start created with the branch it created.
-    ///
-    /// A removal that fails is published on `diagnostics/list` rather than
-    /// replacing the error the client is owed, which is the one that failed the
-    /// start (`vibe/core/session/worktrees.py:153-181`).
     fn undo_worktree(&self, resolution: &WorktreeResolution) {
         let Some(note) = self.session_worktrees().cleanup(
             resolution.prepared.as_ref(),
@@ -204,9 +143,6 @@ impl ServerConnection {
         lock(&self.server.resources).record_diagnostic(worktrees::WORKTREE_LABEL, &note);
     }
 
-    /// Registers the session a start resolved, and answers its identifier, its
-    /// state and the MCP servers it still has to connect. The first session a
-    /// connection opens becomes its root.
     fn open_resolved_session(
         &mut self,
         params: &SessionStartParams,
@@ -216,9 +152,6 @@ impl ServerConnection {
         let opening = self.open_session(params)?;
         let lease = self.server.acquire_lease(&opening.session_id)?;
         let lifecycle = self.session_worktrees();
-        // A reopened session runs where its transcript was written, so a
-        // retained worktree it stood in is put back before anything reads the
-        // directory (`vibe/app_server/_legacy_session_runtime.py:636-646`).
         if opening.persisted.is_some() {
             lifecycle
                 .restore(Path::new(&opening.working_directory))
@@ -272,8 +205,6 @@ impl ServerConnection {
             &intent.add_directories,
             &mcp_configs,
         );
-        // Opened before anything can refuse the start, and dropped, which
-        // removes it, by every refusal until the session is registered.
         let scratchpad = self.server.open_scratchpad(&session_id);
         let review = self.server.register_workspace_tools(
             &session_id,
@@ -290,7 +221,6 @@ impl ServerConnection {
             .map_err(ProtocolFault::internal)?;
         self.record_tool_surface_diagnostics(&intent, &tools);
         self.record_skill_diagnostics();
-        // A unified session keeps its own store, written once it takes a turn.
         if persisted.is_none()
             && self.server.workspace.persists_runtime_sessions()
             && !self.server.harness_selection().use_unified
@@ -359,14 +289,11 @@ impl ServerConnection {
             &session.intent.add_directories,
         );
         session.created_worktree = resolution.created().cloned();
-        // Reference `auto_title_enabled`: the legacy loop titles sessions for
-        // the terminal and desktop clients only.
         session.auto_title = matches!(
             self.entrypoint,
             ClientEntrypoint::Cli | ClientEntrypoint::Desktop
         ) && self.server.workspace.session_logging().generate_titles;
         sessions.insert(session);
-        // A registered session holds its lease until it closes.
         lease.keep();
         self.server.open_session_resources(
             &mut sessions,
@@ -387,12 +314,8 @@ impl ServerConnection {
             .unwrap_or(Value::Null);
         drop(sessions);
         self.server.start_registry_sync(&session_id);
-        // Reference `init_duration_ms`, which `session/ready/wait` answers: how
-        // long the session took to become usable.
         let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         lock(&self.server.resources).record_init_duration(&session_id, elapsed);
-        // The session stands in its directory from here on, so the attachment
-        // hold becomes its own and a sweep reads the worktree as occupied.
         let pending_hold = resolution.pending_hold.take();
         if let Err(error) = lifecycle.hold(&held_directory, &session_id, pending_hold.as_ref()) {
             observability::log(
@@ -406,13 +329,6 @@ impl ServerConnection {
         Ok((session_id, state, mcp_configs))
     }
 
-    /// What a `session/start` resolves before anything is registered: the
-    /// identity the session takes, the transcript it attaches to, and the
-    /// intent it runs under.
-    ///
-    /// Every value here is decided from the parameters and the attachment
-    /// alone, which is what keeps the registration above free of the precedence
-    /// rules between the two.
     fn open_session(&self, params: &SessionStartParams) -> Result<SessionOpening, ProtocolFault> {
         if !(1..=500).contains(&params.history_limit) {
             return Err(ProtocolFault::invalid_params(
@@ -427,8 +343,6 @@ impl ServerConnection {
                 })?,
             None => params.max_price_micros,
         };
-        // Reference `_build_unified_runtime`: a negative turn budget becomes the
-        // core's `max_iterations`, whose model requires a positive value.
         if self.server.harness_selection().use_unified
             && params.max_turns.is_some_and(|turns| turns < 0)
         {
@@ -448,8 +362,6 @@ impl ServerConnection {
             .as_ref()
             .map(|attachment| attachment.id.clone())
             .or_else(|| params.session_id.clone())
-            // Reference `uuid4()`: a new session is named by a random UUID,
-            // whose first eight characters also name its directory.
             .unwrap_or_else(vibe_core::session_id::uuid_v4);
         let working_directory = attachment
             .as_ref()
@@ -473,9 +385,6 @@ impl ServerConnection {
             Some(agent) => agent,
             None => self.server.workspace.default_agent_name()?,
         };
-        // A client that named an agent overrides what the transcript recorded.
-        // Otherwise the profile the session was saved under wins over a fresh
-        // lookup, so a resumed session keeps the profile it ran with.
         let saved_profile = params
             .agent
             .is_none()
@@ -513,9 +422,6 @@ impl ServerConnection {
             .server
             .workspace
             .tool_filters_for_session(Path::new(&working_directory), trusted)?;
-        // Reference `_session_config_overrides`: an `enabled_tools` the client
-        // sent replaces the configured allowlist, while `disabled_tools`
-        // concatenates onto it.
         let mut disabled_tools = config_disabled_tools;
         disabled_tools.extend(params.disabled_tools.clone());
         disabled_tools.sort();
@@ -573,12 +479,6 @@ impl ServerConnection {
                     params.history_limit,
                     &working_directory,
                 );
-                // The checkpoint joins the history before the limit applies,
-                // as reference `_checkpoint_state` builds the whole history
-                // and `public_state` then keeps its tail.
-                // Every replayed entry is stamped at the read plus its
-                // position, so the checkpoint is stamped no earlier than the
-                // last of them: a history ordered by time keeps it at the end.
                 let mut checkpoint = resume_checkpoint(&snapshot.session_id);
                 if let Some(last) = snapshot
                     .history
@@ -607,8 +507,6 @@ impl ServerConnection {
         })
     }
 
-    /// The saved session a `resume` selector or a `continue` names, if either
-    /// does.
     fn attach_saved_session(
         &self,
         params: &SessionStartParams,
@@ -639,11 +537,6 @@ impl ServerConnection {
         answered(id, self.close_session(request))
     }
 
-    /// Lets go of what a retired session held once the registry lock is
-    /// released: its lease, its scratchpad, and the worktree it stood in,
-    /// removed when this session created it and never used it. Best effort:
-    /// the close has already happened, and a worktree kept here is one
-    /// retention reclaims later.
     pub(super) fn release_retired(&self, retired: Retired) {
         let Retired {
             session_id,
@@ -692,8 +585,6 @@ impl ServerConnection {
         self.server
             .workspace
             .close_saved_session(&canonical_session_id, now_millis())?;
-        // Reference `SessionHandler.close`: the session's Teleport runs stop
-        // and its project picker is dropped.
         self.server.spawn_vibe_code_reset(&canonical_session_id);
         let active_turn = session.active_turn.clone();
         session.status = SessionStatus::Closed;
@@ -744,8 +635,6 @@ impl ServerConnection {
         self.write_session_settings(request.id, params.into())
     }
 
-    /// The local extension that writes what the reference settings method does
-    /// not declare.
     pub(super) fn session_overrides_write(&mut self, request: ServerRequest) -> DispatchBatch {
         let params = match from_params::<SessionOverridesWriteParams>(&request.params) {
             Ok(params) => params,
@@ -779,8 +668,6 @@ impl ServerConnection {
             let session = sessions
                 .get(&params.session_id)
                 .ok_or_else(|| session_missing("Session was not found"))?;
-            // Approval is the only setting a running turn is already acting on,
-            // so it is the only one this refuses to change under one.
             if params.auto_approve.is_some() && session.active_turn.is_some() {
                 return Err(ProtocolFault::new(
                     ProtocolErrorCode::Conflict,
@@ -790,9 +677,6 @@ impl ServerConnection {
             session.id.clone()
         };
         let approval_changed = params.auto_approve.is_some();
-        // Reference `UnifiedSessionSettings` lives with the session's runtime
-        // and is never written to a transcript, which a Unified Harness
-        // session does not keep.
         let persisted = if self.server.unified_session(&canonical_session_id).is_some() {
             None
         } else {
@@ -810,8 +694,6 @@ impl ServerConnection {
         }
         session.updated_at = now_millis();
         drop(sessions);
-        // The tool surface is gated on approval, so a change to it has to reach
-        // the registry the running session executes through.
         if approval_changed {
             self.server
                 .refresh_session_workspace_tools(&canonical_session_id)?;
@@ -870,9 +752,6 @@ impl ServerConnection {
     }
 }
 
-/// Reference `rebind_history_with_checkpoint` with the `resume` kind
-/// (`vibe/app_server/_root_session.py`): a reopened session's history ends on
-/// a checkpoint that marks where the earlier conversation stops.
 fn resume_checkpoint(session_id: &str) -> vibe_core::events::PublicHistoryEntry {
     checkpoint_entry(
         session_id,

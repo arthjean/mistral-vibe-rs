@@ -1,13 +1,3 @@
-//! The checkout a Teleport run ships: which GitHub repository it points at,
-//! the commit and branch it sits on, what it has not pushed, and its
-//! uncommitted changes.
-//!
-//! Reference `GitRepository` (`vibe/core/teleport/git.py`) with remote
-//! discovery from `vibe/core/git/remote.py`. Every command runs through the
-//! trusted git executable, in the checkout, under the inherited environment, as
-//! GitPython runs them; the fetch is the exception and goes through the hardened
-//! policy in [`vibe_core::worktree::fetch`].
-
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::LazyLock;
@@ -17,15 +7,10 @@ use regex::Regex;
 use tokio::process::Command;
 use vibe_core::platform::BackgroundCommand as _;
 
-/// How long one git command may run. The reference runs its slow commands on
-/// an executor bounded the same way (`vibe/core/teleport/git.py:67`).
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The two hosts the reference's URL parser recognizes as GitHub.
 const GITHUB_DOMAINS: [&str; 2] = ["github.com", "gist.github.com"];
 
-/// Reference `ServiceTeleportError` and its one subclass, which telemetry
-/// reports by class name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FailureClass {
     Service,
@@ -41,7 +26,6 @@ impl FailureClass {
     }
 }
 
-/// Why the checkout cannot be read or acted on, as a sentence a client shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitFailure {
     pub(crate) message: String,
@@ -64,7 +48,6 @@ impl GitFailure {
     }
 }
 
-/// Reference `GitRepoInfo`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitRepoInfo {
     pub(crate) remote_name: String,
@@ -77,18 +60,13 @@ pub(crate) struct GitRepoInfo {
     pub(crate) repo_root: Option<PathBuf>,
 }
 
-/// One checkout, opened from a directory inside it.
 pub(crate) struct GitRepository {
     executable: PathBuf,
-    /// Where commands run: the working tree, or the git directory of a bare
-    /// repository.
     directory: PathBuf,
     working_tree: Option<PathBuf>,
 }
 
 impl GitRepository {
-    /// Reference `_repo_or_raise`: the repository `workdir` sits in, searched
-    /// upward, with the trusted executable resolved first.
     pub(crate) async fn open(workdir: &Path) -> Result<Self, GitFailure> {
         let executable = vibe_core::worktree::trusted_git_executable(workdir).ok_or_else(|| {
             GitFailure::service(
@@ -142,15 +120,10 @@ impl GitRepository {
         })
     }
 
-    /// Reference `get_info`: the GitHub remote, the commit, the branch, the
-    /// remote's default branch and the working-tree diff, failing in that
-    /// order.
     pub(crate) async fn info(&self) -> Result<GitRepoInfo, GitFailure> {
         self.build_info(true).await
     }
 
-    /// Reference `get_metadata`: what [`Self::info`] reads but the
-    /// working-tree diff, which a project link never needs.
     pub(crate) async fn metadata(&self) -> Result<GitRepoInfo, GitFailure> {
         self.build_info(false).await
     }
@@ -193,8 +166,6 @@ impl GitRepository {
         })
     }
 
-    /// Reference `fetch`: every branch of `remote`, under the hardened policy,
-    /// with any refusal or failure swallowed.
     pub(crate) async fn fetch(&self, remote: &str) {
         let Some(working_tree) = self.working_tree.clone() else {
             return;
@@ -206,7 +177,6 @@ impl GitRepository {
         .await;
     }
 
-    /// Reference `is_commit_pushed`: some branch of `remote` contains it.
     pub(crate) async fn is_commit_pushed(&self, commit: &str, remote: &str) -> bool {
         let Some(listing) = self.stdout(&["branch", "-r", "--contains", commit]).await else {
             return false;
@@ -215,7 +185,6 @@ impl GitRepository {
         listing.lines().any(|line| line.trim().starts_with(&prefix))
     }
 
-    /// Reference `is_branch_pushed`: a detached head has nothing to push.
     pub(crate) async fn is_branch_pushed(&self, remote: &str) -> bool {
         match self.branch().await {
             None => true,
@@ -223,9 +192,6 @@ impl GitRepository {
         }
     }
 
-    /// Reference `get_unpushed_commit_count`: against the branch's own
-    /// remote-tracking ref, or against the remote's default branch when the
-    /// branch was never pushed.
     pub(crate) async fn unpushed_commit_count(&self, remote: &str) -> Result<u64, GitFailure> {
         let branch = self.branch().await.ok_or_else(|| {
             GitFailure::service("Unpushed commits cannot be counted without a current branch.")
@@ -249,8 +215,6 @@ impl GitRepository {
         )))
     }
 
-    /// Reference `push_current_branch`: the current branch to `remote`, setting
-    /// its upstream, under the inherited environment.
     pub(crate) async fn push_current_branch(&self, remote: &str) -> bool {
         let Some(branch) = self.branch().await else {
             return false;
@@ -275,35 +239,28 @@ impl GitRepository {
                 .any(|line| line.starts_with('!'))
     }
 
-    /// The checkout's top-level directory, or `None` for a bare repository.
     pub(crate) fn working_tree(&self) -> Option<&Path> {
         self.working_tree.as_deref()
     }
 
-    /// Whether HEAD resolves to a commit (reference `GitRepo.has_commits`).
     pub(crate) async fn has_commits(&self) -> bool {
         self.stdout(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
             .await
             .is_some_and(|commit| !commit.is_empty())
     }
 
-    /// The first GitHub remote as an https clone URL (reference
-    /// `find_github_remote` and `to_https_url`).
     pub(crate) async fn github_remote_url(&self) -> Option<String> {
         self.github_remote()
             .await
             .map(|remote| format!("https://github.com/{}/{}.git", remote.owner, remote.repo))
     }
 
-    /// The branch HEAD is on, or `None` when it is detached.
     pub(crate) async fn branch(&self) -> Option<String> {
         self.stdout(&["symbolic-ref", "--quiet", "--short", "HEAD"])
             .await
             .filter(|branch| !branch.is_empty())
     }
 
-    /// Reference `_get_remote_default_branch`: `<remote>/HEAD`'s target, as
-    /// `<remote>/<branch>`, when that ref exists.
     async fn remote_default_branch(&self, remote: &str) -> Option<String> {
         let target = self
             .stdout(&[
@@ -329,9 +286,6 @@ impl GitRepository {
             .ok()
     }
 
-    /// Reference `find_github_remote`: remotes in the order the repository's
-    /// configuration declares them, each tried by its configured URL and then
-    /// by every URL git reports for it.
     async fn github_remote(&self) -> Option<GitHubRemote> {
         let listing = self
             .stdout(&["config", "--local", "--includes", "--name-only", "--list"])
@@ -380,10 +334,6 @@ impl GitRepository {
         None
     }
 
-    /// Reference `_get_diff`: the working tree against HEAD, untracked files
-    /// included, staged on a copy of the index so the real one is untouched,
-    /// with the repository's filters and monitors disabled. Any failure is an
-    /// empty diff.
     async fn diff(&self) -> Vec<u8> {
         let Ok(scratch) = tempfile_directory() else {
             return Vec::new();
@@ -431,7 +381,6 @@ impl GitRepository {
         if !output.status.success() {
             return None;
         }
-        // GitPython hands back its output without the final newline.
         let mut diff = output.stdout;
         if diff.last() == Some(&b'\n') {
             diff.pop();
@@ -439,7 +388,6 @@ impl GitRepository {
         Some(diff)
     }
 
-    /// Git's standard output for a command that succeeded, trimmed.
     async fn stdout(&self, arguments: &[&str]) -> Option<String> {
         let output = self.run(arguments).await.ok()?;
         output
@@ -479,7 +427,6 @@ impl GitRepository {
     }
 }
 
-/// Reference `GitHubRemoteInfo`.
 struct GitHubRemote {
     name: String,
     owner: String,
@@ -495,9 +442,6 @@ fn tempfile_directory() -> std::io::Result<PathBuf> {
     Ok(directory)
 }
 
-/// The three spellings the reference's URL parser (giturlparse's GitHub
-/// platform) accepts, tried in its order. Matching ignores case, but the
-/// domain has to be one of [`GITHUB_DOMAINS`] exactly.
 #[expect(
     clippy::expect_used,
     reason = "the patterns are compile-time constants that compile"
@@ -511,8 +455,6 @@ static GITHUB_PATTERNS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     .map(|pattern| Regex::new(pattern).expect("the GitHub URL pattern compiles"))
 });
 
-/// Reference `parse_github_url`: the owner and the repository named by a
-/// GitHub remote URL, with their case kept as written.
 pub(crate) fn parse_github_url(url: &str) -> Option<(String, String)> {
     GITHUB_PATTERNS.iter().find_map(|pattern| {
         let captures = pattern.captures(url)?;
@@ -526,8 +468,6 @@ pub(crate) fn parse_github_url(url: &str) -> Option<(String, String)> {
     })
 }
 
-/// Reference `normalize_repo_url` (`vibe/utils/repository.py`): one spelling
-/// for comparing two repository URLs, never shown.
 pub(crate) fn normalize_repo_url(url: &str) -> String {
     let trimmed = url.trim().trim_end_matches('/');
     let mut value = if let Some(path) = trimmed.strip_prefix("git@github.com:") {
@@ -549,8 +489,6 @@ pub(crate) fn normalize_repo_url(url: &str) -> String {
     }
 }
 
-/// The network location and path `urllib.parse.urlparse` splits out of `url`:
-/// both empty unless a scheme is followed by `//`.
 fn url_netloc_and_path(url: &str) -> Option<(String, String)> {
     let (scheme, rest) = url.split_once(':')?;
     let valid_scheme = scheme

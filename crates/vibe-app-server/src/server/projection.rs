@@ -1,15 +1,8 @@
-//! Projections of server-held session state into the public wire shapes.
-
 use super::*;
 use crate::workspace::{history_entry_id, reference_message_index};
 use vibe_core::compaction::context::is_compaction_context_message;
 use vibe_core::events::detail::persisted_effect_state;
 
-/// The session's status as the wire union publishes it.
-///
-/// This is what a `session/updated` patch replaces `/status` with, so it lives
-/// beside the full state rather than inside it: a client reconstructs the same
-/// value from either notification.
 pub(super) fn public_session_status(session: &SessionRuntime) -> Value {
     match session.status {
         SessionStatus::Idle | SessionStatus::Cancelled => json!({"type": "idle"}),
@@ -21,8 +14,6 @@ pub(super) fn public_session_status(session: &SessionRuntime) -> Value {
             "type": "blocked",
             "activeTurnId": session.active_turn,
             "callbackId": session.pending_callback.as_ref().map(|callback| &callback.id),
-            // The reference names the callback kind here, which is what lets a
-            // client explain the block without reading the callback entry.
             "reason": session
                 .pending_callback
                 .as_ref()
@@ -44,9 +35,6 @@ pub(super) fn public_session_status(session: &SessionRuntime) -> Value {
     }
 }
 
-/// Reference `message_preview` (`vibe/app_server/_state.py`) over a
-/// transcript: its first user message that was not injected, cut at 160
-/// characters.
 pub(crate) fn message_preview(messages: &[vibe_core::events::ModelMessage]) -> Option<String> {
     messages.iter().find_map(|message| match message {
         vibe_core::events::ModelMessage::User {
@@ -58,11 +46,6 @@ pub(crate) fn message_preview(messages: &[vibe_core::events::ModelMessage]) -> O
     })
 }
 
-/// The content of `entry` when it is a user message that can preview its
-/// session, and whether it was replayed. Context the harness injected during
-/// a turn never names a session; a replayed message, which carries no turn,
-/// does, and so does a message injected between turns, which the reference's
-/// loop holds as an ordinary user message.
 fn previewing_message(entry: &PublicHistoryEntry) -> Option<(&[PublicContentBlock], bool)> {
     match entry {
         PublicHistoryEntry::Message {
@@ -81,8 +64,6 @@ fn previewing_message(entry: &PublicHistoryEntry) -> Option<(&[PublicContentBloc
     }
 }
 
-/// Reference `message_preview` read off one history entry: the text of a
-/// user message that can preview its session, cut at 160 characters.
 #[must_use]
 pub fn entry_preview(entry: &PublicHistoryEntry) -> Option<String> {
     let (content, _) = previewing_message(entry)?;
@@ -91,12 +72,7 @@ pub fn entry_preview(entry: &PublicHistoryEntry) -> Option<String> {
         .map(|text| text.chars().take(160).collect())
 }
 
-/// The session's preview: reference `message_preview`, over the projected
-/// history first and the stored transcript second.
 pub(super) fn session_preview(session: &SessionRuntime, history: &[PublicHistoryEntry]) -> String {
-    // A cleared conversation starts over, so nothing said before the clear
-    // previews it: the reference reads the preview from the loop's messages,
-    // which the clear emptied.
     let since_clear = history
         .iter()
         .rposition(
@@ -110,9 +86,6 @@ pub(super) fn session_preview(session: &SessionRuntime, history: &[PublicHistory
         .iter()
         .find_map(|entry| {
             let (content, replayed) = previewing_message(entry)?;
-            // A replayed entry shows the words typed, while the reference
-            // previews the message the model read, attached resources
-            // included.
             replayed
                 .then(persisted)
                 .flatten()
@@ -135,8 +108,6 @@ pub(super) fn public_session_state(session: &SessionRuntime) -> Value {
         .persisted
         .as_ref()
         .and_then(|persisted| persisted.metadata.parent_session_id.as_deref());
-    // Reference `build_public_state`: the latest `history_limit` entries, and
-    // the identifier of the oldest one kept when older ones were left out.
     let retained_from = history.len().saturating_sub(PUBLIC_HISTORY_LIMIT);
     let history_before_cursor = (retained_from > 0)
         .then(|| {
@@ -149,8 +120,6 @@ pub(super) fn public_session_state(session: &SessionRuntime) -> Value {
         .turns
         .get(session.turns.len().saturating_sub(PUBLIC_HISTORY_LIMIT)..)
         .unwrap_or_default();
-    // Reference `harness_files.workspace_roots`: the working directory first,
-    // then every other directory the session was given, each once.
     let mut workspace_roots = vec![&session.working_directory];
     for root in &session.intent.add_directories {
         if !workspace_roots.contains(&root) {
@@ -162,8 +131,6 @@ pub(super) fn public_session_state(session: &SessionRuntime) -> Value {
         "eventId": session.event_watermark,
         "session": {
             "id": session.id,
-            // Reference `root_session_id`: the session this one continues, or
-            // itself.
             "rootSessionId": parent_session_id.unwrap_or(&session.id),
             "parentSessionId": parent_session_id,
             "title": session.snapshot.as_ref().and_then(|snapshot| snapshot.title.as_ref()),
@@ -172,26 +139,17 @@ pub(super) fn public_session_state(session: &SessionRuntime) -> Value {
             "createdAt": session.created_at,
             "updatedAt": session.updated_at,
             "bumpedAt": session.bumped_at,
-            // `session/pin` is not served, so no session is ever pinned.
             "pinnedAt": null,
-            // Reference `build_public_state`: the archive mark of the saved
-            // session, which the legacy harness never derives an unseen flag
-            // from.
             "archivedAt": session
                 .persisted
                 .as_ref()
                 .and_then(|persisted| persisted.metadata.archived_at.as_deref())
                 .and_then(vibe_core::time::parse_iso_millis),
             "isUnseen": false,
-            // Reference `project_workdir`: the configured display directory
-            // when there is one.
             "cwd": session.displayed_workdir.as_ref().unwrap_or(&session.working_directory),
             "workspaceRoots": workspace_roots,
-            // Only the Unified Harness moves a session into a worktree (row 36).
             "worktree": null,
             "model": session.intent.model.as_ref().or(session.active_model_alias.as_ref()),
-            // Reference `build_public_state` never sets it on the legacy
-            // harness.
             "reasoningEffort": null,
             "agent": session.agent_summary,
             "tokenUsage": {
@@ -203,11 +161,8 @@ pub(super) fn public_session_state(session: &SessionRuntime) -> Value {
                     .saturating_add(session.stats.session_completion_tokens),
             },
             "contextUsage": null,
-            // The legacy harness answers every session here (row 36).
             "harness": null,
         },
-        // Reference `RootSession.is_quiescent`: a title running in the
-        // background is the only work that runs beside a turn.
         "isQuiescent": !session.title_in_flight,
         "history": history.get(retained_from..).unwrap_or_default(),
         "historyBeforeCursor": history_before_cursor,
@@ -218,14 +173,12 @@ pub(super) fn public_session_state(session: &SessionRuntime) -> Value {
             .map(|callback| callback.entry.clone())
             .collect::<Vec<_>>(),
         "childSessions": [],
-        // Only the Unified Harness tracks background processes (row 36).
         "backgroundProcesses": [],
         "turnQueue": {"items": [], "paused": false, "maxItems": TURN_QUEUE_MAX_ITEMS},
         "retrying": null,
     })
 }
 
-/// A projection of `session_id` with nothing in it yet, at `lifecycle`.
 pub(super) fn empty_projection(
     session_id: &str,
     turn_id: Option<&str>,
@@ -241,9 +194,7 @@ pub(super) fn empty_projection(
         history: Vec::new(),
     }
 }
-/// Reference `rebind_history_with_checkpoint`
-/// (`vibe/app_server/_root_session.py`): the entry that closes a history a
-/// resume, a rewind or a clearing replaced, under a fresh identity.
+
 pub(super) fn checkpoint_entry(
     session_id: &str,
     kind: &str,
@@ -268,15 +219,10 @@ pub(super) fn checkpoint_entry(
     }
 }
 
-/// Reference `SessionOpenParams.history_limit` and `PageRequest.limit`, the
-/// default window a public state carries.
 pub(super) const PUBLIC_HISTORY_LIMIT: usize = 200;
 
-/// Reference `TURN_QUEUE_MAX_ITEMS`, the capacity every queue announces.
 const TURN_QUEUE_MAX_ITEMS: u32 = 32;
 
-/// The identity an effect entry carries: the call it projects, as the
-/// reference names it, unless the call carries none.
 fn effect_id(call_id: &String) -> Option<&String> {
     (!call_id.is_empty()).then_some(call_id)
 }
@@ -286,25 +232,11 @@ pub(super) fn persisted_projection(
     history_limit: u16,
     working_directory: &str,
 ) -> ProjectionSnapshot {
-    // A file path a resumed header names is displayed against where the
-    // session sits now, which is the directory a live turn stamps as well.
     let working_directory = Some(Path::new(working_directory));
     let session_id = &hydrated.metadata.id;
-    // Reference `project_message_history` stamps a replayed entry with the
-    // moment it was read back plus its position, so the replay orders before
-    // anything the reopened session goes on to add.
     let base_timestamp = crate::host::now_millis();
-    // Reference `project_message_history`: a call is replayed where its
-    // assistant message made it, and its answer, wherever it lands, settles
-    // that entry.
     let mut effect_indices = BTreeMap::<String, usize>::new();
     let mut history = Vec::new();
-    // A message stored with the identity its live entry had keeps it, which
-    // is what lets a client that saw the turn live address it after a reload
-    // (reference `project_message_history` reads `message_id`).
-    // One without falls back to its position and role, counted the way the
-    // reference counts them (`history_message_id`), which is also the
-    // identity a rewind resolves.
     let metadata = |index: usize, suffix: &str, id: Option<&String>| PublicEntryMetadata {
         input_entry_id: None,
         id: id.cloned().unwrap_or_else(|| {
@@ -320,8 +252,6 @@ pub(super) fn persisted_projection(
     for (index, message) in hydrated.messages.iter().enumerate() {
         match message {
             ModelMessage::System { .. } => {}
-            // Reference `_append_compaction_history`: the envelope a compaction
-            // appended reads as the checkpoint that marks it.
             message if is_compaction_context_message(message) => {
                 let message_id = match message {
                     ModelMessage::User {
@@ -344,9 +274,6 @@ pub(super) fn persisted_projection(
                     details: json!({}),
                 });
             }
-            // Reference `_append_injected_history`: a manual command reads as
-            // the effect it ran behind; any other turn the harness wrote
-            // stays out of the history.
             ModelMessage::User {
                 injected: true,
                 manual_shell,
@@ -368,16 +295,12 @@ pub(super) fn persisted_projection(
             } => history.push(PublicHistoryEntry::Message {
                 metadata: metadata(index, "user", message_id.as_ref()),
                 role: PublicMessageRole::User,
-                // Reference `project_message_content`: the words typed when
-                // resources were folded in, and no text block when empty.
                 content: Some(input_text.as_ref().unwrap_or(content))
                     .filter(|text| !text.is_empty())
                     .map(|text| PublicContentBlock::Text { text: text.clone() })
                     .into_iter()
                     .chain(attachments.iter().cloned())
                     .collect(),
-                // Reference `_history_user_message`: a replayed message is the
-                // harness's, whoever typed it first.
                 source: Some(PublicMessageSource::Harness),
                 user_display_content: user_display_content.clone(),
             }),
@@ -408,9 +331,6 @@ pub(super) fn persisted_projection(
                     });
                 }
                 for tool_call in tool_calls {
-                    // Reference `_history_effect`: a call that recorded how it
-                    // was presented renders through its typed detail, and one
-                    // that never resolved through the generic one.
                     let detail = if tool_call.presentation.is_some() {
                         EffectDetail::for_encoded_call_at(
                             &tool_call.name,
@@ -446,8 +366,6 @@ pub(super) fn persisted_projection(
                     }
                     continue;
                 }
-                // Reference `_apply_tool_history`: an answer whose call is not
-                // in the transcript replays as an effect of its own.
                 let title = if name.is_empty() {
                     "tool"
                 } else {

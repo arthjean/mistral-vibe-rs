@@ -1,6 +1,3 @@
-//! The live driver end to end: durable resume, the context warning, compaction
-//! and the tool registry a session executes through.
-
 use super::*;
 
 #[test]
@@ -97,7 +94,6 @@ async fn live_driver_hydrates_and_extends_a_durable_resume() {
     assert_eq!(outcome.usage.input_tokens, 13);
     assert_eq!(outcome.usage.output_tokens, 6);
     assert_eq!(outcome.context_tokens, 5);
-    // The operator's message is a step, and so is the model turn answering it.
     assert_eq!(outcome.steps, 4);
     let seen = seen.lock().expect("seen messages");
     assert!(matches!(
@@ -123,12 +119,6 @@ async fn live_driver_hydrates_and_extends_a_durable_resume() {
     assert_eq!(persisted.metadata.statistics["steps"], 4);
 }
 
-/// US-157: the warning reaches the model itself, once, on the turn that
-/// crosses half the window, and never again while the session lives.
-///
-/// The proof starts at the driver rather than at the pipeline, because the
-/// latch is what the wiring has to get right: the engine is rebuilt for
-/// every turn, so a policy owned by the engine would warn on each of them.
 #[tokio::test]
 async fn the_context_warning_reaches_the_model_once_per_session() {
     struct TranscriptRecordingProvider {
@@ -154,8 +144,6 @@ async fn the_context_warning_reaches_the_model_once_per_session() {
                     reasoning: None,
                     reasoning_payloads: Vec::new(),
                     tool_calls: Vec::new(),
-                    // The context stays above half the window and below it,
-                    // so the second turn is a real chance to warn again.
                     usage: Usage {
                         input_tokens: 150,
                         output_tokens: 10,
@@ -224,8 +212,6 @@ async fn the_context_warning_reaches_the_model_once_per_session() {
         recorded.clone()
     }
 
-    // The second request replays the first one's transcript, warning
-    // included, so the falsifier is the count rather than the presence.
     let warnings = |messages: &[ModelMessage]| {
         messages
             .iter()
@@ -258,9 +244,6 @@ async fn the_context_warning_reaches_the_model_once_per_session() {
     );
 }
 
-/// US-148: `compaction_model` reaches the summarization request as the
-/// model it overrides the provider's own with, which is what
-/// `get_compaction_model` selects upstream.
 #[tokio::test]
 async fn the_configured_compaction_model_overrides_the_summarization_request() {
     struct ModelRecordingProvider {
@@ -323,10 +306,6 @@ async fn the_configured_compaction_model_overrides_the_summarization_request() {
     );
 }
 
-/// US-152, US-153: an answer with no summary element is classified as the
-/// empty-summary failure, the fallback gets its one attempt, and outside
-/// strict mode the conversation still compacts under the placeholder while
-/// the classified reason is reported. Strict mode fails instead.
 #[tokio::test]
 async fn an_empty_summary_is_reported_as_the_classified_failure() {
     struct SilentProvider;
@@ -379,8 +358,6 @@ async fn an_empty_summary_is_reported_as_the_classified_failure() {
 
 #[tokio::test]
 async fn manual_compaction_uses_provider_summary_and_appends_a_boundary() {
-    /// Answers with the summary element the summarizer reads, which is what
-    /// a model that followed the compaction request returns.
     struct SummarizingProvider {
         seen: Arc<Mutex<Vec<ModelMessage>>>,
     }
@@ -443,8 +420,6 @@ async fn manual_compaction_uses_provider_summary_and_appends_a_boundary() {
         .await
         .expect("compaction");
     assert_eq!(result["summary"], "resumed answer");
-    // Reference `_handler._compact`: the session keeps its identifier, the
-    // conversation stays on disk, and the envelope is written after it.
     assert_eq!(result["state"]["session"]["id"], session_id.as_str());
     let compacted = SessionStore::new(temporary.path())
         .load(&session_id)
@@ -477,9 +452,6 @@ async fn manual_compaction_uses_provider_summary_and_appends_a_boundary() {
     }));
 }
 
-/// A compaction keeps the session it ran in, as upstream does since the
-/// envelope is appended: every compaction adds one, and the next one
-/// summarizes only from the latest on.
 #[tokio::test]
 async fn compacting_twice_keeps_the_identity_and_appends_two_boundaries() {
     struct SummarizingProvider {
@@ -553,8 +525,6 @@ async fn compacting_twice_keeps_the_identity_and_appends_two_boundaries() {
         .filter(|message| vibe_core::compaction::context::is_compaction_context_message(message))
         .count();
     assert_eq!(envelopes, 2);
-    // The second summary reads from the first envelope on, so the turn the
-    // first one already summarized is not sent again.
     let second_summary = seen
         .lock()
         .expect("provider input")
@@ -645,7 +615,6 @@ async fn live_driver_exposes_and_executes_the_session_tool_registry() {
     assert!(saw_definition.load(Ordering::Acquire));
 }
 
-/// A registry carrying the names a filtering test needs to tell apart.
 fn filtering_registry() -> ToolRegistry {
     let tools = ToolRegistry::default();
     for name in [
@@ -682,8 +651,6 @@ fn filtering_registry() -> ToolRegistry {
     tools
 }
 
-/// The names a session publishes to the model under one pair of filters,
-/// taken from the definitions the turn actually sends.
 fn published_under(enabled: &[&str], disabled: &[&str]) -> Vec<String> {
     let executor = SessionToolExecutor::new(
         filtering_registry(),
@@ -700,9 +667,6 @@ fn published_under(enabled: &[&str], disabled: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// Reference `available_tools` matches both filter lists with `name_matches`
-/// rather than by exact name, so a shared configuration file selects the
-/// same surface in both clients.
 #[test]
 fn configured_tool_filters_match_by_glob_regular_expression_and_case() {
     assert_eq!(
@@ -717,8 +681,6 @@ fn configured_tool_filters_match_by_glob_regular_expression_and_case() {
         published_under(&[], &["SERENA_FIND"]),
         ["read_file", "serena_replace", "web_fetch", "web_search"]
     );
-    // An allowlist narrows the surface, and the denylist is applied last, so
-    // a name both lists match is withheld.
     assert_eq!(
         published_under(&["serena_*", "read_file"], &[]),
         ["read_file", "serena_find", "serena_replace"]
@@ -729,11 +691,6 @@ fn configured_tool_filters_match_by_glob_regular_expression_and_case() {
     );
 }
 
-/// Reference `available_tools` gates on the written list rather than on the
-/// patterns it compiles to (`vibe/core/tools/manager.py:311`), so a session
-/// that writes `enabled_tools` at all narrows the surface even when nothing in
-/// it can ever match. The gate is decided again in `SessionToolExecutor::new`,
-/// which is the copy a session actually publishes through.
 #[test]
 fn an_enabled_list_that_matches_nothing_still_publishes_nothing() {
     let every = [
@@ -743,26 +700,18 @@ fn an_enabled_list_that_matches_nothing_still_publishes_nothing() {
         "web_fetch",
         "web_search",
     ];
-    // No list written at all is the only way to publish everything.
     assert_eq!(published_under(&[], &[]), every);
-    // Blank entries compile to no pattern, and an expression that does not
-    // compile matches nothing: written, both still close the surface.
     assert!(published_under(&["  "], &[]).is_empty());
     assert!(published_under(&["re:("], &[]).is_empty());
     assert!(published_under(&["", "re:("], &[]).is_empty());
-    // A blank entry alongside a usable one leaves the usable one deciding.
     assert_eq!(
         published_under(&["  ", "web_*"], &[]),
         ["web_fetch", "web_search"]
     );
-    // `disabled_tools` withholds by match alone, so an unusable entry there
-    // withholds nothing.
     assert_eq!(published_under(&[], &["  "]), every);
     assert_eq!(published_under(&[], &["re:("]), every);
 }
 
-/// The same rules guard execution, so a name the model remembers from an
-/// earlier turn cannot be called once a pattern covers it.
 #[tokio::test]
 async fn a_pattern_that_hides_a_tool_also_refuses_to_execute_it() {
     let executor = SessionToolExecutor::new(
@@ -780,8 +729,6 @@ async fn a_pattern_that_hides_a_tool_also_refuses_to_execute_it() {
     assert!(executor.execute("read_file", "{}").await.is_ok());
 }
 
-/// An entry that does not compile is dropped rather than applied, so one
-/// mistyped expression cannot empty the surface.
 #[test]
 fn an_uncompilable_entry_leaves_the_rest_of_the_list_in_force() {
     assert_eq!(

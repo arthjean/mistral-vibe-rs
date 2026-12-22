@@ -1,14 +1,6 @@
-//! Unified sessions as their stores hold them: listing, reading and deleting
-//! one, live or not.
-//!
-//! Reference `list`, `read` and `delete` on the unified host
-//! (`vibe/app_server/_unified_harness_backend_adapter.py`): a session this
-//! process holds open answers from its live state, any other from its store.
-
 use super::params::{ListParams, ReadParams};
 use super::*;
 
-/// The most recently updated listed session that is not archived.
 fn latest_open(items: &[Value]) -> Option<String> {
     items
         .iter()
@@ -22,10 +14,6 @@ fn latest_open(items: &[Value]) -> Option<String> {
         .and_then(|item| item["id"].as_str().map(ToOwned::to_owned))
 }
 
-/// The public session a listing shows for a stored unified session.
-///
-/// Reference `_list` prefers the projection of a session this process holds
-/// open (`_live_listed_sessions`), so `live` stands in for the stored one.
 fn listed_unified_session(store: &SessionStore, live: Option<&UnifiedSession>) -> Option<Value> {
     let snapshot = store.snapshot()?;
     let meta = store.read_meta().unwrap_or_default();
@@ -48,19 +36,16 @@ fn listed_unified_session(store: &SessionStore, live: Option<&UnifiedSession>) -
 }
 
 impl ServerConnection {
-    /// The stored unified session `session_id` names, with its directory.
     pub(super) fn stored_unified(&self, session_id: &str) -> Option<SessionStore> {
         let root = self.server.unified_session_root()?;
         SessionStore::open(store::unified_root(&root).join(session_id))
     }
 
-    /// [`Self::stored_unified`], refusing a session no store holds.
     pub(super) fn require_stored(&self, session_id: &str) -> Result<SessionStore, ProtocolFault> {
         self.stored_unified(session_id)
             .ok_or_else(|| unknown_session(session_id))
     }
 
-    /// Every stored unified session, as a listing shows it.
     fn listed_sessions(&self) -> Vec<Value> {
         self.server
             .unified_session_root()
@@ -74,8 +59,6 @@ impl ServerConnection {
             .collect()
     }
 
-    /// Reference `list` on the unified host: the unified sessions merged with
-    /// the legacy ones, newest first.
     pub(in crate::server) fn unified_list(
         &self,
         request: &ServerRequest,
@@ -95,8 +78,6 @@ impl ServerConnection {
             })
             .collect();
         let continue_session_id = latest_open(&items).map_or(Value::Null, |id| json!(id));
-        // Reference `_merged_session_list`: the sessions an older Vibe saved
-        // are listed beside the unified ones, and never continued.
         items.extend(self.legacy_rows(cwd.as_deref()));
         if !params.include_archived {
             items.retain(|item| item["archivedAt"].is_null());
@@ -122,15 +103,10 @@ impl ServerConnection {
         ))
     }
 
-    /// The session `--continue` reopens: reference `_sweep_unified_sessions`
-    /// lists without a directory, so it is the latest open one anywhere.
     pub(super) fn unified_continue_target(&self) -> Option<String> {
         latest_open(&self.listed_sessions())
     }
 
-    /// Reference `delete` on the unified host: a live session is closed,
-    /// its running turn interrupted, and its store removed. `None` when no
-    /// unified session holds `session_id`, which the legacy path answers.
     pub(in crate::server) fn unified_delete(
         &self,
         session_id: &str,
@@ -167,7 +143,6 @@ impl ServerConnection {
         Some(Ok(()))
     }
 
-    /// Reference `read` on the unified host.
     pub(in crate::server) fn unified_read(
         &self,
         request: &ServerRequest,
@@ -181,8 +156,6 @@ impl ServerConnection {
         ))
     }
 
-    /// The directory the unified session `session_id` runs in, live or
-    /// stored.
     fn unified_cwd(&self, session_id: &str) -> Option<String> {
         if let Some(live) = self.server.unified_session(session_id) {
             return Some(live.cwd.clone());
@@ -190,8 +163,6 @@ impl ServerConnection {
         meta_cwd(&self.stored_unified(session_id)?.read_meta()?)
     }
 
-    /// The public state of a unified session, live or stored, with at most
-    /// `history_limit` of its latest history entries.
     pub(in crate::server) fn unified_state(
         &self,
         session_id: &str,
@@ -210,8 +181,6 @@ impl ServerConnection {
             .ok_or_else(|| ProtocolFault::internal("the session store cannot be read"))?;
         let meta = stored.read_meta().unwrap_or_default();
         let session = &core.projector.state.session;
-        // A child keeps no metadata of its own: it runs in its root's
-        // directory.
         let cwd = meta_cwd(&meta).or_else(|| {
             (session.root_session_id != session.id)
                 .then(|| self.unified_cwd(&session.root_session_id))

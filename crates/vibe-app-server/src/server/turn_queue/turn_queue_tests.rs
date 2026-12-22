@@ -31,7 +31,6 @@ fn a_repeated_key_answers_the_item_it_made_and_a_different_request_conflicts() {
         enqueue(&mut queue, "two", Some("k"), "c"),
         Err(QueueRefusal::IdempotencyConflict("k".to_owned()))
     );
-    // The key outlives the item: removing it does not forget the receipt.
     assert!(queue.remove("a"));
     assert!(
         !enqueue(&mut queue, "one", Some("k"), "d")

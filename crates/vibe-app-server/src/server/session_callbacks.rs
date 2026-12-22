@@ -1,13 +1,5 @@
-//! Callback requests the server raises toward a client, and their refusals.
-//!
-//! A callback leaves the engine, becomes an entry in the session's projection,
-//! and parks the turn until an answer settles it. This composes the entry and
-//! the request; `callbacks` validates what comes back.
-
 use super::*;
 
-/// A callback the server raised: its identifier, the `callback/call` request
-/// that delivers it, and the frames that publish it, the delivery last.
 pub(in crate::server) struct RaisedCallback {
     pub(in crate::server) callback_id: String,
     pub(in crate::server) request_id: RequestId,
@@ -15,18 +7,12 @@ pub(in crate::server) struct RaisedCallback {
 }
 
 impl AppServer {
-    /// The effect an approval raised from a bare prompt presents.
-    ///
-    /// There is no tool behind it, so it publishes the generic kind and carries
-    /// the prompt in the display's free-form content.
     fn approval_prompt_effect(prompt: &str) -> EffectDetail {
         let mut effect = EffectDetail::for_call("callback", &json!({}));
         effect.display.content = Some(prompt.to_owned());
         effect
     }
 
-    /// Raises a callback from a bare prompt; see
-    /// [`Self::request_callback_with_detail`].
     pub(in crate::server) fn request_callback(
         &self,
         session_id: &str,
@@ -76,9 +62,6 @@ impl AppServer {
         self.request_callback_with_detail(session_id, turn_id, kind, prompt, detail)
     }
 
-    /// Raises a callback the turn `turn_id` waits on, which only a connection
-    /// may do: the answer reaches the turn through the route it records for
-    /// the delivery request.
     pub(in crate::server) fn request_callback_with_detail(
         &self,
         session_id: &str,
@@ -132,9 +115,6 @@ impl AppServer {
         let snapshot = session.snapshot.get_or_insert_with(|| {
             empty_projection(&session.id, Some(turn_id), LifecycleState::Running)
         });
-        // The reference publishes a plan review as its own notice rather than as
-        // a field on the callback, so the entry that names the plan lands ahead
-        // of the question a client is about to be asked.
         let mut notice = None;
         if let Some(file_path) = plan_review_path {
             let entry = PublicHistoryEntry::Notice {
@@ -166,9 +146,6 @@ impl AppServer {
         }) {
             snapshot.history.push(callback.clone());
         }
-        // Reference `_request_approval`: the callback is published, the
-        // effect it gates shows as blocked on it, and the session as blocked,
-        // before the question is delivered.
         let mut frames = notice
             .iter()
             .map(|notice| entry_added_frame(session, turn_id, notice))
@@ -198,9 +175,6 @@ impl AppServer {
         })
     }
 
-    /// Reference `TurnController.reject_callback`: the callback the turn
-    /// waits on is refused, and the turn ends as failed with `reason` once it
-    /// has stopped. Nothing is published until then.
     pub(super) fn reject_callback(
         &self,
         route: &CallbackRoute,
@@ -236,7 +210,6 @@ impl AppServer {
     }
 }
 
-/// A sequenced `history/entryAdded` for `entry`.
 pub(super) fn entry_added_frame(
     session: &mut SessionRuntime,
     turn_id: &str,
@@ -255,8 +228,6 @@ pub(super) fn entry_added_frame(
     )
 }
 
-/// A sequenced `history/entryUpdated` replacing `fields` of an entry, with
-/// the `/updatedAt` stamp last, as the reference projector writes it.
 pub(super) fn entry_updated_frame(
     session: &mut SessionRuntime,
     turn_id: &str,
@@ -283,9 +254,6 @@ pub(super) fn entry_updated_frame(
     )
 }
 
-/// Moves the effect a callback gates to the state `state` builds from its
-/// output so far, and answers the frame that publishes it. An effect the
-/// session does not hold is left alone.
 pub(super) fn set_effect_state(
     session: &mut SessionRuntime,
     turn_id: &str,
@@ -322,8 +290,6 @@ pub(super) fn set_effect_state(
     ))
 }
 
-/// The frame that publishes a settled callback: its terminal state and its
-/// completion, as reference `resolve_callback` projects them.
 pub(super) fn settled_callback_frame(
     session: &mut SessionRuntime,
     turn_id: &str,
@@ -357,7 +323,6 @@ pub(super) fn settled_callback_frame(
     ))
 }
 
-/// The effect a callback gates, by the entry the callback names.
 pub(super) fn callback_effect_id(session: &SessionRuntime, callback_id: &str) -> Option<String> {
     session
         .snapshot
@@ -374,16 +339,10 @@ pub(super) fn callback_effect_id(session: &SessionRuntime, callback_id: &str) ->
         })
 }
 
-/// How a refusal is remembered among a session's settled callbacks, so a
-/// repeated one reads as a duplicate.
 pub(super) fn rejection_output(reason: &str) -> Value {
     json!({"error": {"message": reason}})
 }
 
-/// Reference `EventProjector.finalize`: every entry of the turn still in
-/// progress is closed, an effect as interrupted or failed and a callback as
-/// canceled, and the frames publishing that are answered. The reasons are
-/// the ones the engine's own projection closes an effect with.
 pub(super) fn finalize_turn_entries(
     session: &mut SessionRuntime,
     turn_id: &str,

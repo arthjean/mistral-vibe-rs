@@ -1,7 +1,3 @@
-//! A manual `!` command on a legacy session: `session/shellCommand` runs it
-//! behind a `shell` entry, and its result reaches the driver when the session
-//! saves nothing.
-
 use super::*;
 
 #[derive(Default)]

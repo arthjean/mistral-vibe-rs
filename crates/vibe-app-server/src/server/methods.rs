@@ -1,15 +1,6 @@
-//! The method and notification names this build answers and emits, which
-//! the routing and the outbound gate read.
-
 #[cfg(test)]
 use super::{BTreeSet, PROJECTS_METHODS, RESOURCE_METHODS, WORKSPACE_METHODS, connection};
 
-/// Every notification name this build emits, sorted and unique.
-///
-/// [`notification_method`] gates each outbound name against this list, so it is
-/// what the server actually sends rather than a hand-kept description of it. The
-/// app-server surface replay reads it to report notification conformance, and
-/// `docs/parity.md` records the names here that the reference does not declare.
 pub const EMITTED_NOTIFICATIONS: &[&str] = &[
     "connector_catalog/authFailed",
     "connector_catalog/authRequired",
@@ -35,8 +26,6 @@ pub const EMITTED_NOTIFICATIONS: &[&str] = &[
     "warning",
 ];
 
-/// Every method this build routes, sorted and unique, whether or not the
-/// reference declares it.
 #[cfg(test)]
 pub(crate) fn routed_methods() -> BTreeSet<&'static str> {
     IMPLEMENTED_METHODS
@@ -48,9 +37,6 @@ pub(crate) fn routed_methods() -> BTreeSet<&'static str> {
         .collect()
 }
 
-/// Every reference method a stdio client reaches an answer for: the ones a
-/// handler of this port serves, and the ones the reference routing answers by
-/// itself, as the reference does (`connection::route`).
 #[cfg(test)]
 pub(crate) fn stdio_routed_methods() -> BTreeSet<&'static str> {
     let served = routed_methods();
@@ -70,11 +56,6 @@ pub(crate) fn stdio_routed_methods() -> BTreeSet<&'static str> {
         .collect()
 }
 
-/// Gates a notification name on [`EMITTED_NOTIFICATIONS`] as it leaves.
-///
-/// Both notification funnels pass through here: the frames a dispatch batch
-/// encodes and the frames the live projection builds. A name emitted without
-/// being declared is a surface the conformance replay would never see.
 pub(crate) fn notification_method(method: &str) -> &str {
     debug_assert!(
         EMITTED_NOTIFICATIONS.contains(&method),
@@ -83,7 +64,6 @@ pub(crate) fn notification_method(method: &str) -> &str {
     method
 }
 
-/// The methods this port's own handlers answer, beside the service lists.
 #[cfg(test)]
 const IMPLEMENTED_METHODS: &[&str] = &[
     "account/read",

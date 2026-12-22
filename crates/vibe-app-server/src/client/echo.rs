@@ -1,6 +1,3 @@
-//! A driver that answers every turn with one fixed reply, for tests and for
-//! launches that exercise the session surface without a backend.
-
 use std::path::PathBuf;
 
 use vibe_core::events::{LifecycleState, ModelMessage};

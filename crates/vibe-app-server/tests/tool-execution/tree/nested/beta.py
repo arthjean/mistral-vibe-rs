@@ -1,5 +1,4 @@
 def gather(values):
-    """Collect the values worth keeping."""
     kept = []
     for value in values:
         if value is None:

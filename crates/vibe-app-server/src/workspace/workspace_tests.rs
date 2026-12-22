@@ -23,13 +23,6 @@ fn service() -> (tempfile::TempDir, WorkspaceService) {
     (temporary, service)
 }
 
-/// A parameter of the wrong type is named rather than replaced by a
-/// default.
-///
-/// These readers used to run through a local `optional_string` that dropped
-/// the rejection, so `cwd: 42` silently continued the wrong session and
-/// `newSessionId: 42` silently forked under a generated identifier. Every
-/// optional reader now reports what the parameter object holds.
 #[test]
 fn a_malformed_optional_parameter_is_refused_rather_than_defaulted() {
     let (_temporary, service) = service();
@@ -57,8 +50,6 @@ fn a_malformed_optional_parameter_is_refused_rather_than_defaulted() {
     }
 }
 
-/// A page outside what the store accepts is a parameter problem, so it is
-/// answered as one instead of surfacing as a storage conflict.
 #[test]
 fn a_page_outside_the_store_bounds_is_refused_as_a_parameter() {
     let (_temporary, service) = service();
@@ -76,9 +67,6 @@ fn a_page_outside_the_store_bounds_is_refused_as_a_parameter() {
     }
 }
 
-/// The Discovered layer reaches a client through the method it reads the
-/// configuration by, carrying the settings every declared tool publishes,
-/// and a file the operator owns still wins over them.
 #[test]
 fn config_read_publishes_the_discovered_tool_settings_a_file_can_override() {
     let (temporary, service) = service();
@@ -110,8 +98,6 @@ fn config_read_publishes_the_discovered_tool_settings_a_file_can_override() {
         discovered["values"]["tools"]["web_fetch"]["max_timeout"],
         120
     );
-    // The file overrides the one option it names; the rest of the
-    // discovered entry survives the deep merge.
     assert_eq!(snapshot["config"]["tools"]["web_fetch"]["max_timeout"], 7);
     assert!(
         snapshot["config"]["tools"]["web_fetch"]["max_content_bytes"].is_number(),
@@ -119,16 +105,11 @@ fn config_read_publishes_the_discovered_tool_settings_a_file_can_override() {
     );
     assert_eq!(snapshot["validationWarnings"], json!([]));
 
-    // The resolver reads the same document, so the handler that runs next
-    // waits the seven seconds the file asked for.
     let settings: vibe_core::tools::config::WebFetchConfig =
         service.tool_config().view("web_fetch");
     assert_eq!(settings.max_timeout, 7);
 }
 
-/// US-107: a permanent approval writes the patterns it granted into
-/// `tools.<name>.allowlist`, which is the half of an approval that outlives
-/// the session because the tool reads that list back on the next one.
 #[tokio::test]
 async fn a_permanent_approval_reaches_the_configured_allowlist() {
     let (_temporary, service) = service();
@@ -148,9 +129,6 @@ async fn a_permanent_approval_reaches_the_configured_allowlist() {
         .await
         .expect("the operator approves permanently");
 
-    // The merge is against the list the tool actually reads, which already
-    // carries the reference defaults the Discovered layer publishes, so the
-    // approval adds one entry rather than replacing the list.
     let allowlist = |snapshot: &Value| {
         snapshot["config"]["tools"]["bash"]["allowlist"]
             .as_array()
@@ -172,8 +150,6 @@ async fn a_permanent_approval_reaches_the_configured_allowlist() {
     assert!(after_first.contains(&"git status".to_owned()));
     assert!(store.diagnostics().is_empty(), "{:?}", store.diagnostics());
 
-    // A second approval extends the same list rather than replacing it, and
-    // the merge stays a sorted union.
     store
         .authorize(
             "bash",
@@ -329,8 +305,6 @@ fn configured_default_agent_is_resolved_from_the_live_config_snapshot() {
     );
 }
 
-/// Reference `project_workdir`: a configured `displayed_workdir` is the
-/// directory sessions are shown as running in, and an empty one is no value.
 #[test]
 fn a_configured_displayed_workdir_replaces_the_working_directory_shown() {
     let (temporary, service) = service();
@@ -408,8 +382,6 @@ fn digest(path: &Path) -> Option<Vec<u8>> {
     fs::read(path).ok()
 }
 
-/// Reference `_config_patch`: a client addresses a field by pointer, and the
-/// server decides which file backs it.
 #[test]
 fn config_patch_writes_by_pointer_and_reports_the_keys_it_moved() {
     let (temporary, service) = service();
@@ -427,9 +399,6 @@ fn config_patch_writes_by_pointer_and_reports_the_keys_it_moved() {
 
     assert_eq!(written.result["rejected"], json!(false));
     assert_eq!(written.result["failures"], json!([]));
-    // The answer names what failed, not what moved: `ConfigPatchResponse`
-    // declares no room for the changed keys, so the effect is read from the
-    // configuration the patch produced.
     assert!(!written.result.contains_key("changedKeys"));
     let document = service.config_document().expect("config read");
     assert_eq!(document["config"]["theme"], json!("nord"));
@@ -457,7 +426,6 @@ fn config_patch_writes_by_pointer_and_reports_the_keys_it_moved() {
         "removing the override falls back to the shipped default"
     );
 
-    // A table that already exists is diffed down to the leaf that moved.
     let deepened = service
             .dispatch(
                 "config/patch",
@@ -470,8 +438,6 @@ fn config_patch_writes_by_pointer_and_reports_the_keys_it_moved() {
         json!(["git status", "ls"])
     );
 
-    // A patch that writes the value already in place is answered the same
-    // way rather than being refused.
     let repeated = service
             .dispatch(
                 "config/patch",
@@ -482,8 +448,6 @@ fn config_patch_writes_by_pointer_and_reports_the_keys_it_moved() {
     assert_eq!(repeated.result["failures"], json!([]));
 }
 
-/// The preflight runs against the merged configuration and refuses the whole
-/// request, so nothing reaches disk. Reference `ConfigPatchValidationError`.
 #[test]
 fn a_rejected_patch_leaves_every_configuration_file_byte_identical() {
     let (temporary, service) = service();
@@ -497,11 +461,8 @@ fn a_rejected_patch_leaves_every_configuration_file_byte_identical() {
     let before = digest(&user).expect("the user file exists");
 
     for ops in [
-        // Leaves no configured model behind.
         json!([{"op": "set", "path": "/models", "value": {}}]),
-        // Traverses a scalar the merged document already carries.
         json!([{"op": "set", "path": "/theme/nested", "value": true}]),
-        // Names a list position that does not exist.
         json!([{"op": "remove", "path": "/providers/9"}]),
     ] {
         let rejected = service
@@ -521,8 +482,6 @@ fn a_rejected_patch_leaves_every_configuration_file_byte_identical() {
     );
 }
 
-/// The reference applies each layer on its own once the preflight passes, so
-/// one file failing is reported rather than undoing the file that worked.
 #[test]
 fn a_write_that_cannot_land_is_reported_per_target_beside_one_that_did() {
     let (temporary, service) = service();
@@ -535,8 +494,6 @@ fn a_write_that_cannot_land_is_reported_per_target_beside_one_that_did() {
             "config/patch",
             &patch(json!([
                 {"op": "set", "path": "/theme", "value": "dracula", "targetLayer": "project"},
-                // `displayed_workdir` only exists in the defaults layer, so
-                // the merged preflight resolves it and the user file cannot.
                 {"op": "remove", "path": "/displayed_workdir", "targetLayer": "user"},
             ])),
         )
@@ -559,8 +516,6 @@ fn a_write_that_cannot_land_is_reported_per_target_beside_one_that_did() {
         "the write that succeeded stands"
     );
 
-    // An operation naming no target goes to the user file even beside a
-    // trusted project file, as reference `default_layer_resolver` routes it.
     service
         .dispatch(
             "config/patch",
@@ -643,8 +598,6 @@ fn config_patch_rejects_a_malformed_operation_before_it_reaches_the_store() {
     );
 }
 
-/// Reference `_config_fields_read`: the settings screen renders from this
-/// answer alone.
 #[test]
 fn config_fields_read_describes_the_published_surface_and_its_targets() {
     let (_temporary, service) = service();
@@ -668,8 +621,6 @@ fn config_fields_read_describes_the_published_surface_and_its_targets() {
             "`{hidden}` is filled by a runtime and has no editor on either side"
         );
     }
-    // Every published field, then the active model's context window, which
-    // lives only on models.
     assert_eq!(
         fields.len(),
         vibe_core::config::registry::FIELDS
@@ -717,8 +668,6 @@ fn config_fields_read_describes_the_published_surface_and_its_targets() {
     );
 }
 
-/// Reference `ConfigSchemaReadResponse`: a version token beside the schema
-/// object, so a client can cache the surface it names.
 #[test]
 fn config_schema_publishes_every_declared_field_with_a_version_token() {
     let (_temporary, service) = service();
@@ -741,14 +690,10 @@ fn config_schema_publishes_every_declared_field_with_a_version_token() {
             field.name
         );
     }
-    // A settings screen renders these directly, so their shape is asserted
-    // rather than assumed.
     assert_eq!(
         properties["auto_compact_threshold"]["type"],
         json!("integer")
     );
-    // The unset sentinel resolves to a rule rather than a number, so the
-    // schema advertises no default for it.
     assert_eq!(properties["auto_compact_threshold"].get("default"), None);
     assert_eq!(properties["api_timeout"]["type"], json!("number"));
     assert_eq!(
@@ -762,17 +707,12 @@ fn config_schema_publishes_every_declared_field_with_a_version_token() {
     assert_eq!(again.result, response.result, "the schema is not cacheable");
 }
 
-/// The Defaults layer is the shipped document at every construction site,
-/// so a session opened without a configuration file still reads the
-/// reference defaults.
 #[test]
 fn config_read_composes_the_shipped_defaults_without_a_configuration_file() {
     let (_temporary, service) = service();
     let snapshot = service.config_document().expect("config read");
     let config = &snapshot["config"];
 
-    // The shipped document carries the reference's unpinned sentinel; the
-    // alias it resolves to is read through the snapshot, never off the key.
     assert_eq!(config["active_model"], json!(""));
     assert_eq!(
         service
@@ -818,8 +758,6 @@ fn config_read_composes_the_shipped_defaults_without_a_configuration_file() {
     );
 }
 
-/// Smart approve ships dark upstream: explicitly selecting it works, and only
-/// the session running it is offered it (`vibe/core/agents/manager.py:37-56`).
 #[test]
 fn smart_approve_is_selectable_but_offered_only_to_the_session_running_it() {
     let (_temporary, service) = service();
@@ -840,7 +778,6 @@ fn smart_approve_is_selectable_but_offered_only_to_the_session_running_it() {
         service.agent_profile("smart-approve").is_err(),
         "a switch is not an explicit start and stays behind the gate"
     );
-    // The start that forced it keeps it offered to that session alone.
     let mut forced = service.clone();
     forced.forced_agents.insert("smart-approve".to_owned());
     let running = forced.runtime_projection(Some("smart-approve"));
@@ -1012,9 +949,6 @@ fn rewind_resolves_an_entry_identity_and_forks_before_the_selected_message() {
             .expect("append message");
     }
 
-    // A rewindable point is named the way the reference names a message with
-    // no identity of its own: its position in a list the system prompt opens,
-    // which the stored transcript leaves out. Only an operator's turn is one.
     let stored = service.load_session(session_id).expect("stored session");
     assert_eq!(
         rewind_entry_index(&stored.messages, "history:3:user"),
@@ -1026,8 +960,6 @@ fn rewind_resolves_an_entry_identity_and_forks_before_the_selected_message() {
         None
     );
 
-    // A fork is composed in memory, named with the stable suffix of the
-    // session it continues, and read back from there until it is written.
     let fork = service.fork_draft(&stored, 2).expect("fork");
     let fork_id = fork.metadata.id.clone();
     assert_ne!(fork_id, session_id);
@@ -1056,7 +988,6 @@ fn rewind_resolves_an_entry_identity_and_forks_before_the_selected_message() {
         "the session left behind keeps every message"
     );
 
-    // Its first save writes it under its own name, as the source's child.
     let published = service
         .publish_draft(&fork_id)
         .expect("publish")
@@ -1074,7 +1005,6 @@ fn rewind_resolves_an_entry_identity_and_forks_before_the_selected_message() {
         Some(session_id)
     );
 
-    // In place, the same session keeps what came before the point.
     let truncated = service
         .truncate_session(session_id, 2)
         .expect("in-place rewind");
@@ -1149,10 +1079,6 @@ tool_timeout_sec = 2
         "transport": "stdio",
         "command": "/must-not-run"
     });
-    // Servers the client supplies for the session are its own choice, which
-    // workspace trust does not gate: the reference connects the `mcpServers`
-    // an ACP `session/new` names in an untrusted workspace too. The project
-    // file stays gated.
     let untrusted = service
         .mcp_servers_for_session(&temporary.path().join("workspace"), false, &[runtime])
         .expect("runtime servers in an untrusted workspace");
@@ -1207,9 +1133,6 @@ fn saved_session_methods_create_independent_runtime_attachments() {
     );
 }
 
-/// US-072: the global dotenv file stands in for a `VIBE_*` variable the
-/// process does not export, all the way through to the composed
-/// configuration.
 #[test]
 fn the_global_dotenv_file_feeds_the_environment_layer() {
     let temporary = tempdir().expect("tempdir");
@@ -1235,16 +1158,12 @@ fn the_global_dotenv_file_feeds_the_environment_layer() {
     let snapshot = service.config_document().expect("configuration reads");
 
     assert_eq!(snapshot["config"]["theme"], json!("nord"));
-    // The credential in the same file is not a configuration field and
-    // never reaches the published document.
     assert!(
         !snapshot.to_string().contains("secret"),
         "no dotenv secret reaches the configuration surface"
     );
 }
 
-/// US-073: the startup step brings an older file forward; constructing the
-/// service does not.
 #[test]
 fn the_startup_migration_rewrites_the_user_file() {
     let temporary = tempdir().expect("tempdir");
@@ -1286,9 +1205,6 @@ fn the_startup_migration_rewrites_the_user_file() {
     assert_eq!(snapshot["config"]["disabled_tools"], json!(["edit"]));
 }
 
-/// US-071: an added directory is a project root of its own, so its
-/// `.vibe/hooks.toml` and the rest of its extensions are read, ahead of the
-/// user-level file.
 #[test]
 fn an_added_directory_contributes_its_own_extension_root() {
     let temporary = tempdir().expect("tempdir");
@@ -1352,8 +1268,6 @@ fn an_added_directory_contributes_its_own_extension_root() {
     );
 }
 
-/// The names `skills/list` publishes, which is the wire surface every
-/// discovery criterion is finally measured on.
 fn listed_skills(service: &WorkspaceService) -> Vec<String> {
     service
         .dispatch("skills/list", &BTreeMap::new())
@@ -1376,17 +1290,6 @@ fn write_skill(root: &Path, name: &str) {
     .expect("skill fixture");
 }
 
-/// US-166: `skill_paths` is read from the merged document per catalog build,
-/// so writing the key changes what the next `skills/list` publishes, from
-/// whichever file the configuration selected.
-///
-/// A user entry and a project entry do not both survive here, and the
-/// reason is not skills: this port composes one selected TOML layer, the
-/// project file while the workspace is trusted and the user file otherwise
-/// (`crates/vibe-core/src/config.rs:585`), so no key concatenates across the
-/// two files and a user document is discarded whole once a trusted project
-/// ships its own. That is configuration layering rather than skill discovery,
-/// and out of scope for this test.
 #[test]
 fn skill_paths_is_read_from_the_merged_document() {
     let temporary = tempdir().expect("tempdir");
@@ -1436,8 +1339,6 @@ fn skill_paths_is_read_from_the_merged_document() {
     );
 }
 
-/// US-167: the two filter keys are read from the same document and narrow
-/// what the wire publishes, with the allowlist deciding alone.
 #[test]
 fn the_skill_filters_narrow_what_the_wire_publishes() {
     let temporary = tempdir().expect("tempdir");
@@ -1473,12 +1374,6 @@ fn the_skill_filters_narrow_what_the_wire_publishes() {
     );
 }
 
-/// US-179: `experimental_enable_registry_skills` is read from the merged
-/// document and gates a subtree that is dormant upstream. False, the
-/// default, runs no registry code and creates no cache directory; true
-/// with no registry configured changes nothing either, because the
-/// reference publishes no load lifecycle at the pin, and it surfaces no
-/// error.
 #[test]
 fn the_registry_experiment_key_gates_a_dormant_subtree() {
     let temporary = tempdir().expect("tempdir");
@@ -1511,9 +1406,6 @@ fn the_registry_experiment_key_gates_a_dormant_subtree() {
     assert!(!cache.exists(), "enabled still creates no cache directory");
 }
 
-/// US-169: with nothing on disk the wire still publishes the two seeded
-/// builtins, `vibe` model-only and `skill-creator` user-invocable, both
-/// under `source: "builtin"` and without a path field.
 #[test]
 fn the_builtins_are_published_on_the_wire() {
     let temporary = tempdir().expect("tempdir");
@@ -1552,8 +1444,6 @@ fn the_builtins_are_published_on_the_wire() {
     assert_eq!(creator["source"], serde_json::json!("builtin"));
 }
 
-/// US-168: a `SKILL.md` that will not parse is published as an issue naming
-/// the file, which is what `diagnostics/list` reads.
 #[test]
 fn an_unloadable_skill_is_published_as_an_issue() {
     let temporary = tempdir().expect("tempdir");
@@ -1612,8 +1502,6 @@ fn app_server_advertises_and_dispatches_workspace_resources() {
     let Envelope::Success(response) = response else {
         return;
     };
-    // The reference handshake names the server and advertises no method
-    // list, so what is routed is read from the inventory instead.
     assert!(response.result.contains_key("serverInfo"));
     assert!(crate::server::routed_methods().contains("config/schema"));
     connection.dispatch(br#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
@@ -1630,11 +1518,6 @@ fn app_server_advertises_and_dispatches_workspace_resources() {
     );
 }
 
-/// A continuation under the managed worktree root says why the history is
-/// empty, and one anywhere else keeps the plain refusal.
-///
-/// The reference draws the same distinction on the same failure, comparing the
-/// working directory against `WORKTREES_DIR` (`vibe/app_server/_runtime.py:640-648`).
 #[test]
 fn continuing_inside_a_fresh_managed_worktree_says_it_has_no_session_yet() {
     let temporary = tempdir().expect("tempdir");
@@ -1674,8 +1557,6 @@ fn continuing_inside_a_fresh_managed_worktree_says_it_has_no_session_yet() {
     }
 }
 
-/// Seeds one global registry pin, `deploy` frozen at version 2, with its
-/// version materialized in the shared store.
 fn seed_registry_pin(vibe_home: &Path) {
     use vibe_core::skills::registry::{manifest, store};
     let item = serde_json::from_value(json!({
@@ -1727,9 +1608,6 @@ fn registry_service(temporary: &Path, enabled: bool) -> WorkspaceService {
     .expect("service")
 }
 
-/// Reference `SkillManager._discover_registry_skills` and
-/// `installed_skills`: a materialized pin joins the catalog and the installed
-/// rows only while `experimental_enable_registry_skills` is on.
 #[test]
 fn registry_pins_are_published_only_under_the_experimental_flag() {
     let temporary = tempdir().expect("tempdir");
@@ -1761,9 +1639,6 @@ fn registry_pins_are_published_only_under_the_experimental_flag() {
     );
 }
 
-/// Reference `_refreshed`: a pin mutation republishes the repository's
-/// active pins into the cross-repository ledger, so a removal leaves the
-/// global ledger key empty and deletes its file.
 #[tokio::test]
 async fn a_pin_mutation_republishes_the_ledger() {
     use vibe_core::skills::registry::ledger;

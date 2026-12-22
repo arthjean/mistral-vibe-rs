@@ -1,16 +1,6 @@
-//! The plugins each unified session runs, keyed by the identifier it opened
-//! under, and what the session derives from them: its skills and its plugin
-//! MCP servers.
-
 use super::*;
 
 impl AppServer {
-    /// The plugins a unified session runs, or `None` for a legacy session.
-    ///
-    /// The table is keyed by the identifier the session opened under, which
-    /// stays its registry key across renames, so a later identifier resolves
-    /// through the registry. A caller already holding the session lock reads
-    /// [`Self::plugins_of`] instead.
     #[must_use]
     pub fn session_plugins(&self, session_id: &str) -> Option<Arc<crate::plugins::SessionPlugins>> {
         let table = lock(&self.session_plugins);
@@ -22,7 +12,6 @@ impl AppServer {
         lock(&self.session_plugins).get(&key).cloned()
     }
 
-    /// The plugins `session` runs, found through any identifier it carried.
     pub(crate) fn plugins_of(
         &self,
         session: &SessionRuntime,
@@ -41,10 +30,6 @@ impl AppServer {
         lock(&self.session_plugins).insert(session_id.to_owned(), Arc::new(plugins));
     }
 
-    /// Resolves, pins and binds the plugins a unified session opens with. A
-    /// legacy session resolves none, as the reference's legacy backend does.
-    /// No discovery port is handed in: the tool catalog a plugin MCP server
-    /// publishes is filled in once the deferred MCP connect answers.
     pub(crate) fn open_session_plugins(
         &self,
         session_id: &str,
@@ -70,13 +55,10 @@ impl AppServer {
         }
     }
 
-    /// Marks `session_id` as a session that opens with no plugins.
     pub(crate) fn bind_no_plugins(&self, session_id: &str) {
         lock(&self.pluginless).insert(session_id.to_owned());
     }
 
-    /// Rescans and re-pins the plugins of `session_id`, files the new set in
-    /// place of `previous`, and derives the session's skills and prompt again.
     pub(crate) fn reload_session_plugins(
         &self,
         session_id: &str,
@@ -129,12 +111,6 @@ impl AppServer {
         Ok(reloaded)
     }
 
-    /// Hands the resource backend the MCP servers `session_id`'s plugins
-    /// declare, which `/mcp` lists after the configured ones, and the shell
-    /// the library search paths its commands start from.
-    ///
-    /// `session_id` is the registry key, read off the table alone, so a caller
-    /// holding the session lock can ask.
     pub(crate) fn bind_plugin_mcp(&self, session_id: &str) {
         let sources = lock(&self.session_plugins)
             .get(session_id)
@@ -151,7 +127,6 @@ impl AppServer {
         }
     }
 
-    /// Drops the plugins `session` ran under every identifier it carried.
     pub(crate) fn forget_session_plugins(&self, session: &SessionRuntime) {
         let mut map = lock(&self.session_plugins);
         map.remove(&session.id);
@@ -160,8 +135,6 @@ impl AppServer {
         }
     }
 
-    /// Files the plugins `session` runs under its current identifier as well,
-    /// for the lookups that key on it without the session lock.
     pub(crate) fn rekey_session_plugins(&self, session: &SessionRuntime) {
         let Some(plugins) = self.plugins_of(session) else {
             return;
@@ -171,12 +144,6 @@ impl AppServer {
             .or_insert(plugins);
     }
 
-    /// The skills a unified session's plugins publish, by alias, which seed its
-    /// skill catalog in place of the legacy builtins: a unified session
-    /// receives those as skills the bundled `vibe` plugin carries.
-    ///
-    /// Reads the table alone, never the session lock, so a registration that
-    /// holds it can ask.
     pub(crate) fn plugin_skill_seed(
         &self,
         session_id: &str,
@@ -185,7 +152,6 @@ impl AppServer {
         Some(skill_seed(&plugins))
     }
 
-    /// [`Self::plugin_skill_seed`] for a caller holding the session lock.
     pub(crate) fn plugin_skill_seed_of(
         &self,
         session: &SessionRuntime,

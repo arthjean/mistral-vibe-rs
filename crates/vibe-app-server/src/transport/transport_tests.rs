@@ -65,7 +65,6 @@ async fn stdio_transport_rejects_oversized_frames_before_decoding() {
     ));
 }
 
-/// The identifier a `session/start` answer names, which the server assigns.
 fn started_session_id(answer: &serde_json::Value) -> String {
     answer["result"]["state"]["session"]["id"]
         .as_str()
@@ -98,8 +97,6 @@ async fn stdio_server_flushes_turn_response_before_deferred_notification() {
             .await
             .expect("request newline");
     }
-    // Responses and notifications share one stream, so the frames are read
-    // as they arrive and separated by whether they name a method.
     let mut responses_seen = Vec::new();
     let mut notifications = Vec::new();
     loop {
@@ -110,8 +107,6 @@ async fn stdio_server_flushes_turn_response_before_deferred_notification() {
             .expect("frame");
         let frame = serde_json::from_str::<serde_json::Value>(&frame).expect("frame JSON");
         let completed = frame["method"] == "turn/completed";
-        // The server names the session it starts, so the turn is sent once
-        // the start is answered.
         if frame["id"] == 2 {
             let turn = serde_json::json!({
                 "jsonrpc": "2.0",
@@ -165,8 +160,6 @@ async fn stdio_server_flushes_turn_response_before_deferred_notification() {
             "turn/completed",
         ]
     );
-    // The client's own projection raises on a gap, so the sequence has to
-    // run on without one.
     let event_ids = notifications
         .iter()
         .map(|notification| notification["params"]["eventId"].as_u64())
@@ -181,7 +174,6 @@ async fn stdio_server_flushes_turn_response_before_deferred_notification() {
         notifications[8]["params"]["patch"][0]["value"]["type"],
         "idle"
     );
-    // The settled turn publishes its accounting before its status.
     let stats = &notifications[7]["params"];
     assert_eq!(stats["stats"]["steps"], 1);
     assert!(stats["contextWindow"].is_u64());
@@ -204,8 +196,6 @@ async fn stdio_server_flushes_turn_response_before_deferred_notification() {
         .expect("server exits cleanly");
 }
 
-/// A connection the server gives up on says so before it goes quiet, so a
-/// client learns why the stream stopped rather than only that it did.
 #[tokio::test]
 async fn a_fatal_transport_failure_publishes_an_error_before_the_stream_ends() {
     let (client, server_io) = duplex(4096);
@@ -217,9 +207,6 @@ async fn a_fatal_transport_failure_publishes_an_error_before_the_stream_ends() {
         Arc::new(EchoTurnDriver::new("answer")),
     ));
     let mut responses = BufReader::new(client_read).lines();
-    // A frame past the size limit is unreadable rather than merely invalid,
-    // which is what the transport reports as fatal. The writer runs apart
-    // because the server stops reading before the frame ends.
     let writer = tokio::spawn(async move {
         for request in [
             r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test","version":"1","entrypoint":"programmatic","terminalEmulator":"unknown"},"capabilities":{}}}"#.to_owned(),
@@ -250,7 +237,6 @@ async fn a_fatal_transport_failure_publishes_an_error_before_the_stream_ends() {
     );
     assert!(frame["params"]["error"]["code"].is_null());
     assert!(frame["params"]["error"]["details"].is_null());
-    // The stream stops right after, which is the point of sending it.
     assert!(responses.next_line().await.expect("stream end").is_none());
     drop(responses);
     drop(writer.await.expect("writer joins"));
@@ -263,8 +249,6 @@ async fn a_fatal_transport_failure_publishes_an_error_before_the_stream_ends() {
 #[tokio::test]
 async fn stdio_transport_loss_closes_orphaned_resource_sessions() {
     let backend = Arc::new(CleanupResourceBackend::default());
-    // Room for every frame the server writes before the client hangs up, so
-    // the loss is the one the client causes and not a full pipe.
     let (client, server_io) = duplex(64 * 1024);
     let (client_read, mut client_write) = tokio::io::split(client);
     let (server_read, server_write) = tokio::io::split(server_io);
@@ -300,12 +284,6 @@ async fn stdio_transport_loss_closes_orphaned_resource_sessions() {
     assert!(backend.closed.load(Ordering::Acquire));
 }
 
-/// The delegation reaches the client over the same stream its requests
-/// arrive on, and the answer travels back to the tool that is waiting.
-///
-/// The tool is invoked on the server handle the serve loop is holding, which
-/// is how a turn running off the read loop raises a `clientTool/*` request
-/// in production.
 #[tokio::test]
 async fn stdio_server_carries_a_client_tool_delegation_and_its_answer() {
     let directory = tempfile::tempdir().expect("tempdir");
@@ -361,8 +339,6 @@ async fn stdio_server_carries_a_client_tool_delegation_and_its_answer() {
             .await
     });
 
-    // Attaching the session put its snapshot on the same stream, so the
-    // delegation is picked out by being a request rather than by position.
     let delegated = loop {
         let frame = frames
             .next_line()

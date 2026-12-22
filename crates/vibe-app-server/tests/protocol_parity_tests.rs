@@ -1,29 +1,3 @@
-//! Replays the committed protocol corpus against this port's app server.
-//!
-//! `scripts/parity/app_server_protocol.py` captured the corpus from the pinned
-//! reference's own `vibe-app-server`: every scenario serves it over stdio in a
-//! fresh home, behind a scripted stand-in for the provider and console APIs,
-//! and records the shape of every answer, notification and server request the
-//! app-server protocol publishes, from a probe per declared method to the
-//! flows that chain them (turns, callbacks, the queue, manual shells,
-//! compaction, the skills registry, the connector catalog, git checkouts).
-//! Driving the `vibe-app-server-stdio-fixture` binary through the same script
-//! with `--server` yields observations normalized the same way, and the replay
-//! compares the two scenario by scenario. It needs no reference checkout; only
-//! the live probe at the end, which recaptures the reference, does.
-//!
-//! The script records shapes rather than values, and reduces the prose a
-//! server authored to a length and a SHA-256.
-//! This port writes its own prose on purpose (`NOTICE`): two digests that
-//! differ are a difference unless a `PROSE` entry names their pointer, holds
-//! the count of digests it covers, and finds the port's length within its band
-//! of the reference's; everything else is compared exactly.
-//!
-//! Every difference the replay finds has to fall under a `LEDGER` entry or the
-//! corpus's measured debt (`vibe_core::parity::debt`), and every entry and
-//! every debt group has to still reproduce, so row 17 of `docs/parity.md` is a
-//! reading of the summary this file prints.
-
 #![cfg(feature = "test-fixtures")]
 
 use std::path::Path;
@@ -34,23 +8,16 @@ use vibe_core::parity::replay::{
     Band, Capture, OwnProse, Replay, assert_ledger, entries, scenarios,
 };
 
-/// The corpus, compiled in so a moved file fails the build rather than the run.
 const CORPUS: &str = include_str!("protocol-parity/corpus.json");
 
-/// The corpus as `scripts/parity/manifest.json` lists it.
 const LISTED: &str = "crates/vibe-app-server/tests/protocol-parity/corpus.json";
 
 const CAPTURE: Capture = Capture {
     script: "scripts/parity/app_server_protocol.py",
     family: &[],
-    // How many scenarios the capture script runs side by side. Each owns its
-    // directories, backend and server processes.
     arguments: &["--jobs", "4"],
 };
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[
     Note {
         scenarios: &["*"],
@@ -535,8 +502,6 @@ const DEBT_NOTES: &[Note] = &[
     },
 ];
 
-/// Every text this port words its own way, digest by digest.
-/// The accepted divergence the prose below stands on.
 const SERVER_PROSE: &str = "Server refusals and errors are this port's own prose";
 const CORE_PROSE: &str = "Worktree, plugin and tool refusals are this port's own prose";
 
@@ -694,9 +659,6 @@ fn every_ledger_entry_is_declared_soundly() {
     assert_ledger(LISTED, &scenarios(&corpus), entries(PROSE));
 }
 
-/// Recaptures the pinned reference and asserts the committed corpus is still
-/// what it answers. The replay above runs regardless, which is what keeps a
-/// missing checkout from failing `cargo test`.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     CAPTURE.probe("protocol");

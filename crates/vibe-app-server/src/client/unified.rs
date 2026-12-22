@@ -1,48 +1,24 @@
-//! The Unified Harness, reached by a client in this process.
-//!
-//! Reference `LocalHarness` (`vibe/app_server/local.py`) and
-//! `AppServerSession` (`vibe/app_server/session.py`): the terminal, the
-//! programmatic launch and the editor bridge open their sessions on the app
-//! server over an in-memory transport and read them through the events it
-//! publishes, whichever backend serves them. Here each unified session gets a
-//! connection of its own, as the reference's host opens one per session, so
-//! every method reaches it through the routing a stdio client takes. What the
-//! session publishes arrives on one frame channel, and a pump folds it into a
-//! mirror of each session (reference `ClientProjection` in
-//! `vibe/app_server/events.py`), hands each turn's entries to whoever runs the
-//! turn, and keeps the callbacks it asks for until the client drains them.
-
 use std::sync::atomic::AtomicI64;
 
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::*;
 
-/// A session a client opened: its identifier, the answer that opened it and
-/// the work that answer deferred.
 pub(super) type Opened = (String, BTreeMap<String, Value>, Vec<DeferredWork>);
 
 mod mirror;
 
 use mirror::{Mirror, Published};
 
-/// What the pump and the service share.
 #[derive(Default)]
 struct Hub {
     sessions: BTreeMap<String, Mirror>,
-    /// The channel each running turn's entries go to, by turn.
     listeners: BTreeMap<String, tokio::sync::mpsc::Sender<ProgrammaticUpdate>>,
-    /// The receiving end of a turn's channel until its runner takes it.
     parked: BTreeMap<String, tokio::sync::mpsc::Receiver<ProgrammaticUpdate>>,
-    /// Turns that settled, by turn, as `turn/completed` published them.
     settled: BTreeMap<String, Value>,
-    /// Answers a session published after its request returned, by request.
     answers: BTreeMap<String, oneshot::Sender<Vec<u8>>>,
-    /// What a turn published before anyone listened to it, by turn.
     orphans: BTreeMap<String, Vec<ProgrammaticUpdate>>,
-    /// Callbacks a session asked for and the client has not drained.
     callbacks: VecDeque<Value>,
-    /// The session each callback belongs to.
     callback_sessions: BTreeMap<String, String>,
     next_update: u64,
 }
@@ -53,7 +29,6 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    /// Folds one frame a unified session published into the mirrors.
     fn receive(&self, server: &AppServer, frame: Vec<u8>) {
         let Ok(envelope) = decode_frame(&frame) else {
             return;
@@ -69,9 +44,6 @@ impl Shared {
                     .get("callback")
                     .cloned()
                     .unwrap_or(Value::Null);
-                // Reference `_handle_callback_request`: the delivery is
-                // acknowledged at once, and the answer follows as its own
-                // `callback/result`.
                 server.client_tools.resolve(
                     &request.id,
                     Ok(json!({"callbackId": callback["callbackId"].as_str().unwrap_or_default()})),
@@ -92,10 +64,6 @@ impl Shared {
 }
 
 impl Hub {
-    /// Folds one notification into the mirror of the session that published
-    /// it, and hands what it changed to the turn reading that session. Every
-    /// event the session numbers reaches that turn, as an entry or else as a
-    /// watermark; one no turn reads yet waits for the next that does.
     fn publish(&mut self, method: &str, params: &BTreeMap<String, Value>) {
         let session_id = params
             .get("sessionId")
@@ -147,9 +115,6 @@ impl Hub {
         }
     }
 
-    /// Hands what one notification changed to the turn it concerns, the one
-    /// `running` when it names none, and answers whether an entry reached a
-    /// reader.
     fn route(
         &mut self,
         published: Published,
@@ -207,8 +172,6 @@ impl Hub {
                 if let Some(turn_id) = turn["id"].as_str() {
                     self.listeners.remove(turn_id);
                     if let Some(orphans) = self.orphans.remove(turn_id) {
-                        // Kept for a runner that listens after the turn
-                        // already ended.
                         let (sender, receiver) =
                             tokio::sync::mpsc::channel(MAX_PROGRAMMATIC_UPDATES);
                         for update in orphans {
@@ -229,7 +192,6 @@ impl Hub {
         false
     }
 
-    /// Keeps a callback a session asked for until the client drains it.
     fn ask(&mut self, callback: Value) {
         let callback_id = callback["callbackId"]
             .as_str()
@@ -243,13 +205,10 @@ impl Hub {
         self.callbacks.push_back(callback);
     }
 
-    /// Whether `turn_id` still has a reader to hand updates to, now or once
-    /// it listens.
     fn follows(&self, turn_id: &str) -> bool {
         !self.settled.contains_key(turn_id)
     }
 
-    /// Hands `turn_id` the events no turn took before it, in order.
     fn flush_skipped(&mut self, turn_id: &str, skipped: &mut Vec<u64>) {
         for event_id in skipped.drain(..) {
             self.deliver(
@@ -262,8 +221,6 @@ impl Hub {
         }
     }
 
-    /// Hands `update` to whoever runs `turn_id`, or keeps it until someone
-    /// listens.
     fn deliver(&mut self, turn_id: &str, update: ProgrammaticUpdate) {
         match self.listeners.get(turn_id) {
             Some(sender) => {
@@ -280,8 +237,6 @@ impl Hub {
     }
 }
 
-/// Whether a unified session's stream carries what `work` publishes, its
-/// answer included, rather than the call that deferred it.
 fn streams(work: &DeferredWork) -> bool {
     matches!(
         work,
@@ -297,7 +252,6 @@ fn request_key(id: &RequestId) -> String {
     serde_json::to_string(id).unwrap_or_default()
 }
 
-/// The unified sessions one client opened, and the connection each runs on.
 pub(super) struct UnifiedLink {
     client_info: ClientInfo,
     capabilities: ClientCapabilities,
@@ -325,7 +279,6 @@ impl UnifiedLink {
         }
     }
 
-    /// Whether `session_id` is one of the unified sessions this link opened.
     pub(super) fn holds(&self, session_id: &str) -> bool {
         self.connections.contains_key(session_id)
             || self
@@ -338,8 +291,6 @@ impl UnifiedLink {
         RequestId::Integer(self.next_request.fetch_add(1, Ordering::Relaxed))
     }
 
-    /// Starts the task that reads what the sessions publish, once a runtime
-    /// is there to run it.
     fn ensure_pump(&mut self, server: &AppServer) {
         if self.receiver.is_none() {
             return;
@@ -359,8 +310,6 @@ impl UnifiedLink {
         });
     }
 
-    /// A connection of its own for the next session, initialized as the
-    /// client that owns this link.
     fn connect(&self, server: &AppServer) -> Result<ServerConnection, ClientError> {
         let mut connection = server.connect(TransportKind::InProcess);
         let request_id = self.take_request_id();
@@ -384,9 +333,6 @@ impl UnifiedLink {
         Ok(connection)
     }
 
-    /// Reference `AppServerSession.open` on a new session: `session/start`
-    /// with the options a launch resolved. Answers the session and the MCP
-    /// servers it still has to configure.
     pub(super) fn start(
         &mut self,
         server: &AppServer,
@@ -403,8 +349,6 @@ impl UnifiedLink {
         Ok((session_id, mcp))
     }
 
-    /// Opens a session on a fresh connection with `method` (a start, a resume
-    /// or a continuation), registers it and starts reading it.
     pub(super) fn open(
         &mut self,
         server: &AppServer,
@@ -430,11 +374,6 @@ impl UnifiedLink {
         Ok((session_id, result, rest))
     }
 
-    /// Runs the work a dispatch deferred that the session's own stream
-    /// carries, its answer included, and hands back the rest.
-    ///
-    /// That work starts the session's loops or runs beside the client, so it
-    /// needs a runtime: without one the dispatch fails rather than drop it.
     fn settle(
         &self,
         server: &AppServer,
@@ -462,8 +401,6 @@ impl UnifiedLink {
         Ok(rest)
     }
 
-    /// The connection serving `session_id`, re-filed under it when a rewind
-    /// or a cleared history moved its root to a new identifier.
     fn connection(&mut self, session_id: &str) -> Option<&mut ServerConnection> {
         if !self.connections.contains_key(session_id) {
             let moved = self
@@ -477,7 +414,6 @@ impl UnifiedLink {
         self.connections.get_mut(session_id)
     }
 
-    /// Dispatches `method` on the connection of `session_id`.
     pub(super) fn dispatch(
         &mut self,
         server: &AppServer,
@@ -493,8 +429,6 @@ impl UnifiedLink {
         })?;
         let batch = connection.dispatch(&request);
         let moved = connection.root_session_id();
-        // What the answer published reaches the mirrors before anything the
-        // work it deferred publishes.
         for frame in &batch.outbound {
             if matches!(decode_frame(frame), Ok(Envelope::Notification(_))) {
                 self.shared.receive(server, frame.clone());
@@ -506,9 +440,6 @@ impl UnifiedLink {
                 Ok(Envelope::Success(_) | Envelope::Error(_))
             )
         });
-        // A request a session answers once its work ends, a compaction's, is
-        // waited on before that work can run.
-        // So is a manual command's, which answers once the command settled.
         let answered_later = batch.deferred.iter().any(|work| {
             matches!(work, DeferredWork::RunUnifiedTurn(work) if work.compaction.is_some())
                 || matches!(
@@ -552,13 +483,11 @@ impl UnifiedLink {
         })
     }
 
-    /// Closes the connection of `session_id`, once the session is closed.
     pub(super) fn forget(&mut self, session_id: &str) {
         self.connections.remove(session_id);
         lock(&self.shared.hub).sessions.remove(session_id);
     }
 
-    /// The history the mirror of `session_id` holds.
     pub(super) fn history(&self, session_id: &str) -> Result<Vec<PublicHistoryEntry>, ClientError> {
         let hub = lock(&self.shared.hub);
         let mirror = hub.sessions.get(session_id).ok_or_else(|| {
@@ -571,7 +500,6 @@ impl UnifiedLink {
             .collect())
     }
 
-    /// The accounting `session_id` last published, if it published any.
     pub(super) fn accounting(&self, session_id: &str) -> Option<(AgentStatsSnapshot, u64)> {
         lock(&self.shared.hub)
             .sessions
@@ -579,8 +507,6 @@ impl UnifiedLink {
             .and_then(|mirror| mirror.accounting.clone())
     }
 
-    /// One field of the state `session_id` last published, without copying
-    /// the rest of it.
     pub(super) fn published(&self, session_id: &str, field: PublishedField) -> Option<Value> {
         lock(&self.shared.hub)
             .sessions
@@ -588,8 +514,6 @@ impl UnifiedLink {
             .and_then(|mirror| mirror.state.get(field.key()).cloned())
     }
 
-    /// Opens the channel a turn's entries go to, before the turn can publish
-    /// any, and parks its receiving end for the runner.
     pub(super) fn listen(&self, turn_id: &str) {
         let (sender, receiver) = tokio::sync::mpsc::channel(MAX_PROGRAMMATIC_UPDATES);
         let mut hub = lock(&self.shared.hub);
@@ -605,7 +529,6 @@ impl UnifiedLink {
         hub.parked.insert(turn_id.to_owned(), receiver);
     }
 
-    /// The receiving end [`Self::listen`] parked for `turn_id`.
     pub(super) fn updates(
         &self,
         turn_id: &str,
@@ -618,7 +541,6 @@ impl UnifiedLink {
             })
     }
 
-    /// The callbacks sessions asked for since the last drain, oldest first.
     pub(super) fn drain_callbacks(&self) -> Vec<PublicHistoryEntry> {
         lock(&self.shared.hub)
             .callbacks
@@ -627,13 +549,10 @@ impl UnifiedLink {
             .collect()
     }
 
-    /// A session this link serves, for a read that names none.
     pub(super) fn any_session(&self) -> Option<String> {
         self.connections.keys().next().cloned()
     }
 
-    /// Reference `AppServerSession.close`: the session closes and its
-    /// connection with it.
     pub(super) async fn close(&mut self, server: &AppServer, session_id: &str) {
         if let Ok(dispatched) = self.dispatch(
             server,
@@ -648,7 +567,6 @@ impl UnifiedLink {
         self.forget(session_id);
     }
 
-    /// The session a callback this link delivered belongs to.
     pub(super) fn callback_session(&self, callback_id: &str) -> Option<String> {
         lock(&self.shared.hub)
             .callback_sessions
@@ -657,21 +575,14 @@ impl UnifiedLink {
     }
 }
 
-/// One request dispatched on a unified session's connection.
 pub(super) struct Dispatched {
     pub(super) request_id: RequestId,
-    /// The frames the dispatch produced, its answer among them unless the
-    /// session gives it later.
     pub(super) outbound: Vec<Vec<u8>>,
-    /// Where the answer arrives when the session gives it once the work it
-    /// deferred ends.
     pub(super) later: Option<oneshot::Receiver<Vec<u8>>>,
-    /// What the dispatch deferred beyond the unified work already started.
     pub(super) deferred: Vec<DeferredWork>,
 }
 
 impl Dispatched {
-    /// The answer, awaited when the session gives it later.
     pub(super) async fn result(self) -> Result<BTreeMap<String, Value>, ClientError> {
         let frame = match self.later {
             Some(receiver) => receiver.await.map_err(|_| {
@@ -682,7 +593,6 @@ impl Dispatched {
         response_result(frame, &self.request_id)
     }
 
-    /// The answer, which has to be there already.
     pub(super) fn now(self) -> Result<BTreeMap<String, Value>, ClientError> {
         if self.later.is_some() {
             return Err(ClientError::InvalidResponse(
@@ -693,8 +603,6 @@ impl Dispatched {
     }
 }
 
-/// Waits for `turn_id` to settle and answers what it published, as a turn a
-/// driver ran would have.
 pub(super) async fn settled_turn(
     shared: Arc<Shared>,
     session_id: String,

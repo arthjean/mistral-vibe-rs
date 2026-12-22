@@ -1,12 +1,6 @@
-//! Reopening a saved session as the root: `session/resume` and
-//! `session/continue`.
-
 use super::*;
 
 impl ServerConnection {
-    /// Reference `session/resume` and `session/continue`: the saved session
-    /// is reopened as the root, and answers with its state before its runtime
-    /// is published.
     pub(super) fn reopen_session(
         &mut self,
         request: ServerRequest,
@@ -22,8 +16,6 @@ impl ServerConnection {
             .find_map(|key| agent_config.get(key).and_then(Value::as_str))
             .map(ToOwned::to_owned);
         let target = match reopen {
-            // Resuming the root reattaches it as it stands, saved or not
-            // (`_session_resume`).
             Reopen::Resume if session_id.is_some() && self.root_id() == session_id => {
                 session_id.unwrap_or_default()
             }
@@ -38,8 +30,6 @@ impl ServerConnection {
                         "A session is already attached",
                     ));
                 }
-                // Reference `legacy_open_target`: the session a listing of
-                // `cwd` offers to continue, else the latest one saved there.
                 let listed = self.resume_sessions(config_cwd.as_deref())?;
                 match self.continue_session_id(&listed) {
                     Some(session_id) => session_id,
@@ -62,9 +52,6 @@ impl ServerConnection {
         params.insert("resume".to_owned(), json!(target));
         params.insert("historyLimit".to_owned(), json!(history_limit));
         if !params.contains_key("agent") {
-            // Reference `_AgentLoopBlueprint.agent_name`: a reopened session
-            // runs under the agent the launch names, else the configured
-            // default, whatever it was saved under.
             let agent = self.server.workspace.default_agent_name()?;
             params.insert("agent".to_owned(), json!(agent));
         }
@@ -74,11 +61,6 @@ impl ServerConnection {
         Ok(opened)
     }
 
-    /// Opens the session a reopening resolved, through the start path, and
-    /// answers with the reference's reopening shape.
-    ///
-    /// A reopening publishes the runtime it attached; a start does not
-    /// (`runtime_updated` in `_dispatch_backend_host_lifecycle_locked`).
     pub(in crate::server::connection) fn open_reopened(
         &mut self,
         request: ServerRequest,
@@ -106,7 +88,6 @@ impl ServerConnection {
         Ok(batch)
     }
 
-    /// Reference `_find_session_to_continue`.
     fn continue_target(&self, cwd: Option<&str>) -> Result<String, ProtocolFault> {
         let logging = self.server.workspace.session_logging();
         if !logging.enabled {
@@ -146,8 +127,6 @@ impl ServerConnection {
     }
 }
 
-/// Reference `SessionResumeParams` and `SessionContinueParams`: only a
-/// resume names its session.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReopenParams {

@@ -1,31 +1,19 @@
-//! One unified session as its client mirrors it, reference
-//! `ClientProjection` (`vibe/app_server/events.py`): the state it opened
-//! with, every event it published applied in order.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
 use crate::client::{AgentStatsSnapshot, ProgrammaticUpdate};
 
-/// One session as its client mirrors it: the state it opened with, each
-/// published event applied in order.
 pub(super) struct Mirror {
     pub(super) state: Value,
     pub(super) last_event: u64,
-    /// The accounting the session last published, with its context window:
-    /// reference `ClientState.stats`, which `session/statsUpdated` replaces.
     pub(super) accounting: Option<(AgentStatsSnapshot, u64)>,
-    /// The events no running turn took, handed to the next one that runs
-    /// as watermarks so its reader sees an unbroken sequence.
     pub(super) skipped: Vec<u64>,
 }
 
-/// What one notification changed, for whoever reads the session live.
 pub(super) enum Published {
     Entry(Value),
     TurnCompleted(Value),
-    /// The accounting a `session/statsUpdated` published, whole.
     Stats {
         stats: AgentStatsSnapshot,
         context_window: u64,
@@ -55,15 +43,12 @@ impl Mirror {
             .unwrap_or_default()
     }
 
-    /// The turn the session reports running.
     pub(super) fn active_turn(&self) -> Option<String> {
         self.state["session"]["status"]["activeTurnId"]
             .as_str()
             .map(ToOwned::to_owned)
     }
 
-    /// The title and preview the session now carries, as a live reader
-    /// hears of a rename.
     pub(super) fn renamed(&self) -> ProgrammaticUpdate {
         let session = &self.state["session"];
         let text = |key: &str| session[key].as_str().map(ToOwned::to_owned);
@@ -73,9 +58,6 @@ impl Mirror {
         }
     }
 
-    /// Reference `ClientProjection.consume`. A gap in the event sequence is
-    /// taken as it comes: the next snapshot or read restores whatever it
-    /// missed.
     pub(super) fn consume(&mut self, method: &str, params: &BTreeMap<String, Value>) -> Published {
         if matches!(method, "session/compacted" | "session/contextCleared") {
             let from = self.state["session"]["id"]
@@ -198,7 +180,6 @@ impl Mirror {
                             Some(existing) => *existing = child.clone(),
                             None => children.push(child.clone()),
                         }
-                        // Reference `ClientState.apply`: by creation, then id.
                         children.sort_by(|left, right| {
                             let key = |child: &Value| {
                                 (

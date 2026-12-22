@@ -1,6 +1,5 @@
 use super::*;
 
-/// Reads a session's MCP state through the catalog, as `mcp_catalog/read`.
 async fn read_mcp(
     backend: &CoreResourceBackend,
     session_id: &str,
@@ -25,10 +24,6 @@ fn params(value: Value) -> BTreeMap<String, Value> {
         .collect()
 }
 
-/// The stub this service used to answer the review surface from is gone,
-/// and with it the only reason the service knew what a review was. The
-/// methods are routed at the server against the session's engine now, so
-/// this service has to refuse them rather than answer an empty panel.
 #[test]
 fn the_resource_service_no_longer_answers_the_review_surface() {
     let mut resources = ResourceService::default();
@@ -50,8 +45,6 @@ fn the_resource_service_no_longer_answers_the_review_surface() {
     }
 }
 
-/// A service whose log file is its own, so the test reads what it wrote
-/// rather than the operator's home.
 fn logging_service() -> (tempfile::TempDir, ResourceService) {
     let enclosure = tempfile::tempdir().expect("a log enclosure");
     let service = ResourceService::default().logging_to(FileLog::in_home(
@@ -88,14 +81,10 @@ fn diagnostics_and_logs_redact_sensitive_text() {
     assert_eq!(logs["entries"][0]["message"], "[redacted sensitive error]");
 }
 
-/// US-018: the page comes from the file, so it carries the identifiers of
-/// the process that wrote the line rather than the zeros a memory buffer
-/// had nothing better to publish.
 #[test]
 fn a_page_carries_the_parsed_line_and_the_writing_process() {
     let (enclosure, mut resources) = logging_service();
     resources.record_log(LogLevel::Error, "the turn failed");
-    // A line another process wrote is the same line to the reader.
     let path = enclosure.path().join("logs").join("vibe.log");
     let elsewhere = vibe_core::observability::format_log_line(
         vibe_core::time::UtcTimestamp::now(),
@@ -137,8 +126,6 @@ fn a_page_carries_the_parsed_line_and_the_writing_process() {
     assert_eq!(logs["cursor"], Value::Null);
 }
 
-/// US-018: a page that filled its limit says where the next one starts, and
-/// the one that did not says nothing.
 #[test]
 fn a_filled_page_reports_where_the_next_one_starts() {
     let (_enclosure, mut resources) = logging_service();
@@ -161,8 +148,6 @@ fn a_filled_page_reports_where_the_next_one_starts() {
     assert_eq!(last["cursor"], Value::Null);
 }
 
-/// US-018: no file at all is an empty page rather than an error, and a
-/// limit outside the published range is refused before anything is read.
 #[test]
 fn an_absent_file_is_empty_and_an_impossible_page_is_refused() {
     let (_enclosure, mut resources) = logging_service();
@@ -181,8 +166,6 @@ fn an_absent_file_is_empty_and_an_impossible_page_is_refused() {
     }
 }
 
-/// US-018: a hand-edited line does not fail the request, and it does not
-/// disappear from the numbering either.
 #[test]
 fn a_line_the_pattern_refuses_is_skipped_rather_than_failing_the_page() {
     let (enclosure, mut resources) = logging_service();
@@ -202,11 +185,6 @@ fn a_line_the_pattern_refuses_is_skipped_rather_than_failing_the_page() {
     assert_eq!(logs["entries"][0]["message"], "the turn failed");
 }
 
-/// US-107: a permanent approval the configuration file refused is kept for
-/// the session rather than failing the call, so the reason has to reach the
-/// operator. `diagnostics/list` and the runtime snapshot are where they
-/// read one, and the session that could not write is the session that
-/// reports it.
 #[tokio::test]
 async fn a_permanent_approval_that_could_not_be_written_is_reported() {
     let mut resources = ResourceService::default();
@@ -263,7 +241,6 @@ async fn a_permanent_approval_that_could_not_be_written_is_reported() {
         "the runtime snapshot names it too: {issues:?}"
     );
 
-    // Another session's failure is not this session's problem.
     resources
         .open_session(
             "session-2",

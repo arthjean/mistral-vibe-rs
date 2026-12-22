@@ -1,19 +1,9 @@
-//! The prompts a unified session schedules for itself, and the task that
-//! fires them.
-//!
-//! Reference `_dispatch_scheduled_loops` and `_run_scheduled_loops`
-//! (`vibe/app_server/_unified_harness_backend_adapter.py`): `loops/*` edits
-//! the session's own schedule, and a due loop starts a turn once the session
-//! is idle.
-
 use vibe_harness::loops::ScheduledPrompt;
 
 use super::params::{LoopCreateParams, LoopDeleteParams};
 use super::*;
 
 impl ServerConnection {
-    /// Reference `_dispatch_scheduled_loops`: `loops/*` on the session's own
-    /// schedule, a refusal answered as invalid parameters.
     pub(in crate::server) fn unified_loops(
         &self,
         request: &ServerRequest,
@@ -60,8 +50,6 @@ impl ServerConnection {
 }
 
 impl AppServer {
-    /// The connection now holding `session_id` takes the frames the session
-    /// raises on its own, and the session's scheduled loops start running.
     pub(crate) fn attach_unified(&self, session_id: &str, frames: FrameSink) {
         let Some(session) = self.unified_session(session_id) else {
             return;
@@ -80,9 +68,6 @@ impl AppServer {
     }
 }
 
-/// Reference `_run_scheduled_loops`: while the session is live, a due loop
-/// starts a turn once the session is idle, and is then rescheduled whether
-/// or not the turn could start.
 async fn run_scheduled_loops(server: AppServer, weak: std::sync::Weak<UnifiedSession>) {
     let Some(wake) = weak.upgrade().map(|session| Arc::clone(&session.wake)) else {
         return;
@@ -155,8 +140,6 @@ async fn run_scheduled_loops(server: AppServer, weak: std::sync::Weak<UnifiedSes
     }
 }
 
-/// Publishes a turn no request started and drives it on the connection that
-/// holds the session, if one does.
 fn run_unattended(session: &UnifiedSession, begun: BegunTurn) {
     session.send(begun.frames);
     let outbox = lock(&session.outbox).clone();
@@ -165,8 +148,6 @@ fn run_unattended(session: &UnifiedSession, begun: BegunTurn) {
     }
 }
 
-/// Reference `_scheduled_loop_notice`: the notice a fired loop leaves in
-/// its turn, stamped when the loop fired.
 pub(super) fn scheduled_loop_notice(
     session_id: &str,
     turn_id: &str,

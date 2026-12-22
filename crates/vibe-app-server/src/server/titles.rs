@@ -1,22 +1,7 @@
-//! Background session titles.
-//!
-//! Reference `AgentLoop._maybe_schedule_title_generation`,
-//! `_generate_title_task` and `LegacySessionRuntime._notify_title`
-//! (`vibe/core/agent_loop/_loop.py`, `vibe/app_server/_legacy_session_runtime.py`):
-//! after a model step the cadence makes due, a session a terminal or desktop
-//! client opened with `session_logging.generate_titles` on asks the utility
-//! model to name it beside the running turn, records the title as generated,
-//! and tells the client. A manual title is never replaced, and a title that
-//! does not land makes the next step due. While the title runs the session is
-//! not quiescent, which a snapshot announces on either side
-//! (`LegacySessionRuntime._handle_background_work`).
-
 use super::*;
 use vibe_core::events::{NoticeDetail, PublicEntryMetadata, PublicHistoryEntry, PublicNoticeLevel};
 use vibe_core::session_title::{DISABLE_ENVIRONMENT, TitleTicket};
 
-/// A title a settled turn made due: the conversation to name and the title it
-/// may refine.
 pub(crate) struct TitleJob {
     pub(crate) session_id: String,
     pub(crate) messages: Vec<ModelMessage>,
@@ -25,10 +10,6 @@ pub(crate) struct TitleJob {
 }
 
 impl AppServer {
-    /// Reference `_auto_titles_enabled` for a session this server opened:
-    /// a terminal or desktop client with `generate_titles` on, unless the
-    /// harness switch turns titles off. Such a session probes for a fast
-    /// model before it is answered (`vibe/app_server/_runtime.py:1951-1959`).
     pub(crate) fn session_titles_itself(&self, session_id: &str) -> bool {
         if std::env::var(DISABLE_ENVIRONMENT).is_ok_and(|value| value == "1") {
             return false;
@@ -38,10 +19,6 @@ impl AppServer {
             .is_some_and(|session| session.auto_title)
     }
 
-    /// The title the model step that just completed on `session_id` makes
-    /// due, if any, with the snapshot that announces the work. `periodic` is
-    /// whether the fast utility model serves titles, and `turn_completing`
-    /// whether the step ended on the model's answer.
     pub(crate) fn title_job(
         &self,
         session_id: &str,
@@ -79,10 +56,6 @@ impl AppServer {
         ))
     }
 
-    /// Records the title `job` produced and answers the notifications that
-    /// announce it, closed by the snapshot that makes the session quiescent
-    /// again. A session that moved on to another identifier meanwhile keeps
-    /// its own title and hears nothing.
     pub(crate) fn land_title(&self, job: TitleJob, title: Option<String>) -> Vec<Vec<u8>> {
         let mut sessions = self.lock_sessions();
         let Some(session) = sessions.get_mut(&job.session_id) else {
@@ -142,8 +115,6 @@ impl AppServer {
                 title: title.clone(),
             },
         };
-        // Both are unsequenced, as the reference publishes them: the title is
-        // session metadata rather than a step of the turn stream.
         vec![
             encode_notification(
                 "session/updated",
@@ -171,8 +142,6 @@ impl AppServer {
     }
 }
 
-/// Reference `emit_snapshot(include_history=False, include_turns=False)`: the
-/// session's state without its history or turns, sequenced like any snapshot.
 fn background_snapshot(session: &mut SessionRuntime) -> Vec<u8> {
     let event_id = next_event_id(session);
     let mut state = public_session_state(session);

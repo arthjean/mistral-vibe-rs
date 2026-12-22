@@ -1,19 +1,3 @@
-//! Server-to-client tool delegation.
-//!
-//! A client that hosts an editor can answer for the filesystem and the terminal
-//! on the agent's behalf, so the file a tool reads is the buffer the user is
-//! looking at and the command it runs appears in their terminal rather than in a
-//! hidden process. The reference declares seven `clientTool/*` methods for this,
-//! all issued as server-to-client requests and all gated on the capabilities the
-//! client declared during `initialize`.
-//!
-//! This module is the transport half. [`ClientToolBridge`] serializes a
-//! [`ClientToolRequest`] into a JSON-RPC request frame, hands it to whoever owns
-//! the write side of the connection, and parks the caller until the client's
-//! answer comes back through [`ClientToolBridge::resolve`]. The lifecycle half,
-//! including the terminal ordering and the deadlines, belongs to
-//! `vibe_core::process::ClientToolIo`.
-
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,26 +13,14 @@ use vibe_protocol::{Envelope, JsonRpcVersion, RequestId, ServerRequest, encode_f
 
 use vibe_core::sync::lock;
 
-/// What one connection lets its server delegate, and where the delegation goes.
 #[derive(Default)]
 struct BridgeState {
     capabilities: BTreeSet<ClientToolCapability>,
-    /// The write side of the live connection. Absent before a transport claims
-    /// it, which is what makes an in-process client delegate nothing.
     outbound: Option<mpsc::UnboundedSender<Vec<u8>>>,
     pending: HashMap<RequestId, oneshot::Sender<Result<Value, String>>>,
-    /// The delegation each open session's tools were published against, kept so
-    /// a terminal the client still holds for a closing session is released
-    /// rather than left to it.
     sessions: HashMap<String, ClientToolIo>,
 }
 
-/// The `clientTool/*` requests one connection has in flight.
-///
-/// It is owned by the server rather than by the connection because the tools
-/// that delegate run on spawned turn tasks, while the answers arrive on the
-/// connection's own read loop. Both reach the same registry through the shared
-/// server handle.
 #[derive(Default)]
 pub struct ClientToolBridge {
     state: Mutex<BridgeState>,
@@ -56,21 +28,14 @@ pub struct ClientToolBridge {
 }
 
 impl ClientToolBridge {
-    /// Records what the handshake declared. Called on every `initialize`, so a
-    /// reconnection that declares less is honored immediately.
     pub fn declare(&self, capabilities: &[ClientToolCapability]) {
         lock(&self.state).capabilities = capabilities.iter().copied().collect();
     }
 
-    /// Claims the write side of the connection, which is what a delegated
-    /// request travels on.
     pub fn attach(&self, outbound: mpsc::UnboundedSender<Vec<u8>>) {
         lock(&self.state).outbound = Some(outbound);
     }
 
-    /// Drops the connection and fails every request still waiting on it, so a
-    /// tool blocked on a client that went away reports the loss rather than
-    /// waiting out its deadline.
     pub fn detach(&self) {
         let mut state = lock(&self.state);
         state.outbound = None;
@@ -83,11 +48,6 @@ impl ClientToolBridge {
         }
     }
 
-    /// Routes one client answer back to the request that is waiting for it, and
-    /// reports whether the id was one of ours.
-    ///
-    /// The connection asks this before its callback registry: an id neither
-    /// owns is a protocol fault, and only the caller can tell the difference.
     pub fn resolve(&self, id: &RequestId, result: Result<Value, String>) -> bool {
         let Some(waiting) = lock(&self.state).pending.remove(id) else {
             return false;
@@ -96,25 +56,11 @@ impl ClientToolBridge {
         true
     }
 
-    /// Registers a request someone else put on the wire, so the client's
-    /// acknowledgment of it is ours rather than a protocol fault. Nothing
-    /// waits on the answer.
     pub fn expect(&self, id: RequestId) {
         let (sender, _receiver) = oneshot::channel();
         lock(&self.state).pending.insert(id, sender);
     }
 
-    /// The delegation one session's tools use, or `None` when the client hosts
-    /// nothing for us to delegate to.
-    ///
-    /// A session republishing its tools reuses the delegation it already has,
-    /// so the terminals it opened stay tracked across the refresh.
-    ///
-    /// A connection with no write side hosts nothing whatever it declared: the
-    /// ACP bridge names the capabilities its editor answers through its own
-    /// tool family and no `clientTool/*` frame can leave an in-process
-    /// connection, so its tools stay on this host rather than failing on a
-    /// request nothing carries.
     #[must_use]
     pub fn session_io(self: &std::sync::Arc<Self>, session_id: &str) -> Option<ClientToolIo> {
         let mut state = lock(&self.state);
@@ -130,11 +76,6 @@ impl ClientToolBridge {
         )
     }
 
-    /// Releases every client terminal a closing session still holds.
-    ///
-    /// A client terminal outlives the tool call that created it only when that
-    /// call was abandoned, and nothing else can close one once the session is
-    /// gone.
     pub async fn close_session(&self, session_id: &str) -> Result<(), ToolIoError> {
         let Some(session) = lock(&self.state).sessions.remove(session_id) else {
             return Ok(());
@@ -142,7 +83,6 @@ impl ClientToolBridge {
         session.cleanup_all().await
     }
 
-    /// Puts one request on the wire and registers where its answer goes.
     fn dispatch(
         &self,
         request: &ClientToolRequest,
@@ -160,8 +100,6 @@ impl ClientToolBridge {
             }
         };
         let sequence = self.next_request.fetch_add(1, Ordering::Relaxed);
-        // A string id keeps this counter out of the callback registry's integer
-        // space, so the two server-to-client families can never collide.
         let id = RequestId::String(format!("clientTool-{sequence}"));
         let frame = encode_frame(&Envelope::Request(ServerRequest {
             jsonrpc: JsonRpcVersion::V2,

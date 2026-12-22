@@ -1,10 +1,3 @@
-//! One client connection, and the requests it dispatches.
-//!
-//! [`AppServer`] holds the sessions; a connection holds what is true of one
-//! client: which sessions it attached, what capabilities it declared, and which
-//! server-to-client requests are still outstanding. Every routed method is
-//! answered here, against the server above.
-
 mod callbacks;
 mod plugins;
 mod queue;
@@ -35,17 +28,9 @@ pub struct ServerConnection {
     pub(super) transport: TransportKind,
     pub(super) capabilities: ClientCapabilities,
     pub(super) attached_sessions: BTreeSet<String>,
-    /// The registry key of the session this connection opened first, which
-    /// answers the methods the reference routes to a connection's root.
     pub(super) root: Option<String>,
-    /// How the client said it was launched, which decides whether its
-    /// sessions name themselves in the background.
     pub(super) entrypoint: ClientEntrypoint,
-    /// The name the client gave itself, which a Teleport summary reports as
-    /// its source.
     pub(super) client_name: Option<String>,
-    /// What the handshake declared about the client, which request metadata
-    /// reports (reference `_build_launch_context_from_services`).
     pub(super) launch: Option<vibe_core::telemetry::LaunchContext>,
     pub(super) pending_server_requests: HashMap<RequestId, CallbackRoute>,
 }
@@ -70,8 +55,6 @@ impl ServerConnection {
         };
         let mut batch = match frame {
             Envelope::Request(request) => {
-                // A stdio client's extra keys are reported in the order it
-                // wrote them, which the envelope's sorted map has lost.
                 let ordered = (self.transport == TransportKind::Stdio)
                     .then(|| wire_validation::ordered_params(bytes))
                     .flatten();
@@ -85,16 +68,6 @@ impl ServerConnection {
         batch
     }
 
-    /// Whether a frame may be delivered to this client.
-    ///
-    /// A client can mute notification names during `initialize`, and the server
-    /// honors the list with one exception: a sequenced event carries the
-    /// per-session `eventId` the client's projection counts on, so dropping one
-    /// would open a gap it reads as a fault. Muting a non-event notification
-    /// touches no watermark, so the sequence stays contiguous either way.
-    ///
-    /// Every other frame passes: responses and server requests are answers the
-    /// client asked for, not a stream it can silence.
     #[must_use]
     pub fn delivers(&self, frame: &[u8]) -> bool {
         if self.capabilities.disabled_notifications.is_empty() {
@@ -177,15 +150,8 @@ impl ServerConnection {
                 }
             }
         }
-        // A connection that goes away lets go of what it held, as the
-        // reference's backend shutdown does: the lease, the scratchpad, the
-        // worktree it stood in, and the terminal's pointer to the session it
-        // leaves.
         for retired in released {
             let session_id = retired.session_id.clone();
-            // Reference `VibeCodeController.close`: a push still waiting is
-            // answered no and every run stops, so nothing ships after the
-            // session is gone.
             self.server.spawn_vibe_code_reset(&session_id);
             self.release_retired(retired);
             let _ = self
@@ -196,14 +162,10 @@ impl ServerConnection {
         self.root = None;
         self.attached_sessions.clear();
         self.pending_server_requests.clear();
-        // A tool parked on a delegation would otherwise wait out its deadline
-        // for a client that is already gone.
         self.server.client_tools.detach();
         self.state = ConnectionState::Closed;
     }
 
-    /// The delegation registry a transport puts its write side on, so a tool
-    /// running off the read loop can still reach the client.
     #[must_use]
     pub fn client_tools(&self) -> Arc<ClientToolBridge> {
         self.server.client_tools.clone()
@@ -238,11 +200,6 @@ impl ServerConnection {
             if !self.server.harness_selection().use_unified {
                 return self.port_request(request);
             }
-            // Reference `LocalHarness`: the terminal and editor clients reach
-            // a unified session over the same routing a stdio client takes.
-            // The start keeps this port's shape, which also carries the
-            // model and mode a launch picked; a method the reference does not
-            // declare is one of this port's own.
             if request.method == "session/start" {
                 let id = request.id.clone();
                 return answered(id, self.unified_session_start(request));
@@ -259,11 +216,6 @@ impl ServerConnection {
         self.reference_request(request, ordered)
     }
 
-    /// Answers a request with this port's own handlers.
-    ///
-    /// In-process clients reach every method this way, including the shapes
-    /// only this port speaks; a stdio request reaches it once the reference
-    /// routing has validated it ([`Self::reference_request`]).
     fn port_request(&mut self, request: ServerRequest) -> DispatchBatch {
         match request.method.as_str() {
             "session/start" => self.session_start(request),
@@ -314,10 +266,6 @@ impl ServerConnection {
             method if review::is_review_method(method) => self.review_request(request),
             method if is_connector_method(method) => self.connector_request(request),
             "narration/summarize" => self.narration_request(request),
-            // Only a unified session serves the provider view, which the
-            // routing hands it before this; the legacy backend declines the
-            // whole namespace (reference `_dispatch` in
-            // `vibe/app_server/_handler.py`).
             "providerAuth/read" => error_batch(
                 request.id,
                 ProtocolErrorCode::NotImplemented,
@@ -333,10 +281,6 @@ impl ServerConnection {
         }
     }
 
-    /// One `connector_catalog/*` or `connectors/*` call, answered off the
-    /// request loop because the catalog and the authorization pages are
-    /// fetched. The attached session rides along, as over stdio, since a call
-    /// naming none may still act on it.
     fn connector_request(&self, request: ServerRequest) -> DispatchBatch {
         let mut params = request.params;
         if let Some(root) = self.root_id() {
@@ -353,18 +297,12 @@ impl ServerConnection {
         }
     }
 
-    /// A notification the connection does not expect ends it, as the
-    /// reference's `_handle_notification` ends the connection it arrived on.
     fn handle_notification(&mut self, notification: Notification) -> DispatchBatch {
         match notification.method.as_str() {
             INITIALIZED_NOTIFICATION if self.state == ConnectionState::AwaitingInitialized => {
                 self.state = ConnectionState::Ready;
                 DispatchBatch::empty()
             }
-            // This port's in-process clients end a connection with `shutdown`
-            // and `exit`, and send nothing else the server has to refuse; the
-            // reference protocol has neither, so over stdio `exit` is one
-            // more notification the server does not know.
             EXIT_NOTIFICATION
                 if self.transport == TransportKind::InProcess
                     && self.state == ConnectionState::ShuttingDown =>
@@ -417,9 +355,6 @@ impl ServerConnection {
             client_version: params.client_info.version.clone(),
             terminal_emulator: Some(wire_name(&params.client_info.terminal_emulator)),
         });
-        // Sessions started on this connection publish their tools against what
-        // the handshake just declared, so the delegation is recorded before the
-        // first `session/start` can read it.
         self.server
             .client_tools
             .declare(&self.capabilities.client_tools);
@@ -549,9 +484,6 @@ impl Drop for ServerConnection {
     }
 }
 
-/// Reference counts `agent_loop.messages` from the user that were not
-/// injected; the live history holds them once a turn has run, the saved
-/// transcript before that.
 fn count_user_messages(session: &super::SessionRuntime) -> usize {
     if let Some(snapshot) = &session.snapshot {
         return snapshot
@@ -588,7 +520,6 @@ fn count_user_messages(session: &super::SessionRuntime) -> usize {
     })
 }
 
-/// The name a handshake enum travels under.
 fn wire_name<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value)
         .ok()

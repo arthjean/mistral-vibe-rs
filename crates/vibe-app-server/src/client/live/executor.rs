@@ -1,37 +1,15 @@
-//! The tool surface a session's turn publishes and runs: the registry seen
-//! through the session's configured filters.
-
 use super::*;
 
-/// The session's own view of the registry: the two configured filters, plus the
-/// exact names a subagent is confined to.
-///
-/// The filters are compiled once here rather than per call, because the
-/// reference matching rules cover globs and regular expressions and a turn
-/// consults them for every published name and again for every call.
 #[derive(Clone)]
 pub(in crate::client) struct SessionToolExecutor {
     tools: ToolRegistry,
-    /// The session's two lists, shared by every clone so an agent switch in
-    /// the middle of a turn reaches the executor the engine already holds.
     filters: Arc<std::sync::RwLock<SessionToolFilters>>,
     allowed: Option<BTreeSet<String>>,
-    /// Tools this executor publishes but refuses to run, with the reason the
-    /// model reads. A withheld tool and a refused one are different answers:
-    /// the reference keeps `task` in a subagent's surface and refuses the call,
-    /// so a refusal has to be expressible without dropping the definition.
     refused: BTreeMap<String, String>,
 }
 
-/// Which tools a session's configuration publishes.
 #[derive(Clone)]
 struct SessionToolFilters {
-    /// Absent when the session wrote no `enabled_tools`, which is the only
-    /// state that publishes everything. A list that carries entries narrows
-    /// even when none of them compiles into a usable pattern, because the
-    /// reference gates on the written list and matches with `name_matches`,
-    /// which skips a blank entry and an uncompilable expression rather than
-    /// widening the surface back out.
     enabled: Option<NameFilter>,
     disabled: NameFilter,
 }
@@ -56,8 +34,6 @@ impl SessionToolExecutor {
         }
     }
 
-    /// Publishes what `intent` enables from now on, in this executor and in
-    /// every clone of it.
     pub(super) fn retarget(&self, intent: &SessionIntent) {
         *vibe_core::sync::write(&self.filters) = SessionToolFilters::of(intent);
     }
@@ -71,14 +47,11 @@ impl SessionToolExecutor {
         self
     }
 
-    /// The same executor, publishing `name` and answering `reason` when it is
-    /// called.
     pub(super) fn refusing(mut self, name: &str, reason: String) -> Self {
         self.refused.insert(name.to_owned(), reason);
         self
     }
 
-    /// Why `name` is refused before it runs, or [`None`] when it may run.
     fn refusal(&self, name: &str) -> Option<String> {
         self.refused.get(name).cloned()
     }

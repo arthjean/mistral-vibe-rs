@@ -47,22 +47,16 @@ pub use vibe_harness::reconcile::AgentStatsSnapshot;
 
 pub type DriverFuture<'a> =
     Pin<Box<dyn Future<Output = Result<TurnOutcome, DriverError>> + Send + 'a>>;
-/// Owns what it needs, so a title can be generated after the turn that made
-/// it due has returned.
 pub type TitleFuture = Pin<Box<dyn Future<Output = Option<String>> + Send + 'static>>;
 pub type CompactionDriverFuture<'a> =
     Pin<Box<dyn Future<Output = Result<SessionCompaction, DriverError>> + Send + 'a>>;
 
-/// A manual compaction that landed: the summary, and the session it was
-/// appended to as it now stands.
 #[derive(Debug, Clone)]
 pub struct SessionCompaction {
     pub summary: String,
     pub hydrated: HydratedSession,
 }
 
-/// What runs a session's turns. A driver is shared with the work a call
-/// defers, which outlives the call, so it borrows nothing.
 pub trait TurnDriver: Send + Sync + 'static {
     fn run<'a>(&'a self, reservation: &'a TurnReservation) -> DriverFuture<'a>;
 
@@ -70,8 +64,6 @@ pub trait TurnDriver: Send + Sync + 'static {
         None
     }
 
-    /// The model a Teleport run summarizes the session with, when the server
-    /// was given none of its own.
     fn summary_provider(&self) -> Option<Arc<dyn vibe_core::engine::CompletionProvider>> {
         None
     }
@@ -134,21 +126,12 @@ pub trait TurnDriver: Send + Sync + 'static {
         Box::pin(async { Err(DriverError::UnsupportedControl("session/compact/start")) })
     }
 
-    /// Whether background titles run on the fast utility model (reference
-    /// `is_fast_utility_model`), or `None` when this driver names no session.
     fn title_model_is_fast(&self) -> Option<bool> {
         None
     }
 
-    /// Reference `ensure_utility_models_probed` for a root session that
-    /// titles itself: learns, before the session is answered, whether the
-    /// deployment serves a fast model to run titles on. Blocks for at most
-    /// twice the probe budget.
     fn probe_utility_models(&self) {}
 
-    /// Reference `generate_session_title`: a title for `session_id`'s
-    /// conversation, refining `previous_title`, or `None` when the model gives
-    /// none. The call's `vibe.request_sent` goes to `telemetry`.
     fn generate_title(
         &self,
         _session_id: String,
@@ -159,10 +142,6 @@ pub trait TurnDriver: Send + Sync + 'static {
         Box::pin(async { None })
     }
 
-    /// Queues a context clearing on a running turn.
-    ///
-    /// The turn drops its transcript and rotates onto a fresh session at its
-    /// next cycle boundary, continuing from `continuation` alone.
     fn clear_context(
         &self,
         _session_id: &str,
@@ -173,8 +152,6 @@ pub trait TurnDriver: Send + Sync + 'static {
         Err(DriverError::UnsupportedControl("session/context/clear"))
     }
 
-    /// The turn moves to `profile` at its next cycle boundary: the next
-    /// request offers the tools `intent` and `tools` publish for it.
     fn switch_agent(
         &self,
         _session_id: &str,
@@ -187,12 +164,6 @@ pub trait TurnDriver: Send + Sync + 'static {
     }
 }
 
-/// Reference `_schedule_title_generation_events`: starts the background
-/// title a completed model step of `session_id` makes due, which runs beside
-/// the rest of the turn and lands whenever the utility model answers.
-/// `publish` hears the snapshot that announces the work and the frames that
-/// land it; a process with no runtime to run it on makes the next step due
-/// instead.
 pub(crate) fn schedule_title<D>(
     server: &AppServer,
     driver: &D,
@@ -240,10 +211,6 @@ pub struct SessionOptions {
     pub agent: Option<String>,
     #[serde(default)]
     pub tool_filters: Vec<String>,
-    /// Omitted when empty, because `session/start` reads it as an optional
-    /// allowlist: an absent field leaves the configured `enabled_tools`
-    /// standing, while an empty array replaces it. The reference draws the same
-    /// line, passing `None` for a `--enabled-tools` flag nobody used.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enabled_tools: Vec<String>,
     #[serde(default)]
@@ -266,11 +233,6 @@ pub struct SessionOptions {
     pub reasoning_effort: Option<String>,
     #[serde(default)]
     pub auto_approve: bool,
-    /// Whether the session runs with nobody to answer a callback.
-    ///
-    /// The reference sets it on the programmatic and ACP launches and leaves
-    /// it at its default everywhere else (`vibe/cli/cli.py:183`,
-    /// `vibe/acp/entrypoint.py:101`, `vibe/app_server/protocol.py:230`).
     #[serde(default)]
     pub headless: bool,
     #[serde(default)]
@@ -285,11 +247,7 @@ pub struct TurnReservation {
     pub turn_id: String,
     pub prompt: String,
     pub input: Vec<PublicContentBlock>,
-    /// Stable, provider-ready image snapshots. `None` means the driver must
-    /// materialize and validate the public attachment blocks before use.
     pub prepared_images: Option<PreparedImages>,
-    /// Reference `TurnStartParams.injected`: the harness, not the operator,
-    /// wrote this prompt, so it reaches the model without a user entry.
     pub injected: bool,
     pub client_user_message_id: Option<String>,
     pub auto_title: Option<String>,
@@ -297,44 +255,28 @@ pub struct TurnReservation {
     pub mention_stats: Option<Value>,
     pub working_directory: String,
     pub intent: SessionIntent,
-    /// The compaction policy the session read when it opened, which the engine
-    /// hands to its policy layer and its reactive recovery.
     pub compaction: CompactionSettings,
     pub tools: ToolRegistry,
-    /// The hooks the session loaded, which the turn runs.
     pub hooks: crate::session_hooks::SessionHooks,
-    /// The system message the server composed for the session, which the
-    /// driver's configured prompt stands in for when absent.
     pub system_prompt: Option<SessionSystemPrompt>,
-    /// The active model's input, output and cached-input prices per million
-    /// tokens, which the session's saved accounting records with its cost.
     pub pricing: (f64, f64, Option<f64>),
 }
 
-/// Composes the system message of a subagent a session starts, for the agent
-/// profile the child runs.
 pub type SubagentPromptComposer =
     Arc<dyn Fn(&vibe_core::extensions::AgentProfile) -> Result<String, String> + Send + Sync>;
 
-/// Resolves the model a subagent of a session runs, for the agent profile
-/// the child runs.
 pub type SubagentModelResolver = Arc<
     dyn Fn(&vibe_core::extensions::AgentProfile) -> Option<vibe_core::provider::config::ModelConfig>
         + Send
         + Sync,
 >;
 
-/// A session's composed system message, with what composes its children's.
 #[derive(Clone)]
 pub struct SessionSystemPrompt {
     pub text: String,
     pub subagent: SubagentPromptComposer,
-    /// The model the session's configuration, its agent's overrides applied,
-    /// runs the turn on; the driver's own list decides when `None`.
     pub model: Option<vibe_core::provider::config::ModelConfig>,
     pub subagent_model: SubagentModelResolver,
-    /// The agents the session is offered, which `task` resolves its `agent`
-    /// argument against.
     pub agents: Vec<vibe_core::extensions::AgentProfile>,
 }
 
@@ -365,19 +307,11 @@ pub struct ScheduledTurn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnRequest {
-    /// Reference `TurnStartParams.idempotency_key`
-    /// (`vibe/app_server/protocol.py:1923`); this client never sets one.
     #[serde(default)]
     pub idempotency_key: Option<String>,
     pub prompt: String,
-    /// Published as `message` since v2.24.1
-    /// (`vibe/app_server/protocol.py:1925`).
     #[serde(rename = "message")]
     pub input: Vec<PublicContentBlock>,
-    /// Whether the harness is starting this turn rather than the operator,
-    /// which v2.24.0 added to `TurnStartParams`
-    /// (`vibe/app_server/protocol.py:1112`). It is carried on the wire and
-    /// defaults false. `/retry` in the ACP adapter starts one.
     #[serde(default)]
     pub injected: bool,
     #[serde(default)]
@@ -435,9 +369,6 @@ pub struct ProgrammaticTurn {
 }
 
 impl ProgrammaticTurn {
-    /// A settled turn as a program reads it: the history it left, the last
-    /// thing the assistant said in it, and its accounting. Reference
-    /// `run_programmatic`'s reading of the turn's outcome.
     fn settled(turn_id: &str, outcome: TurnOutcome) -> Result<Self, ClientError> {
         let final_assistant = outcome
             .snapshot
@@ -538,8 +469,6 @@ pub enum ProgrammaticTeleportEvent {
         operation_id: String,
         url: String,
     },
-    /// A run that failed, or one that was cancelled, which publishes no error
-    /// of its own.
     #[serde(alias = "cancelled")]
     Failed {
         operation_id: String,
@@ -557,7 +486,6 @@ fn teleport_cancelled() -> PublicError {
 }
 
 impl ProgrammaticTeleportEvent {
-    /// The run this event belongs to.
     #[must_use]
     pub fn operation_id(&self) -> &str {
         match self {
@@ -584,21 +512,15 @@ pub enum ProgrammaticUpdate {
         event_id: u64,
         emitted_at: u64,
     },
-    /// Usage observed mid-turn, so context pressure is visible before the turn
-    /// settles.
     Stats {
         context_tokens: u64,
         input_tokens: u64,
         output_tokens: u64,
     },
-    /// The accounting a Unified Harness session's `session/statsUpdated`
-    /// published, whole.
     Accounting {
         stats: AgentStatsSnapshot,
         context_window: u64,
     },
-    /// A Unified Harness session's title or preview changed, as its
-    /// `session/updated` published them.
     Renamed {
         title: Option<String>,
         preview: Option<String>,
@@ -667,8 +589,6 @@ pub enum DriverError {
     Storage(vibe_core::storage::StorageError),
     #[error(transparent)]
     Engine(vibe_core::engine::EngineError),
-    /// A turn the Unified Harness settled as failed, with the error it
-    /// published (reference `AppServerTurnError`).
     #[error("{}", .0.message)]
     Published(PublicError),
 }
@@ -683,8 +603,6 @@ fn request_bytes(id: RequestId, method: &str, params: Value) -> Result<Vec<u8>, 
     .map_err(ClientError::Json)
 }
 
-/// The accounting a saved session resumes with: reference
-/// `_apply_stored_stats` restores the `AgentStats` its metadata saved.
 fn session_stats(metadata: &vibe_core::storage::SessionMetadata) -> SessionStats {
     let value = |key: &str| {
         metadata
@@ -731,7 +649,6 @@ fn session_stats(metadata: &vibe_core::storage::SessionMetadata) -> SessionStats
     }
 }
 
-/// The failure a turn that stopped for `reason` publishes, if it failed.
 #[must_use]
 pub fn public_turn_error(reason: &TurnStopReason) -> Option<PublicError> {
     match reason {
@@ -755,8 +672,6 @@ pub fn public_turn_error(reason: &TurnStopReason) -> Option<PublicError> {
     }
 }
 
-/// The published form of a turn failure: a message for the reader, a code from
-/// the reference vocabulary for the client.
 pub(crate) fn public_turn_failure(code: TurnErrorCode, message: &str) -> PublicError {
     PublicError {
         message: message.to_owned(),
@@ -767,11 +682,6 @@ pub(crate) fn public_turn_failure(code: TurnErrorCode, message: &str) -> PublicE
     }
 }
 
-/// Classifies a driver failure into the code a client branches on.
-///
-/// Classification reads the failure's type, never its rendered text: a message
-/// is prose that may be reworded, and a code a client acts on must not move
-/// with it.
 #[must_use]
 pub fn turn_error_code(error: &DriverError) -> TurnErrorCode {
     match error {
@@ -797,7 +707,6 @@ pub fn turn_error_code(error: &DriverError) -> TurnErrorCode {
 
 fn provider_error_code(error: &ProviderError) -> TurnErrorCode {
     match error {
-        // Reference `public_error`, over the failure the loop raised.
         ProviderError::Call(call) => match call.failure.code() {
             FailureCode::RateLimit => TurnErrorCode::RateLimit,
             FailureCode::ContextTooLong => TurnErrorCode::ContextTooLong,
@@ -819,8 +728,6 @@ fn provider_error_code(error: &ProviderError) -> TurnErrorCode {
     }
 }
 
-/// A driver failure as a failed turn publishes it: the message, the code and
-/// the details. Reference `public_error`.
 #[must_use]
 pub fn public_driver_error(error: &DriverError) -> PublicError {
     if let DriverError::Published(error) = error {
@@ -832,8 +739,6 @@ pub fn public_driver_error(error: &DriverError) -> PublicError {
     }
 }
 
-/// Reference `public_error`'s details: the provider, the model and a
-/// refusal's reasons, where the failure carries them.
 #[must_use]
 pub fn turn_error_details(error: &DriverError) -> Value {
     let provider = match error {
@@ -848,12 +753,6 @@ pub fn turn_error_details(error: &DriverError) -> Value {
         .map_or(Value::Null, Value::Object)
 }
 
-/// The frame answering a request, out of everything the dispatch produced.
-///
-/// A dispatch may also carry sequenced notifications, which an in-process
-/// caller reads through its observer channel rather than here. Picking the
-/// answer by envelope kind keeps this client working whether or not the request
-/// happened to publish a session event.
 fn response_frame(outbound: Vec<Vec<u8>>) -> Result<Vec<u8>, ClientError> {
     let received = outbound.len();
     outbound

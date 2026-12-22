@@ -4,8 +4,6 @@ use std::net::TcpListener;
 use super::*;
 use crate::workspace::WorkspacePaths;
 
-/// A console that answers one `/whoami` with `body` and hands back the
-/// request line it read.
 fn one_shot_console(body: &'static str) -> (String, std::thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a local port");
     let address = listener.local_addr().expect("the bound address");
@@ -37,9 +35,6 @@ fn one_shot_console(body: &'static str) -> (String, std::thread::JoinHandle<Stri
     (format!("http://{address}"), handle)
 }
 
-/// Reference `AccountController.read`: a successful read heals the
-/// configuration with the tenant hosts the console advertised, after the view
-/// was built from the configuration as it stood.
 #[test]
 fn a_read_account_heals_the_tenant_hosts_into_the_configuration() {
     let (console, served) = one_shot_console(

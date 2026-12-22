@@ -1,10 +1,3 @@
-//! A client that drives an [`AppServer`] in the same process.
-//!
-//! There is no transport: a call is dispatched straight against a connection and
-//! the frames it produces are decoded back into results. The observers that
-//! carry engine events into the two update channels live here too, because they
-//! are what a caller reads a turn through when nothing is on the wire.
-
 use super::*;
 
 pub(super) struct ProgrammaticEventObserver {
@@ -54,8 +47,6 @@ impl EventObserver for ProgrammaticEventObserver {
     }
 }
 
-/// Usage carries no history, so it is forwarded straight to the live observer
-/// instead of traveling through the projection.
 pub(super) fn forward_stats(
     sender: &tokio::sync::mpsc::Sender<ProgrammaticUpdate>,
     event: &EventEnvelope,
@@ -118,8 +109,6 @@ impl EventObserver for ServerProjectionObserver {
             }
             (reducer.state().clone(), changed)
         };
-        // The session's accounting is kept by the server, as the transport's
-        // live projection keeps it, before the observer hears of the usage.
         if matches!(
             event.event,
             vibe_core::events::EngineEvent::ToolResult { .. }
@@ -188,10 +177,6 @@ impl EventObserver for ServerProjectionObserver {
     }
 }
 
-/// The problems an MCP configuration reported, out of the frames it published.
-///
-/// Discovery failures cross the wire as `warning`, so this reads the same
-/// vocabulary a reference client reads rather than a shape local to this port.
 pub(super) fn decode_mcp_warnings(frames: &[Vec<u8>]) -> Result<Vec<String>, ClientError> {
     let mut diagnostics = Vec::new();
     for frame in frames {
@@ -237,7 +222,6 @@ pub struct InProcessClient {
     pub(super) pending_mcp: BTreeMap<String, Vec<McpServerConfig>>,
 }
 
-/// Hears a notification a call publishes while it is still running.
 pub type LiveNotificationListener = Arc<dyn Fn(PublicNotification) + Send + Sync>;
 
 pub struct PendingPublicCall {
@@ -247,15 +231,11 @@ pub struct PendingPublicCall {
     outbound: Vec<Vec<u8>>,
     deferred: Vec<DeferredWork>,
     listener: Option<LiveNotificationListener>,
-    /// The driver that holds what a legacy session hands it for the next
-    /// turn: the result of a manual command it did not save.
     driver: Option<Arc<dyn TurnDriver>>,
-    /// Where a unified session gives the answer it owes once its work ends.
     later: Option<tokio::sync::oneshot::Receiver<Vec<u8>>>,
 }
 
 impl PendingPublicCall {
-    /// A call a unified session's connection took.
     pub(super) fn unified(
         server: &AppServer,
         method: &str,
@@ -273,9 +253,6 @@ impl PendingPublicCall {
         }
     }
 
-    /// The same call, with what it publishes mid-flight also handed to
-    /// `listener` as it happens, which is how a sign-in's URL reaches a user
-    /// before the sign-in answers.
     #[must_use]
     pub fn with_listener(mut self, listener: LiveNotificationListener) -> Self {
         self.listener = Some(listener);
@@ -288,7 +265,6 @@ impl PendingPublicCall {
     }
 
     pub async fn complete(mut self) -> Result<PublicDispatch, ClientError> {
-        // What a call publishes before it answers comes ahead of its answer.
         let early = Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
         let live: crate::server::FrameSink = {
             let early = early.clone();
@@ -316,8 +292,6 @@ impl PendingPublicCall {
                     )));
                 }
             };
-            // A manual command of a session that saves nothing hands its
-            // result to the driver before the command is answered.
             for work in std::mem::take(&mut completed.deferred) {
                 let DeferredWork::InjectContext {
                     session_id,
@@ -430,13 +404,10 @@ impl InProcessClient {
         Ok(session_id)
     }
 
-    /// Whether a session this client opened titles itself in the background.
     pub(crate) fn session_titles_itself(&self, session_id: &str) -> bool {
         self.server.session_titles_itself(session_id)
     }
 
-    /// The configuration and session service the server behind this client
-    /// composes over.
     #[must_use]
     pub fn workspace_service(&self) -> crate::workspace::WorkspaceService {
         self.server.workspace_service()
@@ -452,9 +423,6 @@ impl InProcessClient {
         &mut self,
         session_id: &str,
     ) -> Result<Vec<String>, ClientError> {
-        // The session's connector catalog is resolved with its integrations,
-        // as the reference resolves it while it builds the session. A catalog
-        // that cannot be had leaves the session without one.
         let _ = self.server.open_session_connectors(session_id).await;
         let Some(configs) = self.pending_mcp.get(session_id).cloned() else {
             return Ok(Vec::new());
@@ -497,9 +465,6 @@ impl InProcessClient {
             .and_then(Value::as_str)
             .ok_or_else(|| ClientError::InvalidResponse("missing turnId".to_owned()))?
             .to_owned();
-        // The answer has to have deferred exactly the run it just reported, so
-        // the reservation is built from the deferred work rather than from the
-        // request: the two would otherwise be able to disagree.
         let mut deferred = batch.deferred.into_iter();
         let reserved = deferred.next().filter(|work| {
             matches!(
@@ -568,7 +533,6 @@ impl InProcessClient {
         self.fail_turn_with(reservation, super::public_turn_failure(code, message))
     }
 
-    /// Ends a reserved turn as failed with `error` as it is published.
     pub fn fail_turn_with(
         &mut self,
         reservation: &TurnReservation,
@@ -579,10 +543,6 @@ impl InProcessClient {
         Ok(())
     }
 
-    /// Sends `session/context/inject` for an idle session and returns the text
-    /// the driver is to hold for the next turn, once the canonical session has
-    /// recorded it. A session saved with the context already holds it, and the
-    /// driver then has nothing to hold.
     pub fn inject_context(
         &mut self,
         session_id: &str,
@@ -637,8 +597,6 @@ impl InProcessClient {
         Ok(())
     }
 
-    /// Sends `turn/steer` for the running turn and returns the text the
-    /// driver is to deliver, once the canonical turn has accepted it.
     pub fn steer(
         &mut self,
         session_id: &str,

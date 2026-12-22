@@ -1,7 +1,3 @@
-//! Construction of the outbound frames a dispatch produces.
-//!
-//! Every domain error is mapped to its protocol code exactly once, here.
-
 use super::*;
 
 pub(super) fn success_batch(id: RequestId, result: BTreeMap<String, Value>) -> DispatchBatch {
@@ -24,7 +20,6 @@ pub(super) fn error_batch(id: RequestId, code: ProtocolErrorCode, message: &str)
     ProtocolFault::new(code, message).into_batch(id)
 }
 
-/// Frames a refusal under a code that carries no structured detail.
 pub(super) fn plain_error_batch(
     id: RequestId,
     code: ProtocolErrorCode,
@@ -46,12 +41,6 @@ pub(super) fn plain_error_batch(
     }
 }
 
-/// Answers a resource dispatch and publishes what it signaled.
-///
-/// The reference emits `runtime/updated` after any response that moved runtime
-/// state, so the notification is built here from the live snapshot rather than
-/// by the backend that raised the signal: the backend knows something changed,
-/// the server knows what the changed runtime looks like.
 pub(super) fn resource_result_batch(
     id: RequestId,
     server: &AppServer,
@@ -60,9 +49,6 @@ pub(super) fn resource_result_batch(
 ) -> DispatchBatch {
     match result {
         Ok(mut dispatch) => {
-            // What the backend learned about the session's integrations is
-            // recorded before anything is composed from it, so the runtime this
-            // answer and the notification carry are the state after the call.
             if let Some(state) = dispatch.signals.integrations.take() {
                 lock(&server.resources).record_integrations(session_id, state);
             }
@@ -78,8 +64,6 @@ pub(super) fn resource_result_batch(
     }
 }
 
-/// Reference `_forward_mcp_authorization`: each accepted requirement is
-/// published, then the runtime it left.
 pub(super) fn auth_required_frames(
     server: &AppServer,
     session_id: &str,
@@ -101,8 +85,6 @@ pub(super) fn auth_required_frames(
     frames
 }
 
-/// Answers a refused catalog call: a parameter rejection with its issues,
-/// anything else under its code with no detail.
 pub(super) fn catalog_error_batch(id: RequestId, error: McpCatalogError) -> DispatchBatch {
     match error {
         McpCatalogError::Params(issues) => invalid_params_batch(
@@ -121,7 +103,6 @@ pub(super) fn catalog_error_batch(id: RequestId, error: McpCatalogError) -> Disp
     }
 }
 
-/// The notifications a dispatch's signals publish, in the reference's order.
 pub(super) fn signal_frames(
     server: &AppServer,
     session_id: &str,
@@ -148,23 +129,12 @@ pub(super) fn signal_frames(
     frames
 }
 
-/// A refusal already resolved to the code and the message it answers with.
-///
-/// Every domain a dispatcher calls into raises its own error type, and the
-/// boundary answers all of them in the same three shapes. Converting once, here,
-/// is what lets a dispatcher propagate with `?` rather than match at every call,
-/// and what keeps the mapping of a domain variant to a protocol code stated
-/// once rather than once per site that can raise it.
 pub(crate) enum ProtocolFault {
-    /// A parameter rejection, which is the only refusal carrying structured
-    /// detail: a client reads `errorCount` and `issues` on all of them.
     InvalidParams(ParamsRejection),
     Other {
         code: ProtocolErrorCode,
         message: String,
     },
-    /// A refusal that names what it refused in `data`, as the reference
-    /// attaches the conflicting key or the missing item.
     WithData {
         code: ProtocolErrorCode,
         message: String,
@@ -173,21 +143,14 @@ pub(crate) enum ProtocolFault {
 }
 
 impl ProtocolFault {
-    /// A refusal a dispatcher raised by hand, under the code it names.
     pub(crate) fn new(code: ProtocolErrorCode, message: impl Into<String>) -> Self {
         let message = message.into();
-        // Every `invalid_params` carries structured detail, wherever the
-        // rejection was raised: the dispatchers check most parameters by hand
-        // rather than through a deserializer, and a client reads the same shape
-        // from all of them.
         if code == ProtocolErrorCode::InvalidParams {
             return Self::InvalidParams(ParamsRejection::at_root(message));
         }
         Self::Other { code, message }
     }
 
-    /// A refusal under `code` that carries no structured detail, whatever the
-    /// code: upstream raises some `invalid_params` by hand, with no issue list.
     pub(crate) fn plain(code: ProtocolErrorCode, message: impl Into<String>) -> Self {
         Self::Other {
             code,
@@ -313,30 +276,20 @@ impl From<ProjectsServiceError> for ProtocolFault {
     }
 }
 
-/// Every server-side failure is internal by the time it reaches the wire: the
-/// refusals a client can act on are raised by the domains above, which carry
-/// their own codes.
 impl From<ServerError> for ProtocolFault {
     fn from(error: ServerError) -> Self {
         Self::internal(error.to_string())
     }
 }
 
-/// The refusal a method answers a session it cannot resolve with.
-///
-/// The wording is the caller's: the boundary spells this two ways and a client
-/// matches on the message it already receives.
 pub(super) fn session_missing(message: &'static str) -> ProtocolFault {
     ProtocolFault::new(ProtocolErrorCode::NotFound, message)
 }
 
-/// The refusal of parameters a handler validated itself, with every issue
-/// the validation found.
 pub(super) fn rejected(issues: Vec<InvalidParamsIssue>) -> ProtocolFault {
     ProtocolFault::InvalidParams(ParamsRejection::with_issues(issues))
 }
 
-/// Answers `outcome`, converting a refusal into the frame it publishes.
 pub(super) fn answered(
     id: RequestId,
     outcome: Result<DispatchBatch, ProtocolFault>,
@@ -383,14 +336,6 @@ pub(super) fn encode_notification(method: &str, params: BTreeMap<String, Value>)
     }))
 }
 
-/// Answers a request whose parameters were rejected, naming the value that
-/// caused it.
-///
-/// Every `invalid_params` answer comes through here, whichever dispatcher raised
-/// it, so a client reads the same `errorCount` and `issues` on all of them. Only
-/// a deserialization failure knows a path; a dispatcher's own check reports at
-/// the parameter object. A rejection under any other code carries no detail at
-/// all, and the reference leaves `data` off the wire rather than sending null.
 pub(super) fn invalid_params_batch(id: RequestId, rejection: ParamsRejection) -> DispatchBatch {
     let detail = InvalidParamsData {
         error_count: rejection.issues.len(),

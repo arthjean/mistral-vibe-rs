@@ -1,6 +1,3 @@
-//! What an agent profile decides about a session: which tools it approves
-//! without asking, and which denials the client's request keeps.
-
 use super::*;
 
 #[tokio::test]
@@ -54,7 +51,6 @@ fn agent_profile_keeps_requested_denials_and_explicit_auto_approval() {
     apply_agent_profile_settings(&mut intent, &profile);
 
     assert_eq!(intent.disabled_tools, ["shell"]);
-    // The plans directory is a path on the host, spelled with its separator.
     let plans = format!("{0}plans{0}*", std::path::MAIN_SEPARATOR);
     assert!(intent.agent_permission_rules.iter().any(|rule| {
         rule.tool == "edit"

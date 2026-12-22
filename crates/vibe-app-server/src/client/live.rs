@@ -1,11 +1,3 @@
-//! The driver that runs a turn against a real completion provider.
-//!
-//! Everything a live turn needs is here: how the request is composed, what the
-//! session's tools resolve to, how the transcript it continues is opened, and
-//! how compaction, subagents and MCP sampling reach the same provider the turn
-//! runs on. The module above owns the contract; this owns the one implementation
-//! that talks to a backend.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -74,40 +66,20 @@ use super::{
 
 #[derive(Debug, Clone)]
 pub struct LiveDriverConfig {
-    /// The provider turns are sent to. Its `api_key_env_var` names the key,
-    /// read from the environment, the global dotenv file, then the keyring.
     pub provider: ProviderConfig,
-    /// Every provider the configuration declares, which a background
-    /// completion may run on instead (reference `get_mistral_provider`). The
-    /// entry named like [`LiveDriverConfig::provider`] is read as that one.
     pub providers: Vec<ProviderConfig>,
-    /// The models the configuration declares, which a turn's model name is
-    /// resolved against for its temperature, thinking level and image support.
     pub models: Vec<ModelConfig>,
-    /// The `allowed_models` patterns, which decide whether the fast utility
-    /// model may run a background completion. Reference `_fast_model_allowed`.
     pub allowed_models: Vec<String>,
-    /// The `[utility_models]` overrides, which name a title's model outright.
     pub utility_models: UtilityModels,
-    /// The model a turn that names none runs on.
     pub model: String,
-    /// The request timeout and the retry budget, with the three transport
-    /// timeouts. Reference `api_timeout` and its four siblings.
     pub api: ApiSettings,
-    /// What a turn opens with when its reservation carries no prompt the
-    /// server composed for the session.
     pub system_prompt: String,
     pub session_root: Option<PathBuf>,
     pub input_price_per_million_micros: u64,
     pub output_price_per_million_micros: u64,
-    /// The three compaction texts this process summarizes under, already
-    /// resolved through `compaction_prompt_id`.
     pub compaction_prompts: CompactionPromptResolution,
 }
 
-/// One `context/inject` entry waiting for the next turn, carrying the wire
-/// flag that decides whether a skill invocation in it appends the synthetic
-/// pair when the entry becomes a message.
 #[derive(Debug, Clone)]
 struct PendingContext {
     content: String,
@@ -123,29 +95,12 @@ pub struct LiveTurnDriver {
     output_price_per_million_micros: u64,
     controls: Mutex<HashMap<(String, String), LiveTurnControl>>,
     pending_context: Mutex<HashMap<String, Vec<PendingContext>>>,
-    /// The context-warning policy each session latches on.
-    ///
-    /// The engine is rebuilt for every turn, so a policy that speaks once per
-    /// session cannot live on it. It lives here, where it outlives the turns,
-    /// and the engine borrows it for the length of each one.
     context_warnings: Mutex<HashMap<String, Arc<ContextWarningMiddleware>>>,
-    /// The plan-agent reminder each session latches, kept across its turns.
     plan_agents: Mutex<HashMap<String, Arc<PlanAgentMiddleware>>>,
-    /// The tool surface each session's running turn publishes, which an agent
-    /// switch retargets in place.
     turn_tools: Mutex<HashMap<String, SessionToolExecutor>>,
-    /// The compactor each session's latest turn summarized under, which a
-    /// manual compaction reuses: reference `CompactionManager._primary` sends
-    /// the live tool surface whichever path asked for the summary.
     session_compactors: Mutex<HashMap<String, ProviderSessionCompactor>>,
     event_observer: Arc<dyn EventObserver>,
-    /// What every request reports as its `metadata`. Reference
-    /// `_build_backend_metadata`, read off the same census the session's
-    /// telemetry client reports.
     request_census: Option<vibe_core::telemetry::TelemetryContext>,
-    /// What background session titles choose their model from (reference
-    /// `select_utility_model`), read again for every title since a probe may
-    /// have answered meanwhile.
     titles: Option<TitleRouting>,
 }
 
@@ -156,8 +111,6 @@ struct LiveTurnControl {
 }
 
 impl LiveTurnDriver {
-    /// The provider this driver's turns are sent to, which a Teleport run's
-    /// summarization also calls.
     #[must_use]
     pub fn completion_provider(&self) -> Arc<dyn CompletionProvider> {
         Arc::clone(&self.provider)
@@ -196,8 +149,6 @@ impl LiveTurnDriver {
         self
     }
 
-    /// Builds the driver from the ambient credential: the process environment
-    /// first, then the variables `dotenv` read from the global file.
     pub fn from_environment(
         config: LiveDriverConfig,
         dotenv: &vibe_core::config::DotenvValues,
@@ -209,10 +160,6 @@ impl LiveTurnDriver {
         Self::with_credentials(config, credentials)
     }
 
-    /// Builds the driver around the credential the launch resolved for its
-    /// own provider. Any other variable, which a background completion on
-    /// another provider reads, resolves as [`LiveTurnDriver::from_environment`]
-    /// resolves it.
     pub fn from_credential(
         config: LiveDriverConfig,
         credential: String,
@@ -275,20 +222,12 @@ impl LiveTurnDriver {
         self
     }
 
-    /// Stamps every request this driver makes with the census `context`
-    /// builds.
     #[must_use]
     pub fn with_request_census(mut self, context: vibe_core::telemetry::TelemetryContext) -> Self {
         self.request_census = Some(context);
         self
     }
 
-    /// Serves the completions MCP servers ask this client for.
-    ///
-    /// Reference `_create_sampling_handler` builds one from the loop's backend
-    /// and the active model, so a server that asks is answered by the same
-    /// provider the turn itself uses rather than by a second one configured
-    /// beside it.
     #[must_use]
     pub fn sampling_handler(&self, model: impl Into<String>) -> Arc<dyn SamplingHandler> {
         Arc::new(ProviderSamplingHandler {
@@ -308,16 +247,12 @@ impl LiveTurnDriver {
             observer,
             Arc::clone(&self.event_observer),
         ));
-        // Reference `self.agent_profile.name`, which every request and tool
-        // event reports and which defaults to the built-in profile.
         let agent_profile = reservation
             .intent
             .agent
             .clone()
             .unwrap_or_else(|| vibe_core::engine::DEFAULT_AGENT_PROFILE.to_owned());
         let limits = EngineLimits {
-            // An absent budget is no budget: the reference registers a limit
-            // policy only for a limit the session was given.
             max_steps: reservation.intent.max_turns.unwrap_or(i64::MAX),
             max_total_tokens: reservation.intent.max_tokens.unwrap_or(i64::MAX),
             max_price_micros: reservation.intent.max_price_micros.unwrap_or(i64::MAX),
@@ -325,17 +260,10 @@ impl LiveTurnDriver {
             output_price_per_million_micros: self.output_price_per_million_micros,
             ..EngineLimits::default()
         };
-        // The transcript is opened before the history is composed, not after:
-        // what the store returns is the history of this turn, so a preamble
-        // pushed onto the messages first would be dropped by every cycle but
-        // the first one.
         let transcript = match &self.session_root {
             Some(root) => Some(self.open_transcript(root, reservation)?),
             None => None,
         };
-        // The subagent tool names the parent session its children fork from, so
-        // it is registered before the definitions are read, and only where a
-        // store exists for a child to persist into.
         if let Some(transcript) = &transcript {
             self.register_task_tool(
                 reservation,
@@ -345,9 +273,6 @@ impl LiveTurnDriver {
         }
         let mut messages = self.system_preamble(reservation).await?;
         if let Some(transcript) = &transcript {
-            // `SessionStore::resume` strips every system entry and reinserts a
-            // single one carrying this process's prompt, which the preamble
-            // already opens with. Dropping them keeps one copy rather than two.
             messages.extend(
                 transcript
                     .messages
@@ -401,15 +326,10 @@ impl LiveTurnDriver {
             thinking: reservation.intent.thinking,
             reasoning_effort: reservation.intent.reasoning_effort.clone(),
             headers: BTreeMap::new(),
-            // `--max-tokens` is a session budget (reference
-            // `max_session_tokens`), never a cap on one completion: the
-            // reference builds its policy with `max_tokens=None`.
             limits: RequestLimits {
                 max_tokens: None,
                 temperature_millis: None,
             },
-            // The provider reads the request census and nothing else; what the
-            // client said about its own message stays with the turn.
             metadata: BTreeMap::new(),
         };
         let (sink, baseline, engine_session_id) = match transcript {
@@ -447,15 +367,11 @@ impl LiveTurnDriver {
         if let Some(census) = &self.request_census {
             engine = engine.with_request_census(census.clone());
         }
-        // Registered after automatic compaction and before nothing, which is
-        // where `_setup_middleware` puts it: a cycle that reached the threshold
-        // compacts instead of warning about a window it is about to replace.
         if let Some(warning) =
             self.context_warning(&reservation.session_id, &reservation.compaction)
         {
             engine = engine.with_middleware(warning);
         }
-        // Registered last, as `_setup_middleware` adds `ReadOnlyAgentMiddleware`.
         engine = engine.with_middleware(self.plan_agent(reservation, &input.tools));
         if let Some(resolver) = reservation.tools.invoked_skills() {
             engine = engine.with_invoked_skills(resolver);
@@ -463,18 +379,12 @@ impl LiveTurnDriver {
         if reservation.injected {
             engine = engine.with_injected_prompt();
         }
-        // Reference `LLMMessage.message_id` defaults to a fresh UUID, so the
-        // operator's message never shares an identity with one a resumed
-        // session replays from an earlier process.
         engine = engine.with_user_message_id(
             reservation
                 .client_user_message_id
                 .clone()
                 .unwrap_or_else(vibe_core::session_id::uuid_v4),
         );
-        // Reference `decode_content_blocks`: attached resources are folded
-        // into what the model reads, and the words typed are kept apart for
-        // the entry a reload shows.
         let resources = user_attachments
             .iter()
             .filter_map(|block| match block {
@@ -493,8 +403,6 @@ impl LiveTurnDriver {
         engine = engine
             .with_user_input(input_text, reservation.user_display_content.clone())
             .with_user_attachments(user_attachments);
-        // Reference `_hook_session_context`: the transcript is the session's
-        // resolved `messages.jsonl` when it is logged, and empty otherwise.
         let transcript_path = session_dir
             .as_deref()
             .map(crate::session_hooks::transcript_path)
@@ -525,8 +433,6 @@ impl TurnDriver for LiveTurnDriver {
         let Some(titles) = self.titles.clone() else {
             return;
         };
-        // On a thread of its own, so a caller inside a runtime and one
-        // outside it both wait for the answer the same way.
         let probed = std::thread::spawn(move || {
             let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -553,7 +459,6 @@ impl TurnDriver for LiveTurnDriver {
         telemetry: Arc<dyn vibe_core::telemetry::ClientTelemetry>,
     ) -> super::TitleFuture {
         let titles = self.titles.clone();
-        // The launch the session's own requests report.
         let launch = self
             .request_census
             .as_ref()
@@ -577,8 +482,6 @@ impl TurnDriver for LiveTurnDriver {
         })
     }
 
-    /// Reference `PLANS_DIR`: `plans` under the vibe home, which is also
-    /// where the plan profile's allowlist lets it write.
     fn summary_provider(&self) -> Option<Arc<dyn CompletionProvider>> {
         Some(self.completion_provider())
     }
@@ -622,9 +525,6 @@ impl TurnDriver for LiveTurnDriver {
                 .as_ref()
                 .ok_or(DriverError::UnsupportedControl("session/compact/start"))?;
             let store = SessionStore::new(root);
-            // A session no turn has written yet compacts the conversation it
-            // would open with, and is written by the compaction, as the
-            // reference's agent loop holds its system prompt from the start.
             let hydrated = match store.resume(
                 session_id,
                 &self.system_prompt,
@@ -649,8 +549,6 @@ impl TurnDriver for LiveTurnDriver {
                 }
                 Err(error) => return Err(DriverError::Storage(error)),
             };
-            // Reference `_current_user_message_id`: the request reports the
-            // operator's latest message.
             let message_id = hydrated
                 .messages
                 .iter()
@@ -695,10 +593,6 @@ impl TurnDriver for LiveTurnDriver {
             }
             let compaction =
                 compaction.map_err(|failure| DriverError::Compaction(failure.message))?;
-            // The conversation is kept and the envelope written after it,
-            // under the same session, and the summarization's usage counts
-            // toward the session's own, as every model call of the reference
-            // agent loop does.
             let mut metadata = hydrated.metadata.clone();
             for (key, spent) in [
                 ("session_prompt_tokens", compaction.usage.input_tokens),
@@ -768,8 +662,6 @@ impl TurnDriver for LiveTurnDriver {
             .or_default()
             .push(PendingContext {
                 content: content.to_owned(),
-                // The reference injects a skill only into a real user turn, so
-                // the flag is honored when the entry is one.
                 inject_invoked_skill: as_message && inject_invoked_skill,
             });
         Ok(())
@@ -807,8 +699,6 @@ impl TurnDriver for LiveTurnDriver {
         if let Some(executor) = lock(&self.turn_tools).get(session_id) {
             executor.retarget(intent);
         }
-        // Reference `ReadOnlyAgentMiddleware` reads the active profile at the
-        // top of the next cycle, which is where leaving plan mode is announced.
         if let Some(plan) = lock(&self.plan_agents).get(session_id) {
             plan.set_active(agent_name == PLAN_AGENT);
         }
@@ -831,8 +721,6 @@ impl TurnDriver for LiveTurnDriver {
         continuation: &str,
         plan_file_path: Option<&str>,
     ) -> Result<(), DriverError> {
-        // Reference `clear_history` resets the middleware, so a cleared
-        // conversation hears nothing about the plan mode it left.
         if let Some(plan) = lock(&self.plan_agents).get(session_id) {
             vibe_core::middleware::ConversationMiddleware::reset(
                 plan.as_ref(),
@@ -878,7 +766,6 @@ impl Drop for ControlRegistration<'_> {
     }
 }
 
-/// The launch's own credential first, then the ambient ones.
 struct LaunchCredentials {
     launch: MapCredentials,
     ambient: AmbientCredentials,
@@ -892,8 +779,6 @@ impl Credentials for LaunchCredentials {
     }
 }
 
-/// Where the ambient configuration saves sessions, or `None` when it saves
-/// none (reference `SessionLoggingConfig.enabled`).
 fn default_session_root() -> Option<PathBuf> {
     crate::workspace::WorkspaceService::default().logged_session_root()
 }

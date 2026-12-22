@@ -1,9 +1,6 @@
 use super::*;
 use crate::workspace::WorkspacePaths;
 
-/// Each input against what reference `sanitize_api_base`
-/// (`vibe/app_server/_provider_auth.py` at 376f6a3) answered for it, measured
-/// with the pinned checkout's interpreter.
 #[test]
 fn an_api_base_is_shown_as_the_reference_shows_it() {
     let cases: &[(&str, &[&str], Option<&str>)] = &[
@@ -92,10 +89,6 @@ fn workspace_with(config: &str, dotenv: &str) -> (tempfile::TempDir, WorkspaceSe
     (temporary, workspace)
 }
 
-/// Reference `build_provider_auth_view`: the model under its alias when it
-/// declares no display name, the provider by name, and the base with the
-/// credential the provider's variable holds redacted, read from the global
-/// dotenv file as the reference reads it from the environment it loaded.
 #[test]
 fn the_view_names_the_active_model_and_redacts_its_provider_credential() {
     let (_temporary, workspace) = workspace_with(

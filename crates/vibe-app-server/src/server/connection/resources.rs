@@ -1,13 +1,6 @@
-//! The methods a connection answers from the services the server holds
-//! beside its sessions: the MCP catalog, the resource service, a session's
-//! live state, telemetry, feedback, and the provider view.
-
 use super::*;
 
 impl ServerConnection {
-    /// Reference `MCPCatalogService.dispatch`: the parameters are validated
-    /// and the target resolved here, against the sessions this connection
-    /// holds, and the call itself runs deferred.
     pub(super) fn mcp_catalog_request(&mut self, request: ServerRequest) -> DispatchBatch {
         let params = request
             .params
@@ -31,9 +24,6 @@ impl ServerConnection {
                 !self.attached_sessions.is_empty(),
             )
         };
-        // Reference `_route_notification`: an attached connection receives
-        // the URL a sign-in publishes, and so does one with no root session,
-        // the reference's `_root is None` (`vibe/app_server/server.py:1436-1441`).
         let publish = !self.attached_sessions.is_empty() || self.root_key().is_none();
         match target {
             Ok(target) => DispatchBatch {
@@ -69,9 +59,6 @@ impl ServerConnection {
         if let Some(batch) = self.attachment_error(request.id.clone(), &session_id) {
             return Ok(batch);
         }
-        // The three live-state reads are composed here rather than inside the
-        // resource service: each one needs the configuration, the catalogs or
-        // the session's own accounting, and the service holds none of them.
         if let Some(batch) = self.live_state_request(&request, &session_id) {
             return Ok(batch);
         }
@@ -82,8 +69,6 @@ impl ServerConnection {
             return Ok(self.feedback_request(request, &session_id));
         }
         let mut result = lock(&self.server.resources).dispatch(&request.method, &request.params);
-        // Reference `project_diagnostics`: the hooks the session loaded, and
-        // why the rest did not load, ahead of every other issue.
         if request.method == "diagnostics/list"
             && let Ok(dispatch) = result.as_mut()
         {
@@ -110,12 +95,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Answers the three methods that report live session state.
-    ///
-    /// `runtime/read` composes what a client renders a session from,
-    /// `stats/read` publishes the same accounting the sequenced statistics
-    /// notification carries, and `account/read` classifies the configured
-    /// credential. `None` means the request is not one of them.
     fn live_state_request(
         &self,
         request: &ServerRequest,
@@ -130,8 +109,6 @@ impl ServerConnection {
                         "Session was not found",
                     ));
                 };
-                // A Unified Harness session keeps its accounting beside the
-                // translator that publishes it.
                 if let Some((stats, context_window)) =
                     self.server.unified_session(session_id).map(|unified| {
                         let host = unified.host();
@@ -151,8 +128,6 @@ impl ServerConnection {
                     ("ready", json!(ready)),
                 ])
             }
-            // Reference `_tools_list` and `runtime/read` both read
-            // `project_tools`, so the list is the one the runtime publishes.
             "tools/list" => {
                 let tools = self
                     .server
@@ -161,9 +136,6 @@ impl ServerConnection {
                     .clone();
                 result_map([("tools", tools)])
             }
-            // Reference `dispatch_extension` on a Unified Harness session
-            // serves no statistics read: its client follows
-            // `session/statsUpdated` instead.
             "stats/read" if self.server.unified_session(session_id).is_some() => {
                 return Some(
                     route::method_not_found(&request.method).into_batch(request.id.clone()),
@@ -181,8 +153,6 @@ impl ServerConnection {
                 let stats = priced(stats, self.server.workspace.active_model_pricing());
                 result_map([("stats", stats), ("contextWindow", json!(context_window))])
             }
-            // The plan comes from the console and the identity from the
-            // provider, so both answers wait on I/O.
             "account/read" | "identity/read" => {
                 return Some(DispatchBatch {
                     outbound: Vec::new(),
@@ -199,16 +169,6 @@ impl ServerConnection {
         Some(success_batch(request.id.clone(), result))
     }
 
-    /// Records a client-reported event against the attached session.
-    ///
-    /// The reference forwards the event to the agent loop's telemetry client,
-    /// which ships it to the datalake under the open-properties envelope
-    /// (`vibe/app_server/_resources.py:488-499`). This port now publishes that
-    /// envelope too, so the event travels through the sink an adapter
-    /// installed, carrying the client's own name and its properties unmodified.
-    /// It is also written to the log file an operator reads back through
-    /// `diagnostics/logs/read`, and both are dropped when `enable_telemetry` is
-    /// off, which is the decision the reference delegates to the same key.
     fn record_telemetry(&mut self, request: ServerRequest) -> Result<DispatchBatch, ProtocolFault> {
         let params = from_params::<TelemetryRecordParams>(&request.params)?;
         if self.server.workspace.telemetry_enabled() {
@@ -233,9 +193,6 @@ impl ServerConnection {
         Ok(success_batch(request.id, BTreeMap::new()))
     }
 
-    /// Reference `_dispatch_feedback`: whether to ask for a rating, from the
-    /// session's conversation and the timestamps in the shared cache, and the
-    /// record of what the user did with the prompt.
     fn feedback_request(&self, request: ServerRequest, session_id: &str) -> DispatchBatch {
         let cache = vibe_core::feedback::FeedbackCache::new(self.server.workspace.vibe_home());
         let now = i64::try_from(now_millis() / 1_000).unwrap_or(i64::MAX);
@@ -301,10 +258,6 @@ impl ServerConnection {
         }
     }
 
-    /// `providerAuth/read` on a unified session: the redacted view of the
-    /// provider the session's active model is sent to
-    /// (`_dispatch_session_reads` in
-    /// `vibe/app_server/_unified_harness_backend_adapter.py`).
     pub(super) fn provider_auth_request(&self, request: ServerRequest) -> DispatchBatch {
         let Some(session_id) = request
             .params

@@ -1,16 +1,7 @@
-//! The configuration methods: reading the layered document, patching it,
-//! writing a batch of fields, and the two settings that have their own methods.
-//!
-//! The layering itself is `vibe_core::config`; what is here is the boundary
-//! shape, the parameter parsing, and the target a write applies to.
-
 use super::*;
 use vibe_core::provider::config::ThinkingLevel;
 
 impl WorkspaceService {
-    /// `ConfigReadResponse`: the configuration view and the counts a settings
-    /// screen summarizes (reference `_config_read`), with the harness fields
-    /// at their defaults for the server to fill in on the host's read.
     pub(super) fn config_read(&self) -> Result<WorkspaceDispatch, WorkspaceServiceError> {
         let snapshot = self.config.load().map_err(config_error)?;
         let catalog = self.catalog();
@@ -39,8 +30,6 @@ impl WorkspaceService {
             ("startupIssue", Value::Null),
             ("strippedHistoryImages", json!(0)),
             ("skillsCount", json!(skills)),
-            // The server fills this in: a session's read reports the hooks
-            // its runtime loaded, the host's read counts the files afresh.
             ("hooksCount", json!(0)),
             ("mcpServersTotal", json!(servers.len())),
             ("mcpServersEnabled", json!(enabled)),
@@ -48,29 +37,10 @@ impl WorkspaceService {
         ]))
     }
 
-    /// The whole configuration, with every layer and target it was composed
-    /// from.
-    ///
-    /// This is not a wire shape: `ConfigReadResponse` publishes a narrower view
-    /// and declares no room for the rest. It stays for the in-process readers
-    /// that need the effective document, chiefly the settings screen.
     pub fn config_document(&self) -> Result<Value, WorkspaceServiceError> {
         Ok(self.config.load().map_err(config_error)?.public_view())
     }
 
-    /// Writes one or more addressed fields, routing each to the file the client
-    /// named or, failing that, to the writable target the selection resolves to.
-    ///
-    /// The response splits the two ways a patch can fail the way
-    /// `ConfigPatchResponse` splits them: `rejected` for a request the
-    /// merged-configuration preflight refused, which leaves every file
-    /// byte-identical, and `failures` for a target whose write did not land
-    /// while another one did. The server fills in the runtime the patch
-    /// produced, which is what a client reads the new values from.
-    ///
-    /// `reloadRuntime` is accepted and has no effect: `config/read` and
-    /// `config/reload` both compose from disk on every call here, so there is no
-    /// cached runtime a patch could leave stale.
     pub(super) fn config_patch(
         &self,
         params: &BTreeMap<String, Value>,
@@ -103,11 +73,6 @@ impl WorkspaceService {
         ]))
     }
 
-    /// Reference `config/model/write` on the legacy backend
-    /// (`_model_config_write_params` over `model_config_write_ops`,
-    /// `vibe/app_server/_config_write.py`): a model pick lowered onto the
-    /// generic write, pinning the alias and storing the reasoning effort under
-    /// the model the write leaves active.
     pub(super) fn model_config_write(
         &self,
         params: &BTreeMap<String, Value>,
@@ -153,8 +118,6 @@ impl WorkspaceService {
         self.config_patch(&lowered, "model configuration")
     }
 
-    /// Describes every published field so a settings screen renders without
-    /// hard-coding the surface. Reference `_config_fields_read`.
     pub(super) fn config_fields_read(&self) -> Result<WorkspaceDispatch, WorkspaceServiceError> {
         let described = self.config.describe_fields().map_err(config_error)?;
         Ok(WorkspaceDispatch::result([
@@ -177,10 +140,6 @@ impl WorkspaceService {
             .iter()
             .map(parse_config_write)
             .collect::<Result<Vec<_>, _>>()?;
-        // A caller that names no fingerprint means "write on top of what is on
-        // disk now" rather than "the file must not exist", which is how the
-        // addressed writes read an absent one too. The check still stands: the
-        // fingerprint is taken here and compared inside the transaction.
         let snapshot = self.config.load().map_err(config_error)?;
         for write in &mut writes {
             if write.expected_fingerprint.is_none() {
@@ -195,11 +154,6 @@ impl WorkspaceService {
         )]))
     }
 
-    /// Writes the thinking level, which the reference addresses by name rather
-    /// than through the patch surface.
-    ///
-    /// The answer carries nothing of its own: the server publishes the runtime
-    /// the write produced, which is what `ConfigMutationResponse` declares.
     pub(super) fn thinking_write(
         &self,
         params: &BTreeMap<String, Value>,
@@ -290,8 +244,6 @@ impl WorkspaceService {
             parsed.insert(key, value);
         }
         if !parsed.is_empty() {
-            // Reference `_config_proxy_write` answers `ProxySetupError` as
-            // invalid params (`vibe/app_server/_resources.py`).
             ProxyEnvironmentStore::new(&self.paths.vibe_home)
                 .write(&parsed)
                 .map_err(|error| match error {
@@ -305,8 +257,6 @@ impl WorkspaceService {
     }
 }
 
-/// Reads one `ConfigPatchOpWire`: a `set` or `remove` verb, a JSON Pointer, the
-/// value a `set` carries, and the file a client pinned the operation to.
 pub(super) fn parse_config_patch_op(value: &Value) -> Result<ConfigPatchOp, WorkspaceServiceError> {
     let object = value.as_object().ok_or_else(|| {
         WorkspaceServiceError::InvalidParams("each op must be an object".to_owned())

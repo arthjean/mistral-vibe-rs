@@ -1,32 +1,12 @@
-//! Callback request and answer validation, and the settlement of callback
-//! entries inside a session's projected history.
-//!
-//! The app-server is the only place that decides whether a client answer is a
-//! legitimate reply to the request it was offered, so the checks live together
-//! rather than next to the request routing.
-
 use super::*;
 
-/// A validated callback request, split into what crosses the wire and what does
-/// not.
-///
-/// The reference publishes a plan review as its own notice entry rather than as
-/// a field on the callback, so the marker the port's plan tool sets is read here
-/// and never reaches `CallbackDetail`, which forbids a surplus field.
 pub(super) struct CallbackRequestDetail {
     pub(super) detail: CallbackDetail,
     pub(super) plan_review_path: Option<String>,
 }
 
-/// The wire keys a callback detail may carry alongside the reference ones. They
-/// are port-internal: the dispatcher sets them, this parse consumes them.
 const LOCAL_CALLBACK_KEYS: [&str; 2] = ["planReview", "filePath"];
 
-/// Validates a callback request and decodes it into the reference union.
-///
-/// Decoding is the second half of the check: a detail that passes the bounds
-/// below but does not deserialize is a shape a conforming client would reject,
-/// so it is refused here rather than published.
 pub(super) fn parse_callback_request(
     kind: EngineCallbackKind,
     title: &str,
@@ -71,9 +51,6 @@ pub(super) fn validate_callback_output(output: &Value) -> Result<EngineCallbackK
     };
     match output.get("type").and_then(Value::as_str) {
         Some("approval") => {
-            // The reference approval output declares an optional operator note
-            // alongside the decision, so a client that sends one is answered
-            // rather than rejected.
             if !object.contains_key("decision")
                 || object
                     .keys()
@@ -92,10 +69,6 @@ pub(super) fn validate_callback_output(output: &Value) -> Result<EngineCallbackK
             let Some(decision) = output.get("decision").and_then(Value::as_object) else {
                 return Err("Approval decision must be an object");
             };
-            // Reference `ApprovalDecision` declares the path scope beside the
-            // type, null or one of the two scopes. Whether it was offered is
-            // decided once the policy grants it, as the reference decides it
-            // after accepting the answer.
             if decision
                 .keys()
                 .any(|key| !matches!(key.as_str(), "type" | "pathScope"))
@@ -254,13 +227,6 @@ pub(super) fn validate_callback_request(
     }
 }
 
-/// Whether one entry of `requiredPermissions` is a requirement this server may
-/// forward.
-///
-/// The entry is the reference `RequiredPermission` model: a scope from the
-/// four-value vocabulary and three bounded texts. Deserializing it is what
-/// refuses a surplus field and an invented scope, and the length checks keep a
-/// pattern from filling a client's prompt.
 fn valid_permission(permission: &Value) -> bool {
     let Ok(requirement) = serde_json::from_value::<PermissionRequirement>(permission.clone())
     else {

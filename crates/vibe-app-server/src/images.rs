@@ -122,13 +122,6 @@ async fn encode_file_image(source: &Value, media_type: &str) -> Result<String, D
     Ok(BASE64_STANDARD.encode(image.bytes))
 }
 
-/// The non-text blocks of a turn's input as its user entry keeps them.
-///
-/// An inline image is written once under the session's `attachments`
-/// directory, named by the SHA-1 of its bytes, and the entry points at that
-/// file instead of carrying the bytes. Without a session directory the image
-/// stays inline. Reference `snapshot_image_bytes`
-/// (`vibe/core/session/image_snapshot.py`).
 pub(crate) async fn snapshot_attachments(
     input: &[PublicContentBlock],
     session_dir: Option<&Path>,
@@ -146,8 +139,6 @@ pub(crate) async fn snapshot_attachments(
                     attachment: snapshot.unwrap_or_else(|| attachment.clone()),
                 });
             }
-            // Reference `ResourceContentBlock` reads the resource through its
-            // model, so the entry shows every field the kind declares.
             PublicContentBlock::Resource { resource } => {
                 attachments.push(PublicContentBlock::Resource {
                     resource: vibe_core::events::canonical_user_resource(resource),
@@ -196,9 +187,6 @@ async fn snapshot_inline_image(
     Ok(Some(snapshot))
 }
 
-/// Reference `_persist`: the bytes written once under the session's
-/// `attachments` directory, named by their SHA-1 and `extension`, as the file
-/// source that points there.
 fn persisted_source(bytes: &[u8], extension: &str, session_dir: &Path) -> std::io::Result<Value> {
     let directory = session_dir.join("attachments");
     std::fs::create_dir_all(&directory)?;
@@ -255,10 +243,6 @@ fn validate_inline_image(media_type: &str, data: &str) -> Result<(), DriverError
     Ok(())
 }
 
-/// Reference `snapshot_image` (`vibe/core/session/image_snapshot.py`): an
-/// image a prompt mentions, copied under the session's `attachments`
-/// directory by the SHA-1 of its bytes, or kept inline when the session has
-/// no directory.
 pub(crate) fn snapshot_image_file(
     path: &Path,
     alias: &str,

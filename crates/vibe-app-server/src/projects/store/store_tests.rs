@@ -1,7 +1,3 @@
-//! The link store against the file the reference's `VibeProjectsStore` reads
-//! and writes. The expected layouts are what `tomli_w.dumps(tomllib.loads(..))`
-//! printed under the pinned reference's interpreter for the same input.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -189,8 +185,6 @@ fn entries_the_store_cannot_read_survive_a_rewrite_and_others_are_dropped() {
         .upsert_project_link(&local(&wide, "a"))
         .expect("the link saves");
 
-    // The new entry is wide enough to push the array out of its inline form,
-    // which is the layout `tomli_w` falls back to.
     let text = fs::read_to_string(&path).expect("the store is readable");
     assert!(
         text.starts_with(
@@ -207,8 +201,6 @@ fn a_store_holding_an_integer_wider_than_i64_is_read_but_never_rewritten() {
     let path = home.path().join("projects.toml");
     let directory = tempdir().expect("a directory");
     let root = canonical(directory.path());
-    // The reference reads both entries, lists the second, and writes both
-    // integers back unchanged; a `toml::Value` holds neither of them.
     let source = format!(
         "version = 1\nprojects = [\n    {{ kind = \"cloud\", size = 170141183460469231731687303715884105727 }},\n    {{ kind = \"local\", directory_path = '{}', project_id = \"a\", project_name = \"A\", stamp = -9223372036854775809 }},\n]\n",
         root.display()
@@ -276,7 +268,6 @@ fn legacy_links_are_imported_once_while_the_store_is_absent() {
     assert!(!legacy.exists(), "the legacy file is removed once imported");
     assert!(home.path().join("projects.toml").exists());
 
-    // A store that already exists is never merged with a legacy file.
     store
         .delete_project_link(&root)
         .expect("the link is removed");
@@ -299,8 +290,6 @@ fn a_failed_write_reads_as_python_reports_an_os_error() {
         source: std::io::Error::from_raw_os_error(13),
     };
     let text = error.to_string();
-    // The reason between the code and the path is the host's own text for the
-    // code, localized on Windows, so only POSIX pins its wording.
     assert!(text.starts_with("[Errno 13] "), "{text}");
     assert!(text.ends_with(": '/home/u/.vibe/projects.toml'"), "{text}");
     assert!(!text.contains("os error"), "{text}");

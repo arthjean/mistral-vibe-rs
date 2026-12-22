@@ -1,30 +1,8 @@
-//! What a live turn delegates: a subagent it forks a child session for, and an
-//! MCP sampling request it answers from its own provider.
-//!
-//! Both reach the same backend the turn runs on, which is why they live beside
-//! the driver rather than in the core: the core states what a subagent and a
-//! sampling request are, and this binds them to a provider.
-
 use super::*;
 use vibe_core::tools::document::Document;
 
-/// Reference `TaskArgs.agent` default.
 pub(crate) const DEFAULT_SUBAGENT: &str = "explore";
 
-/// Directive coverage for `task`, whose reference description this port must
-/// cover without reproducing (`NOTICE`).
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | The work is handed to a specialized subagent | "Hand a bounded task to a subagent" |
-/// | The subagent runs in its own session and reports back once | "runs in its own session and reports back once" |
-/// | The task text is self-contained, because the subagent sees no history | "state it self-contained: the subagent sees none of this conversation" |
-/// | The agent name selects which specialization runs | the `agent` description |
-///
-/// The argument shape comes from the reference `TaskArgs`, which configures
-/// `extra="forbid"`: `agent` is a plain string carrying a default rather than
-/// an enum of the discovered names, so a schema built here never depends on
-/// what the local catalog happens to hold.
 pub(crate) fn task_spec() -> ToolSpec {
     ToolSpec {
         name: "task".to_owned(),
@@ -58,29 +36,16 @@ pub(crate) fn task_spec() -> ToolSpec {
 pub(super) struct ProviderSubagentRunner {
     provider: Arc<dyn CompletionProvider>,
     system_prompt: String,
-    /// Composes the child's own system message, when the server composed the
-    /// parent's; `system_prompt` stands in for it otherwise.
     subagent_prompt: Option<crate::client::SubagentPromptComposer>,
-    /// Resolves the model the child's own configuration runs, when the server
-    /// composed the parent's prompt; the parent's model stands in otherwise.
     subagent_model: Option<crate::client::SubagentModelResolver>,
     tools: ToolRegistry,
     input_price_per_million_micros: u64,
     output_price_per_million_micros: u64,
-    /// The prices the child's saved accounting records, the parent's own.
     pricing: (f64, f64, Option<f64>),
     parent_intent: SessionIntent,
-    /// The parent's hooks, which a child loads as its own (reference
-    /// `hook_config_result` handed to the child loop).
     hooks: crate::session_hooks::SessionHooks,
 }
 
-/// Answers an MCP sampling request with the provider this driver already runs
-/// turns on.
-///
-/// Reference `MCPSamplingHandler` returns a structured error rather than a
-/// partial completion when the backend fails, and names the model it answered
-/// with, so a server can tell which one produced the text it received.
 pub(super) struct ProviderSamplingHandler {
     pub(super) provider: Arc<dyn CompletionProvider>,
     pub(super) model: String,
@@ -93,9 +58,6 @@ impl LiveTurnDriver {
         store: SessionStore,
         parent_session_id: String,
     ) -> Result<(), DriverError> {
-        // Reference `Task.run` resolves the name through the session's own
-        // `AgentManager`, so what `task` may start is what the session is
-        // offered: primary agents included, which the handler then refuses.
         let agents = reservation
             .system_prompt
             .as_ref()
@@ -122,11 +84,6 @@ impl LiveTurnDriver {
             hooks: reservation.hooks.clone(),
         });
         let manager = Arc::new(SubagentManager::new(store, runner));
-        // `task` is published behind the same composition as every other
-        // builtin. The guard travels on the registry because this registration
-        // happens a layer above the one that built it, and a session whose
-        // builtin surface never registered has no policy to delegate under, so
-        // the tool is withheld rather than published unguarded.
         let guard = reservation.tools.guard().ok_or_else(|| {
             DriverError::Tool(
                 "`task` cannot be published for a session with no permission guard".to_owned(),
@@ -155,10 +112,6 @@ impl LiveTurnDriver {
     }
 }
 
-/// Which subagent a call names, with the reference `TaskArgs.agent` default
-/// applied. The policy resolver and the handler read the argument through this
-/// one function, so an absent key cannot mean `explore` to one and nothing to
-/// the other.
 fn requested_agent(arguments: &Value) -> &str {
     arguments
         .get("agent")
@@ -166,11 +119,6 @@ fn requested_agent(arguments: &Value) -> &str {
         .unwrap_or(DEFAULT_SUBAGENT)
 }
 
-/// The subagent every session publishes before any extension is discovered.
-///
-/// The delegation oracle seeds its own catalog from this, so the name the
-/// `agent` argument resolves to there is the one production offers rather than
-/// a second spelling of it.
 pub(crate) fn built_in_subagent() -> AgentProfile {
     AgentProfile {
         name: DEFAULT_SUBAGENT.to_owned(),
@@ -184,14 +132,6 @@ pub(crate) fn built_in_subagent() -> AgentProfile {
     }
 }
 
-/// The `task` handler, over the delegation manager and the agents the `agent`
-/// argument is resolved against.
-///
-/// It is a free function rather than a closure built inside the registration
-/// because the delegation oracle
-/// (`crates/vibe-app-server/src/tool_execution_parity_tests.rs`) drives this
-/// exact handler with a scripted runner: a handler reachable only through a
-/// live provider could not be measured against the reference.
 pub(crate) fn task_handler(
     manager: Arc<SubagentManager>,
     agents: BTreeMap<String, AgentProfile>,
@@ -216,9 +156,6 @@ pub(crate) fn task_handler(
                         path: "/task".to_owned(),
                         message: "must be a non-empty string".to_owned(),
                     })?;
-                // Reference `Task.run`: a name the session is not offered is
-                // unknown, and a primary agent is refused, so a delegated run
-                // never starts a second top-level loop.
                 let agent = agents.get(agent_name).cloned().ok_or_else(|| {
                     vibe_core::tools::ToolError::Unavailable(format!(
                         "no agent named `{agent_name}` can be delegated to"
@@ -230,13 +167,7 @@ pub(crate) fn task_handler(
                          a delegated run may not open another top-level loop"
                     )));
                 }
-                // The child's identifier reaches the parent's effect as soon as
-                // the child is saved, and each call the child settles reaches it
-                // as a progress line, as reference `link_subagent` and the
-                // `ToolStreamEvent`s of `SubagentRunAccumulator` do.
                 let signal: DelegationSignal = Arc::new(move |update| {
-                    // A projection that is gone has no one left to inform, so
-                    // a failed forward is dropped rather than failing the run.
                     let _ = match update {
                         DelegationUpdate::Linked(child) => output.link_child_session(&child),
                         DelegationUpdate::Progress(line) => output.emit(line),
@@ -256,10 +187,6 @@ pub(crate) fn task_handler(
                     )
                     .await
                     .map_err(|error| vibe_core::tools::ToolError::Execution(error.to_string()))?;
-                // Reference `TaskResult` (`vibe/core/subagents.py:26`) declares
-                // `response`, `turns_used` and `completed` and nothing else, so
-                // the delegation effect stays in the display payload the client
-                // reads and only those three reach the model.
                 Ok(Document::new()
                     .field("response", effect.result.as_str())
                     .field("turns_used", effect.turns_used)
@@ -270,8 +197,6 @@ pub(crate) fn task_handler(
     )
 }
 
-/// The first message a child reads: where its parent's scratchpad is, then
-/// the task (reference `prepare_subagent_prompt`, in this port's own words).
 fn subagent_prompt(task: &str, scratchpad: Option<&Path>) -> String {
     match scratchpad {
         Some(directory) => format!(
@@ -283,10 +208,6 @@ fn subagent_prompt(task: &str, scratchpad: Option<&Path>) -> String {
     }
 }
 
-/// Watches a child's events for what its parent is told while it runs:
-/// reference `SubagentRunAccumulator.observe`, which reports each call the
-/// child settles as `{tool}: {result header}` and marks the run unfinished
-/// when a call was skipped.
 struct SubagentProgress {
     reducer: Mutex<ProjectionReducer>,
     signal: Option<DelegationSignal>,
@@ -296,8 +217,6 @@ struct SubagentProgress {
 impl EventObserver for SubagentProgress {
     fn observe(&self, envelope: &vibe_core::events::EventEnvelope) -> Result<(), String> {
         let mut reducer = lock(&self.reducer);
-        // The engine already validated the stream; a refusal here only means
-        // this watcher cannot render the header, never that the run failed.
         let _ = reducer.apply(envelope);
         let vibe_core::events::EngineEvent::ToolResult {
             call_id, skipped, ..
@@ -348,9 +267,6 @@ impl SubagentRunner for ProviderSubagentRunner {
                 .metadata;
             let parent_executor = SessionToolExecutor::new(self.tools.clone(), &self.parent_intent);
             let settings = context.agent.runtime_settings();
-            // An agent declares its two lists in the same form the session does,
-            // so they are matched by the same reference rules rather than by
-            // exact name.
             let enabled_by_agent = context
                 .agent
                 .overrides
@@ -367,9 +283,6 @@ impl SubagentRunner for ProviderSubagentRunner {
                 .available(None, &NameFilter::default())
                 .into_iter()
                 .filter(|spec| {
-                    // `task` stays in the child's surface, matching the
-                    // reference, whose depth ceiling is enforced when the call
-                    // runs rather than by withholding the tool.
                     parent_executor.permits(&spec.name)
                         && !disabled_by_agent.matches(&spec.name)
                         && !policy_restricted_tools.contains(&spec.name)
@@ -380,18 +293,10 @@ impl SubagentRunner for ProviderSubagentRunner {
                 .map(|spec| spec.name)
                 .collect();
             let mut executor = parent_executor.with_allowed_tools(allowed);
-            // The `task` this child sees is the one its parent registered, so
-            // the delegation it would ask for names the parent's session and
-            // passes the ceiling the parent already passed. The child reads the
-            // ceiling off its own depth instead, and reads it here rather than
-            // by losing the tool.
             if let Some(refusal) = context.delegation_refusal() {
                 executor = executor.refusing("task", refusal);
             }
             let definitions = executor.definitions();
-            // Reference `_create_subagent_loop` renders the child's prompt from
-            // its own profile: its `system_prompt_id`, its skills and subagents,
-            // and no scratchpad.
             let content = match &self.subagent_prompt {
                 Some(compose) => compose(&context.agent)?,
                 None => self.system_prompt.clone(),
@@ -428,8 +333,6 @@ impl SubagentRunner for ProviderSubagentRunner {
                     ),
                 ]),
             };
-            // Reference: the child loop builds its own `HooksManager` from the
-            // parent's hooks, and its invocations name the parent session.
             let transcript_path = if context.logging == ChildLoggingPolicy::Disabled {
                 String::new()
             } else {
@@ -465,9 +368,6 @@ impl SubagentRunner for ProviderSubagentRunner {
             if let Some(hooks) = hooks {
                 engine = engine.with_hooks(hooks);
             }
-            // Reference `prepare_subagent_prompt` names the parent's
-            // scratchpad before the task, so the child can hand files back:
-            // the one the parent's guard grants.
             let scratchpad = self.tools.guard().and_then(|guard| guard.scratchpad);
             let prompt = subagent_prompt(&context.prompt, scratchpad.as_deref());
             let outcome = engine
@@ -478,10 +378,6 @@ impl SubagentRunner for ProviderSubagentRunner {
                     cancellation,
                 )
                 .await;
-            // Reference `SessionRuntimeRegistry.run` reads the child's
-            // transcript whatever the turn ended with: a failed turn still
-            // hands back what the child said before it failed, followed by the
-            // error, and never counts as complete.
             let (messages, completed, error) = match outcome {
                 Ok(outcome) => (
                     outcome.messages,
@@ -498,11 +394,6 @@ impl SubagentRunner for ProviderSubagentRunner {
                     Some(error.to_string()),
                 ),
             };
-            // Reference `_sessions.py` counts one turn per assistant message in
-            // the child transcript, and `SubagentRunAccumulator`
-            // (`vibe/core/subagents.py:41`) joins the content of every
-            // assistant message in order with no separator, so the narration
-            // around the child's tool calls reaches the parent with its answer.
             let assistant = messages
                 .iter()
                 .filter_map(|message| match message {

@@ -1,10 +1,3 @@
-//! What a unified turn's input gains before the harness takes it.
-//!
-//! Reference `_prepared_turn_params` (`vibe/app_server/_unified_harness_backend_adapter.py`):
-//! the bodies of the skills the prompt invokes, the scratchpad notes the
-//! model no longer reads, the files the prompt mentions, then the `/loop`
-//! instructions.
-
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
@@ -15,14 +8,11 @@ use vibe_harness::invocation;
 
 use super::{AppServer, ProtocolErrorCode, ProtocolFault, UnifiedSession};
 
-/// Reference `_workspace.py`: how much of one mentioned file is inlined, and
-/// how many files one message may mention.
 const MENTIONED_FILE_MAX_BYTES: usize = 50 * 1024;
 const MENTIONED_FILE_LINE_LIMIT: usize = 2000;
 const MENTIONED_FILE_MAX_FILES: usize = 8;
 const TRUNCATED_FILE_NOTE: &str = "\n\n[File mention truncated to fit context limits.]";
 
-/// One skill a user may name, with the body an invocation appends.
 struct InvocableSkill {
     name: String,
     user_invocable: bool,
@@ -30,8 +20,6 @@ struct InvocableSkill {
 }
 
 impl AppServer {
-    /// The input a turn or a steer hands the harness, with the display
-    /// content that records the skills it invoked.
     pub(crate) fn prepare_unified_input(
         &self,
         unified: &UnifiedSession,
@@ -78,10 +66,6 @@ impl AppServer {
         Ok((content, display))
     }
 
-    /// Reference `SessionImageDescriber.described_blocks`: when the session's
-    /// model reads no image and another of its configuration does, each
-    /// image becomes the description that model gives of it. Answers the
-    /// blocks with the warning frames of the images left undescribed.
     pub(crate) fn describe_unified_images(
         &self,
         unified: &UnifiedSession,
@@ -177,7 +161,6 @@ impl AppServer {
         Ok((described, frames))
     }
 
-    /// The model that describes images to `unified`'s model, when it needs one.
     fn unified_vision(&self, unified: &UnifiedSession) -> Option<vibe_core::vision::VisionRoute> {
         let scope = {
             let sessions = self.lock_sessions();
@@ -192,9 +175,6 @@ impl AppServer {
         })
     }
 
-    /// Reference `_rust_content_blocks` for images: each becomes the harness's
-    /// own block, its bytes inline; one read from a file keeps the link a
-    /// model that reads no image is handed instead.
     fn harness_images(
         &self,
         unified: &UnifiedSession,
@@ -226,8 +206,6 @@ impl AppServer {
             .collect()
     }
 
-    /// Reference `_invoked_skill_blocks`: each skill the prompt invokes, as its
-    /// body or, when the conversation already carries it, the note saying so.
     fn invoked_skill_blocks(&self, unified: &UnifiedSession, text: &str) -> Vec<(String, String)> {
         let resolved = self.resolved_invoked_skills(unified, text);
         if resolved.is_empty() {
@@ -254,9 +232,6 @@ impl AppServer {
             .collect()
     }
 
-    /// Reference `_resolved_invoked_skills`: for every skill a prompt calls,
-    /// its name and body, ordered as the prompt names them. A `/loop` prompt,
-    /// a name nothing answers to and a skill closed to the user yield none.
     pub(super) fn resolved_invoked_skills(
         &self,
         unified: &UnifiedSession,
@@ -278,7 +253,6 @@ impl AppServer {
             .collect()
     }
 
-    /// Every skill the session lists: its plugins', then its own roots'.
     fn unified_invocable_skills(&self, session_id: &str) -> Vec<InvocableSkill> {
         let mut skills: Vec<InvocableSkill> = self
             .session_plugins(session_id)
@@ -308,13 +282,9 @@ impl AppServer {
     }
 }
 
-/// Reference `MAX_IMAGES_PER_MESSAGE`.
 const MAX_IMAGES_PER_MESSAGE: usize = 8;
-/// Reference `_MAX_IMAGE_BYTES` (the harness's session).
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 
-/// One public image attachment as the describer takes it, or why its bytes
-/// could not be read.
 fn image_to_describe(attachment: &Value) -> Result<ImageToDescribe, String> {
     let alias = attachment["alias"].as_str().unwrap_or("image");
     let mime_type = attachment["mimeType"].as_str().unwrap_or_default();
@@ -338,7 +308,6 @@ fn image_to_describe(attachment: &Value) -> Result<ImageToDescribe, String> {
     }
 }
 
-/// One public image attachment as the harness holds it.
 fn harness_image(attachment: &Value, roots: &[PathBuf]) -> Result<Value, String> {
     let mime_type = attachment["mimeType"].clone();
     let source = &attachment["source"];
@@ -403,7 +372,6 @@ fn check_image_size(size: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// The text blocks of `content`, joined as the reference joins them.
 fn text_of(content: &[Value]) -> String {
     content
         .iter()
@@ -413,8 +381,6 @@ fn text_of(content: &[Value]) -> String {
         .join("\n\n")
 }
 
-/// Reference `_entry_loaded_skill`: a public entry that carries the body of
-/// `name`, typed into a message or loaded by the `skill` tool.
 fn loaded_skill(entry: &Value, name: &str) -> bool {
     let marker = vibe_core::skills::skill_content_marker(name);
     if entry["type"] == "message" {
@@ -431,8 +397,6 @@ fn loaded_skill(entry: &Value, name: &str) -> bool {
             .is_some_and(|output| output.contains(&marker))
 }
 
-/// Reference `mentioned_file_content_blocks_async`: each file the message
-/// mentions inside the session's root, inlined as a resource.
 pub(super) fn mentioned_file_blocks(text: &str, cwd: &Path) -> Result<Vec<Value>, String> {
     let root = vibe_core::platform::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let payload = vibe_core::path_resources::build_path_prompt_payload(&root, text);
@@ -473,8 +437,6 @@ pub(super) fn mentioned_file_blocks(text: &str, cwd: &Path) -> Result<Vec<Value>
         .collect()
 }
 
-/// Reference `read_lines_safe`: up to the line limit, cut at the byte limit,
-/// with whether anything was left out.
 fn read_lines_bounded(path: &Path) -> std::io::Result<(Vec<String>, bool)> {
     let bytes = std::fs::read(path)?;
     let mut kept: Vec<u8> = Vec::new();
@@ -498,11 +460,6 @@ fn read_lines_bounded(path: &Path) -> std::io::Result<(Vec<String>, bool)> {
     Ok((text.lines().map(ToOwned::to_owned).collect(), truncated))
 }
 
-/// `Path.as_uri()`: a prefix, then the path with its bytes outside the
-/// unreserved set and `/` percent-encoded. A POSIX path takes `file://`. On
-/// Windows the path is written with forward slashes: a drive path takes
-/// `file:///C:` and keeps the rest, any other prefixed path (UNC) takes
-/// `file:`.
 fn file_uri(path: &Path) -> String {
     let (prefix, rest) = uri_parts(path);
     format!("{prefix}{}", vibe_core::pyurl::quote(&rest, "/"))

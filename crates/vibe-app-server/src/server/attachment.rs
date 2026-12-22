@@ -1,11 +1,3 @@
-//! What the server does around a session besides answering its methods: the
-//! resources it opens, the tools it registers, and the runtime it publishes.
-//!
-//! A session is more than its transcript. It has a workspace with tools bound to
-//! a policy, a set of integrations the resource service owns, and a projection
-//! the client reads. Attaching, refreshing and closing all three is here; the
-//! session's own lifecycle is not.
-
 use super::*;
 
 mod deferred;
@@ -45,8 +37,6 @@ pub(super) fn apply_persisted_session_settings(
     }
 }
 
-/// Whether a session publishes a tool by its name, under the session's
-/// enabled and disabled lists.
 pub(super) fn publishes(enabled: &[String], disabled: &[String]) -> impl Fn(&str) -> bool {
     let enabled = (!enabled.is_empty()).then(|| NameFilter::new(enabled));
     let disabled = NameFilter::new(disabled);
@@ -55,12 +45,6 @@ pub(super) fn publishes(enabled: &[String], disabled: &[String]) -> impl Fn(&str
     }
 }
 
-/// Narrows a `runtime/read` tool list to what the session publishes.
-///
-/// Reference `project_tools` reads `ToolManager.available_tools`, which the
-/// agent profile and the session's lists already filtered, and which holds
-/// `task` from the start. Here `task` joins the registry only once a turn
-/// builds the live client, so it is placed by name before the first turn.
 pub(super) fn publish_session_tools(
     tools: &mut Vec<Value>,
     enabled: &[String],
@@ -74,7 +58,6 @@ pub(super) fn publish_session_tools(
     );
 }
 
-/// [`publish_session_tools`] over bare tool names.
 pub(super) fn published_tool_names(
     mut names: Vec<String>,
     enabled: &[String],
@@ -162,13 +145,6 @@ pub(super) fn recompose_agent_profile_settings(
 }
 
 impl AppServer {
-    /// What a session opened in `working_directory` trusts: the directory,
-    /// after a `trustWorkspace` grant is recorded for the rest of the process,
-    /// and the project configuration file as of now, which the session keeps.
-    ///
-    /// Reference `_build_session_config`: the grant goes into the process-wide
-    /// trust store, so it is also what a later `workspace/trust/status` and a
-    /// later session in the same directory read.
     pub(crate) fn session_trust(
         &self,
         working_directory: &Path,
@@ -228,12 +204,6 @@ impl AppServer {
         Ok(event_id)
     }
 
-    /// Publishes the warning a full checkpoint log raised, once.
-    ///
-    /// A log with no room left refuses to capture rather than dropping what it
-    /// already holds, and an operator whose file history quietly stopped being
-    /// tracked has no way to notice. `diagnostics/list` is where a client reads
-    /// what the session could not do, so that is where this lands.
     pub(crate) fn publish_retention_notice(&self, review: &ReviewManager) {
         let Some(notice) = review.take_retention_notice() else {
             return;
@@ -282,8 +252,6 @@ impl AppServer {
             .with_tool_config(self.workspace.tool_config())
             .with_allowlist_persistence(self.workspace.allowlist_persistence());
         let tools = ToolRegistry::default();
-        // A resumed session runs under the same configuration a fresh one does,
-        // so its two filter lists are read again here rather than left empty.
         let (trusted, project_file_trust) =
             self.session_trust(Path::new(&attachment.working_directory), false);
         let (enabled_tools, disabled_tools) = self
@@ -379,10 +347,6 @@ impl AppServer {
         Ok(())
     }
 
-    /// Opens the scratchpad `session_id`'s runtime holds. A unified session
-    /// opens none: reference `init_scratchpad` runs where an agent loop is
-    /// built, and the unified host keeps its notes in its own store
-    /// (`vibe/app_server/_unified_scratchpad.py`).
     pub(super) fn open_scratchpad(&self, session_id: &str) -> Option<Arc<Scratchpad>> {
         if self.harness_selection().use_unified {
             return None;
@@ -390,13 +354,6 @@ impl AppServer {
         Scratchpad::open(session_id).map(Arc::new)
     }
 
-    /// Registers the builtin tool surface for a session root.
-    ///
-    /// The universal tools need nothing from the filesystem root and register
-    /// first; the workspace family registers only when the root opens.
-    ///
-    /// Returns the review manager that owns the session's file checkpoints, or
-    /// `None` when the root is not a usable workspace.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn register_workspace_tools(
         &self,
@@ -411,22 +368,7 @@ impl AppServer {
         let approval =
             self.approval_factory
                 .for_agent(session_id, intent.approval, intent.auto_approve);
-        // The delegation is resolved once per registration and handed to both
-        // families, so the file tools and the shell agree on what this client
-        // hosts for the session they are being published into.
         let client_io = self.client_tools.session_io(session_id);
-        // Every family is handed the resolver rather than a snapshot of what it
-        // currently answers, so a `tools.<name>` change observed between two
-        // turns reaches the handlers without the surface being registered
-        // again. The store narrows it with this session's permission
-        // overrides, which is the one per-session part of the composition.
-        //
-        // The scratchpad the runtime opened is the one directory the file
-        // tools reach without consulting a list, which is the capability
-        // reference `init_scratchpad` gives the agent-loop runtime.
-        // Reference `Workspace.for_session`: the working directory is always
-        // inside the write boundary, trusted or not, and every `--add-dir`
-        // root joins it. Trust only decides which configuration is read.
         let listed_roots = intent
             .add_directories
             .iter()
@@ -437,15 +379,7 @@ impl AppServer {
             .map_err(|error| ServerError::Resource(error.to_string()))?;
         let guard = ToolGuard::new(policy.clone(), approval)
             .with_scratchpad(scratchpad.map(|scratchpad| scratchpad.path().to_owned()));
-        // The registry carries the composition so a family published later than
-        // this one reads it: `task` registers when its turn resolves a subagent
-        // runner, and it must be guarded by this session's store and approval
-        // agent rather than by a second composition built at turn time.
         tools.set_guard(guard.clone());
-        // The descriptions an operator wrote are read at every publication
-        // rather than resolved here, so the source installed now also covers
-        // the MCP and connector tools that register after this registration
-        // returns, and a file written mid-session reaches the next turn.
         tools.set_descriptions(Arc::new(
             self.workspace
                 .tool_descriptions(Path::new(working_directory), intent.trusted),
@@ -488,8 +422,6 @@ impl AppServer {
         Ok(Some(review))
     }
 
-    /// Opens the in-memory and operational resource state for a session that is
-    /// already in the map, removing it again if either backend refuses.
     pub(super) fn open_session_resources(
         &self,
         sessions: &mut SessionRegistry,
@@ -553,11 +485,6 @@ impl AppServer {
         Ok(())
     }
 
-    /// Moves a session to `agent_name` while its turn runs, the way
-    /// `session/agent/update` does between turns: the profile is saved with the
-    /// session and the runtime rebuilt around it. Answers the profile, the intent and the
-    /// tools the turn's next request is to run with. Reference
-    /// `AgentLoop.switch_agent`, which `exit_plan_mode` calls mid-turn.
     pub(crate) fn switch_agent_in_turn(
         &self,
         session_id: &str,
@@ -591,11 +518,6 @@ impl AppServer {
         Ok((profile, session.intent.clone(), session.tools.clone()))
     }
 
-    /// Reference `AgentLoop._bind_workspace` after a relocation: the
-    /// destination's checkout is trusted for the session, its project
-    /// configuration resolves the tool filters again, and the tools are
-    /// registered against the new working directory. The grant an earlier
-    /// move took is given back.
     pub(crate) fn rebind_session_workspace(&self, session_id: &str) -> Result<(), ServerError> {
         let (working_directory, persisted, released) = {
             let sessions = self.lock_sessions();
@@ -655,8 +577,6 @@ impl AppServer {
         }
     }
 
-    /// Reads the session's hook files again. Reference
-    /// `reload_with_initial_messages(reload_hooks=True)`.
     pub(crate) fn reload_session_hooks(&self, session_id: &str) -> Result<(), ServerError> {
         let (working_directory, trusted, add_directories) = {
             let sessions = self.lock_sessions();
@@ -674,7 +594,6 @@ impl AppServer {
                 .session_hooks(Path::new(&working_directory), trusted, &add_directories);
         if let Some(session) = self.lock_sessions().get_mut(session_id) {
             session.hooks = hooks;
-            // The same reload reads the prompt's files again.
             session.system_prompt = None;
         }
         Ok(())
@@ -700,9 +619,6 @@ impl AppServer {
                 session.id.clone(),
             )
         };
-        // A runtime keeps its scratchpad across reloads; one attached again
-        // after it was retired opens a new one, as a resumed reference
-        // session does.
         let scratchpad = scratchpad.or_else(|| self.open_scratchpad(&canonical_id));
         policy
             .try_replace_rules_with_rationale_prefix(

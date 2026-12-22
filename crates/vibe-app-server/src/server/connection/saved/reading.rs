@@ -1,14 +1,6 @@
-//! Reading a saved session: its state, a page of its history or of its
-//! turns, and the turns of a subagent the root delegated to.
-//!
-//! Reference `session/read`, `_history_list` and `_session_turns_list`
-//! (`vibe/app_server/_host.py` and `vibe/app_server/_handler.py`).
-
 use super::*;
 
 impl ServerConnection {
-    /// Reference `session/read`: the live session answers for itself, and the
-    /// store answers for any other.
     pub(super) fn read_session(
         &self,
         request: &ServerRequest,
@@ -17,7 +9,6 @@ impl ServerConnection {
             session_id,
             history,
         } = wire_validation::validate_params(&request.method, &request.params).map_err(rejected)?;
-        // Reference `SessionReadParams.history_limit`.
         let history_limit = history.map_or(1, |page| usize::from(page.limit));
         if let Some(state) = self.live_state(&session_id)? {
             let event_id = state["eventId"].clone();
@@ -34,8 +25,6 @@ impl ServerConnection {
         ))
     }
 
-    /// The state of a session this connection holds, or `None` for one it
-    /// does not.
     pub(super) fn live_state(&self, session_id: &str) -> Result<Option<Value>, ProtocolFault> {
         let sessions = self.server.lock_sessions();
         Ok(sessions
@@ -50,8 +39,6 @@ impl ServerConnection {
             .map(public_session_state))
     }
 
-    /// The saved session `session_id` names, as the host reads it
-    /// (reference `HostRequestHandler._load_session`).
     pub(super) fn load_saved(&self, session_id: &str) -> Result<HydratedSession, ProtocolFault> {
         match self.store().load(session_id) {
             Ok(hydrated) => Ok(hydrated),
@@ -62,8 +49,6 @@ impl ServerConnection {
         }
     }
 
-    /// Reference `_get_session_history`: always the saved transcript, the
-    /// latest `historyLimit` entries of it.
     pub(super) fn history_get(
         &self,
         request: &ServerRequest,
@@ -82,8 +67,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Reference `_history_list`: the live history for the root, the saved
-    /// one for any other session.
     pub(super) fn history_list(
         &self,
         request: &ServerRequest,
@@ -125,8 +108,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Reference `_history_list` on the unified host: a page of the
-    /// session's history as the harness projects it.
     pub(in crate::server::connection) fn unified_history_list(
         &self,
         request: &ServerRequest,
@@ -155,7 +136,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Reference `_session_turns_list`: only the root has turns to page.
     pub(super) fn turns_list(
         &self,
         request: &ServerRequest,
@@ -171,9 +151,6 @@ impl ServerConnection {
                     .map(|session| session.turns.clone())
                     .unwrap_or_default()
             }
-            // Reference `SessionCoordinator.turns` also answers for a subagent
-            // the root session started, while `session/history/get` and
-            // `runtime/read` stay with the root alone.
             Err(fault) => self.child_turns(&session_id)?.ok_or(fault)?,
         };
         let turns: Vec<&PublicTurn> = turns.iter().collect();
@@ -186,8 +163,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Reference `_session_turns_list` on the unified host: the turns the
-    /// session's history spells.
     pub(in crate::server::connection) fn unified_turns_list(
         &self,
         request: &ServerRequest,
@@ -213,8 +188,6 @@ impl ServerConnection {
         ))
     }
 
-    /// The page a turn listing asks for, which needs a root: without one the
-    /// refusal is the conflict, whatever the parameters say.
     fn rooted_page(&self, request: &ServerRequest) -> Result<PagedParams, ProtocolFault> {
         let params = wire_validation::validate_params(&request.method, &request.params);
         if self.root_key().is_none() {
@@ -223,16 +196,11 @@ impl ServerConnection {
         params.map_err(rejected)
     }
 
-    /// Whether `id` names a subagent of the root's unified session.
     pub(in crate::server::connection) fn unified_child(&self, id: &str) -> bool {
         self.root_id()
             .is_some_and(|root| self.server.unified_child_of(&root, id))
     }
 
-    /// The turns of a subagent the root session delegated to, read off the
-    /// `task` effect that started it: the child runs one turn, in the driver
-    /// rather than in this server, and the effect is where its end is recorded.
-    /// `None` when no delegation of the root names `child_session_id`.
     pub(in crate::server::connection) fn child_turns(
         &self,
         child_session_id: &str,
@@ -303,8 +271,6 @@ impl ServerConnection {
     }
 }
 
-/// Reference `SessionReadParams`: a history left out is read as a default
-/// page, and one sent as null as none.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReadParams {
@@ -317,7 +283,6 @@ fn default_page() -> Option<Page> {
     Some(Page::default())
 }
 
-/// Reference `SessionHistoryGetParams`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HistoryGetParams {
@@ -326,8 +291,6 @@ struct HistoryGetParams {
     history_limit: u16,
 }
 
-/// Reference `SessionHistoryListParams` and `SessionTurnsListParams`, which
-/// names no turn.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PagedParams {
@@ -337,7 +300,6 @@ struct PagedParams {
     page: Page,
 }
 
-/// Reference `PageRequest`.
 #[derive(Deserialize)]
 #[serde(default)]
 struct Page {
@@ -357,25 +319,16 @@ impl Default for Page {
     }
 }
 
-/// Whether a page's `direction` reads forward, the other one being backward.
 fn is_forward<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
     Ok(String::deserialize(deserializer)? == "forward")
 }
 
-/// Where a forward page that names no cursor starts.
 #[derive(Clone, Copy)]
 enum ForwardStart {
-    /// At the latest items, as reference `history_page` pages a history
-    /// (`_history_list`).
     Latest,
-    /// At the first items, as reference `_session_turns_list` pages turns.
     First,
 }
 
-/// Answers `request` with one page of `items`: going backward, the latest
-/// items or the ones before the cursor; going forward, the ones after the
-/// cursor, or where `start` says without one. The reply carries the page and
-/// its next and previous cursors.
 fn page_reply<T: serde::Serialize>(
     request: &ServerRequest,
     items: &[&T],
@@ -419,8 +372,6 @@ fn page_reply<T: serde::Serialize>(
     )
 }
 
-/// Reference `_turns_from_history`: a unified session's turns as its history
-/// spells them, each one completed, spanning its first entry to its last.
 fn turns_from_history(history: &[Value], session_id: &str) -> Vec<Value> {
     let mut turns: Vec<Value> = Vec::new();
     for entry in history {
@@ -456,6 +407,4 @@ fn turns_from_history(history: &[Value], session_id: &str) -> Vec<Value> {
     turns
 }
 
-/// What a failed subagent's answer carries its error under, as
-/// `client::live::delegation` appends it (reference `SubagentRunAccumulator`).
 const SUBAGENT_ERROR_MARKER: &str = "\n[Subagent error: ";

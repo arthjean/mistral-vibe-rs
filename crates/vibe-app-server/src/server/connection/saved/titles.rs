@@ -1,10 +1,6 @@
-//! Renaming a saved session, and reading where its log is written.
-
 use super::*;
 
 impl ServerConnection {
-    /// Reference `session/rename`: the live session renames itself, and the
-    /// store renames any other (`update_saved_session_title`).
     pub(super) fn rename_session(
         &self,
         request: &ServerRequest,
@@ -53,7 +49,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Reference `_session_log_read`: what the root session writes, and where.
     pub(super) fn read_session_log(
         &self,
         request: &ServerRequest,
@@ -71,8 +66,6 @@ impl ServerConnection {
     }
 }
 
-/// Reference `AgentLoop.rename`: the root is renamed whether or not it was
-/// written yet, and an unwritten one takes the title with its first save.
 fn rename_live(
     store: &SessionStore,
     session_id: &str,
@@ -89,7 +82,6 @@ fn rename_live(
     Ok(metadata)
 }
 
-/// Reference `SessionTitleUpdateParams`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RenameParams {

@@ -1,15 +1,6 @@
-//! What a turn opens with: the system messages the reservation composes, and
-//! the transcript the store already holds for the session.
-
 use super::middleware::runs_plan_agent;
 use super::*;
 
-/// The persisted half of a turn: the transcript the store already holds, the
-/// identity the engine runs the turn under, and the metadata the sink and the
-/// baseline are built from.
-///
-/// A driver with no session root has none of this, which is the only difference
-/// between a persisted turn and an ephemeral one.
 pub(super) struct TurnTranscript {
     pub(super) store: SessionStore,
     pub(super) metadata: vibe_core::storage::SessionMetadata,
@@ -18,20 +9,10 @@ pub(super) struct TurnTranscript {
 }
 
 impl LiveTurnDriver {
-    /// The system messages every cycle of this session opens with.
-    ///
-    /// Reference `_loop.py` composes them on every cycle rather than only on
-    /// the first, so a resumed session runs under the same directives a fresh
-    /// one does. Plan mode also creates the file it names here, which is what
-    /// makes the path writable by the time the model reads the directive.
     pub(super) async fn system_preamble(
         &self,
         reservation: &TurnReservation,
     ) -> Result<Vec<ModelMessage>, DriverError> {
-        // The server composes the session's prompt, headless section included
-        // (`vibe/core/system_prompt.py:380-425`). A reservation built without
-        // it runs on this driver's configured prompt, which carries the
-        // headless directive the same way.
         let content = match &reservation.system_prompt {
             Some(prompt) => prompt.text.clone(),
             None if reservation.intent.headless => format!(
@@ -63,12 +44,6 @@ impl LiveTurnDriver {
         Ok(messages)
     }
 
-    /// Opens the transcript this turn continues, creating one when the store
-    /// holds none.
-    ///
-    /// A `resume` selector and a `continue` both name a session the store
-    /// already has. Without either, the session's own identifier is tried and a
-    /// miss means this is its first turn.
     pub(super) fn open_transcript(
         &self,
         root: &Path,
@@ -92,8 +67,6 @@ impl LiveTurnDriver {
                     .map_err(DriverError::Storage)?,
             )
         } else {
-            // The session the server opened: written already, or named and
-            // waiting for its first save.
             match store.open(&reservation.session_id) {
                 Ok(hydrated) => Some(hydrated),
                 Err(vibe_core::storage::StorageError::SessionNotFound(_)) => None,

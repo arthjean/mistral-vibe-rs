@@ -1,10 +1,5 @@
-//! Invoked skills and subagents: the synthetic pair a slash turn produces, and
-//! the child session a delegation runs in.
-
 use super::*;
 
-/// Answers "done" with no tool calls and records every request's
-/// transcript, so a test proves what the model was shown.
 struct TranscriptProbeProvider {
     transcripts: std::sync::Mutex<Vec<Vec<ModelMessage>>>,
 }
@@ -29,8 +24,6 @@ impl CompletionProvider for TranscriptProbeProvider {
     }
 }
 
-/// The one-skill resolver the driver tests install on the registry, the
-/// way `BuiltinTools::register` installs the real one.
 struct ProbeSkillResolver;
 
 impl vibe_core::skills::InvokedSkillResolver for ProbeSkillResolver {
@@ -100,9 +93,6 @@ fn probe_reservation(prompt: &str, tools: ToolRegistry) -> TurnReservation {
     }
 }
 
-/// US-172: a turn whose prompt is `/name` shows the model the synthetic
-/// pair right after the user message, resolved through the registry the
-/// session registered its tools into.
 #[tokio::test]
 async fn a_slash_turn_reaches_the_model_as_the_synthetic_pair() {
     let provider = Arc::new(TranscriptProbeProvider {
@@ -143,9 +133,6 @@ async fn a_slash_turn_reaches_the_model_as_the_synthetic_pair() {
     );
 }
 
-/// US-173: a context injection carrying the flag appends the pair after
-/// its message at the next turn, and one without the flag stays a plain
-/// message.
 #[tokio::test]
 async fn a_flagged_context_injection_appends_the_pair_before_the_turn() {
     for (inject, expected_pairs) in [(true, 1_usize), (false, 0_usize)] {
@@ -193,11 +180,6 @@ async fn a_flagged_context_injection_appends_the_pair_before_the_turn() {
     }
 }
 
-/// Captures the tools one turn publishes and, when `task` is among them,
-/// calls it with the agent this probe was built for.
-///
-/// The child turn reaches the same provider, so `child_turns` is what tells a
-/// delegation that started from one the policy refused before anything ran.
 struct TaskProbeProvider {
     agent: String,
     root_calls: AtomicUsize,
@@ -225,8 +207,6 @@ impl TaskProbeProvider {
         self.delegation_error.lock().expect("observed").clone()
     }
 
-    /// What the child read back from its own `task` call, which is where the
-    /// delegation ceiling has to speak.
     fn child_refusal(&self) -> Option<String> {
         self.child_delegation_error
             .lock()
@@ -253,9 +233,6 @@ impl CompletionProvider for TaskProbeProvider {
                 if let Ok(mut published) = self.child_published.lock() {
                     *published = input.tools.iter().map(|tool| tool.name.clone()).collect();
                 }
-                // A child that sees `task` calls it exactly once, whatever the
-                // answer, so a ceiling that failed to refuse cannot turn this
-                // probe into an unbounded fork.
                 if input.tools.iter().any(|tool| tool.name == "task")
                     && !self.child_delegated.swap(true, Ordering::AcqRel)
                 {
@@ -322,20 +299,11 @@ impl CompletionProvider for TaskProbeProvider {
     }
 }
 
-/// One turn that publishes `task` and calls it, and what the provider and the
-/// approval agent saw while it ran.
 struct TaskProbe {
     provider: Arc<TaskProbeProvider>,
     approval: Arc<ScriptedApproval>,
 }
 
-/// Runs a turn that delegates to `agent` against a durable parent session, so
-/// the delegation can genuinely start and the policy in front of it is the only
-/// thing that can stop it.
-///
-/// `settings` is the operator's `tools` document, and `decision` is what the
-/// approval agent answers when the policy asks. `sessions` is [`None`] for a
-/// session with no store, which publishes no `task` at all.
 async fn run_task_probe(
     sessions: Option<&Path>,
     agent: &str,
@@ -352,8 +320,6 @@ async fn run_task_probe(
     .await
 }
 
-/// The system prompt of a session offered `agents`, composing every prompt
-/// as the driver's own.
 fn offering(agents: Vec<vibe_core::extensions::AgentProfile>) -> SessionSystemPrompt {
     SessionSystemPrompt {
         text: "system".to_owned(),
@@ -364,8 +330,6 @@ fn offering(agents: Vec<vibe_core::extensions::AgentProfile>) -> SessionSystemPr
     }
 }
 
-/// [`run_task_probe`] for a session offered `agents`, the catalog the server
-/// resolves from the workspace and `task` resolves its argument against.
 async fn run_task_probe_offering(
     sessions: Option<&Path>,
     agent: &str,
@@ -426,9 +390,6 @@ async fn run_task_probe_offering(
     TaskProbe { provider, approval }
 }
 
-/// Without a session store there is no subagent runner, and the reference
-/// rule is that an unavailable tool is withheld rather than published and
-/// failed at call time.
 #[tokio::test]
 async fn task_is_withheld_when_no_subagent_runner_backs_the_session() {
     let probe = run_task_probe(None, "explore", "", ApprovalDecision::ApproveOnce).await;
@@ -438,16 +399,12 @@ async fn task_is_withheld_when_no_subagent_runner_backs_the_session() {
     );
 }
 
-/// US-249: an agent name nothing answers to is refused by name, as reference
-/// `Task.run` refuses what its `AgentManager` does not hold.
 #[tokio::test]
 async fn an_unknown_subagent_is_refused_by_name() {
     let temporary = tempfile::tempdir().expect("temporary sessions");
     let probe = run_task_probe(
         Some(temporary.path()),
         "ghost",
-        // The name is in neither list, so the policy asks and is answered, and
-        // the refusal the model reads is the handler's rather than the guard's.
         "[task]\nallowlist = []\n",
         ApprovalDecision::ApproveOnce,
     )
@@ -467,10 +424,6 @@ async fn an_unknown_subagent_is_refused_by_name() {
     );
 }
 
-/// US-248: `tools.task.allowlist` is unset here, so the declared default
-/// `["explore"]` is what resolves, and the built-in subagent is delegated to
-/// without the operator being asked. The approval agent would refuse if it were
-/// consulted, so a started child is proof that it was not.
 #[tokio::test]
 async fn the_default_task_allowlist_delegates_to_the_built_in_subagent_without_asking() {
     let temporary = tempfile::tempdir().expect("temporary sessions");
@@ -493,8 +446,6 @@ async fn the_default_task_allowlist_delegates_to_the_built_in_subagent_without_a
     assert_eq!(probe.provider.refusal(), None);
 }
 
-/// US-248: a denylisted agent is refused, and the refusal reaches the model as
-/// an error rather than a delegation nobody started.
 #[tokio::test]
 async fn a_denylisted_subagent_is_refused_before_any_child_starts() {
     let temporary = tempfile::tempdir().expect("temporary sessions");
@@ -519,8 +470,6 @@ async fn a_denylisted_subagent_is_refused_before_any_child_starts() {
     );
 }
 
-/// US-248: the denylist is consulted first, so a name matching both lists is
-/// refused rather than granted.
 #[tokio::test]
 async fn the_task_denylist_is_consulted_before_the_allowlist() {
     let temporary = tempfile::tempdir().expect("temporary sessions");
@@ -538,8 +487,6 @@ async fn the_task_denylist_is_consulted_before_the_allowlist() {
     assert!(probe.provider.refusal().is_some());
 }
 
-/// US-248: both lists match by the reference's glob rules, so a wildcard names
-/// a family of subagents rather than a subagent literally called `expl*`.
 #[tokio::test]
 async fn the_task_lists_match_a_subagent_name_as_a_glob() {
     let temporary = tempfile::tempdir().expect("temporary sessions");
@@ -557,10 +504,6 @@ async fn the_task_lists_match_a_subagent_name_as_a_glob() {
     assert!(probe.provider.refusal().is_some());
 }
 
-/// US-248: an agent in neither list falls to the `ask` default, and a declined
-/// prompt starts no subagent. A bare decline is the user cancelling, which ends
-/// the turn (reference `is_user_cancellation_event`), so the model is not asked
-/// again.
 #[tokio::test]
 async fn an_unlisted_subagent_asks_the_operator_and_a_decline_starts_no_child() {
     let temporary = tempfile::tempdir().expect("temporary sessions");
@@ -582,8 +525,6 @@ async fn an_unlisted_subagent_asks_the_operator_and_a_decline_starts_no_child() 
     );
 }
 
-/// US-248: the same unlisted agent delegates once the operator approves, so the
-/// prompt is the whole of what stood between the call and the child.
 #[tokio::test]
 async fn an_unlisted_subagent_the_operator_approves_still_delegates() {
     let temporary = tempfile::tempdir().expect("temporary sessions");
@@ -602,9 +543,6 @@ async fn an_unlisted_subagent_the_operator_approves_still_delegates() {
     );
 }
 
-/// US-249: a subagent that is not read-only publishes `task` itself, matching
-/// the reference, where the depth ceiling is what refuses a second level rather
-/// than the tool being withheld from the child.
 #[tokio::test]
 async fn a_subagent_publishes_task_and_is_refused_a_second_level_at_call_time() {
     let temporary = tempfile::tempdir().expect("temporary sessions");
@@ -646,8 +584,6 @@ async fn a_subagent_publishes_task_and_is_refused_a_second_level_at_call_time() 
         refused.contains("depth"),
         "the child reads the delegation ceiling: {refused}"
     );
-    // A child forks nothing, so the only child directory under the durable
-    // parent is the one the top-level call started.
     let store = SessionStore::new(temporary.path());
     let parent = store.open("persisted-root").expect("the parent").metadata;
     assert_eq!(
@@ -678,9 +614,6 @@ async fn live_task_tool_runs_a_durable_child_session_through_the_provider() {
         .with_session_root_for_tests(Some(temporary.path().to_path_buf()));
     let store = SessionStore::new(temporary.path());
     save_parent(&store, &temporary.path().to_string_lossy());
-    // The child inherits the parent's surface, so the guard the session's
-    // builtin registration installs is what `task` is published behind here
-    // too; `explore` is allowlisted by default, so nothing is asked.
     let (tools, _approval) = guarded_registry("", ApprovalDecision::Deny);
     for (name, presentation) in [
         ("read", ToolPresentationKind::Read),
@@ -715,8 +648,6 @@ async fn live_task_tool_runs_a_durable_child_session_through_the_provider() {
             )
             .expect("test tool");
     }
-    // `explore` narrows its child to what it enables, as the builtin profile
-    // does with the read tools under their reference names.
     let explore = vibe_core::extensions::AgentProfile {
         overrides: toml::toml! { enabled_tools = ["read"] },
         ..crate::client::live::delegation::built_in_subagent()
@@ -774,18 +705,12 @@ async fn live_task_tool_runs_a_durable_child_session_through_the_provider() {
             "additionalProperties": false,
         })
     );
-    // `task` is no longer withheld from a child by name, but `explore` enables
-    // only `read`, so this child still does not see it. A subagent that may act
-    // does, which
-    // `a_subagent_publishes_task_and_is_refused_a_second_level_at_call_time`
-    // covers.
     assert!(provider.child_hid_task_definition.load(Ordering::Acquire));
     assert!(
         provider
             .child_inherited_restrictions
             .load(Ordering::Acquire)
     );
-    // The child is saved beneath its parent, under the agent it ran.
     assert_eq!(store.sessions(None).expect("sessions list").len(), 1);
     let parent = store.open("persisted-root").expect("the parent").metadata;
     let children = store.child_store(&parent, "explore");
@@ -823,8 +748,6 @@ async fn live_task_tool_runs_a_durable_child_session_through_the_provider() {
     );
 }
 
-/// Writes the parent a turn resumes: a session reaches disk with its first
-/// message, and only a saved session can be resumed.
 fn save_parent(store: &SessionStore, working_directory: &str) {
     let mut metadata = store
         .create("persisted-root", working_directory, None, 1)

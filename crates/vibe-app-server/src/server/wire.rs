@@ -1,17 +1,5 @@
-//! The parameter and settings shapes the boundary deserializes.
-//!
-//! Every one of these denies unknown fields: a client that sends a key this
-//! version does not know is told so rather than having it silently dropped. The
-//! conversions between them live here too, so a method that accepts two spellings
-//! of the same write resolves them once.
-
 use super::*;
 
-/// Everything a `session/start` decides before it registers anything.
-///
-/// The precedence between what the client asked for and what the attached
-/// transcript recorded is resolved once, into these values, so the registration
-/// that follows reads a single answer per field instead of re-deriving it.
 pub(crate) struct SessionOpening {
     pub(crate) session_id: String,
     pub(crate) working_directory: String,
@@ -21,8 +9,6 @@ pub(crate) struct SessionOpening {
     pub(crate) snapshot: Option<ProjectionSnapshot>,
     pub(crate) persisted: Option<HydratedSession>,
     pub(crate) agent_profile: AgentProfile,
-    /// Whether the agent this session runs under has to be written back, which
-    /// a fresh session and an explicit override both require.
     pub(crate) should_persist_agent: bool,
     pub(crate) intent: SessionIntent,
 }
@@ -36,8 +22,6 @@ pub(crate) struct SessionStartParams {
     pub(crate) working_directory: Option<String>,
     #[serde(default, rename = "workspaceRoots", alias = "addDirectories")]
     pub(crate) add_directories: Vec<String>,
-    /// The worktree this session runs in, resolved into the two fields above
-    /// before anything is registered.
     #[serde(default)]
     pub(crate) worktree: Option<WorktreeInput>,
     #[serde(default, rename = "trustWorkspace", alias = "trusted")]
@@ -74,9 +58,6 @@ pub(crate) struct SessionStartParams {
     pub(crate) resume: Option<String>,
     #[serde(default, rename = "continue")]
     pub(crate) continue_session: bool,
-    /// Whether the client has nobody to answer a callback, which the session
-    /// carries onto its intent and the turn driver reads when it composes the
-    /// system preamble (`vibe/app_server/_runtime.py:207`).
     #[serde(default)]
     pub(crate) headless: bool,
     #[serde(default = "default_history_limit")]
@@ -96,9 +77,6 @@ pub struct SessionIntent {
     pub requested_enabled_tools: Vec<String>,
     #[serde(skip)]
     pub requested_disabled_tools: Vec<String>,
-    /// The allowlist the client sent, which replaces the configured one, and
-    /// the names it disabled, which add to the configured ones. Kept apart so
-    /// a relocation recomposes them against the destination's configuration.
     #[serde(skip)]
     pub client_enabled_tools: Option<Vec<String>>,
     #[serde(skip)]
@@ -114,8 +92,6 @@ pub struct SessionIntent {
     pub thinking: bool,
     pub reasoning_effort: Option<String>,
     pub auto_approve: bool,
-    /// Set by a launch with no human behind it, and read when the turn's
-    /// system preamble is composed.
     pub headless: bool,
     #[serde(skip)]
     pub requested_auto_approve: bool,
@@ -123,17 +99,11 @@ pub struct SessionIntent {
     pub approval: AgentApproval,
     #[serde(default)]
     pub system_prompt_id: Option<String>,
-    /// Whether the project configuration file may be read, as the trust store
-    /// answered when the session started; `None` asks it on every load.
-    /// Upstream caches the verdict on the project layer, so a decision made
-    /// mid-session never reaches the file.
     #[serde(skip)]
     pub project_file_trust: Option<bool>,
     pub resume: Option<String>,
     #[serde(rename = "continue")]
     pub continue_session: bool,
-    /// The profiles the start selected past the rollout gate, which stay
-    /// offered to the session (reference `AgentManager._forced_agents`).
     #[serde(skip)]
     pub forced_agents: Vec<String>,
 }
@@ -144,9 +114,6 @@ pub(crate) struct SessionParams {
     pub(crate) session_id: String,
 }
 
-/// The event `telemetry/record` carries, exactly as the reference model
-/// declares it: the session it belongs to, a client-authored name, free-form
-/// properties and whether it correlates with the last backend request.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct TelemetryRecordParams {
@@ -158,37 +125,16 @@ pub(crate) struct TelemetryRecordParams {
     pub(crate) correlate_last_request: bool,
 }
 
-/// The settings `session/settings/update` changes, which is exactly what the
-/// reference declares: the two turn budgets and nothing else.
-///
-/// A field the reference does not declare is refused here, including the five
-/// this port lets a session override. Those moved to
-/// [`SessionOverridesWriteParams`] under a local method name, so a client
-/// written against the reference protocol sees this method behave as its own
-/// model describes.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct SessionSettingsUpdateParams {
     pub(crate) session_id: String,
-    // Reference `NonNegativeStrictInt`: a settings update never spends a
-    // budget in advance, which only a launch flag can.
     #[serde(default)]
     pub(crate) max_turns: Option<u32>,
     #[serde(default)]
     pub(crate) max_tokens: Option<u64>,
 }
 
-/// What a session may override beyond the reference settings, under the local
-/// method `session/overrides/write`.
-///
-/// Upstream none of these is session-scoped: the model and the thinking level
-/// are configuration writes and the mode and the approval stance come from an
-/// agent profile. This port lets a session hold them for its own lifetime,
-/// which is what `vibe-cli` switches a model, a mode, a thinking level, a
-/// reasoning effort and an approval stance through, and what `vibe-acp` maps
-/// its session modes and config options onto. The name stays out of
-/// `SERVER_METHODS` and out of the advertised capabilities, so it is offered to
-/// nobody who did not already call it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct SessionOverridesWriteParams {
@@ -205,10 +151,6 @@ pub(crate) struct SessionOverridesWriteParams {
     pub(crate) auto_approve: Option<bool>,
 }
 
-/// The settings both methods write, whichever name carried them.
-///
-/// Splitting the wire shapes is what keeps the reference method exact; the
-/// write itself is one operation on one session, so it stays one function.
 #[derive(Debug, Default)]
 pub(crate) struct SessionSettings {
     pub(crate) session_id: String,
@@ -222,12 +164,9 @@ pub(crate) struct SessionSettings {
 }
 
 impl SessionSettings {
-    /// The closed value sets two of these fields accept.
     const MODES: [&'static str; 2] = ["code", "plan"];
     const REASONING_EFFORTS: [&'static str; 4] = ["low", "medium", "high", "max"];
 
-    /// Refuses a write that names nothing, or that names a value outside what
-    /// the field accepts.
     pub(crate) fn validate(&self) -> Result<(), ProtocolFault> {
         if self.entries().is_empty() {
             return Err(ProtocolFault::invalid_params(
@@ -255,11 +194,6 @@ impl SessionSettings {
         Ok(())
     }
 
-    /// What this write persists, under the keys the saved session declares.
-    ///
-    /// The set is also what decides whether the write named anything at all, so
-    /// the emptiness check and the persistence read the same list rather than
-    /// two lists that can disagree about a field.
     pub(crate) fn entries(&self) -> BTreeMap<String, Value> {
         [
             (
@@ -281,8 +215,6 @@ impl SessionSettings {
         .collect()
     }
 
-    /// Applies what this write names to the live session, leaving every field
-    /// it did not name alone.
     pub(crate) fn apply(self, intent: &mut SessionIntent) {
         if let Some(model) = self.model {
             intent.model = Some(model);
@@ -347,12 +279,10 @@ pub(crate) struct SessionCompactParams {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct TurnStartParams {
-    /// Accepted for wire compatibility: this server does not deduplicate.
     #[expect(dead_code, reason = "accepted for wire compatibility, not read yet")]
     #[serde(default)]
     pub(crate) idempotency_key: Option<String>,
     pub(crate) session_id: String,
-    /// Reference `TurnStartParams.message` (`vibe/app_server/protocol.py:1925`).
     #[serde(rename = "message")]
     pub(crate) input: Vec<PublicContentBlock>,
     #[serde(default)]
@@ -382,10 +312,8 @@ pub(crate) struct TurnSteerParams {
     pub(crate) idempotency_key: Option<String>,
     pub(crate) session_id: String,
     pub(crate) expected_turn_id: String,
-    /// Reference `TurnSteerParams.message` (`vibe/app_server/protocol.py:1945`).
     #[serde(rename = "message")]
     pub(crate) input: Vec<PublicContentBlock>,
-    /// Read by a unified session, whose steering is a history entry.
     #[serde(default)]
     pub(crate) client_user_message_id: Option<String>,
     #[serde(default)]
@@ -404,8 +332,6 @@ pub(crate) struct ContextInjectParams {
     pub(crate) input: Vec<PublicContentBlock>,
     #[serde(default)]
     pub(crate) as_message: bool,
-    /// Accepted for wire compatibility; injection does not resolve mentions
-    /// yet.
     #[serde(default)]
     pub(crate) inject_invoked_skill: bool,
     #[serde(default)]
@@ -423,8 +349,6 @@ pub(crate) struct CallbackResponseParams {
     pub(crate) output: Value,
 }
 
-/// What the operator typed: the text blocks joined by newlines. Reference
-/// `decode_content_blocks`'s `input_text` (`vibe/app_server/_utils.py`).
 pub(crate) fn content_text(input: &[PublicContentBlock]) -> String {
     input
         .iter()
@@ -436,8 +360,6 @@ pub(crate) fn content_text(input: &[PublicContentBlock]) -> String {
         .join("\n")
 }
 
-/// What the model reads for `input`: the typed text, then each attached
-/// resource. Reference `decode_content_blocks`'s `prompt`.
 pub(crate) fn decoded_prompt(input: &[PublicContentBlock]) -> String {
     let resources = input
         .iter()
@@ -458,14 +380,6 @@ pub(crate) fn price_dollars_to_micros(price: f64) -> Option<i64> {
         .then(|| (price * 1_000_000.0).round() as i64)
 }
 
-/// The identifier the checkpoint log numbers the next turn by.
-///
-/// Reference `CheckpointRecorder.create_checkpoint`
-/// (`vibe/core/checkpoints/recorder.py:46`) opens a turn under
-/// `len(self._messages)`, a list that starts with the system prompt a stored
-/// transcript here leaves out, so the count is read the way
-/// [`crate::workspace::reference_message_index`] reads a position. A client
-/// sees this number as `owner.turnId` on every review answer.
 pub(crate) fn review_message_index(
     workspace: &WorkspaceService,
     session: &SessionRuntime,

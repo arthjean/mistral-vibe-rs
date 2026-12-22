@@ -1,31 +1,19 @@
-//! What resolving a session's plugins reported, as the catalogs and a reload
-//! publish it.
-//!
-//! Reference `plugin_issues` and `plugin_reload_notices`
-//! (`vibe/app_server/_plugins.py`).
-
 use serde_json::{Value, json};
 use vibe_core::plugins::PluginConfigIssue;
 
 use super::SessionPlugins;
 
-/// The reload notice codes: a source a rescan cannot repair. Reference
-/// `_RELOAD_NOTICE_CODES`.
 const RELOAD_NOTICE_CODES: [&str; 3] = [
     "plugin.mcp.connection_failed",
     "plugin.connector.unavailable",
     "plugin.connector.runtime_unavailable",
 ];
 
-/// The resolution diagnostics as `ConfigIssue`s, sorted. Reference
-/// `plugin_issues`.
 #[must_use]
 pub fn plugin_issues(plugins: &SessionPlugins) -> Vec<Value> {
     sorted_issues(plugins.issues())
 }
 
-/// [`plugin_issues`] over the installed resolve, which is what the runtime
-/// snapshot lists.
 #[must_use]
 pub fn runtime_plugin_issues(plugins: &SessionPlugins) -> Vec<Value> {
     sorted_issues(&plugins.installed_issues)
@@ -51,8 +39,6 @@ fn sorted_issues(issues: &[PluginConfigIssue]) -> Vec<Value> {
         .collect()
 }
 
-/// The remarks a successful reload still has to make. Reference
-/// `plugin_reload_notices`.
 #[must_use]
 pub fn plugin_reload_notices(plugins: &SessionPlugins) -> Vec<String> {
     let mut issues: Vec<&PluginConfigIssue> = plugins.issues().iter().collect();

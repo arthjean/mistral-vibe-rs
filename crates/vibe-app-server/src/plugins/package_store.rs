@@ -1,10 +1,3 @@
-//! The content-addressed package checkouts a session's plugins run from.
-//!
-//! Reference `PluginPackageStore`
-//! (`harness/runtimes/python/.../vibe/plugins/_store.py`), whose blob and
-//! manifest layers this port does not keep (row 36 owns the unified session
-//! storage that reads them back).
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
@@ -13,8 +6,6 @@ use std::path::{Path, PathBuf};
 use vibe_core::platform::resolve_lenient;
 use vibe_core::plugins::content::{digest_plugin_tree, launched_executables};
 
-/// The package checkouts and the per-session `${PLUGIN_DATA}` roots under one
-/// session storage root.
 pub(super) struct PackageStore {
     root: PathBuf,
 }
@@ -30,8 +21,6 @@ impl PackageStore {
         self.root.join("data").join(session_id)
     }
 
-    /// The checkout of `source` at `packages/<ab>/<digest>`, copied the first
-    /// time and verified against `digest`.
     pub(super) fn checkout(
         &self,
         source: &Path,
@@ -72,10 +61,6 @@ impl PackageStore {
     }
 }
 
-/// Leaves a checkout readable by its owner alone and writable by nobody:
-/// files `0400`, directories `0500`, as the reference's store leaves them.
-/// Only the files the package's own `mcp.json` launches with a `./` command
-/// stay runnable, at `0500`, as the reference's executable blobs are.
 #[cfg(unix)]
 fn harden(root: &Path, executables: &BTreeSet<PathBuf>) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -101,8 +86,6 @@ fn harden(_root: &Path, _executables: &BTreeSet<PathBuf>) -> io::Result<()> {
     Ok(())
 }
 
-/// Copies a package tree, keeping symbolic links as links and leaving out
-/// every entry an ignored name covers.
 fn copy_package(source: &Path, target: &Path, ignored: &BTreeSet<String>) -> io::Result<()> {
     fs::create_dir_all(target)?;
     let mut entries: Vec<_> = fs::read_dir(source)?.collect::<io::Result<_>>()?;

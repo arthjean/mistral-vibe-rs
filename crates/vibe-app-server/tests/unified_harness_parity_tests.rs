@@ -1,35 +1,3 @@
-//! Replays the committed Unified Harness corpus against this port's app server.
-//!
-//! `scripts/parity/unified_harness.py` captured the corpus from the pinned
-//! reference's own `vibe-app-server`, which since v2.26.0 opens every session
-//! on its Unified Harness: every scenario serves it over stdio in a fresh home,
-//! behind a scripted stand-in for the chat-completions API, and records what
-//! row 36 of `docs/parity.md` is about. The harness selection and its flags;
-//! turns, tool calls and their approvals, smart approve, rewinds, background
-//! titles, questions, steering and the queue; the turn preparation (skills,
-//! mentioned files, the scratchpad); images for a model that reads them, one
-//! that is described them and one that cannot; provider failures; code mode,
-//! background processes and subagents with their saved sessions; sessions an
-//! older Vibe saved, listed, read and imported; scheduled loops; compaction,
-//! manual and automatic; and the unified session store across a restart.
-//! Driving the `vibe-app-server-stdio-fixture` binary through the same script
-//! with `--server` yields observations normalized the same way, and the replay
-//! compares the two scenario by scenario. It needs no reference checkout; only
-//! the live probe at the end, which recaptures the reference, does.
-//!
-//! Both sides reduce a string their server authored to a length and a
-//! SHA-256, and two digests are compared exactly. What differs is the prose
-//! `NOTICE` keeps this port from reproducing: the system prompt, the tool and
-//! argument descriptions, the built-in skills, and the sentences the harness
-//! writes into the conversation around a skill, the scratchpad, `/loop` and a
-//! compaction.
-//!
-//! Every difference the replay finds has to fall under a `LEDGER` entry or the
-//! corpus's measured debt (`vibe_core::parity::debt`), or a `FIELDS` entry for
-//! a field that differs wherever it appears, and every entry and every debt
-//! group has to still reproduce, so row 36 of `docs/parity.md` is a reading of
-//! the summary this file prints.
-
 #![cfg(feature = "test-fixtures")]
 
 use std::path::Path;
@@ -42,37 +10,28 @@ use vibe_core::parity::replay::{
 
 const CORPUS: &str = include_str!("unified-harness-parity/corpus.json");
 
-/// The corpus as `scripts/parity/manifest.json` lists it.
 const LISTED: &str = "crates/vibe-app-server/tests/unified-harness-parity/corpus.json";
 
 const CAPTURE: Capture = Capture {
     script: "scripts/parity/unified_harness.py",
     family: &[],
-    // How many scenarios the capture script runs side by side. Each owns its
-    // directories, backend and server processes.
     arguments: &["--jobs", "4"],
 };
 
-/// The accepted divergence every entry below stands on.
 const OWN_PROSE: &str = "The Unified Harness's own prose";
 
 const SELECTIONS: &[&str] = &["selection/default", "selection/experimental-flag"];
 
-/// The unified system prompt states the harness's own sections in full,
-/// about 3.9 times the reference's.
 const SYSTEM_BAND: Band = Band {
     low: 0.5,
     high: 4.5,
 };
 
-/// The built-in skills' prompts are this port's shorter bodies, about a
-/// quarter of the reference's.
 const SKILL_PROMPT_BAND: Band = Band {
     low: 0.2,
     high: 2.0,
 };
 
-/// Every text this port words its own way in these scenarios.
 const PROSE: &[OwnProse] = &[
     OwnProse {
         scenarios: SELECTIONS,
@@ -324,14 +283,8 @@ const PROSE: &[OwnProse] = &[
     },
 ];
 
-/// The reference commit the system prompt's directives were last read at:
-/// the v3.1.0 read is the one row 19 records, with the directives this port's
-/// prompt does not cover yet listed as its open divergence. The tool, argument
-/// and skill descriptions were not re-read at v3.1.0, so their differences are
-/// gaps of this row, in the corpus's measured debt, until they are.
 const SYSTEM_AUDITED: &str = "c96a6dbb34d3";
 
-/// The prose every request carries, wherever it appears.
 const FIELDS: &[OwnProse] = &[OwnProse {
     scenarios: &["*"],
     pointer: "/**/system/0",
@@ -362,8 +315,6 @@ fn the_port_runs_every_unified_scenario_as_the_corpus_records_or_as_the_ledger_n
     .run(entries(PROSE).chain(entries(FIELDS)));
 }
 
-/// The scenarios Windows replays: every one but the `mcp/*` family, whose
-/// fixture servers are `#!` scripts `CreateProcess` cannot launch.
 #[test]
 #[cfg_attr(
     not(windows),
@@ -371,9 +322,6 @@ fn the_port_runs_every_unified_scenario_as_the_corpus_records_or_as_the_ledger_n
 )]
 fn windows_runs_every_unified_scenario_but_the_mcp_family() {
     const LEFT_OUT: &str = "mcp/";
-    /// The observations that carry this host's own paths in a form no
-    /// normalization can restore, each as (scenario, pointer, why). Every one
-    /// has to still differ here, so an entry that stops applying fails the run.
     const HOST_BOUND: &[(&str, &str, &str)] = &[(
         "prepare/skills",
         "/steps/5/persisted/unified/0/projection/snapshot/session/preview",
@@ -382,12 +330,6 @@ fn windows_runs_every_unified_scenario_but_the_mcp_family() {
          root moves the cut before the root is replaced",
     )];
     let mut host_bound_seen = vec![0_usize; HOST_BOUND.len()];
-    // The ledger's counts hold over the whole corpus, which the replay above
-    // measures on Linux; with the MCP family left out they cannot hold here.
-    // So this run asks of every difference what `Tally::record` asks first:
-    // that the first entry covering it also admits it, or else that the
-    // measured debt holds it. The debt counts per scenario, so its groups
-    // outside the MCP family still hold exactly.
     let ledger = entries(PROSE).chain(entries(FIELDS)).collect::<Vec<_>>();
     let mut debt = Debt::load(LISTED, "unified harness parity:");
     let mut unexplained = Vec::new();
@@ -476,9 +418,6 @@ fn every_ledger_entry_stands_on_the_accepted_divergence_and_a_recorded_scenario(
     );
 }
 
-/// Recaptures the pinned reference and asserts the committed corpus is still
-/// what it answers. The replay above runs regardless, which is what keeps a
-/// missing checkout from failing `cargo test`.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     CAPTURE.probe("unified harness");

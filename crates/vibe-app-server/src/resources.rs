@@ -32,10 +32,6 @@ pub use mcp_catalog::{
     McpCatalogCall, McpCatalogError, McpCatalogNotify, McpCatalogOutcome, McpCatalogTarget,
 };
 
-/// The peer factory the installed binaries connect MCP servers through.
-///
-/// The sampling handler is what turns an entry's `sampling_enabled` into a
-/// capability: it carries the provider the driver already runs turns on.
 #[must_use]
 pub fn production_mcp_factory(
     sampling: Option<Arc<dyn SamplingHandler>>,
@@ -47,8 +43,6 @@ pub fn production_mcp_factory(
     )
 }
 
-/// The authentication service the installed binaries resolve MCP credentials
-/// through, over the operating system's keyring.
 #[must_use]
 pub fn production_mcp_authentication() -> Arc<McpAuthenticationService> {
     Arc::new(McpAuthenticationService::new(Some(Arc::new(
@@ -88,36 +82,16 @@ pub struct ResourceDispatch {
     pub signals: ResourceSignals,
 }
 
-/// What a resource dispatch asks the server to publish after its answer.
-///
-/// The reference carries the same three facts on its `DispatchResult`: whether
-/// runtime state moved, what went wrong recoverably, and the authorization URL
-/// a source is waiting on. Naming the facts rather than a notification keeps the
-/// wire vocabulary in one place, where it can stay the reference's.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ResourceSignals {
-    /// The dispatch changed runtime state, so `runtime/updated` follows it.
     pub runtime_updated: bool,
-    /// Recoverable problems, each published as its own `warning`.
     pub warnings: Vec<String>,
-    /// The `mcp_catalog/authRequired` parameters the catalog accepted, each
-    /// published ahead of the answer and followed by a `runtime/updated`.
     pub auth_required: Vec<Map<String, Value>>,
-    /// What the backend knows about this session's integrations after the
-    /// dispatch.
-    ///
-    /// The runtime snapshot is composed synchronously and the backend answers
-    /// asynchronously, so the state travels back on the answer and is recorded
-    /// for the next composition rather than being fetched during it.
     pub integrations: Option<IntegrationState>,
 }
 
-/// The integration surface a session's resource backend publishes: every MCP
-/// server it can reach. The connector rows and counts are the app server's
-/// (`AppServer::overlay_session_connectors`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct IntegrationState {
-    /// An `MCPState`.
     pub mcp: Value,
 }
 
@@ -134,48 +108,30 @@ pub struct ResourceSession {
 pub type ResourceFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, ResourceError>> + Send + 'a>>;
 
-/// What a catalog call resolves to.
 pub type McpCatalogFuture<'a> =
     Pin<Box<dyn Future<Output = Result<McpCatalogOutcome, McpCatalogError>> + Send + 'a>>;
 
-/// An MCP server a unified session's plugin declares, as `/mcp` lists it:
-/// its catalog name, its owner, and what discovering it answered (reference
-/// `PluginMCPSource`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginMcpSource {
     pub name: String,
     pub plugin_name: String,
     pub transport: String,
-    /// `connected`, `needs_auth` or `unavailable`.
     pub status: &'static str,
-    /// Each tool's name and description, in the order the server listed them.
     pub tools: Vec<(String, Option<String>)>,
-    /// The session's own connection to the server, which `/mcp` lists in
-    /// place of the discovery above once the session holds one.
     pub connection: Option<PluginMcpConnection>,
 }
 
-/// What a unified session's runtime holds for one plugin MCP server it was
-/// handed (reference `SessionMCPSourceState`, read off the harness runtime).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginMcpConnection {
-    /// `enabled`, `needs_auth` or `unavailable`.
     pub status: &'static str,
-    /// Every tool the server lists across its pages, with its description.
     pub tools: Vec<(String, Option<String>)>,
-    /// The input schema of each tool above, by name, which a unified
-    /// session's provided group offers the model.
     pub schemas: BTreeMap<String, Value>,
-    /// The code the runtime records when it could not discover the server.
     pub error: Option<&'static str>,
 }
 
 pub trait ResourceBackend: Send + Sync {
     fn open_session(&self, session: ResourceSession) -> Result<(), ResourceError>;
 
-    /// Hands a session the MCP servers its plugins declare, which it lists
-    /// after the configured ones and refuses to toggle or remove. Each call
-    /// replaces the previous set.
     fn set_plugin_mcp(&self, _session_id: &str, _sources: Vec<PluginMcpSource>) {}
 
     fn configure_mcp<'a>(
@@ -190,8 +146,6 @@ pub trait ResourceBackend: Send + Sync {
         })
     }
 
-    /// Runs one MCP catalog call, publishing what it announces mid-flight
-    /// through `notify`.
     fn mcp_catalog<'a>(
         &'a self,
         _call: McpCatalogCall,
@@ -218,49 +172,30 @@ pub trait ResourceBackend: Send + Sync {
 pub use core_backend::CoreResourceBackend;
 pub(crate) use core_backend::overlay_plugin_sources;
 
-/// The session-scoped resource state.
-///
-/// The six `review/*` methods used to be answered from a map held here. They
-/// are answered from the session's checkpoint engine now, in
-/// `crate::server::review`, so nothing about a review lives in this service.
 #[derive(Clone, Default)]
 pub struct ResourceService {
     ready: bool,
-    /// The last integration state each session's backend reported.
     backend_integrations: BTreeMap<String, IntegrationState>,
     diagnostics: Vec<(String, String)>,
-    /// The file `diagnostics/logs/read` answers from and [`Self::record_log`]
-    /// writes to. Reference constructs a `LogReader` over `LOG_FILE` beside the
-    /// session; unset here means no home was resolved, and the method answers
-    /// an empty page rather than an error.
     log: Option<FileLog>,
     feedback_actions: Vec<String>,
     policy_stores: BTreeMap<String, PermissionStore>,
     tool_registries: BTreeMap<String, ToolRegistry>,
-    /// How long each session took to open, which `session/ready/wait`
-    /// reports.
     init_durations: BTreeMap<String, u64>,
 }
 
 impl ResourceService {
-    /// Records how long `session_id` took to open.
     pub fn record_init_duration(&mut self, session_id: &str, milliseconds: u64) {
         self.init_durations
             .insert(session_id.to_owned(), milliseconds);
     }
 
-    /// The log file this service records to and answers `diagnostics/logs/read`
-    /// from. Reference builds its `LogReader` over `LOG_FILE` directly; the
-    /// path is passed in here so a test, and a second server in the same
-    /// process, read the file they wrote rather than the operator's.
     #[must_use]
     pub fn logging_to(mut self, log: FileLog) -> Self {
         self.set_log(log);
         self
     }
 
-    /// Re-points an already-built service at another file, which is what a
-    /// server given a home after construction does.
     pub fn set_log(&mut self, log: FileLog) {
         self.log = Some(log);
     }
@@ -300,10 +235,6 @@ impl ResourceService {
         }
     }
 
-    /// Records what a backend dispatch reported about a session's integrations.
-    ///
-    /// Bounded by the session capacity the service already enforces, so a
-    /// long-lived server cannot accumulate state for sessions that are gone.
     pub(crate) fn record_integrations(&mut self, session_id: &str, state: IntegrationState) {
         if !self.backend_integrations.contains_key(session_id)
             && self.backend_integrations.len() >= MAX_RESOURCE_SESSIONS
@@ -315,7 +246,6 @@ impl ResourceService {
             .insert(session_id.to_owned(), state);
     }
 
-    /// Whether a session has opened, which `runtime/read` answers with.
     pub(crate) const fn is_ready(&self) -> bool {
         self.ready
     }
@@ -328,11 +258,6 @@ impl ResourceService {
         );
     }
 
-    /// Records a diagnostic unless the same file and message are already
-    /// published, so a second session reporting the same unloadable skill adds
-    /// nothing. The reference builds one `SkillManager` per agent loop and
-    /// projects its issues once; this is what keeps a server hosting several
-    /// sessions from reporting one broken file per session.
     pub fn record_diagnostic_once(&mut self, file: &str, message: &str) {
         let entry = (bounded(file), redact(message));
         if self.diagnostics.contains(&entry) {
@@ -341,9 +266,6 @@ impl ResourceService {
         push_bounded(&mut self.diagnostics, MAX_RESOURCE_RECORDS, entry);
     }
 
-    /// Writes one record to the log file this service reads back, or nowhere at
-    /// all when no file was resolved. A record never fails a call: an unwritable
-    /// file is dropped the way [`vibe_core::observability::log`] drops one.
     pub fn record_log(&self, level: LogLevel, message: &str) {
         if let Some(log) = &self.log {
             drop(log.write(level, &redact(message), None));
@@ -358,8 +280,6 @@ impl ResourceService {
         self.ready = !self.policy_stores.is_empty();
     }
 
-    /// Files what `from` registered under `to`, for a session that changed
-    /// identifier for good.
     pub(crate) fn rekey_session(&mut self, from: &str, to: &str) {
         if let Some(state) = self.backend_integrations.remove(from) {
             self.backend_integrations.insert(to.to_owned(), state);
@@ -394,15 +314,6 @@ impl ResourceService {
         Ok(())
     }
 
-    /// What a client reading issues is told: the ones recorded while the
-    /// sessions started, plus what a permission store could not honor
-    /// afterward. `session` narrows the stores to one, or reads every one.
-    ///
-    /// A permanent approval whose write to `tools.<name>.allowlist` failed is
-    /// kept for the session rather than failing the call the operator just
-    /// approved, so the reason has to be readable somewhere. This is that
-    /// somewhere: the store holds it and these are the two surfaces an operator
-    /// asks.
     fn reported_issues(&self, session: Option<&str>) -> Vec<Value> {
         let stores = self
             .policy_stores
@@ -423,12 +334,6 @@ impl ResourceService {
             .collect()
     }
 
-    /// Reference `_diagnostics_logs_read`: one page of the log file, newest
-    /// first, parsed into the seven fields a debug console renders.
-    ///
-    /// The page comes from the file rather than from anything this process
-    /// remembers, so a line another process wrote is readable and the process
-    /// identifiers are the ones that wrote it.
     fn logs_read(
         &self,
         params: &BTreeMap<String, Value>,
@@ -483,21 +388,10 @@ impl ResourceService {
         Ok(read_only([]))
     }
 
-    /// The tools a session registered, which decide its calls.
     pub(crate) fn session_tool_registry(&self, session_id: &str) -> Option<ToolRegistry> {
         self.tool_registries.get(session_id).cloned()
     }
 
-    /// The session's tool surface as `ToolSummary` declares it: a name and
-    /// whether the tool is custom.
-    ///
-    /// The full specification a tool carries is not part of this contract. A
-    /// client that needs a schema reads it from the tool call it is answering,
-    /// which is where the reference publishes it too. Reference
-    /// `ToolManager.custom_tool_names` marks a tool whose implementation was
-    /// loaded from a `tool_paths` directory; this port loads none (see the
-    /// accepted divergence on `tool_paths`), so every tool it publishes is a
-    /// builtin, MCP or connector one and answers `false`.
     fn tool_list(&self, session_id: &str) -> Result<Value, ResourceError> {
         let registry = self.tool_registries.get(session_id).ok_or_else(|| {
             ResourceError::NotFound(format!("session `{session_id}` was not found"))
@@ -511,11 +405,6 @@ impl ResourceService {
         ))
     }
 
-    /// The part of `RuntimeSnapshot` this service owns.
-    ///
-    /// The configuration, the catalogs and the session's accounting are held
-    /// elsewhere; [`crate::server::AppServer`] merges them onto this, which is
-    /// why the map is returned rather than a finished response.
     pub(crate) fn runtime(&self, session_id: &str) -> Result<Map<String, Value>, ResourceError> {
         let recorded = self.backend_integrations.get(session_id);
         Ok([
@@ -524,8 +413,6 @@ impl ResourceService {
                 "issues".to_owned(),
                 Value::Array(self.reported_issues(Some(session_id))),
             ),
-            // A neutral placeholder: `AppServer::runtime_snapshot` replaces it
-            // with the counts over the session's accepted connector catalog.
             ("connectors".to_owned(), json!({"connected": 0, "total": 0})),
             (
                 "mcp".to_owned(),
@@ -537,8 +424,6 @@ impl ResourceService {
     }
 }
 
-/// The `MCPState` of a session its backend has reported nothing about: no
-/// server, no discovery error and no connector catalog.
 fn empty_mcp_state() -> Value {
     json!({
         "sources": [],

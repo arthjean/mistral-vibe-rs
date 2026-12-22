@@ -1,27 +1,13 @@
-//! The work a dispatch deferred, run off the request loop: tool calls,
-//! catalog commands, the requests answered over the network,
-//! and the MCP servers a session still has to connect.
-
 use std::pin::Pin;
 
 use super::*;
 
-/// What [`AppServer::execute_deferred`] made of one unit of deferred work.
 pub(crate) enum Execution {
-    /// The work ran in place.
     Done,
-    /// The work settles on its own, with the batch that answers it, and hands
-    /// what it publishes before then to the sink it was given. The host runs
-    /// it beside its request loop or awaits it.
     Pending(Pin<Box<dyn Future<Output = DispatchBatch> + Send>>),
-    /// The work is the host's own: a control of the turn driver the server
-    /// does not hold, or a session's resource teardown, which a host orders
-    /// against the requests it reads next.
     Host(Box<DeferredWork>),
 }
 
-/// Reference `SkillsVersionsParams` and `SkillsDetailParams`: the skill a
-/// registry read is about, and for a detail the version it names.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SkillParams {
@@ -31,8 +17,6 @@ struct SkillParams {
 }
 
 impl AppServer {
-    /// Runs the part of `work` the server owns, handing every frame it
-    /// publishes before it answers to `sink`.
     pub(crate) fn execute_deferred(&self, work: DeferredWork, sink: FrameSink) -> Execution {
         let server = self.clone();
         match work {
@@ -58,8 +42,6 @@ impl AppServer {
                 target,
                 publish,
             } => {
-                // A sign-in hands out its URL while the call is still waiting
-                // on the browser.
                 let notify = mcp_catalog_notifier(publish, move |frame| sink(frame));
                 pending(async move {
                     server
@@ -67,8 +49,6 @@ impl AppServer {
                         .await
                 })
             }
-            // A Teleport start answers, then its run publishes events long
-            // after this call returned.
             DeferredWork::VibeCode {
                 request_id,
                 session_id,
@@ -149,9 +129,6 @@ impl AppServer {
             .map_err(|error| ServerError::Tool(error.to_string()))
     }
 
-    /// Runs one MCP catalog call and answers it: the requirements its
-    /// convergence raised, the answer with the runtime a mutation declares,
-    /// and the `runtime/updated` that follows a session's.
     pub async fn execute_mcp_catalog(
         &self,
         request_id: RequestId,
@@ -167,8 +144,6 @@ impl AppServer {
         let outcome = match &self.resource_backend {
             Some(backend) => backend.mcp_catalog(call, target, notify).await,
             None => match (&call, &session_id) {
-                // With no backend nothing but the recorded state is known, so
-                // a read answers it and anything else is refused.
                 (McpCatalogCall::Read { .. }, Some(session_id)) => lock(&self.resources)
                     .runtime(session_id)
                     .ok()
@@ -303,8 +278,6 @@ impl AppServer {
         }
     }
 
-    /// Reference `NarrationService.summarize`, against the configuration as
-    /// it stands. A summary that cannot be made answers `null`.
     async fn narrate(
         &self,
         request_id: RequestId,
@@ -347,8 +320,6 @@ impl AppServer {
         success_batch(request_id, result_map([("summary", json!(summary))]))
     }
 
-    /// A skills mutation answered with the runtime it produced, then
-    /// published as `runtime/updated` (reference `SkillsController`).
     async fn skills_mutation_batch(
         &self,
         request_id: RequestId,
@@ -366,7 +337,6 @@ impl AppServer {
                 return ProtocolFault::plain(code, message).into_batch(request_id);
             }
         };
-        // Reference `_refreshed` rebuilds the runtime with `reload_hooks=True`.
         if !root.is_empty() {
             let _ = self.reload_session_hooks(&root);
         }
@@ -394,10 +364,6 @@ impl AppServer {
         session_id: &str,
         generation: u64,
     ) -> Result<(), ServerError> {
-        // A managed shell session outlives the call that started it, so this is
-        // the only place left that can stop one. The same holds for a terminal
-        // the client opened on our behalf. A failure in either must not skip the
-        // backend teardown, so all three run and the first failure is reported.
         let shell = self
             .shell_tools
             .close_session(session_id)
@@ -418,11 +384,6 @@ impl AppServer {
         shell.and(delegated).and(backend)
     }
 
-    /// Configures a session's MCP sources and publishes what changed.
-    ///
-    /// Discovery is best-effort: a source that will not start is reported as a
-    /// `warning` rather than failing the session, which is why this answers with
-    /// frames instead of a result.
     pub async fn configure_mcp_servers(
         &self,
         session_id: &str,

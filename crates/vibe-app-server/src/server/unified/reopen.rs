@@ -1,17 +1,6 @@
-//! Opening a unified session as a connection's root: a new one, a stored
-//! one reopened, a fork of one, and the root's history cleared.
-//!
-//! Reference `start`, `resume`, `continue_latest`, `import_legacy`, `fork` and
-//! `clear_history` on the unified host
-//! (`vibe/app_server/_unified_harness_backend_adapter.py`). The port's
-//! [`SessionRuntime`] registers each one first, through the start path every
-//! session takes, and the unified half is built over it.
-
 use super::params::{ForkParams, ResumeParams};
 use super::*;
 
-/// A stored session reopened as the root: its state and what opening it
-/// publishes.
 pub(super) struct Reopened {
     pub(super) state: Value,
     pub(super) frames: Vec<Vec<u8>>,
@@ -19,8 +8,6 @@ pub(super) struct Reopened {
 }
 
 impl Reopened {
-    /// The answer to the request that reopened the session, with `fields`
-    /// beside its state, then what opening it publishes.
     fn into_batch<const N: usize>(
         self,
         request_id: RequestId,
@@ -36,22 +23,16 @@ impl Reopened {
     }
 }
 
-/// The refusal of a continuation with nothing to continue.
 fn nothing_to_continue() -> ProtocolFault {
     ProtocolFault::plain(ProtocolErrorCode::NotFound, "No session to continue")
 }
 
-/// The accounting a session opens with, priced by its model.
 fn opening_stats(session: &SessionRuntime) -> AgentStatsSnapshot {
     let (input, output, cached) = session.pricing;
     AgentStatsSnapshot::priced(input, output, cached)
 }
 
 impl AppServer {
-    /// Files the session `from` names under `to` for good, as a session with
-    /// nothing said yet, with what this process keeps for it, so `from` names
-    /// a separate saved session again (reference `clear` on the unified
-    /// host). The registry moves first, and a refusal there changes nothing.
     fn rekey_cleared_session(&self, from: &str, to: &str) -> Result<(), ServerError> {
         {
             let mut sessions = self.lock_sessions();
@@ -75,7 +56,6 @@ impl AppServer {
 }
 
 impl ServerConnection {
-    /// Reference `session/start` on the unified host.
     pub(in crate::server) fn unified_session_start(
         &mut self,
         request: ServerRequest,
@@ -106,8 +86,6 @@ impl ServerConnection {
         Ok(batch)
     }
 
-    /// Builds the unified half of a registered session, fresh or from its
-    /// store.
     fn open_unified(
         &self,
         session_id: &str,
@@ -153,9 +131,6 @@ impl ServerConnection {
                     let state = wire_state(&core.projector.state, &WireContext::default());
                     stats.seed(&state);
                     host.translator.stats = stats;
-                    // Reference `_state_with_child_summaries` on a reopened
-                    // root: each child it spawned is summarized from its own
-                    // store.
                     host.children.observe(
                         state["history"]
                             .as_array()
@@ -206,7 +181,6 @@ impl ServerConnection {
                 )
             }
         };
-        // Reference `scheduled_loops_enabled=not headless`.
         if headless {
             session.core().loops.disable();
         }
@@ -219,8 +193,6 @@ impl ServerConnection {
         Ok(session)
     }
 
-    /// Reference `_require_session_logging`: nothing is reopened from a store
-    /// that is not kept.
     fn require_session_logging(&self) -> Result<(), ProtocolFault> {
         if self.server.workspace.session_logging().enabled {
             return Ok(());
@@ -231,8 +203,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Reference `continue_latest` on the unified host: the latest session,
-    /// resumed by its identifier.
     pub(in crate::server) fn unified_continue(
         &mut self,
         mut request: ServerRequest,
@@ -245,8 +215,6 @@ impl ServerConnection {
         self.unified_resume(request)
     }
 
-    /// A port `session/start` that names a saved session: `resume` reopens it
-    /// as reference `resume` does, `continue` the latest one.
     fn unified_reopen_start(
         &mut self,
         id: vibe_protocol::RequestId,
@@ -268,7 +236,6 @@ impl ServerConnection {
         Ok(reopened.into_batch(id, []))
     }
 
-    /// Reference `resume` on the unified host.
     pub(in crate::server) fn unified_resume(
         &mut self,
         request: ServerRequest,
@@ -281,8 +248,6 @@ impl ServerConnection {
         if let Some(live) = self.server.unified_session(&session_id)
             && self.root_id().as_deref() == Some(session_id.as_str())
         {
-            // Reference resume reattaches a fresh runtime, whose accounting
-            // starts over from what the session stored.
             let opening = self
                 .server
                 .lock_sessions()
@@ -304,8 +269,6 @@ impl ServerConnection {
         Ok(reopened.into_batch(request.id, []))
     }
 
-    /// The stored unified session `session_id` names, or, when only a legacy
-    /// transcript does, the session it is imported into.
     fn stored_or_imported(&self, session_id: String) -> Result<String, ProtocolFault> {
         if self.stored_unified(&session_id).is_none()
             && let Some(legacy) = self.legacy_session(&session_id)
@@ -315,9 +278,6 @@ impl ServerConnection {
         Ok(session_id)
     }
 
-    /// Reference `import_legacy`: a legacy transcript copied into a new
-    /// unified session, which the legacy files outlive untouched. Answers the
-    /// new session's identifier.
     fn import_legacy(&self, legacy: &HydratedSession) -> Result<String, ProtocolFault> {
         let root = self.server.unified_session_root().ok_or_else(|| {
             ProtocolFault::internal("sessions are not saved, so none can be imported")
@@ -357,7 +317,6 @@ impl ServerConnection {
                 vibe_core::events::ModelMessage::System { .. } => None,
             })
             .collect();
-        // Reference `_active_model_from_metadata`.
         let model = legacy
             .metadata
             .config
@@ -387,8 +346,6 @@ impl ServerConnection {
         Ok(session_id)
     }
 
-    /// Opens the stored unified session `session_id` as this connection's
-    /// root.
     pub(super) fn reopen_unified(
         &mut self,
         session_id: &str,
@@ -402,8 +359,6 @@ impl ServerConnection {
         )
     }
 
-    /// Opens the stored unified session `session_id` as this connection's
-    /// root, with the port-shaped start parameters `params`.
     fn reopen_with(
         &mut self,
         session_id: &str,
@@ -450,9 +405,6 @@ impl ServerConnection {
         })
     }
 
-    /// Reference `fork` on the unified host: the source's conversation is
-    /// imported into a new stored session, which becomes the root unless the
-    /// client asked for a detached copy.
     pub(in crate::server) fn unified_fork(
         &mut self,
         request: &ServerRequest,
@@ -530,9 +482,6 @@ impl ServerConnection {
         Ok(reopened.into_batch(request.id.clone(), [("sourceSessionId", json!(source_id))]))
     }
 
-    /// Reference `clear_history` on the unified host: the root continues as a
-    /// new, unsaved session, and the reply carries the history it leaves
-    /// behind closed by a `clear` checkpoint.
     pub(in crate::server) fn unified_clear(
         &mut self,
         request: &ServerRequest,
@@ -563,8 +512,6 @@ impl ServerConnection {
             .cloned()
             .unwrap_or_default();
         let new_id = vibe_core::session_id::generate_session_id(None);
-        // The new identifier is leased, registered and opened before anything
-        // lets go of the old one, so a refusal leaves the root as it stood.
         let lease = self.server.acquire_lease(&new_id)?;
         self.server.rekey_cleared_session(&key, &new_id)?;
         let session = self.open_unified(&new_id, None)?;

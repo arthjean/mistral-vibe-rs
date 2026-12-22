@@ -1,11 +1,5 @@
-//! A turn from reservation to settlement, and what each terminal outcome
-//! publishes.
-
 use super::*;
 
-/// US-102: the families are published against the resolver, so a
-/// configuration change between two turns reaches the handlers without the
-/// session's surface being registered again.
 #[tokio::test]
 async fn a_configuration_change_between_turns_reaches_the_published_tools() {
     let workspace = tempfile::tempdir().expect("workspace");
@@ -40,7 +34,6 @@ async fn a_configuration_change_between_turns_reaches_the_published_tools() {
         "        1\u{2192}safe"
     );
 
-    // No re-registration: the same published surface, a moved budget.
     let config = server.workspace.tool_config();
     config.update(
         "[read_file]\nmax_read_bytes = 2\n"
@@ -54,14 +47,10 @@ async fn a_configuration_change_between_turns_reaches_the_published_tools() {
     assert!(refused.to_string().contains("2-byte budget"), "{refused}");
 }
 
-/// The session directory is always inside the boundary a tool reaches, as
-/// reference `Workspace.for_session` authorizes it (`vibe/core/workspace.py`):
-/// no trust decision, granted or declined, changes what a read there does.
 #[tokio::test]
 async fn workspace_trust_never_gates_a_read_in_the_session_directory() {
     let workspace = tempfile::tempdir().expect("workspace");
     std::fs::write(workspace.path().join("visible.txt"), "safe\n").expect("fixture");
-    // A file trust would unlock, without which there is no decision to make.
     std::fs::write(workspace.path().join("AGENTS.md"), "guidance\n").expect("fixture");
     let server = AppServer::default();
     let mut connection = server.connect(TransportKind::InProcess);
@@ -74,7 +63,6 @@ async fn workspace_trust_never_gates_a_read_in_the_session_directory() {
             "workingDirectory": workspace.path()
         }),
     ));
-    // The answer, then the snapshot the attachment publishes.
     assert_eq!(started.outbound.len(), 2);
 
     let invocation = || ToolInvocation {
@@ -92,9 +80,6 @@ async fn workspace_trust_never_gates_a_read_in_the_session_directory() {
                     "decision": decision
                 }),
             ));
-            // A trusted directory leaves nothing to decide, so the decline
-            // that follows the grant is refused, as reference
-            // `decide_workspace_trust` refuses it; the read answers either way.
             let expected = if decision == "decline" { 1 } else { 2 };
             assert_eq!(
                 answered.outbound.len(),
@@ -132,7 +117,6 @@ async fn auto_approve_update_rebinds_existing_workspace_tool_handlers() {
             "workingDirectory": workspace.path()
         }),
     ));
-    // The answer, then the snapshot the attachment publishes.
     assert_eq!(started.outbound.len(), 2);
     let invocation = |call_id: &str| ToolInvocation {
         call_id: call_id.to_owned(),
@@ -459,9 +443,6 @@ fn provider_terminal_failures_preserve_their_public_error() {
     ));
 }
 
-/// A handoff onto the session's own name is refused rather than published:
-/// a reference projection validates a handoff by the two identifiers
-/// differing, so emitting one would break the client it was meant to serve.
 #[test]
 fn a_handoff_onto_the_same_session_is_refused() {
     let server = AppServer::default();
@@ -510,9 +491,6 @@ fn a_handoff_onto_the_same_session_is_refused() {
     }
 }
 
-/// Every failing turn names a reason from the reference vocabulary, whether
-/// the failure arrived with the projection or short-circuited it, so a
-/// client can branch on the code rather than parse the message.
 #[test]
 fn a_failed_turn_publishes_a_reference_error_code() {
     let vocabulary = [

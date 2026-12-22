@@ -1,6 +1,3 @@
-//! Reference `_teleport` (`vibe/cli/programmatic.py`), as a program launches
-//! one.
-
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -17,11 +14,6 @@ impl<D> HeadlessService<D>
 where
     D: TurnDriver,
 {
-    /// Reference `_teleport` (`vibe/cli/programmatic.py`): the picker opens
-    /// for Teleport, which the server gates, a repository with no linked
-    /// project is refused, and the run's events are read as they arrive, every
-    /// push question answered with `approve_push`, until the run completes or
-    /// fails.
     pub async fn teleport(
         &mut self,
         session_id: &str,
@@ -92,12 +84,6 @@ where
         Ok(events)
     }
 
-    /// Reference `VibeCodeResource.teleport`: starts the run `operation_id`
-    /// names and answers the channel its events arrive on, the server
-    /// answering the start before it publishes the first one. An event of
-    /// this run that does not read as one arrives as its decoding error, so
-    /// the caller ends the run with the reason rather than waiting on a
-    /// terminal event it already missed.
     pub async fn start_teleport(
         &mut self,
         session_id: &str,
@@ -138,5 +124,4 @@ where
     }
 }
 
-/// The events of one Teleport run, in the order the server publishes them.
 pub type TeleportEvents = UnboundedReceiver<Result<ProgrammaticTeleportEvent, serde_json::Error>>;

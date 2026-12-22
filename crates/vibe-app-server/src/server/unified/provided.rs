@@ -1,16 +1,3 @@
-//! The tool groups a unified session's host provides: one per MCP server and
-//! one per connector, which a `run_typescript` program reaches as
-//! `tools.<group>.<tool>` and the model never calls directly.
-//!
-//! Reference `_integration_tool_groups`
-//! (`harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_host.py`)
-//! publishes them with `exposure="programmatic"`, `build_route_snapshot`
-//! (`_mcp_naming.py`) and `build_connector_snapshot` (`_connector_naming.py`)
-//! name them, and `execute_provided_tool_action` (`_provided_tool_actions.py`)
-//! maps what a call returns. A call runs through the session's own registry,
-//! the same proxy the legacy backend runs, once the unified gate let it
-//! through.
-
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -29,21 +16,15 @@ use vibe_harness::state::ToolResult;
 
 use crate::plugins::SessionPlugins;
 
-/// Reference `execute_provided_tool_action`: what a call that failed before
-/// its tool answered tells the model.
 const CALL_FAILED: &str = "The provided tool call failed";
 
-/// The block types an MCP result may carry, reference `_normalize_result`.
 const CONTENT_TYPES: [&str; 5] = ["text", "image", "audio", "resource_link", "resource"];
 
-/// The provided groups of one session, and what runs their calls.
 pub(crate) struct Provided {
     pub(crate) callables: Vec<Callable>,
     pub(crate) routes: Arc<ProvidedRoutes>,
 }
 
-/// Each `group.tool` route a session's provided groups offer, with the tool
-/// it reaches.
 pub(crate) struct ProvidedRoutes {
     registry: Option<ToolRegistry>,
     routes: BTreeMap<String, Route>,
@@ -51,27 +32,20 @@ pub(crate) struct ProvidedRoutes {
 
 #[derive(Clone)]
 struct Route {
-    /// The name the session publishes and configures the tool under.
     published: String,
     kind: RemoteToolKind,
     target: Target,
 }
 
-/// What runs a route's calls.
 #[derive(Clone)]
 enum Target {
-    /// The session's registry, under the route's published name.
     Registry,
-    /// A plugin's server, which the session's registry does not hold:
-    /// reference `merge_plugin_mcp_into_catalog` runs it beside the
-    /// configured ones under its catalog name.
     Plugin {
         config: Arc<McpServerConfig>,
         remote: String,
     },
 }
 
-/// One tool a server or connector publishes.
 struct Remote {
     published: String,
     remote: String,
@@ -82,9 +56,6 @@ struct Remote {
 }
 
 impl ProvidedRoutes {
-    /// The name the tool `route` reaches is published under, which is the
-    /// name its permission is configured under: reference
-    /// `ProvidedToolNames.resolve`.
     pub(crate) fn published(&self, route: &str) -> Option<&str> {
         self.routes.get(route).map(|route| route.published.as_str())
     }
@@ -112,9 +83,6 @@ impl ProvidedTools for ProvidedRoutes {
                         call_id: String::new(),
                         arguments,
                     };
-                    // The unified gate already decided the call; the
-                    // registry's guard takes its answer instead of asking
-                    // again.
                     let approval = ToolApproval {
                         decision: ToolVerdict::Execute,
                         approval_type: ToolApprovalType::Ask,
@@ -149,7 +117,6 @@ impl ProvidedTools for ProvidedRoutes {
     }
 }
 
-/// One call to a plugin's server, over a connection of its own.
 async fn call_plugin(
     config: &McpServerConfig,
     remote: &str,
@@ -165,7 +132,6 @@ async fn call_plugin(
     answer.map_err(|error| error.to_string())
 }
 
-/// The failure codes one kind of provider reports.
 #[derive(Clone, Copy)]
 struct Codes {
     prefix: &'static str,
@@ -186,8 +152,6 @@ impl Codes {
         }
     }
 
-    /// The code a call that never got a result fails with, read off the
-    /// error the proxy raised: a deadline it ran out of, or the transport.
     fn failure(self, message: &str) -> (String, bool) {
         let lowered = message.to_lowercase();
         if lowered.contains("timed out") || lowered.contains("timeout") {
@@ -211,7 +175,6 @@ fn failed((code, retryable): (String, bool)) -> ToolResult {
     }
 }
 
-/// Reference `_normalize_result` then `execute_provided_tool_action`.
 fn normalized(result: &Value, codes: Codes) -> ToolResult {
     let invalid = || failed((format!("{}_invalid_result", codes.prefix), false));
     let content = match result.get("content") {
@@ -259,9 +222,6 @@ fn normalized(result: &Value, codes: Codes) -> ToolResult {
     }
 }
 
-/// The groups `registry` provides for the tools `available` names: MCP
-/// servers in name order, then connectors in alias order, each tool in its
-/// remote name's order.
 pub(crate) fn provided(
     registry: Option<&ToolRegistry>,
     available: &[String],
@@ -325,8 +285,6 @@ pub(crate) fn provided(
         let group = if !shared && !used.contains(candidate) {
             candidate.clone()
         } else {
-            // The reference salts a connector's digest with its raw id, which
-            // the registry does not keep; its alias is as unique.
             let salt: &[u8] = match kind {
                 RemoteToolKind::Mcp => b"configured\0",
                 RemoteToolKind::Connector => b"connector\0",
@@ -374,8 +332,6 @@ pub(crate) fn provided(
     }
 }
 
-/// The tools of each plugin server the session reached, under its catalog
-/// name, unless a configured server already holds that name.
 fn plugin_remotes(plugins: &SessionPlugins, mcp: &mut BTreeMap<String, Vec<Remote>>) {
     let configs = crate::plugins::plugin_server_configs(plugins);
     for source in &plugins.mcp_sources {
@@ -423,9 +379,6 @@ fn plugin_remotes(plugins: &SessionPlugins, mcp: &mut BTreeMap<String, Vec<Remot
     }
 }
 
-/// The tool's own description and its server's hint, out of the description
-/// the registry publishes (`[alias] description`, then `\nHint: prompt` for
-/// an MCP server that sets one).
 fn registered_description(provider: &str, published: &str) -> (String, Option<String>) {
     let bare = published
         .strip_prefix(&format!("[{provider}] "))
@@ -445,9 +398,6 @@ fn group_candidate(kind: RemoteToolKind, provider: &str) -> String {
     }
 }
 
-/// Reference `_resolve_normalized_names` over the sorted remote names: a name
-/// that is already an identifier keeps itself, a normalized one that no other
-/// name shares takes its normal form, and the rest add a digest.
 fn programmatic_names<'a>(remotes: impl Iterator<Item = &'a str>) -> BTreeMap<String, String> {
     let mut raw: Vec<&str> = remotes.collect();
     raw.sort_unstable();

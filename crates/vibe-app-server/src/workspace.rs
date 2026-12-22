@@ -1,15 +1,3 @@
-//! What a workspace holds outside a running turn: its configuration, its saved
-//! sessions and the agents, skills and prompts a session runs under.
-//!
-//! Each part owns one of those: [`config`] answers the layered configuration
-//! document and the writes against it, [`sessions`] the saved transcript and
-//! everything a client does to one, and [`agents`] the profiles, skills and
-//! prompts a session runs under. [`WorkspaceService`] is the state all three
-//! read: the paths, the store, the configuration and the extension catalog.
-//!
-//! `WORKSPACE_METHODS` is the inventory the router advertises, and every method
-//! in it is answered by exactly one of the three parts.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -65,8 +53,6 @@ use vibe_core::tools::descriptions::{
     DirectoryDescriptions, SearchInputs as ToolSearchInputs, search_paths as tool_search_paths,
 };
 
-/// The variable the reference reads the web-search credential from, and the one
-/// [`crate::server::AppServer`] resolves it through.
 const MISTRAL_KEY: &str = "MISTRAL_API_KEY";
 
 pub const WORKSPACE_METHODS: &[&str] = &[
@@ -116,30 +102,16 @@ pub struct RuntimeAttachment {
     pub hydrated: HydratedSession,
 }
 
-/// The part of `RuntimeSnapshot` this service owns, already projected into the
-/// wire shapes its census declares.
 #[derive(Debug, Clone)]
 pub struct RuntimeProjection {
-    /// A `ConfigView`.
     pub config: Value,
-    /// Reference `AgentLoop.bypass_tool_permissions`: the configuration's
-    /// switch, which the active agent's overrides can turn on.
     pub bypass_tool_permissions: bool,
-    /// An `AgentSummary`.
     pub active_agent: Value,
-    /// `AgentSummary` entries.
     pub agents: Vec<Value>,
-    /// `SkillSummary` entries.
     pub skills: Vec<Value>,
-    /// `ConfigIssue` entries raised while the extensions were discovered.
     pub issues: Vec<Value>,
 }
 
-/// One agent profile as `AgentSummary` declares it.
-///
-/// `safety` is normalized into the four values the wire vocabulary carries: a
-/// profile file may declare anything, and an unknown word is published as
-/// `neutral` rather than as a value no client can render.
 pub(crate) fn agent_summary(profile: &AgentProfile) -> Value {
     json!({
         "name": profile.name,
@@ -173,8 +145,6 @@ pub struct WorkspaceService {
     paths: WorkspacePaths,
     defaults: Table,
     config: LayeredConfig,
-    /// The per-tool configuration every session's tools read through, kept
-    /// current by a subscription on the `tools` key.
     tool_config: ToolConfigResolver,
     store: SessionStore,
     continuity: SessionContinuity,
@@ -182,33 +152,16 @@ pub struct WorkspaceService {
     project_trusted: bool,
     allowed_roots: Vec<PathBuf>,
     agents: Arc<Mutex<AgentRegistry>>,
-    /// The profiles a session's start selected past the rollout gate, which
-    /// stay offered to it. Empty outside [`Self::scoped_to_agents`].
     forced_agents: BTreeSet<String>,
     persist_runtime_sessions: bool,
-    /// Forks a rewind composed and no turn has written yet, by identifier.
     drafts: Arc<Mutex<BTreeMap<String, HydratedSession>>>,
     session_logging: SessionLogging,
-    /// The identities `identity/read` already resolved (reference
-    /// `AgentLoop.identity_cache`).
     identity_cache: Arc<vibe_core::identity::IdentityCache>,
-    /// The keys `setup/store-credential` stored this run, which the reference
-    /// also exports into its own environment: they resolve first, whichever
-    /// store accepted them.
     stored_keys: Arc<Mutex<BTreeMap<String, String>>>,
-    /// The skills that seed discovery in place of the legacy builtins: a
-    /// unified session's plugin skills. `None` seeds the builtins.
     seeded_skills: Option<Arc<BTreeMap<String, vibe_core::extensions::SkillDefinition>>>,
-    /// Whether the views this service publishes promise the unified harness's
-    /// image fallback and hide the agents its picker leaves out.
     unified_views: bool,
 }
 
-/// The `VIBE_*` variables the environment layer composes: the process
-/// environment with `{vibe_home}/.env` filling in what it does not set.
-///
-/// `VIBE_HOME` is excluded because it selects the home the file was read from
-/// and is not a configuration field.
 fn vibe_environment(vibe_home: &Path) -> BTreeMap<String, String> {
     DotenvValues::global(vibe_home)
         .environment()
@@ -217,15 +170,6 @@ fn vibe_environment(vibe_home: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The extension roots the open project directories contribute.
-///
-/// Reference `HarnessFilesManager.project_roots` resolves and deduplicates the
-/// open directories; each one carries its own `.vibe` directory. An untrusted
-/// workspace contributes none, which is the filter [`DiscoveryRoots`] applies
-/// anyway.
-/// The project directories skill discovery walks, which are the roots
-/// themselves rather than their `.vibe` subdirectory: a project contributes
-/// both `.vibe/skills` and `.agents/skills`, and only the root names both.
 fn project_skill_roots(config: &LayeredConfig, project_trusted: bool) -> Vec<PathBuf> {
     if !project_trusted {
         return Vec::new();
@@ -245,16 +189,6 @@ fn project_discovery_roots(config: &LayeredConfig, project_trusted: bool) -> Vec
         .collect()
 }
 
-/// The runtime discovery pass behind the Discovered configuration layer.
-///
-/// Every tool declares its own settings, and the layer is where those settings
-/// become addressable rather than buried in the binary:
-/// `tools.grep.default_max_matches` in a file wins over the declaration in the
-/// effective document, and the handler reads the merged value at its next call.
-/// Reference `create_default_config` fills the same table from
-/// `discover_tool_defaults`, which enumerates declarations rather than the
-/// surface a host publishes, so the Windows-only families appear here on a
-/// POSIX host too.
 fn tool_discovery(resolver: ToolConfigResolver) -> ConfigDiscovery {
     Arc::new(move || Ok(resolver.discovered_document()))
 }
@@ -271,10 +205,6 @@ impl Default for WorkspaceService {
             },
             false,
         );
-        // Unit tests share one home across threads, and a session lease is
-        // exclusive within a process as it is across processes: each service
-        // saves under its own directory so two tests opening `session-1` do
-        // not contend for it.
         #[cfg(test)]
         let service = service.with_isolated_session_root();
         service
@@ -306,24 +236,17 @@ impl WorkspaceService {
         Ok(Self::build(paths, project_trusted))
     }
 
-    /// The home this service reads its configuration and credentials under, and
-    /// the one the log file belongs to.
     #[must_use]
     pub fn vibe_home(&self) -> &Path {
         &self.paths.vibe_home
     }
 
-    /// The directory this service was opened in, which a host-level request
-    /// that names no directory is about.
     #[must_use]
     pub fn working_directory(&self) -> &Path {
         &self.paths.working_directory
     }
 
     fn build(mut paths: WorkspacePaths, project_trusted: bool) -> Self {
-        // The Defaults layer is the shipped document at every construction
-        // site: a service built without it composes a configuration the
-        // reference could never produce.
         let defaults = vibe_core::config::registry::default_document();
         let config = LayeredConfig::new(
             ConfigPaths {
@@ -335,27 +258,15 @@ impl WorkspaceService {
         .with_environment(vibe_environment(&paths.vibe_home))
         .with_discovery(tool_discovery(ToolConfigResolver::new()))
         .with_project_trusted(project_trusted);
-        // The resolver reads the effective document, which the discovery pass
-        // above has already filled with the declared defaults, and keeps
-        // reading it: the subscription refreshes the cache whenever a write
-        // moves anything under `tools`, so a session between two turns sees the
-        // change without re-registering its surface.
         let tool_config = ToolConfigResolver::new();
         tool_config.follow(&config);
         let user_extensions = paths.vibe_home.join("extensions");
         let discovery_roots = DiscoveryRoots {
             configured: Vec::new(),
             project: project_discovery_roots(&config, project_trusted),
-            // Reference `user_agents_dirs` is `~/.vibe/agents`; the extensions
-            // root keeps what this port installs there.
             user: vec![paths.vibe_home.clone(), user_extensions.clone()],
             project_trusted,
-            // The agent directories are resolved per catalog build, under the
-            // scope of the session that reads them.
             agents: Vec::new(),
-            // The skill roots are resolved per catalog build rather than
-            // stored, so a `skill_paths` written between two builds changes
-            // what the next one publishes.
             skills: SkillDiscovery::default(),
         };
         let mut registry = AgentRegistry::with_initial(
@@ -365,8 +276,6 @@ impl WorkspaceService {
         for profile in builtin_agents::profiles(&paths.vibe_home) {
             registry.register_builtin(profile);
         }
-        // Reference `SessionLoggingConfig`: sessions go where the configuration
-        // says, under the prefix it names, whatever directory a caller guessed.
         let session_logging = config
             .load()
             .map(|snapshot| SessionLogging::from_effective(&snapshot.effective, &paths.vibe_home))
@@ -398,14 +307,11 @@ impl WorkspaceService {
         }
     }
 
-    /// The session logging this workspace was opened under.
     #[must_use]
     pub fn session_logging(&self) -> &SessionLogging {
         &self.session_logging
     }
 
-    /// Where a turn writes its transcript, or `None` when the configuration
-    /// saves no session (reference `SessionLoggingConfig.enabled`).
     #[must_use]
     pub fn logged_session_root(&self) -> Option<PathBuf> {
         self.session_logging
@@ -413,7 +319,6 @@ impl WorkspaceService {
             .then(|| self.paths.session_root.clone())
     }
 
-    /// The directory sessions are saved under.
     #[must_use]
     pub fn session_root(&self) -> &Path {
         &self.paths.session_root
@@ -424,33 +329,21 @@ impl WorkspaceService {
         self.config.clone()
     }
 
-    /// The store a session's transcript and metadata live in.
     #[must_use]
     pub fn session_store(&self) -> SessionStore {
         self.store.clone()
     }
 
-    /// Whether the open workspace is trusted, which is what decides the project
-    /// half of every discovery.
     #[must_use]
     pub const fn project_trusted(&self) -> bool {
         self.project_trusted
     }
 
-    /// The per-tool configuration a session's tools resolve through.
     #[must_use]
     pub fn tool_config(&self) -> ToolConfigResolver {
         self.tool_config.clone()
     }
 
-    /// Where a permanent approval writes the patterns it grants.
-    ///
-    /// Reference `approve_always(save_permanently=True)` merges them into
-    /// `tools.<name>.allowlist` through the configuration orchestrator, which is
-    /// the same table the tool reads back on the next session; the merge is a
-    /// sorted union so a repeated approval writes nothing new. An approval with
-    /// no pattern grants the tool itself, which reference `set_tool_permission`
-    /// writes as `tools.<name>.permission = "always"`.
     #[must_use]
     pub fn allowlist_persistence(&self) -> AllowlistPersistence {
         let config = self.config.clone();
@@ -506,27 +399,11 @@ impl WorkspaceService {
         })
     }
 
-    /// The active model's compaction threshold, or zero when none declares one.
-    ///
-    /// A client renders context pressure against this number, so an unknown
-    /// threshold is published as zero rather than guessed: the reference reports
-    /// zero for the same case.
-    ///
-    /// It is the same number the compaction policy fires on, read through the
-    /// same resolver, so what a client renders and what triggers a compaction
-    /// can never be two readings of one key. The reader this replaced looked the
-    /// active model up in the persisted list form, which a merged configuration
-    /// never carries, so it published zero for every real configuration.
     #[must_use]
     pub fn context_window(&self) -> u64 {
         self.compaction_settings().auto_compact_threshold
     }
 
-    /// The five compaction keys, read once for a session that is opening.
-    ///
-    /// A configuration that cannot be loaded compacts on nothing rather than on
-    /// a guess, which is the same answer [`WorkspaceService::context_window`]
-    /// gives for the threshold it publishes.
     #[must_use]
     pub fn compaction_settings(&self) -> CompactionSettings {
         self.read_config(
@@ -535,14 +412,6 @@ impl WorkspaceService {
         )
     }
 
-    /// The three compaction texts `compaction_prompt_id` resolves to, or the
-    /// message saying why the identifier named nothing.
-    ///
-    /// The chain is the reference's: a `.md` file in a project prompt directory
-    /// wins, then one in the user prompt directory, then the built-in. The load
-    /// already refused an identifier naming nothing; a prompt file removed since
-    /// is carried rather than raised, so the operator meets it when a
-    /// compaction runs.
     #[must_use]
     pub fn compaction_prompts(&self) -> CompactionPromptResolution {
         CompactionPromptResolution::resolve(
@@ -551,30 +420,16 @@ impl WorkspaceService {
         )
     }
 
-    /// Brings the configuration files this session reads forward, once.
-    ///
-    /// A binary calls this at startup, before its first read, which is where
-    /// the reference runs `migrate_config_layers`. Constructing the service
-    /// does not migrate: a fixture or a test that only composes a
-    /// configuration must never rewrite the operator's files.
-    ///
-    /// The returned warnings name the files a migration could not write; they
-    /// also reach every configuration snapshot afterward.
     pub fn migrate_configuration(&self) -> Result<Vec<String>, WorkspaceServiceError> {
         self.config.migrate_sources().map_err(config_error)
     }
 
-    /// Publishes the views a unified harness serves: models that cannot read
-    /// images receive them as links and `plan` leaves the agent picker (reference
-    /// `project_config_view(image_fallback=True)` and
-    /// `project_unified_agent_summaries`).
     #[must_use]
     pub fn with_unified_views(mut self, unified_views: bool) -> Self {
         self.unified_views = unified_views;
         self
     }
 
-    /// The `ConfigView` of `snapshot` as this service publishes it.
     pub(crate) fn published_config_view(
         &self,
         snapshot: &vibe_core::config::ConfigSnapshot,
@@ -618,17 +473,11 @@ impl WorkspaceService {
         self.persist_runtime_sessions && self.session_logging.enabled
     }
 
-    /// The active model's prices, which `stats/read` publishes beside the
-    /// counters a client prices them against. A configuration that will not
-    /// load prices nothing.
     #[must_use]
     pub fn active_model_pricing(&self) -> (f64, f64, Option<f64>) {
         self.read_config((0.0, 0.0, None), ConfigSnapshot::active_model_pricing)
     }
 
-    /// The alias of the model the configuration makes active, which is what
-    /// `PublicSession.model` names (reference `get_active_model().alias`). A
-    /// configuration that will not load names none.
     #[must_use]
     pub fn active_model_alias(&self) -> Option<String> {
         self.read_config(None, |snapshot| {
@@ -638,9 +487,6 @@ impl WorkspaceService {
         })
     }
 
-    /// The directory sessions are shown as running in, when the configuration
-    /// names one. Reference `project_workdir`, which shows `displayed_workdir`
-    /// in place of the working directory when it is not empty.
     pub fn displayed_workdir(&self) -> Option<String> {
         self.read_config(None, |snapshot| {
             Some(effective_text(snapshot, "displayed_workdir", ""))
@@ -648,28 +494,18 @@ impl WorkspaceService {
         })
     }
 
-    /// Whether the model new turns run on reads images.
-    ///
-    /// A configuration that will not load is read as reading them, so a broken
-    /// file never makes a client report that a transcript lost its attachments.
     pub fn active_model_supports_images(&self) -> bool {
         self.read_config(true, |snapshot| {
             snapshot.config_view()["activeModel"]["supportsImages"] == json!(true)
         })
     }
 
-    /// The base URL an account action points a browser at.
     fn vibe_base_url(&self) -> String {
         self.read_config(String::new(), |snapshot| {
             effective_text(snapshot, "vibe_base_url", "")
         })
     }
 
-    /// Whether the configuration asks for sessions to be written to disk.
-    ///
-    /// A configuration that will not load is read as enabled, matching the
-    /// shipped default: a session that is being written is the normal state, and
-    /// reporting otherwise would tell a client its transcript is being dropped.
     pub fn session_logging_enabled(&self) -> bool {
         self.read_config(true, |snapshot| {
             snapshot
@@ -682,14 +518,6 @@ impl WorkspaceService {
         })
     }
 
-    /// Whether the configuration lets a client-recorded event be kept and
-    /// shipped.
-    ///
-    /// `telemetry/record` is the only caller: the reference hands the event to
-    /// the agent loop's telemetry client, which drops it when the same key is
-    /// off. An absent key is the shipped default of true; a configuration that
-    /// will not load at all reads as false, which is what the reference's
-    /// `_is_enabled` answers when its getter raises.
     pub fn telemetry_enabled(&self) -> bool {
         self.read_config(false, |snapshot| {
             snapshot
@@ -700,8 +528,6 @@ impl WorkspaceService {
         })
     }
 
-    /// The same service seeding skill discovery with `skills` instead of the
-    /// legacy builtins, or with the builtins again for `None`.
     #[must_use]
     pub fn with_seeded_skills(
         mut self,
@@ -711,7 +537,6 @@ impl WorkspaceService {
         self
     }
 
-    /// The skills discovery is seeded with ahead of the disk walk.
     #[must_use]
     pub fn skill_seed(&self) -> BTreeMap<String, vibe_core::extensions::SkillDefinition> {
         self.seeded_skills
@@ -720,11 +545,6 @@ impl WorkspaceService {
             .unwrap_or_else(vibe_core::skills::builtins::builtin_skills)
     }
 
-    /// Opens `roots` alongside the working directory.
-    ///
-    /// The added directories are project roots in their own right: the
-    /// configuration store deduplicates them and extension discovery reads
-    /// each one's `.vibe` directory, which is what `--add-dir` does upstream.
     #[must_use]
     pub fn with_allowed_roots(mut self, roots: Vec<PathBuf>) -> Self {
         self.allowed_roots.extend(roots);
@@ -742,14 +562,8 @@ impl WorkspaceService {
         params: &BTreeMap<String, Value>,
     ) -> Result<WorkspaceDispatch, WorkspaceServiceError> {
         match method {
-            // `load` always reads from disk, so reading and reloading are the
-            // same operation. They answer differently: a read publishes the two
-            // configuration views, a reload publishes the runtime the server
-            // fills in around this dispatch.
             "config/read" => self.config_read(),
             "config/reload" => Ok(WorkspaceDispatch::result([] as [(&str, Value); 0])),
-            // Reference `config_schema_response`: the version token lets a
-            // client cache the surface instead of refetching it.
             "config/schema" => Ok(WorkspaceDispatch::result([
                 (
                     "configSchemaVersion",
@@ -757,17 +571,10 @@ impl WorkspaceService {
                 ),
                 ("schema", LayeredConfig::schema()),
             ])),
-            // Reference `_config_patch`: the client addresses a field by
-            // pointer and never names the file behind it.
             "config/patch" => self.config_patch(params, "config screen edit"),
-            // Reference `config/write`, the same pointer-addressed operations
-            // under the reference's name and default reason.
             "config/write" => self.config_patch(params, "config write"),
             "config/model/write" => self.model_config_write(params),
             "config/fields/read" => self.config_fields_read(),
-            // Retained as a local alias over the same patch core so the callers
-            // that predate `config/patch` keep working. Recorded as a
-            // divergence in `docs/parity.md`.
             "config/batchWrite" => self.config_batch_write(params),
             "config/thinking/write" => self.thinking_write(params),
             "config/proxy/write" => self.proxy_write(params),
@@ -816,8 +623,6 @@ impl WorkspaceService {
         scoped.dispatch(method, params)
     }
 
-    /// What `read` answers over the configuration as it loads now, or
-    /// `fallback` when it does not load.
     fn read_config<T>(&self, fallback: T, read: impl FnOnce(&ConfigSnapshot) -> T) -> T {
         self.config
             .load()
@@ -825,8 +630,6 @@ impl WorkspaceService {
     }
 }
 
-/// The string `key` holds in the effective document, `default` when it holds
-/// none.
 fn effective_text(snapshot: &ConfigSnapshot, key: &str, default: &str) -> String {
     snapshot
         .effective
@@ -836,7 +639,6 @@ fn effective_text(snapshot: &ConfigSnapshot, key: &str, default: &str) -> String
         .to_owned()
 }
 
-/// `params` as the request model `T` declares them.
 fn parse_params<T: serde::de::DeserializeOwned>(
     params: &BTreeMap<String, Value>,
 ) -> Result<T, WorkspaceServiceError> {
@@ -886,11 +688,8 @@ pub enum WorkspaceServiceError {
     Prompt(String),
     #[error("JSON conversion failed: {0}")]
     Json(#[from] serde_json::Error),
-    /// Parameters the request's model refuses, every violation under its path.
     #[error("invalid request parameters")]
     Rejected(Vec<vibe_protocol::InvalidParamsIssue>),
-    /// A refusal under `code` that carries no structured detail, which is how
-    /// the reference answers a check it makes by hand.
     #[error("{1}")]
     Refused(vibe_protocol::ProtocolErrorCode, String),
 }
@@ -898,8 +697,6 @@ pub enum WorkspaceServiceError {
 #[cfg(test)]
 mod workspace_tests;
 
-/// Reference `has_agents_md_file`: the workspace publishes instructions to the
-/// agent under either spelling.
 #[must_use]
 pub fn has_agents_md(working_directory: &Path) -> bool {
     ["AGENTS.md", "VIBE.md"]

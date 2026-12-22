@@ -1,11 +1,3 @@
-//! Manual compaction, and the state it answers with.
-//!
-//! A compaction appends its envelope to the conversation and keeps the session
-//! it ran in, as upstream does since the envelope stopped replacing the
-//! transcript: the history a client holds stays valid, and a checkpoint marks
-//! where the model's context now starts. Reference `_handler._compact`
-//! (`vibe/app_server/_handler.py`).
-
 use super::*;
 
 impl AppServer {
@@ -35,9 +27,6 @@ impl AppServer {
             let session = sessions
                 .get_mut(session_id)
                 .ok_or_else(|| session_missing("Session was not found"))?;
-            // Past this point the reservation belongs to this call, so every
-            // refusal releases it: a compaction that failed must not leave the
-            // session unable to close or to take another turn.
             session.compaction_pending = false;
             if session.active_turn.is_some() {
                 return Err(ProtocolFault::new(
@@ -52,10 +41,7 @@ impl AppServer {
                 ));
             }
             session.status = SessionStatus::Idle;
-            // Reference `AgentLoop.compact`: the next step titles the session
-            // afresh.
             session.title_cadence.mark_compaction();
-            // The written totals carry the summarization's usage.
             let written = |key: &str| {
                 hydrated
                     .metadata
@@ -69,21 +55,15 @@ impl AppServer {
             if let Some(completion) = written("session_completion_tokens") {
                 session.stats.session_completion_tokens = completion;
             }
-            // Reference `CompactionManager.compact`: the context is unmeasured
-            // until the next model call reports it.
             session.stats.context_tokens = 0;
             session.persisted = Some(hydrated);
             session.updated_at = now_millis();
-            // Reference `replace_idle`: the history is kept and closed by the
-            // checkpoint, and the turns start over.
             let checkpoint = checkpoint_entry(
                 &session.id,
                 "compaction",
                 "Context compacted",
                 json!({"summaryLength": summary.chars().count()}),
             );
-            // A session no turn has run yet holds no snapshot, and the
-            // checkpoint opens its history.
             let mut history = std::mem::take(&mut session.projection().history);
             history.push(checkpoint);
             session.replace_idle(history);

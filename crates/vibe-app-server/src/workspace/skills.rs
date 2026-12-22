@@ -1,12 +1,3 @@
-//! The skills browser's methods: the reads (`skills/installed`,
-//! `skills/catalog`, `skills/updates`, `skills/versions`, `skills/detail`)
-//! and the mutations that import, repin, remove, convert and toggle a skill.
-//!
-//! Reference `SkillsController` (`vibe/app_server/_skills_service.py`) and
-//! `project_installed_skill_summaries` (`vibe/app_server/_projection.py`).
-//! The registry half calls the Mistral provider's endpoint through
-//! `vibe_core::skills::registry::service`.
-
 use serde_json::{Value, json};
 use toml::Value as TomlValue;
 use vibe_core::config::{ConfigSnapshot, DotenvValues};
@@ -21,13 +12,6 @@ use vibe_protocol::ProtocolErrorCode;
 use super::{MISTRAL_KEY, WorkspaceService};
 
 impl WorkspaceService {
-    /// One row per installed skill, builtins aside, disabled ones included and
-    /// marked, so a browser can turn them back on (reference
-    /// `project_installed_skills`).
-    ///
-    /// Rows are not collapsed by name: a skill two roots hold, or one pinned
-    /// globally and in the project, is one row per scope, each managed on its
-    /// own. `enabled` and `locked` follow [`installed_marks`].
     #[must_use]
     pub fn skills_installed(&self) -> Value {
         let discovery = self.skill_discovery(&self.paths.working_directory, self.project_trusted);
@@ -57,9 +41,6 @@ impl WorkspaceService {
         json!({"skills": rows})
     }
 
-    /// The registry catalog with the frozen pins it has overtaken. No
-    /// credential answers an empty, loaded catalog marked unauthenticated; a
-    /// registry that fails answers an empty catalog marked unloaded.
     pub async fn skills_catalog(&self) -> Value {
         let project_available = !self.project_manifest_paths().is_empty();
         let Some(endpoint) = self.registry_endpoint() else {
@@ -106,7 +87,6 @@ impl WorkspaceService {
         })
     }
 
-    /// The overtaken pins not announced before, now recorded as announced.
     pub async fn skills_updates(&self) -> Value {
         let updates = match self.registry_endpoint() {
             Some(endpoint) => {
@@ -132,7 +112,6 @@ impl WorkspaceService {
         json!({"updates": updates})
     }
 
-    /// Reference `SkillsController._versions`.
     pub async fn skills_versions(&self, skill_id: &str) -> Value {
         let versions = pins::skill_versions(self.registry_endpoint().as_ref(), skill_id).await;
         let versions = versions
@@ -142,8 +121,6 @@ impl WorkspaceService {
         json!({"versions": versions})
     }
 
-    /// Reference `SkillsController._detail`: the version's registry object,
-    /// else its body alone, else neither.
     pub async fn skills_detail(&self, skill_id: &str, version: Option<i64>) -> Value {
         let endpoint = self.registry_endpoint();
         if let Some(detail) = pins::skill_details(endpoint.as_ref(), skill_id, version).await {
@@ -172,13 +149,6 @@ impl WorkspaceService {
         json!({"detail": null, "body": body})
     }
 
-    /// One of the skills browser's mutations, answering, for
-    /// `skills/convertLocal`, whether a local skill was written.
-    ///
-    /// # Errors
-    ///
-    /// The refusal the reference answers: `invalid_params` with the registry's
-    /// reason, or with the toggle a name cannot take.
     pub async fn skills_mutation(
         &self,
         method: &str,
@@ -272,9 +242,6 @@ impl WorkspaceService {
             }
             _ => return Ok(None),
         }
-        // Reference `_refreshed`: every mutation but a conversion republishes
-        // this repository's pins, so a sibling repository's prune sees a pin
-        // added or removed mid-session.
         sync::publish_local_pins(SyncScope {
             vibe_home: &self.paths.vibe_home,
             roots: &roots,
@@ -282,17 +249,11 @@ impl WorkspaceService {
         Ok(None)
     }
 
-    /// Whether `experimental_enable_registry_skills` is on in the merged
-    /// configuration.
     #[must_use]
     pub fn registry_skills_enabled(&self) -> bool {
         self.read_config(false, ConfigSnapshot::registry_skills_enabled)
     }
 
-    /// Reference `AgentLoop._refresh_registry_skills`: the session-start sync
-    /// of the registry pins a session in `working_directory` reads, skipped
-    /// while `experimental_enable_registry_skills` is off or no Mistral
-    /// endpoint resolves.
     pub async fn refresh_registry_skills(
         &self,
         working_directory: &std::path::Path,
@@ -320,9 +281,6 @@ impl WorkspaceService {
         .await
     }
 
-    /// Reference `_resolve_endpoint`: the active provider if Mistral serves
-    /// it, else the first Mistral provider configured, and the credential
-    /// its variable resolves to.
     fn registry_endpoint(&self) -> Option<RegistryEndpoint> {
         let snapshot = self.config.load().ok()?;
         let is_mistral = |provider: &toml::Table| {
@@ -353,8 +311,6 @@ impl WorkspaceService {
         Some(RegistryEndpoint { api_base, api_key })
     }
 
-    /// Reference `writable_disabled_skills`: the `disabled_skills` list the
-    /// writable layer itself declares, [`None`] if the configuration fails to load.
     fn writable_disabled_skills(&self) -> Option<Vec<String>> {
         let snapshot = self.config.load().ok()?;
         Some(
@@ -374,7 +330,6 @@ impl WorkspaceService {
         )
     }
 
-    /// The project manifests of the session's project roots.
     fn project_manifest_paths(&self) -> Vec<std::path::PathBuf> {
         let roots = if self.project_trusted {
             self.config.harness_files().project_roots()
@@ -384,8 +339,6 @@ impl WorkspaceService {
         manifest::project_manifest_paths(&self.paths.vibe_home, &roots)
     }
 
-    /// The manifests updates are checked against, project manifests before
-    /// global ones, so a name pinned in the project takes precedence.
     fn update_manifests(&self) -> Vec<SkillManifest> {
         self.project_manifest_paths()
             .into_iter()

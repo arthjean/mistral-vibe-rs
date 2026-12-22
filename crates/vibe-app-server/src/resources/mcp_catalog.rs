@@ -1,23 +1,8 @@
-//! The MCP catalog: the configured MCP servers as one app-wide resource.
-//!
-//! Reference `MCPCatalogService` (`vibe/app_server/mcp_catalog.py`) serves
-//! `mcp_catalog/{read,refresh,toggle,add,remove,login,logout}` and the six
-//! `mcp/*` aliases the older clients call. The configuration is the record: a
-//! mutation is persisted first and the session it targets is then converged on
-//! what the configuration says. A mutation may also name no session at all,
-//! and then it edits the configuration a sessionless caller reads, which is
-//! only allowed while no session is attached to the connection.
-//!
-//! This module owns what is decided before a backend is reached: which method
-//! a name means, whether the parameters validate, and which catalog a call
-//! targets. The backend does the work.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use vibe_protocol::{PathSegment, ProtocolErrorCode};
 
-/// The methods the catalog answers, canonical names first.
 pub const MCP_CATALOG_METHODS: &[&str] = &[
     "mcp_catalog/read",
     "mcp_catalog/refresh",
@@ -34,8 +19,6 @@ pub const MCP_CATALOG_METHODS: &[&str] = &[
     "mcp/logout",
 ];
 
-/// Reference `MCPCatalogService.handles`: every alias, and every name under
-/// `mcp_catalog/`, including one the catalog then refuses as not found.
 #[must_use]
 pub fn handles(method: &str) -> bool {
     method.starts_with("mcp_catalog/") || canonical(method).is_some_and(|name| name != method)
@@ -54,7 +37,6 @@ fn canonical(method: &str) -> Option<&'static str> {
     })
 }
 
-/// One catalog call with its parameters validated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpCatalogCall {
     Read {
@@ -74,7 +56,6 @@ pub enum McpCatalogCall {
         url: String,
         name: Option<String>,
         scopes: Vec<String>,
-        /// The legacy `http` transport rather than `streamable-http`.
         legacy_http: bool,
         allow_insecure_http: bool,
     },
@@ -93,7 +74,6 @@ pub enum McpCatalogCall {
 }
 
 impl McpCatalogCall {
-    /// Whether the answer declares a `runtime`, which is every call but a read.
     #[must_use]
     pub const fn answers_runtime(&self) -> bool {
         !matches!(self, Self::Read { .. })
@@ -111,22 +91,15 @@ impl McpCatalogCall {
     }
 }
 
-/// Which configuration a call acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpCatalogTarget {
-    /// The session's own configuration, which the session is converged on.
     Session(String),
-    /// The configuration a sessionless caller reads, with no session to
-    /// converge.
     Sessionless,
 }
 
-/// Why a catalog call was refused.
 #[derive(Debug, Clone, PartialEq)]
 pub enum McpCatalogError {
-    /// The parameters did not validate: every violation, each at its path.
     Params(Vec<McpCatalogIssue>),
-    /// A refusal carrying no structured detail.
     Refused {
         code: ProtocolErrorCode,
         message: String,
@@ -142,37 +115,22 @@ impl McpCatalogError {
     }
 }
 
-/// One parameter violation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpCatalogIssue {
     pub path: Vec<PathSegment>,
     pub message: String,
 }
 
-/// Where the catalog publishes a notification while a call is still running,
-/// which is how a sign-in hands out its authorization URL before it answers.
 pub type McpCatalogNotify = Arc<dyn Fn(&str, Map<String, Value>) + Send + Sync>;
 
-/// What a call that went through answers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpCatalogOutcome {
-    /// The answer, less the `runtime` the server composes.
     pub result: std::collections::BTreeMap<String, Value>,
-    /// The session state moved, so the answer carries the runtime and a
-    /// `runtime/updated` follows it.
     pub runtime_updated: bool,
-    /// The session's integration state after the call.
     pub integrations: Option<super::IntegrationState>,
-    /// The `mcp_catalog/authRequired` parameters the call's convergence
-    /// raised and the catalog accepted, each followed by a `runtime/updated`.
     pub auth_required: Vec<Map<String, Value>>,
 }
 
-/// Validates `params` for `method`.
-///
-/// Reference `validate_wire` over the method's params model: every model
-/// forbids fields it does not declare and reports every violation, each at
-/// the path of the value that caused it.
 pub fn parse(method: &str, params: &Map<String, Value>) -> Result<McpCatalogCall, McpCatalogError> {
     let Some(canonical) = canonical(method) else {
         return Err(McpCatalogError::refused(
@@ -253,13 +211,6 @@ pub fn parse(method: &str, params: &Map<String, Value>) -> Result<McpCatalogCall
     Ok(call)
 }
 
-/// Reference `_target` and `_mutation_target`: which catalog `call` acts on,
-/// given the sessions attached to the connection.
-///
-/// A read or a refresh names its session, and a mutation that names one is
-/// held to it too; a mutation that names none edits the sessionless
-/// configuration, which a connection with a session attached may not do
-/// implicitly.
 pub fn target(
     call: &McpCatalogCall,
     attached: &dyn Fn(&str) -> bool,
@@ -282,7 +233,6 @@ pub fn target(
     }
 }
 
-/// The validator one params model runs.
 struct Fields<'a> {
     params: &'a Map<String, Value>,
     declared: Vec<&'static str>,
@@ -418,8 +368,6 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// Adds a violation for every field the model does not declare, after the
-    /// declared ones, as the reference orders them.
     fn finish(mut self) -> Result<(), McpCatalogError> {
         let extras = self
             .params

@@ -1,6 +1,3 @@
-//! The programmatic surface: what crosses the JSON boundary, and what a thin
-//! client can drive without a transport.
-
 use super::*;
 
 #[tokio::test]
@@ -52,8 +49,6 @@ async fn public_calls_preserve_notifications_and_execute_resource_work() {
         .start_session(&session_options)
         .expect("session starts");
 
-    // A decision is only offered about a workspace holding a file that trust
-    // would unlock, as reference `decide_workspace_trust` requires.
     std::fs::write(workspace.path().join("AGENTS.md"), "guidance\n").expect("AGENTS.md");
     let trusted = service
         .public_call_async(
@@ -86,9 +81,6 @@ async fn public_calls_preserve_notifications_and_execute_resource_work() {
     assert!(integrations.result["mcp"]["sources"].is_array());
 }
 
-/// A Teleport event reads as the server publishes it: a cancellation as a
-/// failure carrying the cancellation error, a push question with its counts,
-/// and a kind the reference does not publish as no event at all.
 #[test]
 fn teleport_events_read_as_the_server_publishes_them() {
     let read = |event: Value| serde_json::from_value::<ProgrammaticTeleportEvent>(event);

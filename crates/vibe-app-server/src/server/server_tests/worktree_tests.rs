@@ -1,10 +1,3 @@
-//! The worktree half of the app-server contract, driven through the
-//! connection a client speaks to.
-//!
-//! Every case here scripts a real checkout, so the worktrees the listing
-//! answers with and the ones a session start mints are git's own rather than a
-//! fixture's idea of them.
-
 use super::*;
 use std::path::PathBuf;
 use std::process::Command;
@@ -14,8 +7,6 @@ use crate::worktrees;
 use vibe_core::worktree::lifecycle::SessionWorktrees;
 use vibe_core::worktree::{ManagedRoot, ManagedWorktree, PreparedWorktree, WorktreeError};
 
-/// The home a scripted case reads and writes under, so no test reaches the
-/// operator's own worktrees or their `~/.vibe`.
 fn service(root: &Path) -> WorkspaceService {
     WorkspaceService::new(
         WorkspacePaths {
@@ -48,15 +39,12 @@ fn text(path: &Path) -> &str {
     path.to_str().expect("a scripted path is UTF-8")
 }
 
-/// A case root with no symbolic links in it, so a canonicalized checkout root
-/// compares equal to the path a response carries.
 fn case_root() -> (tempfile::TempDir, PathBuf) {
     let scratch = tempfile::tempdir().expect("tempdir");
     let root = vibe_core::platform::canonicalize(scratch.path()).expect("the case root resolves");
     (scratch, root)
 }
 
-/// One committed checkout at `root/repo`.
 fn checkout(root: &Path) -> PathBuf {
     let checkout = root.join("repo");
     fs::create_dir_all(&checkout).expect("the checkout is writable");
@@ -98,11 +86,6 @@ fn branch_is_present(checkout: &Path, branch: &str) -> bool {
         .success()
 }
 
-/// How many worktrees the checkout has, its own included.
-///
-/// Where a created worktree lands is the managed root's business, one layer
-/// down; what a case here asserts is whether the checkout still knows about one,
-/// which is what a client would see next.
 fn worktree_count(checkout: &Path) -> usize {
     git(checkout, &["worktree", "list", "--porcelain"])
         .lines()
@@ -137,7 +120,6 @@ fn managed(root: &Path) -> ManagedRoot {
     ManagedRoot::for_vibe_home(&root.join("vibe-home"))
 }
 
-/// A managed worktree prepared and then let go, as one whose session ended.
 fn abandoned_worktree(root: &Path, checkout: &Path, name: &str, branch: &str) -> PreparedWorktree {
     let prepared = vibe_core::worktree::WorktreeRepository::open(checkout, &managed(root))
         .and_then(|repository| repository.prepare(name, Some(branch)))
@@ -163,10 +145,6 @@ fn connected(root: &Path) -> ServerConnection {
     initialize(&mut connection);
     connection
 }
-
-// --------------------------------------------------------------------------
-// workspace/git/worktrees/list
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_listing_answers_one_entry_per_linked_worktree() {
@@ -200,8 +178,6 @@ fn the_listing_answers_one_entry_per_linked_worktree() {
     );
 }
 
-/// Computing the details takes one merge base per branch, so only a caller
-/// that asks pays for them: the lines each branch changed and the main checkout's branch.
 #[test]
 fn the_listing_reports_details_only_when_asked() {
     let (_scratch, root) = case_root();
@@ -228,9 +204,6 @@ fn the_listing_reports_details_only_when_asked() {
     );
 }
 
-/// The method is a host method: it takes no `sessionId` and answers before any
-/// session has been opened, which is what makes a worktree picker reachable at
-/// the moment a client is deciding where to open one.
 #[test]
 fn the_listing_answers_before_any_session_exists() {
     let (_scratch, root) = case_root();
@@ -269,9 +242,6 @@ fn a_path_outside_a_repository_lists_nothing_rather_than_refusing() {
     );
 }
 
-/// A host without git is the second reason the listing answers empty, and it
-/// cannot be scripted from a test that must not touch the process environment:
-/// the spawn failure is asserted on the arm that swallows it instead.
 #[test]
 fn a_host_without_git_lists_nothing_rather_than_refusing() {
     let unavailable: Result<Option<()>, _> = Err(WorktreeError::GitUnavailable(
@@ -300,10 +270,6 @@ fn the_worktree_methods_are_declared_and_the_retired_listing_is_not() {
     assert!(!is_server_method("workspace/worktrees/list"));
 }
 
-// --------------------------------------------------------------------------
-// worktree on session/start
-// --------------------------------------------------------------------------
-
 #[test]
 fn an_existing_request_opens_the_session_in_the_linked_worktree() {
     let (_scratch, root) = case_root();
@@ -328,8 +294,6 @@ fn an_existing_request_opens_the_session_in_the_linked_worktree() {
     );
 }
 
-/// Moving into a worktree replaces the checkout root, not the other
-/// directories the client authorized.
 #[test]
 fn a_moved_session_keeps_the_extra_roots_it_was_given() {
     let (_scratch, root) = case_root();
@@ -435,8 +399,6 @@ fn a_create_request_mints_the_named_worktree_on_the_named_branch() {
     );
 }
 
-/// An `auto` request with no model to ask names the worktree after its prompt,
-/// on a `vibe/` branch.
 #[test]
 fn an_auto_request_names_the_worktree_after_its_prompt() {
     let (_scratch, root) = case_root();
@@ -548,8 +510,6 @@ fn a_base_that_is_not_a_directory_is_refused_by_its_path() {
     );
 }
 
-/// A session start with no request resolves nothing, which is what keeps
-/// every other case in this suite reading the directory it asked for.
 #[test]
 fn a_start_without_a_request_keeps_the_directory_it_was_given() {
     let (_scratch, root) = case_root();
@@ -592,10 +552,6 @@ fn a_resolved_request_is_cleared_from_the_options() {
     assert_eq!(params.add_directories, vec![text(&linked).to_owned()]);
 }
 
-/// An absent `cwd` means the app-server's own directory, which is the runtime
-/// default a non-desktop client relies on. Both spellings of it resolve to the
-/// same base, which is what the resolution asserts rather than naming a
-/// directory the test process does not control.
 #[test]
 fn an_absent_cwd_resolves_the_request_against_the_process_directory() {
     let (_scratch, root) = case_root();
@@ -631,8 +587,6 @@ fn a_request_is_refused_on_resume_and_on_continue() {
             }),
         );
         assert_eq!(error.code, ProtocolErrorCode::InvalidParams, "{method}");
-        // Neither method declares a worktree, so the issues name it as a key
-        // the request may not carry.
         let detail = serde_json::to_string(&error).expect("the refusal serializes");
         assert!(
             detail.contains("worktree"),
@@ -641,14 +595,6 @@ fn a_request_is_refused_on_resume_and_on_continue() {
     }
 }
 
-// --------------------------------------------------------------------------
-// What a failed start and a close take back
-// --------------------------------------------------------------------------
-
-/// A start that fails after the worktree exists leaves neither the worktree nor
-/// the branch it minted. `historyLimit` is the refusal used because it is
-/// resolved after the request and before anything else, so the failure lands
-/// exactly in the span the cleanup covers.
 #[test]
 fn a_failed_start_takes_back_the_worktree_and_the_branch_it_created() {
     let (_scratch, root) = case_root();
@@ -719,8 +665,6 @@ fn a_failed_start_leaves_a_worktree_it_only_selected() {
     assert!(branch_is_present(&checkout, "topic"));
 }
 
-/// A removal that fails is reported rather than raised: the client is owed the
-/// error that failed the start, and the removal failure becomes a diagnostic.
 #[test]
 fn a_removal_that_fails_is_reported_rather_than_raised() {
     let (_scratch, root) = case_root();
@@ -754,8 +698,6 @@ fn a_removal_that_fails_is_reported_rather_than_raised() {
     );
 }
 
-/// A session that created its worktree and closes before any turn ran takes
-/// the worktree and its branch back, so an abandoned start leaves nothing.
 #[test]
 fn closing_an_unstarted_session_takes_back_the_worktree_it_created() {
     let (_scratch, root) = case_root();
@@ -785,7 +727,6 @@ fn closing_an_unstarted_session_takes_back_the_worktree_it_created() {
     assert!(!branch_is_present(&checkout, "topic"));
 }
 
-/// Closing a session in a worktree it did not create only drops its holder.
 #[test]
 fn closing_a_session_releases_a_worktree_it_did_not_create() {
     let (_scratch, root) = case_root();
@@ -812,11 +753,6 @@ fn closing_a_session_releases_a_worktree_it_did_not_create() {
     assert!(held.holders().is_empty());
 }
 
-/// `session/start` also carries the two reopening intents, and each one hands
-/// the session the directory its recorded session was written against. A
-/// request resolved on the way to one would mint a worktree the session never
-/// opens and no failure path takes back, so the refusal covers the flags as
-/// well as the two methods above.
 #[test]
 fn a_request_is_refused_on_a_start_that_reopens_a_recorded_session() {
     let (_scratch, root) = case_root();
@@ -851,10 +787,6 @@ fn a_request_is_refused_on_a_start_that_reopens_a_recorded_session() {
         assert!(!branch_is_present(&checkout, "topic"), "{reopening}");
     }
 }
-
-// --------------------------------------------------------------------------
-// workspace/git/worktrees/{limit/update,prune,remove}
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_limit_update_writes_the_configuration_and_answers_the_new_limit() {

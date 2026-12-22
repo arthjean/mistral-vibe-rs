@@ -1,14 +1,5 @@
-//! What a session declared headless carries into the turn it runs.
-
 use super::*;
 
-/// The flag a launch sets on `session/start` reaches the preamble the model
-/// reads, and a launch that leaves it alone sends nothing.
-///
-/// The reference carries the same flag from the session options through the
-/// runtime into the composed prompt (`vibe/app_server/_runtime.py:152` and
-/// `:207`), so the directive is decided by the launch rather than by the
-/// client that happens to compose a prompt.
 #[tokio::test]
 async fn a_headless_launch_states_the_directive_and_an_interactive_one_does_not() {
     for headless in [true, false] {
@@ -49,15 +40,6 @@ async fn a_headless_launch_states_the_directive_and_an_interactive_one_does_not(
     }
 }
 
-/// A headless launch that also names one of the withheld tools in its
-/// allowlist still does not publish it.
-///
-/// The reference narrows with `enabled_tools` and applies `disabled_tools`
-/// last, so a name both lists match is withheld
-/// (`vibe/core/tools/manager.py:311-322`, and the `both-lists-match` case of
-/// `tests/tool-surface/gates.json` records the answer). The programmatic
-/// launch relies on that order: it appends the two names to whatever the user
-/// passed rather than editing the allowlist.
 #[tokio::test]
 async fn the_withheld_tools_stay_withheld_when_the_allowlist_names_one() {
     struct ToolRecordingProvider {

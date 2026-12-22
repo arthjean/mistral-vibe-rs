@@ -1,22 +1,8 @@
-//! The provider-bound half of compaction, which a turn summarizes under and
-//! a manual compaction reuses.
-
 use super::*;
 
-/// The provider-bound half of compaction: it binds the core manager to this
-/// session's provider and plan. A compacted session keeps its identifier, as
-/// it does upstream since the envelope is appended rather than substituted.
-///
-/// The summarization itself lives one layer down, in
-/// [`vibe_core::compaction::manager`], because it is provider-neutral: the call
-/// shape, the failure taxonomy, the fallback and the retry ladder are the same
-/// whichever backend answers, and keeping them there is what lets the compaction
-/// corpus drive them with a scripted provider.
 #[derive(Clone)]
 pub(in crate::client) struct ProviderSessionCompactor {
     provider: Arc<dyn CompletionProvider>,
-    /// The prompts, the model, the tools and the strict flag this session
-    /// summarizes under.
     plan: Arc<CompactionPlan>,
 }
 
@@ -28,7 +14,6 @@ impl ProviderSessionCompactor {
         }
     }
 
-    /// The same compactor, summarizing under `plan`.
     pub(in crate::client) fn with_plan(&self, plan: CompactionPlan) -> Self {
         Self {
             provider: Arc::clone(&self.provider),
@@ -64,9 +49,6 @@ impl ProviderSessionCompactor {
         })
     }
 
-    /// The plan one session summarizes under: this process's resolved prompts,
-    /// with the model, the strict flag and the live tool surface the session
-    /// itself carries.
     pub(super) fn session_plan(
         &self,
         settings: &CompactionSettings,

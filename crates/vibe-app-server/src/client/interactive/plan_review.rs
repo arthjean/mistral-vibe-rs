@@ -1,6 +1,3 @@
-//! The `exit_plan_mode` tool: the verdict the user gives on a finished plan,
-//! and the profile switch and context clearing an approval hands the turn.
-
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -17,11 +14,6 @@ use super::{
     request_interactive_tool_callback,
 };
 
-/// Asks the surface driving the turn to clear the transcript and rotate the
-/// session, and waits for it to be queued.
-///
-/// Waiting is what makes the answer honest: the tool reports a cleared context
-/// only once the turn actually holds the control that clears it.
 async fn request_context_clearing(
     sender: CallbackChannel,
     session_id: String,
@@ -44,7 +36,6 @@ async fn request_context_clearing(
         .map_err(ToolError::Execution)
 }
 
-/// Asks the surface driving the turn which agent profile the session runs.
 async fn request_active_agent(
     sender: &CallbackChannel,
     session_id: String,
@@ -62,8 +53,6 @@ async fn request_active_agent(
         .map_err(|_| ToolError::Execution("agent lookup was abandoned".to_owned()))
 }
 
-/// Moves the session to `agent_name` and waits until the running turn holds
-/// the switch, so the tool never reports a profile the next request lacks.
 async fn request_agent_switch(
     sender: &CallbackChannel,
     session_id: String,
@@ -84,16 +73,11 @@ async fn request_agent_switch(
         .map_err(ToolError::Execution)
 }
 
-/// The labels a client answers the plan review with. They are the answer
-/// values the reference matches on (`vibe/core/tools/builtins/exit_plan_mode.py`),
-/// so they are the protocol rather than prose.
 const PLAN_CLEAR_AUTO: &str = "Yes, clear context and auto approve edits";
 const PLAN_AUTO: &str = "Yes, and auto approve edits";
 const PLAN_MANUAL: &str = "Yes, and request approval for edits";
 const PLAN_STAY: &str = "No";
 
-/// The profile a plan review may only run under, the builtin plan agent
-/// (reference `BuiltinAgentName.PLAN`), and the two it hands off to.
 pub(crate) const PLAN_AGENT: &str = "plan";
 const EDITING_AGENT: &str = "accept-edits";
 const ASKING_AGENT: &str = "ask";
@@ -105,12 +89,7 @@ pub(crate) async fn run_interactive_plan_review(
     plan_path: PathBuf,
 ) -> Result<ToolExecutionOutput, ToolError> {
     const QUESTION: &str = "Plan is complete. Switch to code mode and start implementing?";
-    // Reference `PlanSession.snapshot_content_hash`, taken when the call
-    // starts: what the plan read before the user was asked about it.
     let reviewed = read_plan(&plan_path).await;
-    // Reference `ExitPlanMode.run` refuses outside the plan profile before it
-    // asks anything, so a profile that enables the tool cannot leave a mode it
-    // is not in.
     if request_active_agent(&sender, session_id.clone())
         .await?
         .as_deref()
@@ -142,9 +121,6 @@ pub(crate) async fn run_interactive_plan_review(
     let output =
         request_interactive_tool_callback(sender.clone(), session_id.clone(), detail).await?;
     let (answers, cancelled) = user_input_result(&output)?;
-    // Reference `ExitPlanMode.run` matches the first answer's label without
-    // regard to case, reads a free-text answer as feedback, and stays in plan
-    // mode for anything else.
     let first = answers.first().filter(|_| !cancelled);
     let verdict = first.map(|answer| {
         let value = answer
@@ -192,9 +168,6 @@ pub(crate) async fn run_interactive_plan_review(
         request_agent_switch(&sender, session_id.clone(), target).await?;
     }
     if clear_context {
-        // Reference `_clear_context_after_plan_accept` re-seeds the cleared
-        // conversation with the approved plan, and with nothing when the plan
-        // file is empty or missing, which is also when no path is named.
         let plan = tokio::fs::read_to_string(&plan_path)
             .await
             .unwrap_or_default();
@@ -213,9 +186,6 @@ pub(crate) async fn run_interactive_plan_review(
         request_context_clearing(sender, session_id, continuation, plan_file_path).await?;
     }
     let switched = target.is_some();
-    // Reference `_handle_plan_review_ended`: a plan the user edited while it
-    // was under review reaches the model, as the version to implement, once
-    // the step settles.
     let pending_injection = match read_plan(&plan_path).await {
         Some(plan) if Some(&plan) != reviewed.as_ref() => Some(format!(
             "<{tag}>The plan file was edited by hand while it was under review. \
@@ -224,24 +194,16 @@ pub(crate) async fn run_interactive_plan_review(
         )),
         _ => None,
     };
-    // Reference `ExitPlanModeResult`
-    // (`vibe/core/tools/builtins/exit_plan_mode.py:34`) declares `switched` then
-    // `message`, and the agent loop renders one field per line, so the decision
-    // reaches the model beside the sentence rather than only inside it.
     let document = Document::new()
         .field("switched", switched)
         .field("message", message.as_str());
     Ok(ToolExecutionOutput {
-        // Reference `ExitPlanModeConfig.permission` is `always`, so the call
-        // runs on the configuration's say.
         approval: Some(vibe_core::tools::ToolApproval {
             decision: vibe_core::tools::ToolVerdict::Execute,
             approval_type: vibe_core::tools::ToolApprovalType::Always,
             approval_source: vibe_core::tools::ToolApprovalSource::Config,
         }),
         pending_injection,
-        // Reference `ExitPlanMode.format_result_display`: the verdict is the
-        // header, and a plan that stays reads as unsuccessful.
         ..document.into_output(json!({
             "success": switched,
             "verb": "",
@@ -253,8 +215,6 @@ pub(crate) async fn run_interactive_plan_review(
     })
 }
 
-/// Reference `PlanSession.read`: the plan's text, or nothing when the file
-/// is absent.
 async fn read_plan(plan_path: &Path) -> Option<String> {
     tokio::fs::read(plan_path)
         .await
@@ -262,9 +222,6 @@ async fn read_plan(plan_path: &Path) -> Option<String> {
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Where a session's plan lives: reference `PlanSession.plan_file_path`, a
-/// Unix timestamp and a random slug drawn once per session and kept for the
-/// life of the process.
 pub(crate) fn plan_file_path(plan_directory: &Path, session_id: &str) -> PathBuf {
     static NAMES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
         std::sync::OnceLock::new();
@@ -297,13 +254,6 @@ fn interactive_plan_options() -> Vec<Value> {
     .collect()
 }
 
-/// Directive coverage for `exit_plan_mode`.
-///
-/// | Reference directive | Covered by |
-/// |---|---|
-/// | The call announces a finished plan ready to implement | "the plan is finished and ready to implement" |
-/// | Call it only once the plan is final | "Call it only once the plan is final" |
-/// | Do not call it while planning continues | "never while planning is still under way or the user wants to keep planning" |
 pub(crate) fn interactive_plan_review_spec() -> ToolSpec {
     ToolSpec {
         name: "exit_plan_mode".to_owned(),

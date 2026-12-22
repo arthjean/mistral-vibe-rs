@@ -1,14 +1,5 @@
-//! The resource surface and the telemetry a client records through it.
-
 use super::*;
 
-/// US-005: the managed shell family is selected by
-/// `managed_shell_tools_enabled`, which is the field the experiments layer
-/// writes and the only switch the reference reads.
-///
-/// Absent and `false` publish the one-shot command tool alone; `true` adds
-/// the four session tools, and the managed variant wins the family name by
-/// selection priority.
 #[tokio::test]
 async fn the_managed_shell_family_is_selected_by_the_configuration_field() {
     for (document, managed) in [
@@ -56,9 +47,6 @@ async fn the_managed_shell_family_is_selected_by_the_configuration_field() {
                 .expect("tools/list answers with the published names"),
             other => unreachable!("tools/list did not answer: {other:?}"),
         };
-        // The family the host publishes: the managed rollout on Windows
-        // takes Git Bash when it resolves and PowerShell otherwise, read from
-        // the same probe a production session starts from.
         let host = vibe_core::tools::shell::HostShells::detect();
         let family = match (managed, host.platform) {
             (true, vibe_core::platform::Platform::Windows) if host.git_bash.is_some() => "git_bash",
@@ -88,8 +76,6 @@ async fn operational_resources_are_typed_and_transport_failures_are_canonical() 
     start_session(&mut connection);
 
     let tools = connection.dispatch(&request(3, "tools/list", json!({"sessionId": "session-1"})));
-    // `/workspace` is not a usable root, so the file tools stay unregistered
-    // while the universal tools, which need no root, are still published.
     let published = match decode_frame(&tools.outbound[0]).expect("tools response") {
         Envelope::Success(SuccessResponse { result, .. }) => {
             result["tools"].as_array().map(|published| {
@@ -109,8 +95,6 @@ async fn operational_resources_are_typed_and_transport_failures_are_canonical() 
         assert!(!published.contains(workspace_tool), "{published:?}");
     }
 
-    // The catalog is routed apart from the other resources: it resolves its
-    // target against the sessions this connection holds, then runs deferred.
     let read = connection.dispatch(&request(
         4,
         "mcp_catalog/read",
@@ -152,8 +136,6 @@ async fn operational_resources_are_typed_and_transport_failures_are_canonical() 
             "sources"
         ])
     );
-    // A session this connection does not hold is not found, and a change
-    // naming no session is refused while one is attached.
     for (params, code) in [
         (json!({"sessionId": "elsewhere"}), "not_found"),
         (json!({"url": "https://mcp.example/rpc"}), "conflict"),
@@ -187,7 +169,6 @@ async fn attached_resource_backend_uses_session_tools_and_returns_canonical_stat
             "workingDirectory": workspace.path()
         }),
     ));
-    // The answer, then the snapshot the attachment publishes.
     assert_eq!(started.outbound.len(), 2);
     assert!(
         backend
@@ -288,15 +269,6 @@ async fn attached_resource_backend_uses_session_tools_and_returns_canonical_stat
     );
 }
 
-/// The client's own event stream, which the reference hands to the agent
-/// loop's telemetry client and this port writes to the log file an operator
-/// reads. Both gate it on `enable_telemetry`, so a client that records
-/// against a session with telemetry off leaves nothing behind.
-///
-/// The sink is opened at `DEBUG` rather than at the level the environment
-/// resolves, because what is under test is the gate: an informational
-/// record is invisible under the shipped `WARNING` default, upstream as
-/// much as here.
 #[test]
 fn a_recorded_client_event_is_kept_only_while_telemetry_is_enabled() {
     for enabled in [true, false] {
@@ -370,7 +342,6 @@ fn a_recorded_client_event_is_kept_only_while_telemetry_is_enabled() {
     }
 }
 
-/// What a client-authored event handed to the telemetry client looks like.
 #[derive(Debug, Clone, PartialEq)]
 struct RecordedClientEvent {
     name: String,
@@ -403,11 +374,6 @@ impl ClientTelemetry for RecordingClientTelemetry {
     }
 }
 
-/// Reference `_dispatch_telemetry` hands the recorded event to the agent
-/// loop's telemetry client, which ships it under the open-properties
-/// envelope. The name and the properties are the client's, so neither is
-/// rewritten, and the same key that keeps the event off the log keeps it
-/// off the wire.
 #[test]
 fn a_recorded_client_event_reaches_the_telemetry_client_unmodified() {
     for enabled in [true, false] {
@@ -478,8 +444,6 @@ fn a_recorded_client_event_reaches_the_telemetry_client_unmodified() {
     }
 }
 
-/// The reference model declares four fields, so a client that sends a fifth
-/// is answered with the pointer to it rather than having it ignored.
 #[test]
 fn a_recorded_client_event_refuses_a_field_the_reference_does_not_declare() {
     let server = AppServer::default();

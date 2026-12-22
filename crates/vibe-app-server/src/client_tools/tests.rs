@@ -1,12 +1,3 @@
-//! The delegation from a real connection to a real tool call.
-//!
-//! Every case drives the whole path a client tool takes: a handshake that
-//! declares a capability, a session whose tools are published against it, a tool
-//! invoked through the server, the request frame that leaves on the connection's
-//! write side, and the client answer routed back through `dispatch`. A test
-//! that called the bridge directly would prove the transport and none of the
-//! wiring that makes a tool reach it.
-
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -29,8 +20,6 @@ fn frame(id: i64, method: &str, params: &Value) -> Vec<u8> {
     .expect("request frame")
 }
 
-/// A connection that declared `client_tools`, with one session open on `root`
-/// and the write side of its delegation on the returned receiver.
 fn connected(
     root: &Path,
     client_tools: &[&str],
@@ -86,7 +75,6 @@ fn connected(
     (server, connection, receiver)
 }
 
-/// The next delegated request on the wire, as its id, method and params.
 async fn delegated(requests: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> (RequestId, String, Value) {
     let bytes = tokio::time::timeout(std::time::Duration::from_secs(5), requests.recv())
         .await
@@ -115,8 +103,6 @@ fn answer(id: RequestId, result: Value) -> Vec<u8> {
     }))
 }
 
-/// The whole round trip: the agent reads a file, the request leaves as
-/// `clientTool/readTextFile`, and the answer is what the tool reports.
 #[tokio::test]
 async fn a_declared_filesystem_read_reaches_the_client_and_comes_back() {
     let directory = tempfile::tempdir().expect("tempdir");
@@ -140,8 +126,6 @@ async fn a_declared_filesystem_read_reaches_the_client_and_comes_back() {
     let (id, method, params) = delegated(&mut requests).await;
     assert_eq!(method, "clientTool/readTextFile");
     assert_eq!(params["sessionId"], json!(SESSION));
-    // The confined absolute path, which is the only form the client can
-    // resolve: the request carries no working directory.
     assert_eq!(
         params["path"],
         json!(
@@ -165,8 +149,6 @@ async fn a_declared_filesystem_read_reaches_the_client_and_comes_back() {
     assert_eq!(output.typed_result["content"], "        1\u{2192}unsaved");
 }
 
-/// A rejected delegation is a tool failure carrying what the client said, not a
-/// turn that hangs on an answer that will never come.
 #[tokio::test]
 async fn a_client_that_rejects_a_delegation_fails_the_tool() {
     let directory = tempfile::tempdir().expect("tempdir");
@@ -213,8 +195,6 @@ async fn a_client_that_rejects_a_delegation_fails_the_tool() {
     );
 }
 
-/// A client that declared nothing is never asked, so the tools answer from this
-/// host and no frame is issued.
 #[tokio::test]
 async fn a_client_declaring_nothing_is_never_asked() {
     let directory = tempfile::tempdir().expect("tempdir");
@@ -239,8 +219,6 @@ async fn a_client_declaring_nothing_is_never_asked() {
     );
 }
 
-/// Closing the connection releases what is parked on it rather than leaving a
-/// tool to wait out its deadline on a client that is gone.
 #[tokio::test]
 async fn closing_the_connection_fails_the_delegations_it_was_carrying() {
     let directory = tempfile::tempdir().expect("tempdir");
@@ -273,8 +251,6 @@ async fn closing_the_connection_fails_the_delegations_it_was_carrying() {
     );
 }
 
-/// A closing session releases the terminal its client still holds, so a
-/// delegation that was abandoned mid-command does not outlive the session.
 #[tokio::test]
 async fn closing_a_session_releases_the_terminal_its_client_still_holds() {
     let directory = tempfile::tempdir().expect("tempdir");
@@ -300,9 +276,6 @@ async fn closing_a_session_releases_the_terminal_its_client_still_holds() {
     let (_, waiting, _) = delegated(&mut requests).await;
     assert_eq!(waiting, "clientTool/terminal/wait");
 
-    // The wait is never answered, so the terminal is still open when the
-    // session closes. The close runs alongside the reader because it waits out
-    // the acknowledgments this client will not send.
     let closing = tokio::spawn(async move { server.close_resource_session(SESSION, 0).await });
     let mut issued = Vec::new();
     while !issued
@@ -321,11 +294,6 @@ async fn closing_a_session_releases_the_terminal_its_client_still_holds() {
     closing.abort();
 }
 
-/// An in-process connection has no write side, which is what the ACP bridge is:
-/// it declares the capabilities its editor answers through its own `acp_*` tool
-/// family, and no `clientTool/*` frame can leave a connection nothing writes
-/// to. The delegation stays off there, or every file read and every command in
-/// an ACP session fails on a request that reaches no one.
 #[tokio::test]
 async fn a_connection_with_no_write_side_leaves_the_tools_on_this_host() {
     let directory = tempfile::tempdir().expect("tempdir");
@@ -369,10 +337,6 @@ async fn a_connection_with_no_write_side_leaves_the_tools_on_this_host() {
     assert_eq!(output.typed_result["content"], "        1\u{2192}on disk");
 }
 
-/// A path outside the workspace is not confined away: the reference's only
-/// barrier is the permission guard, which asks through the outside-directory
-/// requirement, so a session that approves automatically hands the client the
-/// resolved absolute path exactly as it would for a file inside the root.
 #[tokio::test]
 async fn an_approved_path_outside_the_workspace_reaches_the_client_resolved() {
     let directory = tempfile::tempdir().expect("tempdir");

@@ -1,29 +1,3 @@
-//! Differential oracle for the app-server wire surface.
-//!
-//! The Python reference is the authority on what crosses the JSON-RPC boundary.
-//! `scripts/parity/app_server_surface.py` imports its `protocol` and
-//! `_connection_protocol` modules and records the method inventory, the
-//! client-tool and notification vocabularies, the error codes, the enum value
-//! sets, the discriminated unions and a per-model field census. This module
-//! replays that corpus against what this build declares, routes and answers.
-//!
-//! The corpus is committed, like the configuration one: it carries names,
-//! aliases, required flags, type kinds and enum values, and no reference-authored
-//! prose, which is what `NOTICE` forbids shipping. Replay therefore runs
-//! unconditionally; only the live probe that recaptures from the pinned checkout
-//! skips when it is absent or off-pin.
-//!
-//! Four families are replayed. `methods` compares the corpus inventory against
-//! `SERVER_METHODS` and against what this build routes. `notifications` compares
-//! the reference vocabulary against `EMITTED_NOTIFICATIONS`. `models` drives a
-//! real connection and validates the response bodies it produces against the
-//! field census. `enums` compares the vocabularies this port already declares.
-//!
-//! Each family carries a ledger of what is still divergent, with the story that
-//! closes it. A ledger entry is not a waiver: the replay fails when a divergence
-//! appears outside it, and fails again when an entry becomes stale because the
-//! divergence is gone. That is what makes the backlog shrink rather than rot.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -45,36 +19,11 @@ use vibe_core::parity::{is_pin_commit, pinned_interpreter};
 
 const CAPTURE_SCRIPT: &str = "scripts/parity/app_server_surface.py";
 const CORPUS_RELATIVE: &str = "tests/app-server-surface/corpus.json";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 2;
-/// The session the probe opens; every session-scoped method is asked about it.
-///
-/// The store resolves a selector by id prefix too, and a real session id is
-/// `session-<epoch-ms>-<n>`, so a probe id like `session-1` starts matching the
-/// operator's own sessions the moment one exists and flips a session-scoped read from
-/// unreachable to answering. This spelling can never prefix a timestamp-shaped
-/// id, which keeps the probe blind to the operator's store.
 const PROBE_SESSION: &str = "session-parity-probe";
 
-/// Reference methods this build does not route yet, each with the story that
-/// adds it. A method routed while listed here fails the replay as a stale entry.
-///
-/// US-098 routed the last of them, and the protocol pass routed the ones the
-/// v2.24.0 and v2.25.7 re-pins added. Any other method that stops being routed
-/// has to earn an entry here before the replay accepts it.
 const UNROUTED_METHODS: &[(&str, &str)] = &[];
 
-/// Reference methods `SERVER_METHODS` does not declare, each with the reference
-/// declaration and dispatcher it was measured from.
-///
-/// The v2.26.0 re-pin grew the reference inventory from 136 to 146 names; the
-/// slash command pass declared `providerAuth/read` and the protocol pass the
-/// other nine. The v3.1.0 re-pin (`c96a6db`) grew it to 174 (`SERVER_METHODS` in
-/// `vibe/app_server/protocol.py`): the 33 methods below are open gaps of row
-/// 17, which a protocol follow-on closes. An undeclared method is unrouted
-/// too, so an entry here also accounts for it in the unrouted backlog, and a
-/// method declared while listed fails the replay as a stale entry.
 const UNDECLARED_METHODS: &[(&str, &str)] = &[
     (
         "artifacts/list",
@@ -210,15 +159,6 @@ const UNDECLARED_METHODS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Methods `SERVER_METHODS` declares and this build routes that the reference
-/// no longer declares, each with the release that removed it. The port keeps
-/// serving them on purpose until a protocol follow-on retires them: its own
-/// clients still read two of them (the terminal client `diagnostics/list` in
-/// `crates/vibe-cli/src/tui/session.rs`, the headless client `stats/read`), and
-/// `vibe-protocol` is outside the re-pin's scope.
-/// "Open divergences" in `docs/parity.md` carries the row. A method listed here
-/// that the reference declares again, or that this build stops routing, fails
-/// the replay as a stale entry.
 const PORT_ONLY_METHODS: &[(&str, &str)] = &[
     (
         "diagnostics/list",
@@ -242,14 +182,6 @@ const PORT_ONLY_METHODS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Reference notifications this build does not emit yet.
-///
-/// US-085 emptied the list; the v2.25.7 re-pin added seven notifications, and
-/// the last of them, `session/childSessionUpdated`, came with the Unified
-/// Harness subagents. The v3.1.0 re-pin added the five below, open gaps of row
-/// 17 that come with the methods `UNDECLARED_METHODS` lists. A notification
-/// that stops being emitted has to earn an entry here before the replay
-/// accepts it.
 const UNEMITTED_NOTIFICATIONS: &[(&str, &str)] = &[
     (
         "agentSocket/aborted",
@@ -274,19 +206,8 @@ const UNEMITTED_NOTIFICATIONS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Notification names this build emits that the reference does not declare.
-///
-/// US-086 retired the four this port had invented, so the list is empty and any
-/// new name has to earn an entry here before the replay accepts it.
 const LOCAL_NOTIFICATIONS: &[(&str, &str)] = &[];
 
-/// Enum vocabularies the reference declares that this port does not model yet.
-///
-/// The v2.26.0 re-pin opened `PathGrantScope`, which the path grant pass
-/// closed by modeling it as `vibe_core::policy::PathGrantScope`. The v3.1.0
-/// re-pin opened the eight below, the vocabularies of the methods
-/// `UNDECLARED_METHODS` lists and of the provider credential sources, open
-/// gaps of row 17.
 const UNMODELED_ENUMS: &[(&str, &str)] = &[
     (
         "ContextCategoryId",
@@ -316,12 +237,6 @@ const UNMODELED_ENUMS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Values a vocabulary this port declares is missing, each with the reference
-/// declaration that added it. The comparison below still fails on any other
-/// difference, on order, and on an entry whose value this port now spells.
-///
-/// The v2.26.0 re-pin opened `ToolEffectKind/scratchpad`, which the path grant
-/// pass closed by spelling it. The v3.1.0 re-pin opened the one below.
 const DIVERGENT_ENUM_VALUES: &[(&str, &str, &str)] = &[
     (
         "MCPSourceStatus",
@@ -336,13 +251,6 @@ const DIVERGENT_ENUM_VALUES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// History entry details the reference no longer declares, which this port
-/// still publishes. v3.0.0 deleted `ContextClearedNoticeDetail`,
-/// `PlanReviewStartedNoticeDetail` and `PlanReviewEndedNoticeDetail` from the
-/// `NoticeDetail` union (`vibe/app_server/models.py`): the reference stopped
-/// announcing a cleared context and a plan review as notices. These are open
-/// gaps of row 17; a kind listed here that the union declares again fails the
-/// replay as a stale entry.
 const REMOVED_NOTICE_KINDS: &[(&str, &str)] = &[
     ("context_cleared", "removed from `NoticeDetail` at v3.0.0"),
     (
@@ -352,28 +260,10 @@ const REMOVED_NOTICE_KINDS: &[(&str, &str)] = &[
     ("plan_review_ended", "removed from `NoticeDetail` at v3.0.0"),
 ];
 
-/// Protocol error codes the reference declares that this port does not speak.
 const UNSPOKEN_ERROR_CODES: &[(&str, &str)] = &[];
 
-/// Pointers at which this port's handshake answer diverges from the census.
 const DIVERGENT_HANDSHAKE: &[(&str, &str)] = &[];
 
-/// Methods whose probed response does not validate against the census yet, each
-/// with the pointers it diverges at and the reference change behind them. A
-/// method that starts validating while listed here fails the replay as a stale
-/// entry.
-/// US-093 closed the last one. The v2.24.0 re-pin (US-142) opened `config/read`
-/// and `runtime/read` with the three unpinned active-model fields of
-/// `ConfigView`; the v2.25.7 re-pin widened both and opened the two session
-/// reads, the rewind pass closed `session/read` by publishing the reshaped
-/// `PublicSessionState`, and the protocol pass closed the two configuration
-/// reads with the reference `ConfigView`. Any other response that stops validating has
-/// to earn an entry here before the replay accepts it.
-///
-/// The v3.1.0 re-pin opened the three below: v3.0.0 removed the legacy backend
-/// and with it every field that reported the harness selection, which this
-/// port still publishes because it keeps `--legacy-harness` (an open
-/// divergence of row 8), and two fields nothing read any more.
 const DIVERGENT_RESPONSES: &[(&str, &str)] = &[
     (
         "config/read",
@@ -391,10 +281,6 @@ const DIVERGENT_RESPONSES: &[(&str, &str)] = &[
     ),
 ];
 
-/// Read-only methods the probe calls, with the parameters they take.
-///
-/// Only reads: the probe drives a real server against the operator's own vibe
-/// home, so a mutating method would have side effects a test must not have.
 fn probe_requests() -> Vec<(&'static str, Value)> {
     let session = json!({"sessionId": PROBE_SESSION});
     vec![
@@ -406,9 +292,6 @@ fn probe_requests() -> Vec<(&'static str, Value)> {
         ("connectors/read", session.clone()),
         ("diagnostics/list", session.clone()),
         ("mcp/read", session.clone()),
-        // The session-less surface takes no session, and a path that resolves
-        // to no repository is answered rather than refused, which is what makes
-        // three of its methods probeable from a bare server.
         ("projectLinks/list", json!({})),
         (
             "projectLinks/resolveRoot",
@@ -418,12 +301,6 @@ fn probe_requests() -> Vec<(&'static str, Value)> {
             "projectLinks/inspectRoot",
             json!({"rootPath": "/workspace"}),
         ),
-        // The four review reads. A bare probe session has tracked no file, so
-        // each answers its empty shape, which is the shape the census is read
-        // for. The path they name is deliberately one no workspace carries, so
-        // the probe reads nothing of the operator's own. The two mutations are
-        // not probed: `EmptyResponse` declares no field, and the surface test
-        // that drives a real engine asserts the empty object they answer.
         ("review/state", session.clone()),
         (
             "review/baseline",
@@ -442,9 +319,6 @@ fn probe_requests() -> Vec<(&'static str, Value)> {
             }),
         ),
         ("runtime/read", session.clone()),
-        // The page is filtered to a directory no saved session names, so the
-        // response shape is validated on a deterministically empty page rather
-        // than on whatever the operator's own store holds today.
         ("session/list", json!({"cwd": "/probe-empty-workspace"})),
         ("session/read", session.clone()),
         ("session/ready/read", session.clone()),
@@ -455,18 +329,11 @@ fn probe_requests() -> Vec<(&'static str, Value)> {
             json!({"sessionId": PROBE_SESSION, "name": "probe", "properties": {}}),
         ),
         ("tools/list", session.clone()),
-        // Both trust reads answer from the host, about any directory, and
-        // refuse a `sessionId` as upstream's parameter models do.
         ("workspace/trust/status", json!({"cwd": "/workspace"})),
         (
             "workspace/trust/untrustedConfig",
             json!({"cwd": "/workspace"}),
         ),
-        // A path that is no repository answers an empty listing rather than
-        // refusing, and one outside the managed root is kept as unmanaged,
-        // which is what makes both probeable without scripting a checkout. The
-        // limit and the sweep are not probed: both act on the ambient vibe
-        // home, which a probe must leave alone.
         ("workspace/git/worktrees/list", json!({"cwd": "/workspace"})),
         (
             "workspace/git/worktrees/remove",
@@ -475,19 +342,10 @@ fn probe_requests() -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// Probed methods this build cannot answer from a bare session, each with why.
-///
-/// A method that starts answering while listed here fails the replay as a stale
-/// entry, and one that stops answering has to earn a line here rather than
-/// leaving the conforming count quietly counting fewer methods than it names.
 const UNREACHABLE_PROBES: &[(&str, &str)] = &[(
     "connectors/auth/read",
     "no connector is configured in a bare probe session, so there is no name to authorize",
 )];
-
-// --------------------------------------------------------------------------
-// Corpus
-// --------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -502,7 +360,6 @@ struct Corpus {
     notifications: Vec<NotificationEntry>,
     error_codes: Vec<String>,
     enums: Vec<EnumEntry>,
-    /// Vocabularies the PRD names that the pinned reference does not declare.
     absent_enums: Vec<String>,
     unions: Vec<UnionEntry>,
     models: Vec<ModelEntry>,
@@ -518,8 +375,6 @@ struct Reference {
 #[serde(deny_unknown_fields)]
 struct MethodEntry {
     name: String,
-    /// `None` for a method the reference declares with no model, as
-    /// `shell/interrupt` is since v2.25.7 deleted its models.
     params: Option<String>,
     response: Option<String>,
 }
@@ -576,8 +431,6 @@ struct FieldEntry {
     models: Vec<String>,
     #[expect(dead_code, reason = "the enum family compares vocabularies by name")]
     enums: Vec<String>,
-    /// The values a literal field may take, which is how a variant whose
-    /// discriminator is a literal set is resolved.
     literals: Vec<Value>,
 }
 
@@ -608,10 +461,6 @@ fn ledger(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
         .map(|(name, story)| ((*name).to_owned(), (*story).to_owned()))
         .collect()
 }
-
-// --------------------------------------------------------------------------
-// The method inventory
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_inventory_is_exactly_the_reference_inventory() {
@@ -667,8 +516,6 @@ fn the_inventory_is_exactly_the_reference_inventory() {
         reference.len(),
         undeclared.len()
     );
-    // A unit is a reference method; one the backlog names awaits a story, an
-    // open gap of the row.
     vibe_core::parity::figures::assert_figures(
         "app-server method inventory parity:",
         "crates/vibe-app-server/tests/app-server-surface/corpus.json",
@@ -709,8 +556,6 @@ fn the_unrouted_reference_methods_are_exactly_the_recorded_backlog() {
     let corpus = corpus();
     let routed = stdio_routed_methods();
     let backlog = ledger(UNROUTED_METHODS);
-    // An undeclared method is unrouted for the same reason, and its entry there
-    // goes stale on its own once the method is declared.
     let undeclared = ledger(UNDECLARED_METHODS);
     let unrouted = corpus
         .methods
@@ -742,9 +587,6 @@ fn the_unrouted_reference_methods_are_exactly_the_recorded_backlog() {
     );
 }
 
-/// The handshake is not a routed method, so the response replay above never
-/// reaches it. It is the first frame a reference client sends and the one this
-/// port used to reject, so its answer is validated here against the same census.
 #[test]
 fn the_handshake_answer_validates_against_the_census() {
     let corpus = corpus();
@@ -774,8 +616,6 @@ fn the_handshake_answer_validates_against_the_census() {
         "these handshake entries no longer name a divergence and are stale: {stale:?}"
     );
 
-    // `ClientCapabilities` and `ClientInfo` travel the other way, so they are
-    // validated against what a conforming client sends.
     for (model, sent) in [
         (
             "ClientInfo",
@@ -794,10 +634,6 @@ fn the_handshake_answer_validates_against_the_census() {
         );
     }
 }
-
-// --------------------------------------------------------------------------
-// Notifications, error codes and enums
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_emitted_notifications_are_reference_names_or_recorded_extensions() {
@@ -859,14 +695,11 @@ fn the_unemitted_reference_notifications_are_exactly_the_recorded_backlog() {
         unemitted.len()
     );
 
-    // Every sequenced notification carries the watermark the client counts on,
-    // which is what the mute list must never break.
     let sequenced = corpus
         .notifications
         .iter()
         .filter(|entry| entry.sequenced)
         .count();
-    // v3.0.0 sequences the two artifact notifications too.
     assert_eq!(
         sequenced, 13,
         "the reference sequences thirteen notifications"
@@ -935,8 +768,6 @@ fn the_enum_vocabularies_this_port_declares_match_the_reference() {
         .collect::<BTreeMap<_, _>>();
     let backlog = ledger(UNMODELED_ENUMS);
 
-    // The vocabularies this port already spells. Everything else is in the
-    // backlog above until the story that models it lands.
     let declared: [(&str, Vec<String>); 24] = [
         (
             "RuntimeMutationStatus",
@@ -979,9 +810,6 @@ fn the_enum_vocabularies_this_port_declares_match_the_reference() {
         ),
         (
             "ConfigFieldKind",
-            // The settings surface spells this vocabulary as an editor control
-            // rather than as a serialized value, so its wire spelling is the
-            // one the field descriptions carry.
             vibe_core::config::registry::FieldKind::ALL
                 .into_iter()
                 .map(|kind| kind.as_str().to_owned())
@@ -1033,16 +861,10 @@ fn the_enum_vocabularies_this_port_declares_match_the_reference() {
             wire_values(&vibe_core::events::ToolEffectKind::ALL),
         ),
         (
-            // US-105: the four scopes an approval is granted under. The
-            // comparison is what refuses a fifth value, which the Python client
-            // could not read, and a missing one, which would leave a
-            // requirement unnameable.
             "PermissionScope",
             wire_values(&vibe_core::policy::PermissionScope::ALL),
         ),
         (
-            // The scope a path grant takes, which is also the middle field of
-            // the encoded grant `path_grant_pattern` writes.
             "PathGrantScope",
             wire_values(&vibe_core::policy::PathGrantScope::ALL),
         ),
@@ -1084,8 +906,6 @@ fn the_enum_vocabularies_this_port_declares_match_the_reference() {
             ]),
         ),
         (
-            // Classified by the backend retry loop and published by
-            // `turn/retrying`.
             "PublicRetryCategory",
             [
                 RetryCategory::RateLimited,
@@ -1130,9 +950,6 @@ fn the_enum_vocabularies_this_port_declares_match_the_reference() {
     let unmeasured = reference
         .keys()
         .filter(|name| {
-            // `ProtocolErrorCode` is the one vocabulary compared by its own
-            // test above, because it is the error contract rather than a
-            // projection value set.
             **name != "ProtocolErrorCode"
                 && !backlog.contains_key(**name)
                 && !declared.iter().any(|(known, _)| known == *name)
@@ -1162,11 +979,6 @@ fn the_enum_vocabularies_this_port_declares_match_the_reference() {
     );
 }
 
-// --------------------------------------------------------------------------
-// The model census
-// --------------------------------------------------------------------------
-
-/// The census as a lookup, with the unions resolved for discriminated fields.
 struct Census<'a> {
     models: BTreeMap<&'a str, &'a ModelEntry>,
     unions: &'a [UnionEntry],
@@ -1184,8 +996,6 @@ impl<'a> Census<'a> {
         }
     }
 
-    /// Reports every divergence between `value` and the model named `model`, as
-    /// a JSON pointer plus what is wrong at it.
     fn validate(&self, pointer: &str, model: &str, value: &Value, issues: &mut Vec<String>) {
         let Some(entry) = self.models.get(model) else {
             issues.push(format!("{pointer}: no corpus entry for model {model}"));
@@ -1251,8 +1061,6 @@ impl<'a> Census<'a> {
         }
     }
 
-    /// Validates against one model, or against the union variant the value's
-    /// discriminator selects.
     fn validate_value(
         &self,
         pointer: &str,
@@ -1273,9 +1081,6 @@ impl<'a> Census<'a> {
                         .collect::<BTreeSet<_>>()
                         == members
                 }) else {
-                    // A union the corpus does not name cannot be resolved to a
-                    // variant, so the subtree stays unvalidated rather than
-                    // being reported as a divergence it is not.
                     return;
                 };
                 let Some(discriminator) = &union.discriminator else {
@@ -1288,9 +1093,6 @@ impl<'a> Census<'a> {
                     ));
                     return;
                 };
-                // A variant whose discriminator is a literal set rather than a
-                // single value carries no captured value, so it is resolved
-                // through the literals its own model declares.
                 let Some(variant) = union
                     .variants
                     .iter()
@@ -1320,13 +1122,6 @@ impl<'a> Census<'a> {
     }
 }
 
-/// Every divergence between one method's answer and the model the corpus
-/// declares for it.
-///
-/// The probe below reaches a method with whatever a bare server can answer,
-/// which leaves the shapes that need a repository, a backend or a written
-/// session measured by nothing. This is how a test that stands those up
-/// validates against the same census rather than against its own expectations.
 pub(crate) fn census_issues(method: &str, response: &Value) -> Vec<String> {
     let corpus = corpus();
     let model = corpus
@@ -1356,9 +1151,6 @@ fn every_model_the_census_references_has_an_entry() {
             }
         }
     }
-    // A method may answer a discriminated union rather than one model, as
-    // `session/backgroundProcess/output` does since v2.26.0. Its name resolves
-    // through the corpus union, whose variants the union loop below checks.
     let unions = corpus
         .unions
         .iter()
@@ -1445,9 +1237,6 @@ fn every_probed_response_validates_against_the_census() {
         "the probe reached only {} methods, which is too few to measure anything: {probed:?}",
         probed.len()
     );
-    // A method the probe cannot reach is measured by nothing, so it is recorded
-    // rather than dropped: the conforming count above only speaks for what it
-    // actually validated.
     let unreachable_backlog = ledger(UNREACHABLE_PROBES);
     let unrecorded_unreachable = unreachable
         .iter()
@@ -1523,8 +1312,6 @@ fn a_surplus_or_missing_alias_is_reported_with_its_pointer() {
         ["/active: AgentsListResponse requires this field and it is absent"]
     );
 
-    // A nested divergence is reported at the pointer that reaches it, not at
-    // the top of the response.
     let mut issues = Vec::new();
     census.validate(
         "",
@@ -1538,21 +1325,6 @@ fn a_surplus_or_missing_alias_is_reported_with_its_pointer() {
     );
 }
 
-// --------------------------------------------------------------------------
-// The projection unions
-// --------------------------------------------------------------------------
-
-/// One tool per `ToolEffectKind`, with arguments, a typed result and a display
-/// payload shaped the way the tool actually answers. The replay drives the
-/// projection with them, so the entry it validates is the one a client
-/// receives. Only `task` carries a display payload: the delegation effect the
-/// projection reads the child session off travels there rather than in the
-/// typed result, which is the reference's three `TaskResult` fields alone.
-///
-/// `edit` and `grep` are absent: they are the two tools that publish a second
-/// document for the UI, so hand-writing their payload here would validate this
-/// file's idea of the projection rather than the one the tool builds.
-/// [`workspace_effect_probes`] runs them instead.
 const EFFECT_PROBES: &[(&str, &str, &str, &str)] = &[
     (
         "mcp_fixture_echo",
@@ -1616,8 +1388,6 @@ const EFFECT_PROBES: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// One probe: what a call carried, what the tool answered, what it published
-/// for the UI, and the display payload it emitted.
 struct EffectProbe {
     tool: String,
     arguments: String,
@@ -1626,8 +1396,6 @@ struct EffectProbe {
     display: Value,
 }
 
-/// Grants every approval, so a probe measures the tool body rather than the
-/// policy in front of it.
 struct GrantApproval;
 
 impl vibe_core::policy::ApprovalAgent for GrantApproval {
@@ -1639,8 +1407,6 @@ impl vibe_core::policy::ApprovalAgent for GrantApproval {
     }
 }
 
-/// Every probe the census replay drives: the eleven declared here, and the two
-/// the workspace tools produce themselves.
 async fn effect_probes() -> Vec<EffectProbe> {
     let mut probes: Vec<EffectProbe> = EFFECT_PROBES
         .iter()
@@ -1656,13 +1422,6 @@ async fn effect_probes() -> Vec<EffectProbe> {
     probes
 }
 
-/// The `edit` and `grep` probes, answered by the tools rather than written out
-/// here.
-///
-/// Those two are the only ones that publish a projection, and the projection is
-/// the document the effect entry carries. Driving the real tools is what makes
-/// this replay validate the payload a client receives: a hand-written one would
-/// pass the census while the tool published something else.
 async fn workspace_effect_probes() -> Vec<EffectProbe> {
     use std::sync::Arc;
 
@@ -1676,8 +1435,6 @@ async fn workspace_effect_probes() -> Vec<EffectProbe> {
 
     let workspace = Arc::new(Workspace::open(root.path()).expect("the probe workspace opens"));
     let review = Arc::new(ReviewManager::new(workspace.clone()));
-    // A mutating tool snapshots what it is about to change, which this port
-    // only allows inside a turn.
     review.begin_turn_at(0).expect("a turn opens");
     let policy = PermissionStore::default();
     policy
@@ -1727,7 +1484,6 @@ async fn workspace_effect_probes() -> Vec<EffectProbe> {
     probes
 }
 
-/// The history entries one turn's worth of engine events projects.
 fn projected_history(events: &[vibe_core::events::EngineEvent]) -> Vec<Value> {
     use vibe_core::events::{EventEnvelope, ProjectionReducer};
 
@@ -1753,14 +1509,6 @@ fn projected_history(events: &[vibe_core::events::EngineEvent]) -> Vec<Value> {
         .collect()
 }
 
-/// US-156: a compaction publishes one checkpoint entry, created in progress and
-/// then patched, and both details validate against the `CompactionDetails` the
-/// census declares.
-///
-/// The model was in the census and produced by nothing before this epic, which
-/// is exactly the kind of declared-but-unserved surface this replay exists to
-/// catch: validating the entry proves the field names and aliases a client reads
-/// are the ones this port writes.
 #[test]
 fn a_compaction_publishes_one_entry_whose_details_validate_against_the_census() {
     use vibe_core::events::EngineEvent;
@@ -1828,7 +1576,6 @@ fn a_compaction_publishes_one_entry_whose_details_validate_against_the_census() 
     assert_eq!(entry["details"]["oldSessionId"], "session-old");
     assert_eq!(entry["details"]["newSessionId"], "session-new");
 
-    // A late subscriber that never saw the start still gets a coherent entry.
     let orphaned = projected_history(&[
         EngineEvent::UserMessage {
             attachments: Vec::new(),
@@ -1856,8 +1603,6 @@ fn a_compaction_publishes_one_entry_whose_details_validate_against_the_census() 
     eprintln!("app-server surface: compaction checkpoints 3/3 projections validate");
 }
 
-/// Every `ToolEffectKind` is published with a detail that validates, which is
-/// what proves the union is served rather than merely declared.
 #[tokio::test]
 async fn every_effect_kind_publishes_an_entry_that_validates_against_the_census() {
     use vibe_core::events::{EngineEvent, ToolEffectKind};
@@ -1915,9 +1660,6 @@ async fn every_effect_kind_publishes_an_entry_that_validates_against_the_census(
             "{tool} still publishes the port's own detail keys: {}",
             entry["detail"]
         );
-        // The subagent variant is the only one declaring a child session, and
-        // the delegation effect in the display payload is where the projection
-        // reads it.
         if kind == ToolEffectKind::Subagent.label() {
             assert_eq!(
                 entry["detail"]["childSessionId"], "session-child",
@@ -1930,12 +1672,6 @@ async fn every_effect_kind_publishes_an_entry_that_validates_against_the_census(
         issues.is_empty(),
         "published effect entries diverge from the census: {issues:?}"
     );
-    // No tool declares these three kinds upstream either: the session worktree
-    // methods publish `worktree` (`vibe/app_server/_worktree_effects.py`), which
-    // row 5 has not ported, nothing at the pin publishes `process`
-    // (`vibe/app_server/_effect_models.py` only declares its detail), and only
-    // the Unified harness's scratchpad tool publishes `scratchpad`
-    // (`vibe/app_server/_unified_tool_projection.py`), which row 36 holds.
     let toolless = [
         ToolEffectKind::Worktree,
         ToolEffectKind::Process,
@@ -1962,8 +1698,6 @@ async fn every_effect_kind_publishes_an_entry_that_validates_against_the_census(
     );
 }
 
-/// A settled effect carries the result display its state declares, and only a
-/// cancellation with no result may publish none.
 #[test]
 fn every_settled_effect_state_carries_the_display_its_variant_declares() {
     use vibe_core::events::{EngineEvent, ToolEffectKind};
@@ -2038,15 +1772,12 @@ fn every_settled_effect_state_carries_the_display_its_variant_declares() {
         issues.is_empty(),
         "settled effect entries diverge from the census: {issues:?}"
     );
-    // The generic kind is the one a tool with no variant lands on, so the
-    // display contract above holds for every kind that shares its state union.
     assert_eq!(
         ToolEffectKind::from_tool_name("bash"),
         ToolEffectKind::Shell
     );
 }
 
-/// The eight notice variants, each in the form the projection publishes.
 fn notice_probes() -> Vec<(&'static str, vibe_core::events::NoticeDetail)> {
     use vibe_core::events::{HookNotice, HookScope, HookSeverity, NoticeDetail};
 
@@ -2148,8 +1879,6 @@ fn every_notice_variant_validates_against_the_census() {
             .variants
             .iter()
             .find(|variant| variant.value.as_ref().and_then(Value::as_str) == Some(kind))
-            // The four hook kinds share one variant, whose discriminator is the
-            // literal set rather than a single value.
             .map_or("HookNoticeDetail", |variant| variant.model.as_str());
         covered.insert(variant.to_owned());
     }
@@ -2170,7 +1899,6 @@ fn every_notice_variant_validates_against_the_census() {
     );
 }
 
-/// The callback detail, output and state unions, in both of their forms.
 #[test]
 fn every_callback_union_form_validates_against_the_census() {
     use vibe_core::events::{
@@ -2300,8 +2028,6 @@ fn every_callback_union_form_validates_against_the_census() {
     );
 }
 
-/// A client that did not declare a callback kind is never asked one, which is
-/// what keeps the server from raising a question the client cannot close.
 #[test]
 fn a_callback_kind_the_client_did_not_declare_is_refused() {
     let server = AppServer::default();
@@ -2351,14 +2077,6 @@ fn a_callback_kind_the_client_did_not_declare_is_refused() {
     );
 }
 
-// --------------------------------------------------------------------------
-// Client tools
-// --------------------------------------------------------------------------
-
-/// One request per `ClientToolRequest` variant, which is the whole set this
-/// port can issue: `method` is exhaustive over the enum, so a variant added
-/// without a line here leaves the name comparison below short and a variant
-/// removed stops this from compiling.
 fn issued_client_tool_requests() -> Vec<ClientToolRequest> {
     let session_id = PROBE_SESSION.to_owned();
     let terminal_id = "terminal-1".to_owned();
@@ -2402,10 +2120,6 @@ fn issued_client_tool_requests() -> Vec<ClientToolRequest> {
     ]
 }
 
-/// The client-tool methods travel the other way, so no probe can answer them.
-/// What is measurable is the request this port puts on the wire and the answer
-/// shape it reads back, both validated against the same census as every
-/// client-to-server body.
 #[test]
 fn every_issued_client_tool_request_validates_against_the_census() {
     let corpus = corpus();
@@ -2446,8 +2160,6 @@ fn every_issued_client_tool_request_validates_against_the_census() {
         }
     }
 
-    // The answers the delegation reads: a field this port looks for that the
-    // reference does not declare fails here rather than at an editor.
     for (model, answer) in [
         (
             "ClientToolReadTextFileResponse",
@@ -2486,10 +2198,6 @@ fn every_issued_client_tool_request_validates_against_the_census() {
     );
 }
 
-// --------------------------------------------------------------------------
-// Probing a real connection
-// --------------------------------------------------------------------------
-
 fn frame(id: i64, method: &str, params: &Value) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "jsonrpc": "2.0",
@@ -2520,12 +2228,6 @@ fn handshake_response(connection: &mut ServerConnection) -> Value {
     Value::Object(success.result.into_iter().collect())
 }
 
-/// A connection with one open session, ready to answer read-only requests,
-/// beside the server that owns it.
-///
-/// The server is handed back because the integration reads answer from the
-/// resource backend rather than inline: their frame is produced by the deferred
-/// work the dispatch returns, and only the server can run it.
 fn probe_connection() -> (AppServer, ServerConnection) {
     let server = AppServer::default();
     let mut connection = server.connect(TransportKind::InProcess);
@@ -2553,9 +2255,6 @@ fn probe_connection() -> (AppServer, ServerConnection) {
     (server, connection)
 }
 
-/// The result body of one request, or `None` when this build answers with an
-/// error. An error is not a divergence: a method may need a backend the probe
-/// does not stand up, which [`UNREACHABLE_PROBES`] records.
 fn probe(
     server: &AppServer,
     connection: &mut ServerConnection,
@@ -2573,13 +2272,6 @@ fn probe(
     }
 }
 
-/// Runs the work a dispatch deferred, so its answer is validated like an inline
-/// one.
-///
-/// `mcp/read` is served by the catalog and `connectors/read` by the
-/// session's connector catalog off the loop, and the session-less project surface resolves a repository root off
-/// the loop, so in both cases the frame exists only after the deferred work
-/// runs. Without this those methods would leave the probe silently.
 fn run_deferred(server: &AppServer, batch: DispatchBatch) -> Option<DispatchBatch> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -2617,13 +2309,6 @@ fn wire_values<T: serde::Serialize>(values: &[T]) -> Vec<String> {
         .collect()
 }
 
-// --------------------------------------------------------------------------
-// The live probe
-// --------------------------------------------------------------------------
-
-/// The pinned checkout and an interpreter that can drive it, or `None` when the
-/// live probe cannot run here. Every replay above still ran against the
-/// committed corpus.
 fn pinned_reference() -> Option<(PathBuf, PathBuf)> {
     let root = vibe_core::parity::replay::pinned_reference("app-server surface")?;
     let interpreter = pinned_interpreter(&root)?;

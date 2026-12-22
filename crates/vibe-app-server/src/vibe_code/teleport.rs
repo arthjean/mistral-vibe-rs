@@ -1,14 +1,3 @@
-//! The Teleport runs that hand a session to Vibe Code Web: the gate a
-//! Teleport picker opens behind, the reservation on the session's execution
-//! slot, and the run itself (reference the orchestrator,
-//! `vibe/core/teleport/orchestrator.py`, and the run,
-//! `vibe/core/teleport/teleport.py`, driven by `VibeCodeController` in
-//! `vibe/app_server/_vibe_code.py`).
-//!
-//! A controller holds any number of runs, each reserved on the session's
-//! execution slot so nothing else runs beside it. Every lock of the state the
-//! runs share goes through [`lock`].
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -30,22 +19,14 @@ use super::{
     configured_api_key, message_count,
 };
 
-/// The longest summary a session start carries (reference
-/// `TELEPORT_MESSAGE_CONTEXT_MAX_LENGTH`).
 const SUMMARY_MAX_CHARS: usize = 8_000;
 
-/// How long tearing a controller down waits for its runs (reference
-/// `SHUTDOWN_TIMEOUT_SECONDS`).
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The runs a controller holds, by operation.
 #[derive(Default)]
 pub(super) struct Runs {
-    /// Runs the wire accepted and that start once the answer is out, with the
-    /// picker payload they report.
     reserved: BTreeMap<String, ProjectPicker>,
     running: BTreeMap<String, Running>,
-    /// The push questions waiting for `vibeCode/teleport/push/respond`.
     push: BTreeMap<String, oneshot::Sender<bool>>,
 }
 
@@ -55,8 +36,6 @@ struct Running {
 }
 
 impl VibeCodeController {
-    /// Reference `reserve_teleport`: the run is checked against the picker
-    /// and takes the session's execution slot before the start is answered.
     pub(crate) async fn reserve(&self, host: &Arc<dyn Host>, params: &StartParams) -> Answer {
         let mut guard = self.picker.lock().await;
         let payload = require_picker(&mut guard, Some(&params.picker_id))?
@@ -68,16 +47,12 @@ impl VibeCodeController {
         Ok(json!({"operationId": params.operation_id}))
     }
 
-    /// Reference `start_teleport`: the reserved run starts, after its answer
-    /// went out.
     pub(crate) fn start(&self, host: Arc<dyn Host>, params: StartParams) {
         let Some(payload) = lock(&self.runs).reserved.remove(&params.operation_id) else {
             return;
         };
         let (cancel, cancelled) = oneshot::channel();
         let operation_id = params.operation_id.clone();
-        // The run removes itself under this lock when it ends, so it is
-        // registered before it can get that far.
         let mut state = lock(&self.runs);
         let task = tokio::spawn(run_teleport(
             host,
@@ -89,7 +64,6 @@ impl VibeCodeController {
         state.running.insert(operation_id, Running { cancel, task });
     }
 
-    /// Reference `respond_to_push`.
     pub(crate) fn respond_to_push(&self, operation_id: &str, approved: bool) -> Answer {
         let sender = lock(&self.runs)
             .push
@@ -99,8 +73,6 @@ impl VibeCodeController {
         Ok(json!({}))
     }
 
-    /// Reference `cancel_teleport`: a reserved run is released, a running one
-    /// is stopped and waited for, and anything else answers false.
     pub(crate) async fn cancel_teleport(&self, host: &Arc<dyn Host>, operation_id: &str) -> Answer {
         let running = {
             let mut runs = lock(&self.runs);
@@ -122,8 +94,6 @@ impl VibeCodeController {
         Ok(json!({"cancelled": true}))
     }
 
-    /// Reference `reset`: every push answered no, every run stopped, every
-    /// reservation released and the picker dropped.
     pub(crate) async fn reset(&self, host: &dyn Host) {
         let (running, reserved) = {
             let mut runs = lock(&self.runs);
@@ -148,9 +118,6 @@ impl VibeCodeController {
     }
 }
 
-/// Reference `_require_teleport_available`: a Mistral model, an account that
-/// may teleport, and something to teleport, in that order, each refusal
-/// reported as an early failure first.
 pub(super) async fn require_teleport_available(
     host: &dyn Host,
     prompt: Option<&str>,
@@ -200,12 +167,10 @@ pub(super) async fn require_teleport_available(
     ))
 }
 
-/// Reference `resolve_mistral_api_key`.
 fn mistral_api_key(host: &dyn Host, config: &toml::Table) -> Option<String> {
     configured_api_key(config, |variable| host.credential(variable))
 }
 
-/// Reference `is_saved_project_stale_error`.
 fn is_saved_project_stale(message: &str) -> bool {
     let normalized = message.to_lowercase();
     normalized.contains("project not found")
@@ -214,7 +179,6 @@ fn is_saved_project_stale(message: &str) -> bool {
         || (normalized.contains("forbidden") && normalized.contains("project"))
 }
 
-/// Why a run stopped short of completing.
 struct RunFailure {
     message: String,
     class: &'static str,
@@ -253,7 +217,6 @@ impl From<GitFailure> for RunFailure {
     }
 }
 
-/// What a run reports and how it waits on the operator.
 struct RunContext {
     host: Arc<dyn Host>,
     runs: Arc<Mutex<Runs>>,
@@ -274,14 +237,11 @@ impl RunContext {
         event
     }
 
-    /// One progress event: recorded, then published.
     fn emit(&self, progress: TeleportProgress, kind: &str, extra: Value) {
         self.track(|tracker| tracker.record_progress(progress));
         self.host.notify(self.event(kind, extra));
     }
 
-    /// Reference: the push question goes out, and the run waits on its
-    /// answer.
     async fn ask_push(&self, unpushed_count: u64, branch_not_pushed: bool) -> bool {
         let (sender, receiver) = oneshot::channel();
         lock(&self.runs)
@@ -298,9 +258,6 @@ impl RunContext {
     }
 }
 
-/// Reference `_run_teleport` around `TeleportOrchestrator.execute`: the
-/// events go out as the run makes progress, a failure ends it with a `failed`
-/// event, and a cancellation ends it with nothing on the wire.
 async fn run_teleport(
     host: Arc<dyn Host>,
     runs: Arc<Mutex<Runs>>,
@@ -369,8 +326,6 @@ async fn run_teleport(
     host.finish_teleport(&params.operation_id);
 }
 
-/// Reference `_resolve_teleport_prompt`: the prompt given, else the last
-/// message the operator wrote.
 fn resolve_prompt(prompt: Option<&str>, messages: &[ModelMessage]) -> String {
     if let Some(prompt) = prompt.filter(|prompt| !prompt.is_empty()) {
         return prompt.to_owned();
@@ -382,8 +337,6 @@ fn resolve_prompt(prompt: Option<&str>, messages: &[ModelMessage]) -> String {
         .unwrap_or_default()
 }
 
-/// Reference `_last_user_message_from`: the newest message the operator
-/// wrote, by position.
 fn last_user_message(messages: &[ModelMessage]) -> Option<usize> {
     messages.iter().rposition(|message| {
         matches!(
@@ -396,8 +349,6 @@ fn last_user_message(messages: &[ModelMessage]) -> Option<usize> {
     })
 }
 
-/// Reference `_teleport_context_messages`: the model context, without the
-/// message that stands for the prompt when none was given.
 fn context_messages(prompt: Option<&str>, messages: &[ModelMessage]) -> Vec<ModelMessage> {
     let mut context = vibe_core::compaction::context::select_model_context(messages);
     if prompt.is_none_or(str::is_empty)
@@ -408,7 +359,6 @@ fn context_messages(prompt: Option<&str>, messages: &[ModelMessage]) -> Vec<Mode
     context
 }
 
-/// Reference `_is_teleport_context_message`.
 fn carries_context(message: &ModelMessage) -> bool {
     match message {
         ModelMessage::System { .. } => false,
@@ -433,7 +383,6 @@ fn carries_context(message: &ModelMessage) -> bool {
     }
 }
 
-/// The orchestrator and the run: summary, checkout, push, start.
 async fn execute(
     context: &RunContext,
     params: &StartParams,
@@ -567,9 +516,6 @@ async fn execute(
     Ok(())
 }
 
-/// Reference `_summarize_teleport_context`: one call with no tools over the
-/// context and a request naming the prompt, answered by a `<summary>` or by
-/// the whole reply.
 async fn summarize(
     host: &dyn Host,
     mut messages: Vec<ModelMessage>,
@@ -587,8 +533,6 @@ async fn summarize(
     Ok(vibe_core::compaction::context::extract_summary(text).unwrap_or_else(|| text.to_owned()))
 }
 
-/// What the summarization is asked: what the next agent needs, never the
-/// prompt again, and the size the start accepts.
 fn summary_request(resolved_prompt: &str) -> String {
     let base = vibe_core::compaction::manager::CompactionPrompts::builtin().request;
     format!(
@@ -601,15 +545,12 @@ fn summary_request(resolved_prompt: &str) -> String {
     )
 }
 
-/// Reference `html.escape(..., quote=False)`.
 fn escape_markup(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
 
-/// Reference `_compress_diff`: zstd, then base64, refused past one million
-/// encoded bytes.
 fn compress_diff(diff: &[u8]) -> Result<Option<http::StartDiff>, RunFailure> {
     use base64::Engine as _;
     if diff.is_empty() {

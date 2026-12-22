@@ -1,9 +1,3 @@
-//! Replays the reference's own validation outcomes against this module.
-//!
-//! `tests/wire-validation/cases.json` holds, for every request parameter model
-//! the reference declares, inputs and what pydantic answered: the location and
-//! type of each issue in order, or the value it produced.
-
 use serde::Deserialize;
 use serde_json::Value;
 use vibe_core::parity::debt::{Debt, Note, assert_notes};
@@ -38,7 +32,6 @@ fn location(path: &[PathSegment]) -> Vec<Value> {
         .collect()
 }
 
-/// Equality as the JSON dump reads it: `5` and `5.0` are the same number.
 fn same_value(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Number(left), Value::Number(right)) => left.as_f64() == right.as_f64(),
@@ -74,14 +67,9 @@ fn every_validator_the_schema_names_is_implemented() {
     }
 }
 
-/// The corpus as the manifest lists it.
 const LISTED: &str = "crates/vibe-app-server/tests/wire-validation/cases.json";
-/// The replay's line of the "Measured figures" table.
 const HEADING: &str = "wire validation parity:";
 
-/// What the re-pin's measured gaps of this corpus are known to stand on:
-/// each note explains groups of its measured debt
-/// (`vibe_core::parity::debt`) and counts nothing.
 const DEBT_NOTES: &[Note] = &[
     Note {
         scenarios: &["MCPAddParams"],
@@ -102,15 +90,11 @@ const DEBT_NOTES: &[Note] = &[
     },
 ];
 
-/// Why the v3.1.0 dump of some parameters is shorter than this port's.
 const DEFAULTS_DROPPED: &str = "v3.0.0 leaves out of what it validates a field the client sent at its \
                                 default (a false `requireIdle`, an empty `include`, a null \
                                 `sessionIds`), which the reduced schema does not record, so this \
                                 port keeps it";
 
-/// Where a differing case falls in the measured debt: its model, and the
-/// field of the reference's first issue (`/value` when the reference accepted
-/// it).
 fn ledger_pointer(case: &Case) -> String {
     match case.errors.as_deref().and_then(<[_]>::first) {
         Some((loc, _)) => match loc.first() {
@@ -196,9 +180,6 @@ fn validation_answers_as_the_reference_does() {
     );
 }
 
-/// Pydantic quotes a tag that matches no choice with Python's `str`, so a
-/// container or an exponent float reads the way Python prints it. Measured on
-/// the pinned reference with `ContextInjectParams`.
 #[test]
 fn an_unmatched_tag_is_quoted_with_python_str() {
     for (tag, quoted) in [
@@ -223,9 +204,6 @@ fn an_unmatched_tag_is_quoted_with_python_str() {
     }
 }
 
-/// The parameters read back from the raw frame keep the order the client
-/// wrote, a duplicated key in its first position with its last value, so
-/// extra keys are reported in that order rather than sorted.
 #[test]
 fn raw_frame_parameters_keep_the_written_key_order() {
     let frame = br#"{"jsonrpc":"2.0","id":1,"method":"agents/list","params":{"zeta":1,"sessionId":"s","alpha":2,"zeta":3}}"#;

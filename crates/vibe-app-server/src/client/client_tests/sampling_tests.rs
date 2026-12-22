@@ -1,12 +1,6 @@
-//! MCP sampling answered from the turn's own provider, and the preamble a
-//! persisted session keeps across cycles.
-
 use super::*;
 use vibe_core::mcp::SamplingMessage;
 
-/// A sampling request reaches the provider as an engine turn: the system
-/// prompt leads, the roles map across, and the request's own budget and
-/// temperature travel with it.
 #[tokio::test]
 async fn a_sampling_request_reaches_the_provider_as_a_completion() {
     struct SamplingProbe {
@@ -106,8 +100,6 @@ async fn a_sampling_request_reaches_the_provider_as_a_completion() {
     );
 }
 
-/// A backend failure is reported as an error rather than as an empty
-/// completion, so no partial answer reaches the server that asked.
 #[tokio::test]
 async fn a_failing_provider_fails_the_sampling_request() {
     struct FailingProvider;
@@ -141,12 +133,6 @@ async fn a_failing_provider_fails_the_sampling_request() {
     );
 }
 
-/// The preamble a turn runs under survives the transcript it resumes.
-///
-/// The store strips every system entry and reinserts only the process
-/// prompt, so the plan directive rides in the injected reminder the plan
-/// agent middleware adds on entry, which the transcript keeps. Both cycles
-/// are asserted here, because only the second one regresses.
 #[tokio::test]
 async fn plan_mode_states_its_directive_on_every_cycle_of_a_persisted_session() {
     let temporary = tempfile::tempdir().expect("temporary sessions");

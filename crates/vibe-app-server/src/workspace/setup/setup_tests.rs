@@ -1,9 +1,3 @@
-//! The onboarding seed, and what the wizard's submitted choices write.
-//!
-//! Every case names the shipped `llamacpp` provider or no provider at all, so
-//! none of them reaches the OS keyring: a provider whose key variable is empty
-//! needs no key.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};

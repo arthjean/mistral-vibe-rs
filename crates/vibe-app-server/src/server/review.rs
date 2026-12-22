@@ -1,30 +1,3 @@
-//! The six review methods, answered from the session's checkpoint engine.
-//!
-//! Mirrors `vibe/app_server/_review.py` behind the guards its caller,
-//! `CoreRequestHandler` (`vibe/app_server/_handler.py`), puts in front of it,
-//! in the reference's order:
-//!
-//! 1. With no session on the connection, every method is refused as a
-//!    conflict before its parameters are read, which is what the reference's
-//!    server answers before it has a root to route to.
-//! 2. While the session is in a lifecycle transition (a compaction), every
-//!    method is refused as a conflict, reads included.
-//! 3. The parameters are validated ([`params`]), every violation reported.
-//! 4. The session named has to be the connection's own current session, or
-//!    the answer is `not_found`.
-//! 5. A decision needs an idle session.
-//!
-//! What the engine refuses keeps the reference's split between the two codes:
-//! a decision refused while a turn is open and a file that could not be written
-//! back are `invalid_params`, and an unknown region or an unreadable file is an
-//! `internal_error` (see `ReviewError::is_request_failure`).
-//!
-//! The projection is `vibe_core::checkpoints` and the disk access is
-//! [`ReviewManager`]; what is here is the routing, the guards and the JSON
-//! shape. The wire spelling comes from the serde attributes on the core types,
-//! so a field renamed here would have to be renamed where the engine declares
-//! it, which is where the census reads it.
-
 mod params;
 #[cfg(test)]
 mod params_tests;
@@ -40,7 +13,6 @@ use vibe_core::checkpoints::ReviewError;
 use vibe_core::workspace::ReviewManager;
 use vibe_protocol::ProtocolErrorCode;
 
-/// Whether `method` is one this module answers.
 pub(super) fn is_review_method(method: &str) -> bool {
     matches!(
         method,
@@ -53,8 +25,6 @@ pub(super) fn is_review_method(method: &str) -> bool {
     )
 }
 
-/// The refusal the reference's server answers any session method with before
-/// a session is started, resumed or continued on the connection.
 pub(super) fn no_session() -> ProtocolFault {
     ProtocolFault::plain(
         ProtocolErrorCode::Conflict,
@@ -62,11 +32,6 @@ pub(super) fn no_session() -> ProtocolFault {
     )
 }
 
-/// The refusal every method gets while `session_id` is compacting.
-///
-/// Reference `CoreRequestHandler.dispatch`, which refuses everything while a
-/// lifecycle execution is active, and `_compact`, which reserves one named
-/// `compact:<session>`.
 pub(super) fn in_lifecycle(session_id: &str) -> ProtocolFault {
     ProtocolFault::plain(
         ProtocolErrorCode::Conflict,
@@ -74,20 +39,11 @@ pub(super) fn in_lifecycle(session_id: &str) -> ProtocolFault {
     )
 }
 
-/// Validates `request`'s parameters.
-///
-/// # Errors
-///
-/// Answers every violation as one `invalid_params`.
 pub(super) fn validate(request: &ServerRequest) -> Result<ReviewRequest, ProtocolFault> {
     params::parse(&request.method, &request.params)
         .map_err(|issues| ProtocolFault::InvalidParams(ParamsRejection::with_issues(issues)))
 }
 
-/// The refusal a decision gets while `turn_id` runs.
-///
-/// Reference `SessionExecution.require_idle`, which names the execution by
-/// its kind and identifier.
 pub(super) fn busy(turn_id: &str) -> ProtocolFault {
     ProtocolFault::plain(
         ProtocolErrorCode::Conflict,
@@ -95,16 +51,6 @@ pub(super) fn busy(turn_id: &str) -> ProtocolFault {
     )
 }
 
-/// Answers one validated request against `review`, the session's engine.
-///
-/// A session with no engine answers every read as empty rather than failing: a
-/// workspace that could not be opened has no changes to review, and a client
-/// polling the panel should see an empty panel, not an error it cannot act on.
-///
-/// # Errors
-///
-/// Reports what the engine refused, under the code the reference answers it
-/// with.
 pub(super) fn answer(
     call: &ReviewCall,
     review: Option<&ReviewManager>,
@@ -164,7 +110,6 @@ fn empty_answer(call: &ReviewCall) -> BTreeMap<String, Value> {
     }
 }
 
-/// What the engine refused, in the code the reference answers it with.
 fn refused(error: ReviewError) -> ProtocolFault {
     let code = if error.is_request_failure() {
         ProtocolErrorCode::InvalidParams

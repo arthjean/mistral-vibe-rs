@@ -1,15 +1,9 @@
-//! An in-process request reaches the saved-session handlers without the
-//! routing that validates a stdio one first. The handlers validate it through
-//! [`super::validate_params`], so a client reads the same answer over either
-//! transport, and that answer is the schema's.
-
 use serde_json::{Value, json};
 use vibe_protocol::{Envelope, TransportKind, decode_frame};
 
 use super::{Issue, validate_method};
 use crate::server::{AppServer, ServerConnection};
 
-/// The methods only a root answers, over either transport.
 const ROOTED: &[&str] = &[
     "session/turns/list",
     "session/log/read",
@@ -35,7 +29,6 @@ fn ready(server: &AppServer, transport: TransportKind) -> ServerConnection {
     connection
 }
 
-/// The error `method` answers with, or `None` for a success.
 fn answer(connection: &mut ServerConnection, method: &str, params: &Value) -> Option<Value> {
     let batch = connection.dispatch(&frame(7, method, params));
     match decode_frame(&batch.outbound[0]).expect("an answer") {
@@ -45,9 +38,6 @@ fn answer(connection: &mut ServerConnection, method: &str, params: &Value) -> Op
     }
 }
 
-/// Parameters each saved-session method refuses, for every reason its schema
-/// has. Extra keys are written in sorted order: an in-process request keeps
-/// no other, since its envelope sorts them.
 fn refused() -> Vec<(&'static str, Value)> {
     vec![
         ("session/list", json!({"cwd": 42, "limit": 0})),
@@ -160,8 +150,6 @@ fn a_saved_session_method_refuses_an_in_process_request_as_the_schema_does() {
                 .expect("the issues encode"),
             "{method} {params}"
         );
-        // A method any connection answers is refused over stdio in the same
-        // words, which the routing validates.
         if !rooted {
             let mut remote = ready(&server, TransportKind::Stdio);
             assert_eq!(
@@ -173,9 +161,6 @@ fn a_saved_session_method_refuses_an_in_process_request_as_the_schema_does() {
     }
 }
 
-/// What the reference models declare is accepted however it arrives: the
-/// archived filter of a listing, a read's history page, a fork's null
-/// configuration, and a float read as a boolean.
 #[test]
 fn a_saved_session_method_accepts_what_the_reference_model_declares() {
     let server = AppServer::default();

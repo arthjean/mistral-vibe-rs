@@ -1,15 +1,8 @@
-//! Moving a saved session to another checkout of its repository.
-//!
-//! Reference `session/relocate` (`_relocate_session` in
-//! `vibe/app_server/_host.py`).
-
 use vibe_core::worktree::WorktreeRepository;
 
 use super::*;
 
 impl ServerConnection {
-    /// Reference `session/relocate`: the root moves itself, and the store
-    /// moves a session nobody holds (`_relocate_session`).
     pub(super) fn relocate_session(
         &self,
         request: &ServerRequest,
@@ -44,8 +37,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Reference `_relocate`: the live session moves, and its history closes
-    /// on the checkpoint that records where it went.
     fn relocate_root(
         &self,
         request: &ServerRequest,
@@ -58,8 +49,6 @@ impl ServerConnection {
             let session = sessions
                 .get(session_id)
                 .ok_or_else(|| not_found(session_id))?;
-            // Reference `SessionExecution.reserve`, which words the conflict
-            // as `begin` does rather than as `require_idle`.
             if let Some(turn_id) = &session.active_turn {
                 return Err(ProtocolFault::plain(
                     ProtocolErrorCode::Conflict,
@@ -103,8 +92,6 @@ impl ServerConnection {
         let moved = target != previous;
         let state = public_session_state(session);
         drop(sessions);
-        // Reference `relocate` rebuilds the runtime with `reload_hooks=True`, so
-        // the destination's hooks are the ones that run.
         if moved {
             self.server
                 .rebind_session_workspace(session_id)
@@ -119,8 +106,6 @@ impl ServerConnection {
     }
 }
 
-/// Reference `_relocation_target` and `_is_counterpart`: a directory, and one
-/// of the checkouts of the repository the session already sits in.
 fn relocation_target(
     workspace: &WorkspaceService,
     current: &str,
@@ -160,7 +145,6 @@ fn relocation_target(
     Ok(target.to_string_lossy().into_owned())
 }
 
-/// Reference `SessionRelocateParams`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RelocateParams {

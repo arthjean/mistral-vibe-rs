@@ -1,22 +1,3 @@
-//! The saved links between local directories and Vibe Code projects.
-//!
-//! Reference `VibeProjectsStore` (`vibe/core/vibe_code_project/project_store.py`):
-//! one TOML document, `projects.toml` under the vibe home, holding a
-//! `version` and a `projects` array whose entries are either `remote` (a Git
-//! checkout and the GitHub remote it was linked under) or `local` (any
-//! directory). Every operation reads the file afresh and rewrites it whole,
-//! so the terminal, the editor and a session-less client that share a home
-//! see each other's links at once.
-//!
-//! The document is kept as the reference keeps it: an entry this port cannot
-//! read is carried through a rewrite untouched, keys stay in the order they
-//! were written, and a file that does not parse reads as empty. A rewrite is
-//! laid out the way `tomli_w` lays it out, so the file a user opens reads the
-//! same whichever implementation wrote it last. The one value a rewrite here
-//! cannot carry is an integer outside `i64`, which `tomllib` reads at any
-//! size: a file holding one is still read, but refused a rewrite rather than
-//! written back changed.
-
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -30,27 +11,21 @@ use vibe_core::pycompat;
 
 use crate::host::expand_home;
 
-/// The file the links live in, under the vibe home (reference `PROJECTS_FILE`).
 pub(crate) const PROJECTS_FILE: &str = "projects.toml";
 
-/// Where this port kept its links before it adopted the reference's store.
 const LEGACY_LINKS_FILE: &str = "vibe-code-project-links.json";
 
 const REMOTE_KIND: &str = "remote";
 const LOCAL_KIND: &str = "local";
 
-/// One saved link (reference `ProjectLink`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProjectLink {
-    /// A Git checkout, linked under the GitHub remote it had at the time
-    /// (reference `RemoteProjectLink`).
     Remote {
         repo_root: PathBuf,
         repo_url: String,
         project_id: String,
         project_name: String,
     },
-    /// Any directory, Git or not (reference `LocalProjectLink`).
     Local {
         directory_path: PathBuf,
         project_id: String,
@@ -59,7 +34,6 @@ pub(crate) enum ProjectLink {
 }
 
 impl ProjectLink {
-    /// The directory the link is keyed on (reference `project_link_path`).
     pub(crate) fn path(&self) -> &Path {
         match self {
             Self::Remote { repo_root, .. } => repo_root,
@@ -115,10 +89,6 @@ impl ProjectLink {
     }
 }
 
-/// A write that did not land, reported as Python reports an `OSError`
-/// (`[Errno 13] Permission denied: '<path>'`), which is the message the
-/// reference answers with when a store write fails under a method that does
-/// not catch it.
 #[derive(Debug)]
 pub(crate) struct StoreError {
     path: PathBuf,
@@ -133,21 +103,18 @@ impl std::fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
-/// The store at one path. It holds no state: each call reads the file.
 #[derive(Debug, Clone)]
 pub(crate) struct ProjectsStore {
     path: PathBuf,
 }
 
 impl ProjectsStore {
-    /// The store a vibe home keeps.
     pub(crate) fn in_home(vibe_home: &Path) -> Self {
         Self {
             path: vibe_home.join(PROJECTS_FILE),
         }
     }
 
-    /// The link saved for `repo_root`, of either kind.
     pub(crate) fn get_project_link(&self, repo_root: &Path) -> Option<ProjectLink> {
         let key = normalize_path(repo_root);
         self.list_project_links()
@@ -155,13 +122,11 @@ impl ProjectsStore {
             .find(|link| normalize_path(link.path()) == key)
     }
 
-    /// The link saved for `repo_root` when it is a checkout link.
     pub(crate) fn get_remote_project(&self, repo_root: &Path) -> Option<ProjectLink> {
         self.get_project_link(repo_root)
             .filter(ProjectLink::is_remote)
     }
 
-    /// Every readable link, in the order the file holds them.
     pub(crate) fn list_project_links(&self) -> Vec<ProjectLink> {
         raw_entries(&self.read_document().table)
             .iter()
@@ -169,8 +134,6 @@ impl ProjectsStore {
             .collect()
     }
 
-    /// Saves `link`, replacing the link of either kind its directory had, at
-    /// the end of the list.
     pub(crate) fn upsert_project_link(&self, link: &ProjectLink) -> Result<(), StoreError> {
         let mut document = self.read_document();
         let key = normalize_path(link.path());
@@ -182,13 +145,10 @@ impl ProjectsStore {
         self.write_entries(&mut document, entries)
     }
 
-    /// Drops the link of either kind saved for `repo_root`. The file is
-    /// rewritten whether or not one was there.
     pub(crate) fn delete_project_link(&self, repo_root: &Path) -> Result<(), StoreError> {
         self.delete(repo_root, false)
     }
 
-    /// Drops the checkout link saved for `repo_root`, leaving a directory link.
     pub(crate) fn delete_remote_project(&self, repo_root: &Path) -> Result<(), StoreError> {
         self.delete(repo_root, true)
     }
@@ -203,8 +163,6 @@ impl ProjectsStore {
         self.write_entries(&mut document, entries)
     }
 
-    /// The document on disk. A missing, unreadable or unparsable file reads
-    /// as an empty store, which the next write replaces.
     fn read_document(&self) -> Document {
         match fs::read_to_string(&self.path) {
             Ok(text) => parse_document(&text).unwrap_or_else(empty_document),
@@ -215,9 +173,6 @@ impl ProjectsStore {
         }
     }
 
-    /// Brings the links this port saved before it adopted `projects.toml`
-    /// into the store, once: only while the store does not exist, and the
-    /// old file is removed once they are written.
     fn import_legacy_links(&self) -> Option<Document> {
         let legacy = self.path.with_file_name(LEGACY_LINKS_FILE);
         let text = fs::read_to_string(&legacy).ok()?;
@@ -245,9 +200,6 @@ impl ProjectsStore {
         Some(document)
     }
 
-    /// Reference `_write_entries`: `version` kept or added, `projects`
-    /// replaced in place, the file created owner-only and an existing one
-    /// keeping its mode.
     fn write_entries(
         &self,
         document: &mut Document,
@@ -269,7 +221,6 @@ impl ProjectsStore {
         if !table.contains_key("version") {
             table.insert("version".to_owned(), Value::Integer(1));
         }
-        // An existing key keeps its position when its value is replaced.
         table.insert(
             "projects".to_owned(),
             Value::Array(entries.into_iter().map(Value::Table).collect()),
@@ -287,17 +238,11 @@ impl ProjectsStore {
     }
 }
 
-/// The key a link is stored and looked up under (reference `_normalize_path`):
-/// the path with `~` expanded, made absolute and resolved.
 pub(crate) fn normalize_path(path: &Path) -> String {
     resolve_lenient(&expand_home(path))
         .to_string_lossy()
         .into_owned()
 }
-
-// --------------------------------------------------------------------------
-// Entries
-// --------------------------------------------------------------------------
 
 fn empty_document() -> Document {
     Document {
@@ -309,8 +254,6 @@ fn empty_document() -> Document {
     }
 }
 
-/// Reference `_raw_project_entries`: the tables of `projects`, anything else
-/// in it dropped.
 fn raw_entries(document: &Table) -> Vec<Table> {
     match document.get("projects") {
         Some(Value::Array(items)) => items
@@ -324,8 +267,6 @@ fn raw_entries(document: &Table) -> Vec<Table> {
     }
 }
 
-/// Reference `_parse_project_link`: a `local` entry, or else a `remote` one,
-/// each with every field a string.
 fn parse_link(entry: &Table) -> Option<ProjectLink> {
     let text = |key: &str| entry.get(key)?.as_str().map(ToOwned::to_owned);
     let resolve = |value: String| resolve_lenient(&expand_home(Path::new(&value)));
@@ -347,30 +288,17 @@ fn parse_link(entry: &Table) -> Option<ProjectLink> {
     })
 }
 
-/// Reference `_entry_matches_key`: an entry this store cannot read never
-/// matches, so it survives every rewrite.
 fn entry_matches(entry: &Table, key: &str, remote_only: bool) -> bool {
     parse_link(entry).is_some_and(|link| {
         (!remote_only || link.is_remote()) && normalize_path(link.path()) == key
     })
 }
 
-// --------------------------------------------------------------------------
-// The document
-// --------------------------------------------------------------------------
-
-/// The store as read.
 struct Document {
     table: Table,
-    /// Whether the file holds an integer outside `i64`. `tomllib` reads one
-    /// of any size and `tomli_w` writes it back, but a [`Value`] cannot hold
-    /// it, so it reads as a `0` no link field accepts and the file is refused
-    /// a rewrite instead of having that value changed.
     holds_wide_integer: bool,
 }
 
-/// Parses `text`, restoring the order every key was first written in from
-/// the spans the parser records.
 fn parse_document(text: &str) -> Option<Document> {
     let parsed = toml::de::DeTable::parse(text).ok()?;
     let mut holds_wide_integer = false;
@@ -399,8 +327,6 @@ fn table_of(table: &toml::de::DeTable<'_>, wide: &mut bool) -> Table {
         .collect()
 }
 
-/// The value `value` reads as, setting `wide` for an integer outside `i64`:
-/// the parser has checked its digits, so overflow is the only way it fails.
 fn item_of(value: &toml::de::DeValue<'_>, wide: &mut bool) -> Value {
     use toml::de::DeValue;
     match value {

@@ -1,10 +1,3 @@
-//! The turn lifecycle a session moves through, as the server records it.
-//!
-//! A turn is reserved by a dispatch, run by a driver and settled here: what it
-//! cost, what stopped it, what it left in the projection, and what the client
-//! reads next. The scheduled-loop half is included, because a loop fire is a
-//! turn the server started on the session's behalf rather than the client's.
-
 use super::session_callbacks::finalize_turn_entries;
 use super::*;
 use crate::client::SessionSystemPrompt;
@@ -20,10 +13,6 @@ impl AppServer {
         self.complete_turn_with_stop_reason(session_id, turn_id, snapshot, None)
     }
 
-    /// The frames a started turn puts on the wire, in emission order.
-    ///
-    /// `turn/started` first, then the `session/updated` that moves the session
-    /// to `running`, matching the order the reference emits them in.
     pub fn turn_started(
         &self,
         session_id: &str,
@@ -54,8 +43,6 @@ impl AppServer {
                 ("emittedAt", json!(now_millis())),
             ]),
         );
-        // Reference `_announce_turn_started`: the running status, then the
-        // accounting the turn starts from.
         let status = session_updated_frame(session);
         let stats = stats_updated_frame(session);
         Ok(vec![started, status, stats])
@@ -201,11 +188,6 @@ impl AppServer {
         self.complete_turn_with_details(session_id, turn_id, snapshot, stop_reason, None)
     }
 
-    /// The frames a settled turn puts on the wire, in emission order.
-    ///
-    /// The reference publishes the session's new status before the turn's own
-    /// terminal notification, so a client that renders status from
-    /// `session/updated` never shows a running session after the turn is gone.
     pub fn complete_turn_with_details(
         &self,
         session_id: &str,
@@ -243,8 +225,6 @@ impl AppServer {
             return Err(ServerError::SessionConflict(target_session_id));
         }
         let status = match snapshot.lifecycle {
-            // A turn stopped over a refused callback failed with the refusal
-            // (reference `CallbackRejectedError`).
             LifecycleState::Cancelled if rejection.is_some() => PublicTurnStatus::Failed,
             LifecycleState::Completed => PublicTurnStatus::Completed,
             LifecycleState::Cancelled => PublicTurnStatus::Interrupted,
@@ -283,8 +263,6 @@ impl AppServer {
         let session = sessions
             .get_mut(&source_key)
             .ok_or_else(|| ServerError::SessionNotFound(session_id.to_owned()))?;
-        // Reference `_finalize_turn`: what the turn left open is closed, and
-        // the session is idle whatever the turn's outcome.
         let cancelled = status == PublicTurnStatus::Interrupted;
         let mut frames = finalize_turn_entries(session, turn_id, cancelled);
         end_active_turn(session, "Turn completed before callback was answered");
@@ -292,7 +270,6 @@ impl AppServer {
             session.snapshot.as_ref(),
             snapshot.clone(),
         ));
-        // The terminal snapshot closes the same entries, unpublished.
         finalize_turn_entries(session, turn_id, cancelled);
         frames.extend(publish_settled_turn(
             session,
@@ -314,8 +291,6 @@ impl AppServer {
         self.fail_turn_with(session_id, turn_id, public_turn_failure(code, message))
     }
 
-    /// Ends the turn as failed with `error` as it is published, details
-    /// included.
     pub fn fail_turn_with(
         &self,
         session_id: &str,
@@ -324,7 +299,6 @@ impl AppServer {
     ) -> Result<Vec<Vec<u8>>, ServerError> {
         let mut sessions = self.lock_sessions();
         let session = sessions.active_turn_mut(session_id, turn_id)?;
-        // A turn failed over a refused callback reports the refusal.
         let error = match session.callback_rejection.take() {
             Some(rejection) => public_turn_failure(TurnErrorCode::InternalError, &rejection),
             None => error,
@@ -356,8 +330,6 @@ impl AppServer {
         Ok(frames)
     }
 
-    /// The server's half of reference `_finalize_turn`: the scheduled loop
-    /// the turn fired is done, and the review seals what the turn edited.
     fn release_turn_holds(
         &self,
         scheduled_loop: Option<&str>,
@@ -378,8 +350,6 @@ impl AppServer {
         Ok(())
     }
 
-    /// Records the usage one provider round trip reported. The accounting is
-    /// published later, by [`Self::check_turn_stats`].
     pub fn record_turn_stats(
         &self,
         session_id: &str,
@@ -396,8 +366,6 @@ impl AppServer {
         Ok(())
     }
 
-    /// Reference `turn/steer` bumps the session once the steer joined the
-    /// transcript, as it does for any accepted user activity.
     pub(crate) fn record_steer_activity(
         &self,
         session_id: &str,
@@ -410,8 +378,6 @@ impl AppServer {
             .map_err(ServerError::Resource)
     }
 
-    /// Counts the tool calls the running turn settled, without a frame: the
-    /// reference reports them with its next accounting.
     pub(crate) fn record_turn_tool_calls(
         &self,
         session_id: &str,
@@ -429,10 +395,6 @@ impl AppServer {
         Ok(())
     }
 
-    /// Publishes the accounting when the context size moved since it was
-    /// last published. The reference turn loop (`vibe/app_server/_turns.py`)
-    /// compares `context_tokens` with the value it published last, so a round
-    /// trip that leaves it unchanged is silent.
     pub(crate) fn check_turn_stats(
         &self,
         session_id: &str,
@@ -446,8 +408,6 @@ impl AppServer {
         )
     }
 
-    /// Publishes the operator's first message as the preview of a session
-    /// that had none when the turn started.
     pub(crate) fn publish_turn_preview(
         &self,
         session_id: &str,
@@ -466,8 +426,6 @@ impl AppServer {
         Ok(Some(preview_updated_frame(session, text)))
     }
 
-    /// Publishes the handoff of a session running a turn, under the name its
-    /// cause earns.
     pub(crate) fn handoff_active_turn(
         &self,
         old_session_id: &str,
@@ -480,14 +438,9 @@ impl AppServer {
         if snapshot.session_id != new_session_id {
             return Err(ServerError::SessionConflict(new_session_id.to_owned()));
         }
-        // A reference projection validates a handoff by the two identifiers
-        // differing; one that rotated onto its own name is a state change it
-        // rejects rather than applies.
         if old_session_id == new_session_id {
             return Err(ServerError::SessionConflict(new_session_id.to_owned()));
         }
-        // Reference `AgentLoop._reset_session`: the identifier the session
-        // continues under is leased before the one it leaves is let go.
         let lease = self
             .acquire_lease(new_session_id)
             .map_err(|error| ServerError::Resource(error.to_string()))?;
@@ -518,8 +471,6 @@ impl AppServer {
         if let Some(callback) = session.pending_callback.as_mut() {
             callback.entry.rebind_session(new_session_id);
         }
-        // Reference `AgentLoop.compact` makes the next step title the session
-        // afresh; a clearing resets the cadence (`_reset_title_state`).
         match notice {
             HandoffNotice::Compacted { .. } => session.title_cadence.mark_compaction(),
             HandoffNotice::ContextCleared { .. } => {
@@ -553,12 +504,6 @@ impl AppServer {
         ))
     }
 
-    /// The reservation a client holds for a turn a unified session runs on
-    /// its own: what the session opened with, and the turn it started.
-    ///
-    /// # Errors
-    ///
-    /// Reports a session that has since closed.
     pub(crate) fn unified_reservation(
         &self,
         session_id: &str,
@@ -590,17 +535,6 @@ impl AppServer {
         })
     }
 
-    /// Turns the run a dispatch deferred into the reservation a driver executes.
-    ///
-    /// The working directory, the intent, the compaction settings and the tool
-    /// registry are read under one lock rather than through separate reads:
-    /// they describe a single generation of the session, and a close landing
-    /// between two reads would otherwise hand the driver a reservation
-    /// assembled from two of them.
-    ///
-    /// # Errors
-    ///
-    /// Reports work that reserved no turn, and a session that has since closed.
     pub fn reserve_turn(&self, work: DeferredWork) -> Result<TurnReservation, ServerError> {
         let DeferredWork::RunTurn {
             session_id,
@@ -646,8 +580,6 @@ impl AppServer {
                 session.system_prompt.clone(),
             )
         };
-        // Composing reads files and asks git, so it runs outside the session
-        // lock; the text is kept for the next turn.
         let settings = self
             .workspace
             .system_prompt_settings(&scope)
@@ -678,9 +610,6 @@ impl AppServer {
             .prompt_agents(&scope)
             .map_err(|error| ServerError::Resource(error.to_string()))?;
         let workspace = Arc::clone(&self.workspace);
-        // Reference `_create_subagent_loop`: the child keeps the parent's
-        // directory, roots and headless flag, runs its own profile, and has no
-        // scratchpad of its own.
         let child = SessionPromptScope {
             agent: None,
             model: None,
@@ -713,11 +642,6 @@ impl AppServer {
     }
 }
 
-/// What the session's system message is composed for, with the plugin skills
-/// a unified session lists in place of the builtins.
-///
-/// It reads what the session already holds and touches no file: the
-/// scratchpad it names is the one the runtime opened with its tools.
 pub(crate) fn prompt_scope(
     session: &SessionRuntime,
     skill_seed: Option<
@@ -746,7 +670,6 @@ pub(crate) fn prompt_scope(
     }
 }
 
-/// The queued item a running turn was promoted from.
 fn queued_turn_item(session: &SessionRuntime, turn_id: &str) -> Option<String> {
     session
         .latest_turn
@@ -776,8 +699,6 @@ pub(super) fn scheduled_loop_turn(
     Ok(Some((loop_id.to_owned(), fired_at)))
 }
 
-/// The sequenced `session/updated` that gives a session its preview, the
-/// first 160 characters of `text`.
 pub(super) fn preview_updated_frame(session: &mut SessionRuntime, text: &str) -> Vec<u8> {
     let preview = text.chars().take(160).collect::<String>();
     let event_id = next_event_id(session);
@@ -795,18 +716,11 @@ pub(super) fn preview_updated_frame(session: &mut SessionRuntime, text: &str) ->
     )
 }
 
-/// How a settled turn counts in its session's accounting.
 enum Accounting {
-    /// The turn ran to an end, interrupted or not, and the tool calls it
-    /// deferred are counted.
     Finished { cancelled: bool },
-    /// The turn failed before it could account for itself.
     Abandoned,
 }
 
-/// The session's half of reference `_finalize_turn`: the callback the turn
-/// left open is cancelled with `reason`, and the session is idle again, or
-/// still closed.
 fn end_active_turn(session: &mut SessionRuntime, reason: &str) {
     cancel_pending_callback(session, reason);
     session.callback_rejection = None;
@@ -818,9 +732,6 @@ fn end_active_turn(session: &mut SessionRuntime, reason: &str) {
     }
 }
 
-/// Records the settled `turn` on its session and answers the frames that
-/// publish it: the accounting, the session, then the turn's own terminal
-/// notification.
 fn publish_settled_turn(
     session: &mut SessionRuntime,
     turn: PublicTurn,

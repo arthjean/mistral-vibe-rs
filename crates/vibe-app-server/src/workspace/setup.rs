@@ -1,12 +1,3 @@
-//! The session-less `setup/*` methods an onboarding client drives before any
-//! session exists: the seed its wizard opens on, the key it stores, and the
-//! choices it submits.
-//!
-//! Reference `vibe/app_server/_setup.py`. These methods open no session, raise
-//! no trust prompt and build no runtime: they answer from the configuration
-//! this process already resolved, and they write through the persistence the
-//! terminal onboarding also uses.
-
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
@@ -25,11 +16,8 @@ use super::{
     parse_params,
 };
 
-/// The reason every onboarding write carries.
 const ONBOARDING: &str = "onboarding";
 
-/// Reference `SetupProviderView`: the six provider fields a wizard reads and
-/// changes.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ProviderView {
@@ -75,9 +63,6 @@ struct SubmitChoicesParams {
 }
 
 impl WorkspaceService {
-    /// The process environment with the vibe home's dotenv filling in, and the
-    /// keys this run stored on top, which is the environment the reference's
-    /// own `os.environ` holds once its setup stored a key.
     pub(super) fn credential_environment(&self) -> BTreeMap<String, String> {
         let mut environ = DotenvValues::global(&self.paths.vibe_home).environment();
         environ.extend(
@@ -92,8 +77,6 @@ impl WorkspaceService {
         self.config.load().map_err(config_error)
     }
 
-    /// Reference `SetupRequestHandler._status`: the seed a wizard opens on,
-    /// for the provider a failed session named or else the active one.
     pub(super) fn setup_status(
         &self,
         params: &BTreeMap<String, Value>,
@@ -105,7 +88,6 @@ impl WorkspaceService {
             Some(name) => named_provider(&snapshot, name)?,
         };
         let env_var = text(&provider, "api_key_env_var");
-        // An empty variable names no secret to resolve, so it is not missing.
         let has_api_key = env_var.is_empty()
             || resolve_api_key(
                 &env_var,
@@ -150,9 +132,6 @@ impl WorkspaceService {
         ]))
     }
 
-    /// Reference `SetupRequestHandler._store_credential`: the key is stored
-    /// for the provider the client names, resolved against this process's own
-    /// configuration, with the persistence outcomes the terminal reports.
     pub(super) fn setup_store_credential(
         &self,
         params: &BTreeMap<String, Value>,
@@ -181,10 +160,6 @@ impl WorkspaceService {
         ]))
     }
 
-    /// Reference `SetupRequestHandler._submit_choices`: only what the wizard
-    /// moved is written, the provider merged onto the configured provider
-    /// bearing its name, which keeps every setting the wizard hides, and then
-    /// the theme if the user picked one.
     pub(super) fn setup_submit_choices(
         &self,
         params: &BTreeMap<String, Value>,
@@ -252,8 +227,6 @@ impl WorkspaceService {
     }
 }
 
-/// Reference `_seed_provider`: the active provider, or the first shipped one
-/// when the active model's provider does not resolve.
 fn seed_provider(snapshot: &ConfigSnapshot) -> Table {
     snapshot
         .active_provider()
@@ -265,8 +238,6 @@ fn seed_provider(snapshot: &ConfigSnapshot) -> Table {
         .unwrap_or_else(vibe_core::auth::default_mistral_provider)
 }
 
-/// Reference `_named_provider`: the configured providers first, then the
-/// shipped ones, and an unknown name refused.
 fn named_provider(snapshot: &ConfigSnapshot, name: &str) -> Result<Table, WorkspaceServiceError> {
     snapshot
         .entries("providers")
@@ -281,10 +252,6 @@ fn named_provider(snapshot: &ConfigSnapshot, name: &str) -> Result<Table, Worksp
         })
 }
 
-/// Reference `_merged_provider`: what provider to write, and whether the
-/// view the wizard returned changed it. The view's fields land on the configured provider
-/// of the same name; an unknown name starts a fresh one, and no view passes
-/// the seed provider through unchanged.
 fn merged_provider(snapshot: &ConfigSnapshot, view: Option<&ProviderView>) -> (Table, bool) {
     let Some(view) = view else {
         return (seed_provider(snapshot), false);
@@ -324,8 +291,6 @@ fn merged_provider(snapshot: &ConfigSnapshot, view: Option<&ProviderView>) -> (T
         }
         return (fresh, true);
     };
-    // The configured provider as its validated model reads each field, so a
-    // default the entry leaves implicit compares equal to the view spelling it.
     let drift = fields.iter().any(|(key, value)| {
         let held = match *key {
             "browser_auth_base_url" | "browser_auth_api_base_url" => {
@@ -361,8 +326,6 @@ fn merged_provider(snapshot: &ConfigSnapshot, view: Option<&ProviderView>) -> (T
     (merged, drift)
 }
 
-/// Reference `_provider_view`, with the browser-auth bases the mistral
-/// provider defaults to when its entry names none.
 fn provider_view(provider: &Table) -> Value {
     json!({
         "name": text(provider, "name"),

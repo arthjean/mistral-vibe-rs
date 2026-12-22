@@ -1,18 +1,9 @@
-//! Validated extraction of JSON-RPC request parameters.
-//!
-//! Every dispatcher used to carry its own copy of these checks, which drifted:
-//! the same key could be size-bounded in one method and unbounded in the next.
-//! The checks live here once, and each domain adapts [`ParamError`] to its own
-//! error type.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-/// The largest string the boundary accepts for a single parameter.
 pub(crate) const MAX_PARAM_STRING_BYTES: usize = 65_536;
 
-/// Why a parameter was rejected. The message is already client-facing.
 pub(crate) struct ParamError(String);
 
 impl ParamError {
@@ -39,8 +30,6 @@ pub(crate) fn required_string<'a>(
         .ok_or_else(|| ParamError(format!("{key} must be a non-empty string")))
 }
 
-/// Reads an optional string, treating an absent key and an explicit null the
-/// same way.
 pub(crate) fn optional_string<'a>(
     params: &'a BTreeMap<String, Value>,
     key: &str,
@@ -67,7 +56,6 @@ pub(crate) fn optional_u64(
         .transpose()
 }
 
-/// Reads a bounded index or count, falling back to `default` when absent.
 pub(crate) fn usize_param(
     params: &BTreeMap<String, Value>,
     key: &str,
@@ -85,7 +73,6 @@ pub(crate) fn usize_param(
         .ok_or_else(|| ParamError(format!("{key} is out of range")))
 }
 
-/// The parameters as the JSON object they were sent as.
 pub(crate) fn object_of(params: &BTreeMap<String, Value>) -> Map<String, Value> {
     params
         .iter()

@@ -1,7 +1,3 @@
-//! The sessions the driver runs behind the in-process connection: the
-//! server reserves and settles each turn, the driver runs it, and the
-//! questions its interactive tools ask are raised as callbacks here.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -33,9 +29,6 @@ impl<D> LegacySessions<'_, D>
 where
     D: TurnDriver,
 {
-    /// A root session that titles itself learns whether a fast model serves
-    /// its titles before it is handed back, as the reference's session open
-    /// waits on the probe.
     pub(super) fn probe_for_titles(&self, session_id: &str) {
         if self.client.session_titles_itself(session_id) {
             self.driver.probe_utility_models();
@@ -52,9 +45,6 @@ where
             .and_then(Value::as_str)
             .map(str::to_owned);
         let result = self.client.public_call(method, params)?;
-        // A resumed or continued session opens a root of its own, which the
-        // reference builds, probe included; a fork copies its source and
-        // does not probe (`vibe/app_server/_runtime.py:1073`).
         if matches!(
             method,
             "session/resume"
@@ -72,7 +62,6 @@ where
         Ok(result)
     }
 
-    /// What the interactive tools asked since the last drain, received.
     fn incoming(&mut self) -> Vec<InteractiveCallbackRequest> {
         let mut incoming = Vec::new();
         if let Some(receiver) = self.requests.as_mut() {
@@ -83,8 +72,6 @@ where
         incoming
     }
 
-    /// Raises every question the interactive tools asked that can be raised,
-    /// and answers the callback entries they became.
     pub(super) fn raise_callbacks(&mut self) -> Vec<PublicHistoryEntry> {
         let incoming = self.incoming();
         let server = self.client.server.clone();
@@ -100,8 +87,6 @@ where
         )
     }
 
-    /// Fails the questions of `session_id` (of every session when `None`)
-    /// raised in `turn_id` (in any turn when `None`), and those still waiting.
     pub(super) fn fail_callbacks(
         &mut self,
         session_id: Option<&str>,
@@ -112,10 +97,6 @@ where
         self.callbacks.fail(session_id, turn_id, message, incoming);
     }
 
-    /// Settles `callback_id` with the client's `params`: the server records
-    /// the answer, the driver resumes what waited on it, and an interactive
-    /// tool that asked it reads `output`, or `rejection` when the client
-    /// refused the question.
     pub(super) fn answer(
         &mut self,
         callback_id: &str,
@@ -175,9 +156,6 @@ where
     }
 }
 
-/// Raises one callback on the in-process connection and answers its
-/// identifier and the entry the client reads it as. The delivery is
-/// acknowledged at once, as a client acknowledges a `callback/call`.
 fn deliver_callback(
     client: &mut InProcessClient,
     session_id: &str,
@@ -189,8 +167,6 @@ fn deliver_callback(
     let (callback_id, frames) = client
         .connection
         .request_callback_with_detail(session_id, turn_id, kind, title, detail)?;
-    // The delivery is the last frame; the status update before it is for
-    // the wire, not for this in-process caller.
     let request_bytes = frames
         .last()
         .cloned()
@@ -231,16 +207,12 @@ fn deliver_callback(
     Ok((callback_id, callback))
 }
 
-/// A turn of `session_id` read through the server's projection of it, seeded
-/// with what the session already holds.
 pub(super) fn turn_updates(
     server: &AppServer,
     session_id: &str,
     turn_id: &str,
 ) -> Result<TurnUpdates, ClientError> {
     let seed = server.live_projection_seed(session_id, turn_id)?;
-    // The turn is starting: its user message is a step of the session's
-    // accounting, which the transport records when it announces the turn.
     server.turn_started(session_id, turn_id)?;
     let mut reducer = ProjectionReducer::for_turn(session_id, turn_id);
     reducer
@@ -292,7 +264,6 @@ where
         ))
     }
 
-    /// A legacy session publishes no state of its own: the server holds it.
     fn published(&mut self, _session_id: &str, _field: PublishedField) -> Option<Value> {
         None
     }

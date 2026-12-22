@@ -1,8 +1,3 @@
-//! What the configuration selects out of a catalog: the `connectors`
-//! entries, the tool filters, the toggles that rewrite them, and the revision
-//! that hashes every decision (reference `resolve_connector_selection`,
-//! `connector_source_enabled` and `connector_tool_enabled`).
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
@@ -16,7 +11,6 @@ use super::{
     normalize_connector_alias,
 };
 
-/// One `connectors` entry of the configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConnectorSetting {
     pub(crate) alias: String,
@@ -24,8 +18,6 @@ pub(crate) struct ConnectorSetting {
     pub(crate) disabled_tools: BTreeSet<String>,
 }
 
-/// What the configuration selects out of a catalog (reference
-/// `ResolvedConnectorSelection`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConnectorSelection {
     pub(crate) revision: String,
@@ -33,13 +25,9 @@ pub(crate) struct ConnectorSelection {
     pub(crate) settings: Vec<ConnectorSetting>,
     pub(crate) enabled_tools: Vec<String>,
     pub(crate) disabled_tools: Vec<String>,
-    /// Whether a connector no entry names is on: reference
-    /// `implicit_source_enabled`, which only a Unified Harness session sets
-    /// (`vibe/app_server/_runtime.py`).
     pub(crate) implicit: bool,
 }
 
-/// The configuration's `connectors` entries.
 pub(crate) fn connector_settings(snapshot: &ConfigSnapshot) -> Vec<ConnectorSetting> {
     snapshot
         .entries("connectors")
@@ -68,8 +56,6 @@ pub(crate) fn connector_settings(snapshot: &ConfigSnapshot) -> Vec<ConnectorSett
 }
 
 impl ConnectorSelection {
-    /// Reference `connector_source_enabled`: a connector no entry names is
-    /// off on the legacy backend and on under the Unified Harness.
     pub(crate) fn source_enabled(&self, alias: &str) -> bool {
         self.enable_connectors
             && self
@@ -79,7 +65,6 @@ impl ConnectorSelection {
                 .map_or(self.implicit, |setting| !setting.disabled)
     }
 
-    /// Reference `connector_tool_enabled`.
     pub(crate) fn tool_enabled(&self, alias: &str, raw_tool_name: &str) -> bool {
         if !self.source_enabled(alias) {
             return false;
@@ -103,8 +88,6 @@ impl ConnectorSelection {
     }
 }
 
-/// Reference `resolve_connector_selection` with the legacy backend's
-/// `implicit_source_enabled=False`.
 pub(crate) fn resolve_selection(
     snapshot: &ConfigSnapshot,
     catalog: Option<&ResolvedCatalog>,
@@ -121,7 +104,6 @@ pub(crate) fn resolve_selection(
     selection
 }
 
-/// Reference `_project_selections`.
 pub(crate) fn selections_view(
     snapshot: &ConfigSnapshot,
     catalog: Option<&ResolvedCatalog>,
@@ -135,8 +117,6 @@ pub(crate) fn selections_view(
                 .collect::<BTreeSet<_>>()
         })
         .unwrap_or_default();
-    // The entries are listed as written: the disabled tools keep their order
-    // and repetitions, which the selection itself reads as a set.
     Value::Array(
         snapshot
             .entries("connectors")
@@ -164,7 +144,6 @@ pub(crate) fn selections_view(
     )
 }
 
-/// Reference `_validate_toggle`.
 pub(crate) fn validate_toggle(alias: &str, tool_name: Option<&str>) -> Result<(), &'static str> {
     if alias != normalize_connector_alias(alias) {
         return Err("Connector alias must already be normalized");
@@ -177,9 +156,6 @@ pub(crate) fn validate_toggle(alias: &str, tool_name: Option<&str>) -> Result<()
     Ok(())
 }
 
-/// The selection `selection` becomes once a toggle of `alias` (or of its
-/// `tool_name`) to `disabled` is written, over `sources`: the reference's
-/// candidate configuration, resolved before anything is persisted.
 pub(crate) fn toggled_selection(
     selection: &ConnectorSelection,
     alias: &str,
@@ -235,7 +211,6 @@ fn selection_revision(selection: &ConnectorSelection, sources: &[(String, Vec<St
     sha256_hex(canonical_json(&Value::Array(decisions)).as_bytes())
 }
 
-/// The `(alias, tools)` pairs a catalog routes.
 pub(crate) fn catalog_sources(catalog: Option<&ResolvedCatalog>) -> Vec<(String, Vec<String>)> {
     catalog
         .map(|catalog| catalog.connectors.as_slice())

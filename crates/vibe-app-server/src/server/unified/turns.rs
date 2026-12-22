@@ -1,17 +1,7 @@
-//! The turns of a unified session, and what a client does to one: start
-//! it, steer it, interrupt it, compact between turns, inject context and
-//! answer the callbacks a turn opens.
-//!
-//! Reference `start_turn`, `steer_turn`, `interrupt_turn`, `compact`,
-//! `_inject_context` and `respond_to_callback` on a unified session
-//! (`vibe/app_server/_unified_harness_backend_adapter.py`), and the
-//! background processes a turn leaves running.
-
 use super::params::{CallbackResultParams, InjectParams, ProcessOutputParams, ProcessStopParams};
 use super::*;
 
 impl ServerConnection {
-    /// Reference `start_turn` on a unified session.
     pub(in crate::server) fn unified_turn_start(
         &mut self,
         request: ServerRequest,
@@ -76,8 +66,6 @@ impl ServerConnection {
         })
     }
 
-    /// Reference `compact` on a unified session: the context is summarized
-    /// between turns, and the reply waits for the summary.
     pub(in crate::server) fn unified_compact(
         &mut self,
         request: &ServerRequest,
@@ -113,8 +101,6 @@ impl ServerConnection {
         })
     }
 
-    /// Reference `_inject_context`: context the model reads before the next
-    /// turn, kept out of the public history unless asked for as a message.
     pub(in crate::server) fn unified_context_inject(
         &mut self,
         request: &ServerRequest,
@@ -173,9 +159,6 @@ impl ServerConnection {
         })
     }
 
-    /// Reference `respond_to_callback` on a unified session: the callback
-    /// settles, the session is bumped, and the call waiting on it resumes once
-    /// both are on the wire.
     pub(in crate::server) fn unified_callback_result(
         &mut self,
         request: ServerRequest,
@@ -208,7 +191,6 @@ impl ServerConnection {
             &answer,
             CallbackAnswer::Output(output) if output.pointer("/decision/type") == Some(&json!("cancel_turn"))
         );
-        // A callback a subagent opened is answered on the subagent's session.
         let child = {
             let core = unified.core();
             let held = core.callbacks.is_open(&callback_id)
@@ -284,8 +266,6 @@ impl ServerConnection {
         })
     }
 
-    /// Reference `steer_turn`: the message joins the running turn's history
-    /// at once, and the model reads it on its next call.
     pub(in crate::server) fn unified_turn_steer(
         &mut self,
         request: ServerRequest,
@@ -357,7 +337,6 @@ impl ServerConnection {
         })
     }
 
-    /// Reference `interrupt_turn` on a unified session.
     pub(in crate::server) fn unified_turn_interrupt(
         &mut self,
         request: ServerRequest,
@@ -382,8 +361,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Reference `_read_background_process_output` and
-    /// `_stop_background_process`, on the named root's processes.
     pub(in crate::server) fn unified_background_process(
         &self,
         request: &ServerRequest,
@@ -425,35 +402,28 @@ impl ServerConnection {
     }
 }
 
-/// Who starts a turn.
 pub(crate) enum TurnOrigin {
-    /// A client's `turn/start`, which bumps the session.
     Client,
-    /// A scheduled loop that fired.
-    Scheduled { loop_id: String, fired_at: u64 },
-    /// The queue, with the context entries the turn's user entry follows.
+    Scheduled {
+        loop_id: String,
+        fired_at: u64,
+    },
     Queued {
         item_id: String,
         context: Vec<Vec<Value>>,
     },
 }
 
-/// A turn committed and published, waiting to run.
 pub(crate) struct BegunTurn {
     pub(crate) turn_id: String,
     pub(crate) session_id: String,
     pub(crate) started_at: u64,
-    /// The last event before the turn's own.
     pub(crate) event_id: u64,
     pub(crate) frames: Vec<Vec<u8>>,
     pub(crate) work: UnifiedTurnWork,
 }
 
 impl AppServer {
-    /// Reference `start_turn`: commits `request` as the session's next turn,
-    /// publishes it, and hands back the work that runs it. A client's turn
-    /// bumps the session; a scheduled loop's, named by `scheduled`, leaves a
-    /// notice of its firing instead.
     pub(crate) fn begin_unified_turn(
         &self,
         unified: Arc<UnifiedSession>,
@@ -553,8 +523,6 @@ impl AppServer {
 }
 
 impl AppServer {
-    /// Hands a settled callback's answer to the call waiting on it, and
-    /// interrupts the turn when the answer asked to.
     pub(crate) fn release_unified_callback(
         &self,
         session_id: &str,
@@ -573,14 +541,12 @@ impl AppServer {
 }
 
 impl AppServer {
-    /// Whether `id` names a subagent of the session `root` runs.
     pub(crate) fn unified_child_of(&self, root: &str, id: &str) -> bool {
         self.unified_session(root)
             .map(|session| Arc::clone(&session.core().subagents))
             .is_some_and(|manager| manager.child_core(id).is_some())
     }
 
-    /// [`Self::release_unified_callback`] for a callback a subagent opened.
     fn release_child_callback(&self, child_id: &str, callback_id: &str, cancel_turn: bool) {
         let managers: Vec<_> = lock(&self.unified)
             .values()

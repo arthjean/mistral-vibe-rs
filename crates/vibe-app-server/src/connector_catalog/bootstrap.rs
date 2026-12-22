@@ -1,8 +1,3 @@
-//! The connector bootstrap: fetched from the Mistral provider's server, then
-//! bounded and validated into a catalog whose revision hashes what a session
-//! would route (reference `_fetch_bootstrap` and `_resolve_catalog` in
-//! `vibe/app_server/connector_catalog.py`).
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -22,7 +17,6 @@ const MAX_INPUT_SCHEMA_BYTES: usize = 64 * 1024;
 const MAX_DIAGNOSTICS_PER_CONNECTOR: usize = 3;
 const MAX_DIAGNOSTIC_CHARACTERS: usize = 512;
 
-/// Reference `_fetch_bootstrap` and `_redacted_bootstrap_error`.
 pub(crate) async fn fetch_bootstrap(provider: &CatalogProvider) -> Result<Value, CatalogError> {
     let unavailable = |kind: &str| CatalogError(format!("Failed to load connectors: {kind}"));
     let client = reqwest::Client::builder()
@@ -54,7 +48,6 @@ pub(crate) async fn fetch_bootstrap(provider: &CatalogProvider) -> Result<Value,
     serde_json::from_slice(&body).map_err(|_| unavailable("JSONDecodeError"))
 }
 
-/// The `httpx` exception a transport failure of this kind raises.
 fn transport_error_kind(error: &reqwest::Error) -> &'static str {
     if error.is_timeout() {
         "ReadTimeout"
@@ -75,8 +68,6 @@ fn text_field(object: &Map<String, Value>, key: &str) -> Result<Option<String>, 
     }
 }
 
-/// One bootstrap connector as `_BootstrapConnector` validates it, or
-/// `None` when it is malformed.
 struct BootstrapConnector {
     id: Option<String>,
     name: Option<String>,
@@ -167,8 +158,6 @@ fn auth_action(action: Option<&str>) -> ConnectorAuthAction {
     }
 }
 
-/// Reference `_bounded_diagnostics`: up to three public sentences, each a
-/// generic failure or the issue code a backend message leads with.
 fn bounded_diagnostics(value: &Value) -> Vec<String> {
     let values = match value {
         Value::Array(values) => values.clone(),
@@ -245,9 +234,6 @@ fn revision_payload(connector: &ResolvedConnector) -> Value {
     })
 }
 
-/// Reference `_resolve_catalog`: only a broken envelope fails; malformed
-/// connectors, duplicated ids and connectors breaking the tool bounds are
-/// dropped, and the rest are ordered by id with unique aliases.
 pub(crate) fn resolve_catalog(
     payload: &Value,
     fingerprint: &str,

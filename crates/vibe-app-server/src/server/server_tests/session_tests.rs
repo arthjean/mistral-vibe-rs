@@ -1,6 +1,3 @@
-//! The session lifecycle: settings, compaction, scheduled loops, rewind,
-//! review and deletion.
-
 use super::*;
 
 #[test]
@@ -112,8 +109,6 @@ fn settings_update_is_strict_and_applies_to_the_next_turn_while_active() {
         json!({"sessionId": "session-1", "maxTurns": 0, "maxTokens": 64}),
     ));
     assert_eq!(update.outbound.len(), 1);
-    // The model is not a reference session setting, so it travels under the
-    // local name instead.
     let overridden = connection.dispatch(&request(
         5,
         "session/overrides/write",
@@ -126,9 +121,6 @@ fn settings_update_is_strict_and_applies_to_the_next_turn_while_active() {
     assert_eq!(session.intent.model.as_deref(), Some("next-model"));
     assert_eq!(session.active_turn.as_deref(), Some("turn-1"));
 
-    // US-093: the reference method accepts `sessionId`, `maxTurns` and
-    // `maxTokens`, and refuses everything else, including the five fields
-    // this port moved to its own method.
     for (id, params) in [
         (6, json!({"sessionId": "session-1"})),
         (7, json!({"sessionId": "session-1", "maxTurns": 1.5})),
@@ -298,7 +290,6 @@ fn due_loop_reserves_the_normal_turn_path_and_emits_a_sequenced_notice() {
         scheduled.fire.notice.params["entry"]["turnId"],
         scheduled.fire.notice.params["turnId"]
     );
-    // The attachment snapshot opened the sequence at one.
     assert_eq!(scheduled.fire.notice.params["eventId"], 2);
     let DeferredWork::RunTurn {
         turn_id, prompt, ..
@@ -381,7 +372,6 @@ fn deleting_a_saved_session_removes_its_loops_from_durable_restart_state() {
         "session/delete",
         json!({"sessionId": "deleted-session"}),
     ));
-    // Reference `_host.py`: the host deletes and answers an empty result.
     assert!(matches!(
         decode_frame(&deleted.outbound[0]).expect("delete response"),
         Envelope::Success(SuccessResponse { result, .. }) if result.is_empty()
@@ -543,9 +533,6 @@ fn rewind_read_and_restore_use_live_target_specific_checkpoints() {
     let Envelope::Success(SuccessResponse { result, .. }) = decoded else {
         return;
     };
-    // The read answers the entry it was asked about and nothing else, and
-    // the paths come from the session's own checkpoint log, resolved as the
-    // reference reports them.
     let main = vibe_core::platform::canonicalize(&working_directory)
         .expect("the working directory resolves")
         .join("main.txt")
@@ -562,8 +549,6 @@ fn rewind_read_and_restore_use_live_target_specific_checkpoints() {
         "the read diverges from the reference census: {result:?}"
     );
 
-    // A point no turn was captured for restores nothing rather than
-    // planning from the nearest turn that was.
     let untouched = connection.dispatch(&request(
         52,
         "session/rewind/read",
@@ -623,9 +608,6 @@ fn rewind_read_and_restore_use_live_target_specific_checkpoints() {
     let Envelope::Success(SuccessResponse { result, .. }) = decoded else {
         return;
     };
-    // `SessionRewindResponse` declares exactly these five fields, and the
-    // session a client adopts is named by the state rather than by stored
-    // metadata the response no longer carries.
     assert_eq!(
         result.keys().cloned().collect::<Vec<_>>(),
         vec![
@@ -655,8 +637,6 @@ fn rewind_read_and_restore_use_live_target_specific_checkpoints() {
         fs::read_to_string(working_directory.join("main.txt")).expect("restored workspace"),
         "before\n"
     );
-    // The fork is not written until its first turn, and the session it left
-    // keeps every message.
     assert_eq!(result["sessionLog"]["persisted"], json!(false));
     assert!(store.load(child_id).is_err());
     assert_eq!(
@@ -670,9 +650,6 @@ fn rewind_read_and_restore_use_live_target_specific_checkpoints() {
     assert!(server.session(child_id).is_ok());
 }
 
-/// The three answers a rewind gives that the restoring fork does not: an
-/// identifier nothing carries, an in-place rewind that creates no session,
-/// and a rewind that was told to leave the workspace alone.
 #[test]
 fn rewind_refuses_an_unknown_entry_and_honors_inplace_and_untouched_files() {
     let temporary = tempfile::tempdir().expect("rewind stores");
@@ -726,8 +703,6 @@ fn rewind_refuses_an_unknown_entry_and_honors_inplace_and_untouched_files() {
         .expect("edit");
     review.seal_turn().expect("seal turn");
 
-    // An identifier nothing carries is refused the same way whether the
-    // restore staging or the rewind itself catches it, and both name it.
     for (id, restore_files) in [(3, false), (31, true)] {
         let unknown = connection.dispatch(&request(
             id,
@@ -807,11 +782,6 @@ fn rewind_refuses_an_unknown_entry_and_honors_inplace_and_untouched_files() {
     );
 }
 
-/// The six review methods, end to end over a real connection, against the
-/// engine the turn boundaries drive. This is the whole point of the epic:
-/// the panel used to be answered from a map production never wrote to, so
-/// `review/state` published an empty file list in every session and the
-/// other five answered `NotFound` for every path.
 #[test]
 fn the_review_surface_answers_the_six_methods_from_the_session_engine() {
     let temporary = tempfile::tempdir().expect("review surface stores");
@@ -867,8 +837,6 @@ fn the_review_surface_answers_the_six_methods_from_the_session_engine() {
         }
     };
     let session = json!({"sessionId": "review-session"});
-    // Every answer names a file by the resolved absolute path the log keys it
-    // by, and a client sends that path back.
     let main = vibe_core::platform::canonicalize(&working_directory)
         .expect("canonical workspace")
         .join("main.txt")
@@ -927,7 +895,6 @@ fn the_review_surface_answers_the_six_methods_from_the_session_engine() {
         "the owner's own change is what turnDiff answers"
     );
 
-    // The region the panel was shown is the region it sends back.
     let target = json!({
         "kind": "region",
         "path": main,
@@ -940,9 +907,6 @@ fn the_review_surface_answers_the_six_methods_from_the_session_engine() {
         "review/approve",
         json!({"sessionId": "review-session", "target": target}),
     );
-    // `EmptyResponse` declares no field, so an empty object is exactly what
-    // the census requires of both mutations. They are asserted here rather
-    // than in the surface probe, which only calls read-only methods.
     assert!(
         approved.is_empty(),
         "an approval answers nothing: {approved:?}"
@@ -969,7 +933,6 @@ fn the_review_surface_answers_the_six_methods_from_the_session_engine() {
         "the accepted baseline now carries the kept region"
     );
 
-    // A second turn, reverted whole, is written back to disk.
     review.begin_turn_at(2).expect("begin turn");
     review
         .edit(
@@ -998,9 +961,6 @@ fn the_review_surface_answers_the_six_methods_from_the_session_engine() {
         "a revert is persisted immediately"
     );
 
-    // A region the file does not carry is not one of the refusals the
-    // reference's `ReviewManager` converts: its `FileStateError` reaches the
-    // server's catch-all, which answers `internal_error`.
     let refused = connection.dispatch(&request(
         11,
         "review/approve",

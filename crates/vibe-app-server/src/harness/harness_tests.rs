@@ -1,5 +1,3 @@
-//! The harness decision a pair of flags resolves to.
-
 use serde_json::{Value, json};
 
 use super::{HarnessSelection, HarnessSelectionSource};

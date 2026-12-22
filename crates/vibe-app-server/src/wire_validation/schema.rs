@@ -1,13 +1,9 @@
-//! The reduced pydantic-core schemas, as `scripts/parity/app_server_params.py`
-//! writes them into `schema.json`.
-
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use serde::Deserialize;
 use serde_json::Value;
 
-/// The reduced pydantic-core schemas, compiled in.
 const SCHEMA_SOURCE: &str = include_str!("schema.json");
 
 pub(super) static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
@@ -23,9 +19,7 @@ pub(super) static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
 pub(super) struct Schema {
     pub(super) methods: BTreeMap<String, Option<String>>,
     pub(super) lifecycle: BTreeMap<String, String>,
-    /// The model a method's handler validates past its parameters.
     pub(super) nested: BTreeMap<String, String>,
-    /// The validator names the schema records.
     #[cfg_attr(not(test), expect(dead_code, reason = "read by the schema tests"))]
     pub(super) functions: Vec<String>,
     pub(super) defs: BTreeMap<String, Model>,
@@ -50,15 +44,12 @@ fn allow() -> bool {
 #[derive(Debug, Deserialize)]
 pub(super) struct Field {
     pub(super) alias: String,
-    /// The keys an `AliasChoices` field reads, in the order it tries them;
-    /// empty when the field reads `alias` alone.
     #[serde(default)]
     aliases: Vec<String>,
     pub(super) schema: Node,
 }
 
 impl Field {
-    /// The keys this field reads its value from, first match wins.
     pub(super) fn keys(&self) -> &[String] {
         if self.aliases.is_empty() {
             std::slice::from_ref(&self.alias)

@@ -1,6 +1,3 @@
-//! Plan mode: where the plan file may live, what the review callback exposes,
-//! and what accepting a plan raises before the tool answers.
-
 use super::*;
 
 #[test]
@@ -13,7 +10,6 @@ fn a_plan_file_is_named_once_per_session_and_stays_in_the_plan_directory() {
         .file_name()
         .and_then(|name| name.to_str())
         .expect("the plan file has a name");
-    // Reference `PlanSession.plan_file_path`: a Unix timestamp, then a slug.
     let (stamp, slug) = name
         .strip_suffix(".md")
         .and_then(|stem| stem.split_once('-'))
@@ -32,8 +28,6 @@ fn a_plan_file_is_named_once_per_session_and_stays_in_the_plan_directory() {
     );
 }
 
-/// Answers the agent lookup the review opens with, as a session that runs
-/// `agent`.
 async fn answer_active_agent(
     receiver: &mut tokio::sync::mpsc::Receiver<InteractiveCallbackRequest>,
     agent: Option<&str>,
@@ -51,7 +45,6 @@ async fn answer_active_agent(
         .expect("agent lookup answer");
 }
 
-/// Answers the review's question with `answer`, returning the callback detail.
 async fn answer_review(
     receiver: &mut tokio::sync::mpsc::Receiver<InteractiveCallbackRequest>,
     answer: &str,
@@ -80,7 +73,6 @@ async fn answer_review(
     detail
 }
 
-/// Acknowledges the agent switch the review raises, returning its target.
 async fn acknowledge_switch(
     receiver: &mut tokio::sync::mpsc::Receiver<InteractiveCallbackRequest>,
 ) -> String {
@@ -137,8 +129,6 @@ async fn plan_review_callback_exposes_the_live_driver_path() {
     assert_eq!(output.typed_result["switched"], false);
 }
 
-/// Reference `ExitPlanMode.run` refuses outside the plan profile before it
-/// asks the user anything.
 #[tokio::test]
 async fn a_plan_review_outside_plan_mode_is_refused_before_asking() {
     let (sender, mut receiver) = tokio::sync::mpsc::channel::<InteractiveCallbackRequest>(1);
@@ -156,9 +146,6 @@ async fn a_plan_review_outside_plan_mode_is_refused_before_asking() {
     assert!(receiver.try_recv().is_err(), "nothing was asked");
 }
 
-/// Accepting a plan with the clearing option moves the session to
-/// `accept-edits`, then raises the clearing on the running turn, re-seeded
-/// with the approved plan, and the tool only answers once the turn holds it.
 #[tokio::test]
 async fn accepting_a_plan_with_clearing_raises_it_before_the_tool_answers() {
     let directory = tempfile::tempdir().expect("plan directory");
@@ -204,8 +191,6 @@ async fn accepting_a_plan_with_clearing_raises_it_before_the_tool_answers() {
     assert_eq!(output.typed_result["switched"], true);
 }
 
-/// A clearing with no plan written leaves nothing but the system prompt,
-/// and names no plan file.
 #[tokio::test]
 async fn clearing_without_a_plan_restarts_from_nothing() {
     let (sender, mut receiver) = tokio::sync::mpsc::channel::<InteractiveCallbackRequest>(2);
@@ -240,8 +225,6 @@ async fn clearing_without_a_plan_restarts_from_nothing() {
         .expect("plan review completes");
 }
 
-/// The other accepting options switch the profile without touching the
-/// transcript, so no clearing crosses the channel.
 #[tokio::test]
 async fn accepting_a_plan_without_clearing_raises_no_clearing() {
     for (answer, target) in [
@@ -270,7 +253,6 @@ async fn accepting_a_plan_without_clearing_raises_no_clearing() {
     }
 }
 
-/// Staying in plan mode switches nothing.
 #[tokio::test]
 async fn declining_a_plan_stays_in_plan_mode() {
     let (sender, mut receiver) = tokio::sync::mpsc::channel::<InteractiveCallbackRequest>(2);

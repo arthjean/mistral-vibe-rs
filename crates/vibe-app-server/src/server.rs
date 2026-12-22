@@ -116,10 +116,7 @@ const INITIALIZE_METHOD: &str = "initialize";
 const INITIALIZED_NOTIFICATION: &str = "initialized";
 const SHUTDOWN_METHOD: &str = "shutdown";
 const EXIT_NOTIFICATION: &str = "exit";
-/// What a tool-surface diagnostic is attributed to: the tool filters and the
-/// availability conditions both come from the configuration the session loaded.
 pub(crate) const CONFIG_FILE_LABEL: &str = "config.toml";
-/// What a diagnostic about the session's checkpoint log names as its source.
 pub(crate) const FILE_HISTORY_LABEL: &str = "file history";
 const MAX_CALLBACK_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_CALLBACK_REQUEST_BYTES: usize = 64 * 1024;
@@ -127,16 +124,8 @@ const MAX_CALLBACK_ANSWERS: usize = 16;
 const MAX_CALLBACK_OPTIONS: usize = 32;
 const MAX_CALLBACK_TEXT_BYTES: usize = 8 * 1024;
 
-/// The namespace this port's own in-process clients address the session
-/// shapes they predate the reference surface with (`workspace/internal.rs`).
-///
-/// A method under it is answered only over [`TransportKind::InProcess`]: it is
-/// neither declared nor advertised, and a stdio client naming one is refused
-/// as for any unknown method.
 pub const INTERNAL_METHOD_PREFIX: &str = "internal/";
 
-/// The methods [`INTERNAL_METHOD_PREFIX`] reaches, by the name the workspace
-/// service dispatches them under.
 const INTERNAL_METHODS: &[&str] = &[
     "history/list",
     "session/continue",
@@ -149,30 +138,21 @@ const INTERNAL_METHODS: &[&str] = &[
     "session/title/update",
 ];
 
-/// The workspace method an in-process `method` addresses, if it names one.
 pub(crate) fn internal_method(transport: TransportKind, method: &str) -> Option<&str> {
     let method = method.strip_prefix(INTERNAL_METHOD_PREFIX)?;
     (transport == TransportKind::InProcess && INTERNAL_METHODS.contains(&method)).then_some(method)
 }
 
-/// Which handoff notification a session rotation publishes, with the one field
-/// that name adds to the shared handoff body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HandoffNotice {
     Compacted { summary_length: usize },
     ContextCleared { plan_file_path: Option<String> },
 }
 
-/// A brokered connector authorization: session, connector, accepted revision
-/// and action.
 type ConnectorAuthRequest = (String, String, String, ConnectorAuthAction);
 
-/// The parameter a routed connector call carries the connection's root in,
-/// which no client can send: the parameters were validated before it is added.
 pub(crate) const CONNECTION_ROOT_PARAM: &str = "\u{0}connectionRoot";
 
-/// The parameter a routed narration call carries the client's launch context
-/// in, on the same terms as [`CONNECTION_ROOT_PARAM`].
 pub(crate) const CONNECTION_LAUNCH_PARAM: &str = "\u{0}connectionLaunch";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,15 +166,10 @@ pub enum ConnectionState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeferredWork {
-    /// A turn of a unified session, which the harness engine runs.
     RunUnifiedTurn(unified::UnifiedTurnWork),
-    /// A unified session the connection now holds: frames the session raises
-    /// on its own reach the connection, and its scheduled loops run.
     AttachUnified {
         session_id: String,
     },
-    /// A unified callback settled and published: its answer goes to the call
-    /// waiting on it.
     ReleaseUnifiedCallback {
         session_id: String,
         callback_id: String,
@@ -243,17 +218,12 @@ pub enum DeferredWork {
         session_id: String,
         configs: Vec<McpServerConfig>,
     },
-    /// One MCP catalog call. `publish` says whether a notification it raises
-    /// mid-flight reaches the client: the reference delivers a sign-in's URL
-    /// to an attached connection, and to one whose server holds no session.
     McpCatalog {
         request_id: RequestId,
         call: McpCatalogCall,
         target: McpCatalogTarget,
         publish: bool,
     },
-    /// One `vibeCode/*` call, run against the session's controller. Frames it
-    /// publishes after answering go out as they happen.
     VibeCode {
         request_id: RequestId,
         session_id: String,
@@ -264,12 +234,9 @@ pub enum DeferredWork {
     CompactSession {
         request_id: RequestId,
         session_id: String,
-        /// Where the session is written when it has not been yet.
         working_directory: String,
         extra_instructions: String,
     },
-    /// A manual `!` command the connection reserved on its session, which
-    /// runs outside the request loop and answers once it settles.
     ShellCommand {
         request_id: RequestId,
         session_id: String,
@@ -278,8 +245,6 @@ pub enum DeferredWork {
         cwd: String,
         timeout_ms: u64,
     },
-    /// An interrupt of a running manual command, answered once the command
-    /// has settled, as the reference's waits for the process to exit.
     ShellInterrupt {
         request_id: RequestId,
         session_id: String,
@@ -291,8 +256,6 @@ pub enum DeferredWork {
     },
 }
 
-/// Where a catalog call's mid-flight notifications go: framed and handed to
-/// `deliver` when `publish` holds, dropped otherwise.
 pub fn mcp_catalog_notifier(
     publish: bool,
     deliver: impl Fn(Vec<u8>) + Send + Sync + 'static,
@@ -341,47 +304,20 @@ pub struct AppServer {
     session_tool_factory: Arc<dyn SessionToolFactory>,
     builtin_tools: Arc<BuiltinTools>,
     shell_tools: Arc<ShellTools>,
-    /// The `clientTool/*` delegation this server's connection offers. Empty
-    /// until a client declares a capability, which is what keeps a client that
-    /// hosts nothing on the server's own filesystem and terminals.
     pub(crate) client_tools: Arc<ClientToolBridge>,
-    /// Where a client-authored event reaches the datalake. The reference hands
-    /// it to the agent loop's own telemetry client; the adapter that owns one
-    /// installs it here, and a server built without one keeps the event on
-    /// `diagnostics/logs/read` alone.
     client_telemetry: Arc<dyn ClientTelemetry>,
-    /// The model an `auto` worktree request asks for a name. Without one, the
-    /// name comes from the prompt alone, as it does upstream when no key
-    /// resolves (`vibe/core/llm/utility_completion.py:22-76`).
     utility_provider: Option<Arc<dyn CompletionProvider>>,
-    /// The model a Teleport run summarizes the session with, on the session's
-    /// compaction model. Without one, a run with history to summarize fails
-    /// the way a failed summarization does.
     secondary_provider: Option<Arc<dyn CompletionProvider>>,
-    /// The harness this process resolved, which `config/read` reports.
     harness: Arc<HarnessSelection>,
-    /// Unit tests number turns so their fixtures can name them.
     #[cfg(test)]
     next_turn: Arc<AtomicU64>,
     next_callback: Arc<AtomicU64>,
-    /// The sessions this process holds open, each under the lease that keeps a
-    /// second process from opening it too (reference `SessionLease`).
     leases: leases::Leases,
-    /// The connector catalogs this process fetched or read back, by provider
-    /// fingerprint, with when each was stored (reference
-    /// `ConnectorCatalogService._memory`).
     connector_catalogs:
         Arc<Mutex<BTreeMap<String, (crate::connector_catalog::ResolvedCatalog, i64)>>>,
-    /// The connector authorizations being brokered, by session, connector,
-    /// accepted revision and action (reference `_auth_requests_seen`).
     connector_auth_requests: Arc<Mutex<BTreeSet<ConnectorAuthRequest>>>,
-    /// The plugins each unified session runs, by session. Empty under the
-    /// legacy harness, which resolves none (row 35).
     session_plugins: Arc<Mutex<BTreeMap<String, Arc<crate::plugins::SessionPlugins>>>>,
-    /// The unified sessions imported from a legacy transcript, which open
-    /// with no plugins (reference `_import_legacy` binds none).
     pluginless: Arc<Mutex<BTreeSet<String>>>,
-    /// The unified sessions this process holds open, by identifier.
     unified: Arc<Mutex<BTreeMap<String, Arc<unified::UnifiedSession>>>>,
 }
 
@@ -390,10 +326,6 @@ impl Default for AppServer {
         let home = vibe_home();
         Self {
             sessions: Arc::new(Mutex::new(SessionRegistry::default())),
-            // Reference `_resources.py` builds its `LogReader` over `LOG_FILE`
-            // at construction. A ceiling the environment spells wrong leaves
-            // the reader on the same file with the shipped defaults: reading a
-            // log never depends on what writing one resolved.
             resources: Arc::new(Mutex::new(ResourceService::default().logging_to(
                 FileLog::in_home(&home, LogSettings::from_environment().unwrap_or_default()),
             ))),
@@ -402,20 +334,10 @@ impl Default for AppServer {
             projects: Arc::new(ProjectsService::default()),
             approval_factory: Arc::new(DefaultApprovalFactory),
             session_tool_factory: Arc::new(NoAdditionalTools),
-            // The reference resolves the web-search key from the environment or
-            // the OS keyring. Only the environment branch is reachable from
-            // here; a client holding a keyring credential installs it with
-            // [`AppServer::using_web_search_access`]. The environment includes
-            // `{vibe_home}/.env`, which the reference startup has folded into
-            // the process by this point.
             builtin_tools: Arc::new(BuiltinTools::new(
                 home.clone(),
                 WebSearchAccess::from_environment(&DotenvValues::global(&home), "MISTRAL_API_KEY"),
             )),
-            // The rollout is not resolved here: `register` reads
-            // `managed_shell_tools_enabled` off the session's configuration
-            // resolver, which follows every load, so a value written after
-            // startup still selects the family.
             shell_tools: Arc::new(ShellTools::new(home)),
             client_tools: Arc::new(ClientToolBridge::default()),
             client_telemetry: Arc::new(NoClientTelemetry),
@@ -459,16 +381,10 @@ impl AppServer {
 
     #[must_use]
     pub fn using_workspace_service(self, service: WorkspaceService) -> Self {
-        // The log file follows the home the service reads under, so a server
-        // built for another home neither writes to nor answers from the
-        // operator's.
         let log = FileLog::in_home(
             service.vibe_home(),
             LogSettings::from_environment().unwrap_or_default(),
         );
-        // Upstream loads its trust store when the module is imported, which
-        // writes an empty trust file into a home that has none; a host opens
-        // it here for the same reason, before any client asks.
         let _ = vibe_core::trust::TrustStore::for_vibe_home(service.vibe_home());
         let mut server = self.logging_to(log);
         let unified = server.harness.use_unified;
@@ -476,10 +392,6 @@ impl AppServer {
         server
     }
 
-    /// The file this server records to and answers `diagnostics/logs/read`
-    /// from. Reference builds one `LogReader` over `LOG_FILE` per resource set;
-    /// naming the file here is what lets a host, and a test, keep the operator's
-    /// out of it.
     #[must_use]
     pub fn logging_to(self, log: FileLog) -> Self {
         lock(&self.resources).set_log(log);
@@ -492,27 +404,16 @@ impl AppServer {
         self
     }
 
-    /// Installs where `telemetry/record` ships a client-authored event.
-    ///
-    /// The reference reaches the agent loop's telemetry client from the same
-    /// resource set that serves the method
-    /// (`vibe/app_server/_resources.py:488-499`). Nothing here decides whether
-    /// the event travels: the sink re-reads `enable_telemetry` and the Mistral
-    /// provider on every send, exactly as an event the turn itself produced
-    /// does.
     #[must_use]
     pub fn using_client_telemetry(mut self, telemetry: Arc<dyn ClientTelemetry>) -> Self {
         self.client_telemetry = telemetry;
         self
     }
 
-    /// The client a server-raised event reports through, such as the
-    /// `vibe.request_sent` of a session title.
     pub(crate) fn client_telemetry(&self) -> Arc<dyn ClientTelemetry> {
         Arc::clone(&self.client_telemetry)
     }
 
-    /// Installs the harness decision the launch resolved from its flags.
     #[must_use]
     pub fn using_harness_selection(mut self, harness: HarnessSelection) -> Self {
         self.workspace = Arc::new(
@@ -524,21 +425,17 @@ impl AppServer {
         self
     }
 
-    /// The harness decision `config/read` reports.
     #[must_use]
     pub fn harness_selection(&self) -> &HarnessSelection {
         &self.harness
     }
 
-    /// Installs the model utility completions run on, which names the
-    /// worktrees `auto` requests raise.
     #[must_use]
     pub fn using_utility_provider(mut self, provider: Option<Arc<dyn CompletionProvider>>) -> Self {
         self.utility_provider = provider;
         self
     }
 
-    /// The provider a Teleport run's summarization calls.
     #[must_use]
     pub fn using_secondary_provider(
         mut self,
@@ -548,7 +445,6 @@ impl AppServer {
         self
     }
 
-    /// [`Self::using_secondary_provider`], unless one is installed already.
     #[must_use]
     pub(crate) fn defaulting_secondary_provider(
         self,
@@ -560,7 +456,6 @@ impl AppServer {
         self.using_secondary_provider(provider)
     }
 
-    /// Installs what answers the approvals a session's tools ask for.
     #[must_use]
     pub(crate) fn using_approval_factory(
         mut self,
@@ -582,12 +477,6 @@ impl AppServer {
         self
     }
 
-    /// Installs the credential `web_search` reaches the endpoint with, or
-    /// withholds the tool when `None`.
-    ///
-    /// The reference publishes `web_search` only when a Mistral key resolves,
-    /// and a client that read its key from the OS keyring is the only party
-    /// that can hand it down.
     #[must_use]
     pub fn using_web_search_access(mut self, access: Option<WebSearchAccess>) -> Self {
         self.builtin_tools = Arc::new(self.builtin_tools.as_ref().clone().with_web_search(access));
@@ -609,12 +498,6 @@ impl AppServer {
     }
 
     #[must_use]
-    /// The configuration and session service this server composes over.
-    ///
-    /// Handed back so an adapter can attach a runtime that has to read and
-    /// write the *same* configuration the server's own sessions read, which is
-    /// what a resolved rollout depends on: a second service would compose a
-    /// second document.
     pub fn workspace_service(&self) -> WorkspaceService {
         self.workspace.as_ref().clone()
     }
@@ -654,13 +537,6 @@ impl AppServer {
         lock(&self.sessions)
     }
 
-    /// Reference `AgentLoop._start_refresh_registry_skills`: once a session
-    /// opens, the registry pins it reads are synced in the background while
-    /// `experimental_enable_registry_skills` is on. A sync that wrote the
-    /// store drops the session's composed system prompt, so the next turn
-    /// lists the skills it adopted (reference `_adopt_synced_skills` and
-    /// `_refresh_system_prompt_unless_reloaded`); the skill tool reads the
-    /// store at every call and needs nothing.
     pub(crate) fn start_registry_sync(&self, session_id: &str) {
         if !self.workspace.registry_skills_enabled() {
             return;
@@ -726,27 +602,12 @@ pub enum ServerError {
     Protocol(#[from] vibe_protocol::ProtocolValidationError),
 }
 
-/// Why a request's parameters were rejected, with the path to the value that
-/// caused it.
-///
-/// Serde stops at the first violation, so `issues` carries one entry; the shape
-/// is a list because the contract is a list and a client reads `errorCount`
-/// rather than assuming.
 pub(crate) struct ParamsRejection {
     message: String,
     issues: Vec<InvalidParamsIssue>,
 }
 
 impl ParamsRejection {
-    /// A rejection a dispatcher raised by hand rather than through a
-    /// deserializer, so there is no traversal to read a path from and the issue
-    /// sits at the parameter object itself.
-    ///
-    /// The detail is still structured: a client reads `errorCount` and `issues`
-    /// on every `invalid_params`, and an empty path says the failure is about
-    /// the object rather than about a value inside it.
-    /// A rejection reporting every violation the reference's model reports,
-    /// under the message its request validation raises.
     fn with_issues(issues: Vec<InvalidParamsIssue>) -> Self {
         Self {
             message: "Invalid request parameters".to_owned(),
@@ -810,12 +671,6 @@ fn next_event_id(session: &mut SessionRuntime) -> u64 {
     session.event_watermark
 }
 
-/// Publishes the session's status as a sequenced `session/updated`.
-///
-/// Every server-side status transition mints one. The client's projection reads
-/// the per-session `eventId` as a contiguous counter, so a transition that
-/// advanced the watermark without publishing anything would read to it as a gap
-/// rather than as silence.
 fn session_updated_frame(session: &mut SessionRuntime) -> Vec<u8> {
     let status = public_session_status(session);
     let updated_at = session.updated_at;
@@ -837,11 +692,6 @@ fn session_updated_frame(session: &mut SessionRuntime) -> Vec<u8> {
     )
 }
 
-/// Publishes the whole session as a sequenced `session/snapshot`.
-///
-/// The watermark is advanced before the state is projected so the embedded
-/// `state.eventId` equals the notification's own, which the client's projection
-/// asserts before it replaces its state.
 fn session_snapshot_frame(session: &mut SessionRuntime) -> Vec<u8> {
     let event_id = next_event_id(session);
     let state = public_session_state(session);
@@ -856,10 +706,6 @@ fn session_snapshot_frame(session: &mut SessionRuntime) -> Vec<u8> {
     )
 }
 
-/// The outbound frames a rejected callback delivery produces.
-///
-/// [`AppServer::reject_callback`] answers with an empty frame when no callback
-/// was pending, because there was no transition to publish.
 fn rejection_frames(status: Vec<u8>) -> Vec<Vec<u8>> {
     if status.is_empty() {
         Vec::new()
@@ -868,7 +714,6 @@ fn rejection_frames(status: Vec<u8>) -> Vec<Vec<u8>> {
     }
 }
 
-/// A JSON object as a result map; anything else answers an empty one.
 fn object(value: Value) -> BTreeMap<String, Value> {
     match value {
         Value::Object(map) => map.into_iter().collect(),
@@ -877,9 +722,6 @@ fn object(value: Value) -> BTreeMap<String, Value> {
 }
 
 impl AppServer {
-    /// Reference `PublicTurn(id=str(uuid4()))` (`vibe/app_server/_turns.py:276`):
-    /// every turn is named by a random UUID. Unit tests number them instead,
-    /// so a fixture can address the turn it started.
     pub(crate) fn mint_turn_id(&self) -> String {
         #[cfg(test)]
         {

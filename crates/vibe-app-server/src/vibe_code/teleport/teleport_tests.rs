@@ -83,7 +83,6 @@ fn a_diff_is_compressed_then_encoded_and_an_empty_one_is_omitted() {
 
 #[test]
 fn a_diff_past_the_encoded_ceiling_is_refused() {
-    // Random bytes do not compress, so 800 000 of them encode past the cap.
     let mut state = 0x2545_f491_4f6c_dd1d_u64;
     let diff = (0..800_000)
         .map(|_| {

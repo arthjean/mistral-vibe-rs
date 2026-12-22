@@ -1,12 +1,3 @@
-//! `plugin_catalog/read` (alias `plugins/read`), `plugin/info` and
-//! `plugin/reload`: the plugins a unified session runs.
-//!
-//! Reference `PluginCatalogService` (`vibe/app_server/plugin_catalog.py`) for
-//! the catalog, and `_dispatch_plugin` with `_reload_plugins`
-//! (`vibe/app_server/_unified_harness_backend_adapter.py`) for the other two.
-//! Each answers about the connection's root only: any other identifier is a
-//! session this backend does not hold.
-
 use super::*;
 use crate::plugins::{SessionPlugins, plugin_catalog, plugin_info, plugin_reload_notices};
 
@@ -64,10 +55,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Rescans the installed roots, re-pins whatever moved, and adopts the new
-    /// set: the session's skills and prompt are derived again, its plugin MCP
-    /// servers are discovered again, and the remarks the rescan could not
-    /// repair go out as warnings.
     fn reload_plugins(
         &mut self,
         request_id: RequestId,
@@ -80,8 +67,6 @@ impl ServerConnection {
             )
         })?;
         let reloaded = self.server.reload_session_plugins(session_id, &previous)?;
-        // The remarks ride the session's event queue, which the reference
-        // drains ahead of the response.
         let mut batch = success_batch(request_id, Default::default());
         let response = std::mem::take(&mut batch.outbound);
         batch.outbound = reload_warning_frames(&reloaded);

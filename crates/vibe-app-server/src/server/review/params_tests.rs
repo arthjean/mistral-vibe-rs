@@ -1,7 +1,3 @@
-//! What the review requests accept and refuse, pinned against answers the
-//! reference's `validate_wire` gave for the same payloads: the issue paths and
-//! their count are the contract, the sentences are this port's own.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -19,8 +15,6 @@ fn params(value: Value) -> BTreeMap<String, Value> {
         .collect()
 }
 
-/// The paths of every issue `method` reports for `payload`, rendered the way
-/// the wire renders them.
 fn refusal(method: &str, payload: Value) -> Vec<Value> {
     match parse(method, &params(payload)) {
         Ok(_) => unreachable!("{method} accepted a payload the reference refuses"),
@@ -180,8 +174,6 @@ fn integers_are_read_as_pydantic_reads_them_in_lax_mode() {
     ] {
         assert_eq!(owner(value.clone()), Owner::Agent { turn_id }, "{value}");
     }
-    // A negative identifier and one past every identifier name nothing, as
-    // they name nothing upstream, rather than being refused.
     assert_eq!(owner(json!(-1)), Owner::Agent { turn_id: u64::MAX });
     assert_eq!(owner(json!(1e30)), Owner::Agent { turn_id: u64::MAX });
     for value in [

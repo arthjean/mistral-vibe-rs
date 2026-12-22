@@ -1,12 +1,3 @@
-//! The local half of the `projectLinks/*` surface: what reads and writes the
-//! store without reaching Vibe Code, and the shapes it answers.
-//!
-//! `tests/project_links_parity_tests.rs` replays every method, the Vibe Code
-//! ones included, against the reference's own answers; this file pins the
-//! decisions behind those answers where a regression would be hard to read
-//! from a corpus difference, and validates each local answer against the
-//! reference's wire models.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -22,7 +13,6 @@ use crate::projects::store::{ProjectLink, ProjectsStore};
 use crate::vibe_code::http::{Project, ProjectRepository};
 use crate::workspace::WorkspaceService;
 
-/// The remote `github_repository` publishes, in the form a caller sends back.
 const REPO_URL: &str = "https://github.com/owner/Repo";
 
 struct Fixture {
@@ -48,7 +38,6 @@ impl Fixture {
         dispatch(&self.workspace, method, &params).await
     }
 
-    /// An answer the reference would also give, checked against its wire model.
     async fn answer(&self, method: &str, params: Value) -> Value {
         let answer = self
             .call(method, params)
@@ -74,8 +63,6 @@ fn run_git(directory: &Path, args: &[&str]) {
     assert!(status.success(), "git {args:?} failed");
 }
 
-/// A checkout on `work` with one commit, a GitHub remote and a remote HEAD
-/// naming `main`, which is what the default branch is read from.
 fn github_repository() -> TempDir {
     let repository = tempdir().expect("a checkout");
     let path = repository.path();
@@ -386,7 +373,6 @@ fn candidates_rank_the_saved_project_then_single_repository_matches_by_name() {
         })
     );
 
-    // A saved project missing from the page leaves nothing recommended.
     let page = candidate_page(&projects[..3], REPO_URL, Some("saved"), None, true);
     assert_eq!(page["items"][0]["recommended"], json!(false));
 }

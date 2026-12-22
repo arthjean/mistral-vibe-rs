@@ -1,11 +1,3 @@
-//! The project picker a session links its repository through (reference
-//! `VibeCodeProjectPickerService`, `vibe/core/vibe_code_project/picker_service.py`,
-//! driven by `VibeCodeController` in `vibe/app_server/_vibe_code.py`).
-//!
-//! A session holds one picker at a time, identified by a fresh identifier and
-//! replaced by every `open`; every call on it is serialized by the
-//! controller's picker lock.
-
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -24,7 +16,6 @@ use super::{
     is_project_linked_to_repo, message_count,
 };
 
-/// Reference `ProjectPickerContext`.
 #[derive(Debug, Clone)]
 struct Context {
     repo_root: String,
@@ -33,7 +24,6 @@ struct Context {
     saved_link: Option<SavedLink>,
 }
 
-/// Reference `VibeCodeProjectPickerState`.
 #[derive(Debug, Clone)]
 struct State {
     projects: Vec<Project>,
@@ -41,7 +31,6 @@ struct State {
     repo_url: String,
 }
 
-/// The one picker a session holds.
 pub(super) struct Picker {
     id: String,
     purpose: Purpose,
@@ -53,8 +42,6 @@ pub(super) struct Picker {
     created: BTreeSet<String>,
     saved_link_cleared: bool,
     remote_changed: bool,
-    /// What a Teleport run started from this picker reports about how its
-    /// project was chosen (reference `_project_picker`).
     telemetry: Option<ProjectPicker>,
 }
 
@@ -84,8 +71,6 @@ impl Picker {
         })
     }
 
-    /// Reference `build_project_picker_telemetry`, read at the moment of the
-    /// decision.
     fn telemetry(&self, source: ProjectSelectionSource, shown: bool) -> ProjectPicker {
         ProjectPicker {
             shown,
@@ -100,9 +85,6 @@ impl Picker {
         }
     }
 
-    /// Reference `reserve_teleport`'s checks on the picker: opened for
-    /// Teleport, on the project it selected, with the payload that choice
-    /// reports.
     pub(super) fn teleport_choice(&self, project_id: &str) -> Result<ProjectPicker, Refusal> {
         if self.purpose != Purpose::Teleport {
             return Err(Refusal::conflict(
@@ -120,9 +102,6 @@ impl Picker {
 }
 
 impl VibeCodeController {
-    /// Reference `open`: the Teleport gate first, then the checkout and the
-    /// first page, with a saved link resolved without listing when it still
-    /// matches the remote.
     pub(crate) async fn open(
         &self,
         host: &Arc<dyn Host>,
@@ -200,8 +179,6 @@ impl VibeCodeController {
         Ok(answer)
     }
 
-    /// Reference `load_more`: pages until one shows a project this
-    /// repository can use, focusing it.
     pub(crate) async fn load_more(&self, host: &Arc<dyn Host>, picker_id: &str) -> Answer {
         host.require_idle()?;
         let mut guard = self.picker.lock().await;
@@ -236,8 +213,6 @@ impl VibeCodeController {
         Ok(json!({"view": picker.view(), "focusOptionId": focus}))
     }
 
-    /// Reference `create`: a new project for this repository, listed first
-    /// and neither selected nor linked.
     pub(crate) async fn create(
         &self,
         host: &Arc<dyn Host>,
@@ -277,7 +252,6 @@ impl VibeCodeController {
         Ok(json!({"view": picker.view(), "project": project_view(&project)}))
     }
 
-    /// Reference `select`: links the chosen project to the checkout.
     pub(crate) async fn select(
         &self,
         host: &Arc<dyn Host>,
@@ -334,7 +308,6 @@ impl VibeCodeController {
         Ok(json!({"view": picker.view(), "project": project_view(&project)}))
     }
 
-    /// Reference `unlink`.
     pub(crate) async fn unlink(&self, host: &Arc<dyn Host>, picker_id: &str) -> Answer {
         host.require_idle()?;
         let mut guard = self.picker.lock().await;
@@ -356,7 +329,6 @@ impl VibeCodeController {
         Ok(json!({"view": picker.view()}))
     }
 
-    /// Reference `cancel_picker`.
     pub(crate) async fn cancel(&self, host: &Arc<dyn Host>, picker_id: &str) -> Answer {
         host.require_idle()?;
         let mut guard = self.picker.lock().await;
@@ -374,8 +346,6 @@ impl VibeCodeController {
         Ok(json!({}))
     }
 
-    /// Reference `recover_stale_link`: the link goes, and the first page is
-    /// listed again.
     pub(crate) async fn recover(&self, host: &Arc<dyn Host>, picker_id: &str) -> Answer {
         host.require_idle()?;
         let mut guard = self.picker.lock().await;
@@ -412,13 +382,11 @@ pub(super) fn require_picker<'a>(
     Ok(picker)
 }
 
-/// Reference `_make_service`.
 fn make_service(host: &dyn Host) -> Result<Service, Refusal> {
     Service::from_config(&host.config(), |variable| host.credential(variable))
         .ok_or_else(|| Refusal::invalid("No Mistral API key is set."))
 }
 
-/// Reference `_read_git`.
 async fn read_git(host: &dyn Host) -> Result<GitRepoInfo, Refusal> {
     let repository = GitRepository::open(&host.cwd())
         .await
@@ -443,7 +411,6 @@ fn picker_cancelled(host: &dyn Host, payload: ProjectPicker) {
     }));
 }
 
-/// Reference `count_multi_repo_matches`.
 fn multi_repo_matches(projects: &[Project], repo_url: &str) -> u64 {
     if repo_url.is_empty() {
         return 0;

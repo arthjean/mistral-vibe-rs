@@ -2,8 +2,6 @@ use vibe_protocol::{Envelope, Notification, decode_frame};
 
 use super::*;
 
-/// A retry crosses under the reference name and carries the wait's reason,
-/// so a client can explain a stalling turn instead of only showing it slow.
 #[test]
 fn a_retried_request_is_published_as_turn_retrying() {
     let server = AppServer::default();
@@ -32,16 +30,10 @@ fn a_retried_request_is_published_as_turn_retrying() {
                 && params["sessionId"] == "session-1"
                 && params["category"] == "server_error"
                 && params["detail"] == "HTTP 503"
-                // The reference does not sequence this one, so it carries
-                // no event id a client would count.
                 && !params.contains_key("eventId")
     ));
 }
 
-/// The clearing handoff crosses under its own reference name and carries
-/// the body a reference projection validates: two different identifiers, an
-/// embedded state whose session and event id match the notification, and
-/// the plan the acceptance came from.
 #[test]
 fn a_cleared_context_publishes_session_context_cleared() {
     let server = AppServer::default();
@@ -130,8 +122,6 @@ fn a_cleared_context_publishes_session_context_cleared() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    // The clearing notice the handoff records reaches the history after the
-    // session it belongs to is announced.
     assert_eq!(
         methods.last_chunk(),
         Some(&["session/contextCleared", "history/entryAdded"]),
@@ -208,8 +198,6 @@ fn compaction_rebinds_history_and_resets_the_new_session_watermark() {
     let started = decode_frame(&started[0]).expect("started notification");
     assert!(matches!(
         started,
-        // The snapshot the attachment published opened the sequence, so
-        // the first turn event is the second.
         Envelope::Notification(Notification { params, .. })
             if params["eventId"] == 2
     ));
@@ -276,8 +264,6 @@ fn compaction_rebinds_history_and_resets_the_new_session_watermark() {
                 .map(|bytes| decode_frame(&bytes).expect("notification decodes"))
         })
         .collect::<Vec<_>>();
-    // The turn's start published its status and its accounting, so the
-    // user message is the fifth event, followed by the status it moves to.
     assert_eq!(notifications.len(), 5);
     assert!(matches!(
         &notifications[0],
@@ -294,8 +280,6 @@ fn compaction_rebinds_history_and_resets_the_new_session_watermark() {
         Envelope::Notification(Notification { method, params, .. })
             if method == "history/entryAdded" && params["eventId"] == 7
     ));
-    // The end event patches the entry the start added rather than adding a
-    // second one, which is what a client renders in place.
     assert!(matches!(
         &notifications[3],
         Envelope::Notification(Notification { method, params, .. })

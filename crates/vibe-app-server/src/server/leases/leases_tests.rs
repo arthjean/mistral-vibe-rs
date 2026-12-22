@@ -4,8 +4,6 @@ fn leases() -> Leases {
     Arc::new(Mutex::new(BTreeMap::new()))
 }
 
-/// Whether another holder is refused the lease on `session_id`, which is what
-/// a second process opening the session sees.
 fn busy(root: &Path, session_id: &str) -> bool {
     matches!(
         SessionLease::acquire(root, session_id),
@@ -13,7 +11,6 @@ fn busy(root: &Path, session_id: &str) -> bool {
     )
 }
 
-/// An opening that takes the lease and then fails a later step.
 fn failing_opening(leases: &Leases, root: &Path, session_id: &str) -> Result<(), LeaseError> {
     let _lease = LeaseGuard::take(leases, root, session_id)?;
     Err(LeaseError::InvalidSessionId(

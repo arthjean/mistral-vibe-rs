@@ -1,13 +1,3 @@
-//! The two Vibe Code Web endpoints a session talks to: the project list a
-//! picker browses and creates in, and the session start a Teleport run ends
-//! with.
-//!
-//! Reference `VibeCodeProjectClient` (`vibe/core/vibe_code_project/client.py`)
-//! and `NuageClient` (`vibe/core/teleport/nuage.py`). Every failure is one
-//! sentence a client shows; the ones that carry a status keep the status and
-//! the body the service answered with, because that text is what decides
-//! whether a saved project went stale.
-
 use std::time::Duration;
 
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
@@ -16,22 +6,14 @@ use serde::{Deserialize, Serialize};
 
 use super::git::FailureClass;
 
-/// How many projects one page asks for (reference
-/// `VIBE_CODE_PROJECT_PICKER_PAGE_LIMIT`).
 const PAGE_LIMIT: u32 = 100;
 
-/// The session start is tried this many times on an answer that leaves its
-/// outcome unknown (reference `NuageClient.max_start_attempts`).
 const START_ATTEMPTS: usize = 3;
 
-/// The pause between two of those attempts (reference `retry_delay_seconds`).
 const START_RETRY_DELAY: Duration = Duration::from_millis(500);
 
-/// The timeout a Teleport run's client keeps (reference `TeleportService`'s
-/// default).
 pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Reference `ProjectRepository`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct ProjectRepository {
     #[serde(rename = "repoUrl")]
@@ -40,7 +22,6 @@ pub(crate) struct ProjectRepository {
     pub(crate) default_branch: Option<String>,
 }
 
-/// Reference `VibeCodeProject`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Project {
     #[serde(rename = "id")]
@@ -59,10 +40,8 @@ struct ProjectPage {
     next_cursor: Option<String>,
 }
 
-/// One page of projects and where the next one starts.
 pub(crate) type Page = (Vec<Project>, Option<String>);
 
-/// The project API, bound to one key.
 pub(crate) struct ProjectClient {
     base_url: String,
     api_key: String,
@@ -78,7 +57,6 @@ impl ProjectClient {
         })
     }
 
-    /// Reference `list_projects`.
     pub(crate) async fn list(&self, cursor: Option<&str>) -> Result<Page, String> {
         let mut query: Vec<(&str, String)> = Vec::new();
         if let Some(cursor) = cursor.filter(|cursor| !cursor.is_empty()) {
@@ -98,7 +76,6 @@ impl ProjectClient {
         Ok((page.items, page.next_cursor))
     }
 
-    /// Reference `create_project`.
     pub(crate) async fn create(
         &self,
         name: &str,
@@ -132,7 +109,6 @@ impl ProjectClient {
         exchange(self.request(Method::POST).json(&body), &wording).await
     }
 
-    /// A request to the project collection under this client's key.
     fn request(&self, method: Method) -> RequestBuilder {
         self.client
             .request(method, format!("{}/api/v1/code/projects", self.base_url))
@@ -140,18 +116,12 @@ impl ProjectClient {
     }
 }
 
-/// What one project exchange is called in the sentences its failures carry.
 struct Wording {
-    /// `Reaching Vibe Code Web to {purpose} failed.`
     purpose: &'static str,
-    /// `{attempt} failed (status {code}): {body}`.
     attempt: &'static str,
-    /// `Vibe Code Web answered {answer} ...` (see [`Malformed::sentence`]).
     answer: &'static str,
 }
 
-/// One project exchange: `request` sent, a success status required, and the
-/// body read as a `T`.
 async fn exchange<T: DeserializeOwned>(
     request: RequestBuilder,
     wording: &Wording,
@@ -169,7 +139,6 @@ async fn exchange<T: DeserializeOwned>(
     decode(&body).map_err(|malformed| malformed.sentence(wording.answer))
 }
 
-/// Why an answer that came back could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Malformed {
     NotJson,
@@ -177,7 +146,6 @@ enum Malformed {
 }
 
 impl Malformed {
-    /// The sentence that reports `answer` as unreadable.
     fn sentence(self, answer: &str) -> String {
         match self {
             Self::NotJson => {
@@ -188,13 +156,11 @@ impl Malformed {
     }
 }
 
-/// `body` as a `T`, telling a body that is not JSON from one of another shape.
 fn decode<T: DeserializeOwned>(body: &str) -> Result<T, Malformed> {
     let value: serde_json::Value = serde_json::from_str(body).map_err(|_| Malformed::NotJson)?;
     serde_json::from_value(value).map_err(|_| Malformed::Shape)
 }
 
-/// Reference `NuageRequest`, serialized by alias with absent values left out.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct StartRequest {
     #[serde(rename = "projectId")]
@@ -248,7 +214,6 @@ pub(crate) struct StartDiff {
     pub(crate) content: String,
 }
 
-/// Reference `TeleportMessageContext`.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct MessageContext {
     pub(crate) summary: String,
@@ -277,8 +242,6 @@ struct StartResponse {
     url: String,
 }
 
-/// Why a session start failed, with what telemetry reports about it
-/// (reference `TeleportFailureDetails`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StartFailure {
     pub(crate) message: String,
@@ -288,7 +251,6 @@ pub(crate) struct StartFailure {
 }
 
 impl StartFailure {
-    /// Every start failure is the service's.
     fn new(
         message: impl Into<String>,
         failure_kind: Option<&'static str>,
@@ -312,9 +274,6 @@ impl StartFailure {
     }
 }
 
-/// Reference `NuageClient.start`: the same body and key on every attempt, a
-/// gateway timeout or a broken exchange tried again, and the final answer
-/// classified.
 pub(crate) async fn start_session(
     base_url: &str,
     api_key: &str,
@@ -387,9 +346,6 @@ async fn read(response: reqwest::Response) -> Result<(StatusCode, String), reqwe
     Ok((status, text))
 }
 
-/// A client bounded the way the reference bounds httpx: every phase gets the
-/// same timeout, and a redirect is answered rather than followed. The certificate environment is honored as for every other
-/// outbound client.
 fn http_client(timeout: Duration) -> Result<Client, String> {
     let builder = Client::builder()
         .connect_timeout(timeout)

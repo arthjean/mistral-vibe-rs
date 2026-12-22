@@ -1,11 +1,3 @@
-//! The turn queue methods and the promotion that runs a queued turn once its
-//! session is free: reference `TurnController` (`vibe/app_server/_turns.py`)
-//! behind the `session/turn/*` handlers of `vibe/app_server/_handler.py`.
-//!
-//! Every change the client makes publishes the queue as `turn/queueUpdated`
-//! and then tries to promote its head, which is what makes an item queued on
-//! an idle session start at once.
-
 use super::*;
 use crate::server::turn_queue::{QueueRefusal, QueuedTurn};
 
@@ -42,8 +34,6 @@ impl ServerConnection {
             "entries": entries,
             "idempotencyKey": key,
         });
-        // What the answer carries, whether the queue changed, and the
-        // activity the change counts as.
         let (result, changed, activity) = match request.method.as_str() {
             "session/turn/queue/read" => (
                 result_map([("queue", session.turn_queue.public())]),
@@ -61,8 +51,6 @@ impl ServerConnection {
                         now,
                     )
                     .map_err(refused)?;
-                // Reference `enqueue_turn` pins the model before it queues,
-                // and a repeated key is not new activity.
                 let pinned = self.pin_session_model(session)?;
                 let bumped = created
                     .then(|| self.bump_session(session, now))
@@ -133,8 +121,6 @@ impl ServerConnection {
         Ok(batch)
     }
 
-    /// What a settled turn does to its session's queue: an interrupted one
-    /// pauses it, any other runs its head. Reference `_after_turn_terminal`.
     pub(crate) fn after_turn_settled(&mut self, session_id: &str) -> DispatchBatch {
         let interrupted = match self.server.lock_sessions().get_mut(session_id) {
             Some(session)
@@ -159,8 +145,6 @@ impl ServerConnection {
         self.promote_queued_turn(session_id).unwrap_or_default()
     }
 
-    /// Reference `_promote_next`: the head of an idle session's queue runs.
-    /// An item holding only context is injected and the next one tried.
     fn promote_queued_turn(&mut self, session_id: &str) -> Result<DispatchBatch, ProtocolFault> {
         let mut batch = DispatchBatch::default();
         let mut sessions = self.server.lock_sessions();
@@ -217,8 +201,6 @@ impl ServerConnection {
         }
     }
 
-    /// Reference `_inject_queued_contexts`: context entries join the
-    /// conversation without a message of their own.
     fn inject_queued_contexts(
         &self,
         session: &mut SessionRuntime,
@@ -239,8 +221,6 @@ impl ServerConnection {
     }
 }
 
-/// The entries of a queued turn as `PublicQueuedTurn` publishes them, with
-/// the defaults the reference model fills in.
 fn queued_entries(params: &BTreeMap<String, Value>) -> Vec<Value> {
     params
         .get("entries")
@@ -273,7 +253,6 @@ fn context_texts(item: &QueuedTurn) -> Vec<String> {
         .collect()
 }
 
-/// Publishes the queue as a sequenced `turn/queueUpdated`.
 fn queue_updated_frame(session: &mut SessionRuntime) -> Vec<u8> {
     let event_id = next_event_id(session);
     encode_notification(
@@ -287,7 +266,6 @@ fn queue_updated_frame(session: &mut SessionRuntime) -> Vec<u8> {
     )
 }
 
-/// The refusals reference `_turn_queue.py` raises, as its handler maps them.
 fn refused(refusal: QueueRefusal) -> ProtocolFault {
     match refusal {
         QueueRefusal::Full => ProtocolFault::with_data(

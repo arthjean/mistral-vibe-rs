@@ -1,29 +1,19 @@
-//! The validators the reference writes itself, by the name the schema records.
-//!
-//! Each takes the value the schema already validated and answers it, possibly
-//! rewritten, or the reason it is refused. The reasons are this port's own
-//! sentences.
-
 use serde_json::Value;
 
 pub(super) fn run(function: &str, value: Value) -> Result<Value, String> {
     match function {
-        // Reference `AgentConfig._reject_empty_cwd`.
         "AgentConfig._reject_empty_cwd" => match &value {
             Value::String(text) if text.is_empty() => {
                 Err("a session directory cannot be empty".to_owned())
             }
             _ => Ok(value),
         },
-        // Reference `AgentConfig._reject_blank_system_prompt`, from v3.0.0.
         "AgentConfig._reject_blank_system_prompt" => match &value {
             Value::String(text) if text.trim().is_empty() => {
                 Err("a session system prompt cannot be blank".to_owned())
             }
             _ => Ok(value),
         },
-        // Reference `ImportJobStartParams.validate_unique_harnesses`, from
-        // v3.0.0: the harnesses an import names are distinct.
         "ImportJobStartParams.validate_unique_harnesses" => match &value {
             Value::Array(items)
                 if items
@@ -35,7 +25,6 @@ pub(super) fn run(function: &str, value: Value) -> Result<Value, String> {
             }
             _ => Ok(value),
         },
-        // Reference `UserDisplayContent.strip_nonempty`.
         "UserDisplayContent.strip_nonempty" => match value {
             Value::String(text) => {
                 let stripped = text.trim();
@@ -47,7 +36,6 @@ pub(super) fn run(function: &str, value: Value) -> Result<Value, String> {
             }
             other => Ok(other),
         },
-        // Reference `SessionSettingsUpdateParams.require_update`.
         "SessionSettingsUpdateParams.require_update" => {
             let set = |key: &str| value.get(key).is_some_and(|value| !value.is_null());
             if set("maxTurns") || set("maxTokens") {
@@ -56,7 +44,6 @@ pub(super) fn run(function: &str, value: Value) -> Result<Value, String> {
                 Err("name at least one setting to update".to_owned())
             }
         }
-        // Reference `SessionShellCommandParams.validate_action`.
         "SessionShellCommandParams.validate_action" => {
             let action = value.get("action").and_then(Value::as_str).unwrap_or("run");
             let command_blank = value
@@ -72,8 +59,6 @@ pub(super) fn run(function: &str, value: Value) -> Result<Value, String> {
                 Ok(value)
             }
         }
-        // Reference `_TurnQueueInputParams.validate_entries`, through
-        // `validate_turn_input_entries`.
         "_TurnQueueInputParams.validate_entries" => {
             let roles = value
                 .get("entries")
@@ -99,7 +84,6 @@ pub(super) fn run(function: &str, value: Value) -> Result<Value, String> {
                 Ok(value)
             }
         }
-        // Reference `WorkspaceWorktreeReapParams.validate_request_identity`.
         "WorkspaceWorktreeReapParams.validate_request_identity" => {
             let present = |key: &str| value.get(key).is_some_and(|value| !value.is_null());
             if present("requesterId") == present("requestId") {
@@ -108,7 +92,6 @@ pub(super) fn run(function: &str, value: Value) -> Result<Value, String> {
                 Err("name both the requester and the request, or neither".to_owned())
             }
         }
-        // Reference `WorkspaceWorktreeReapCancelParams.validate_request_identity`.
         "WorkspaceWorktreeReapCancelParams.validate_request_identity" => {
             let present = |key: &str| value.get(key).is_some_and(|value| !value.is_null());
             if present("requestId") && !present("requesterId") {
@@ -117,7 +100,6 @@ pub(super) fn run(function: &str, value: Value) -> Result<Value, String> {
                 Ok(value)
             }
         }
-        // Reference `SessionEmbeddedResourceContentBlock.validate_content`.
         "SessionEmbeddedResourceContentBlock.validate_content" => {
             let present = |key: &str| value.get(key).is_some_and(|value| !value.is_null());
             if present("text") == present("blob") {
@@ -130,13 +112,8 @@ pub(super) fn run(function: &str, value: Value) -> Result<Value, String> {
     }
 }
 
-/// Each `function-before` validator: it takes the raw input and answers
-/// what the schema under it validates.
 pub(super) fn before(function: &str, input: &Value) -> Value {
     match (function, input) {
-        // Reference `_infer_resource_kind` (`vibe/user_content.py`): a
-        // resource stored without its `kind` tag takes the variant its
-        // payload names, `text` before `blob`.
         ("_infer_resource_kind", Value::Object(entries)) if input.get("kind").is_none() => {
             let kind = if input.get("text").is_some() {
                 "text"
@@ -153,8 +130,6 @@ pub(super) fn before(function: &str, input: &Value) -> Value {
     }
 }
 
-/// The validator names this module implements, which the schema has to
-/// stay within.
 #[cfg(test)]
 pub(super) const KNOWN: &[&str] = &[
     "AgentConfig._reject_blank_system_prompt",

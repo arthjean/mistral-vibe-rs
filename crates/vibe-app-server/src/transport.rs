@@ -63,7 +63,6 @@ where
         self.writer.shutdown().await.map_err(TransportError::Io)
     }
 
-    /// Sends `frames` in order, stopping at the first that fails.
     async fn send_all(
         &mut self,
         frames: impl IntoIterator<Item = Vec<u8>>,
@@ -127,11 +126,6 @@ where
     W: AsyncWrite + Unpin,
     D: TurnDriver + 'static,
 {
-    // A tool that needs approval asks the client through its turn and the
-    // loop, as a `callback/call`, rather than being refused. The questions and
-    // the plan review a model asks take the same route, so every session
-    // publishes the interactive tools a stdio client can answer, as the
-    // reference's tool manager always does.
     let routes = TurnRoutes::default();
     let channel = CallbackChannel::Routed(Arc::clone(&routes));
     let server = server
@@ -153,10 +147,6 @@ where
         tasks: JoinSet::new(),
         active: BTreeSet::new(),
     };
-    // A delegated `clientTool/*` request is raised by a tool running on a turn
-    // task, so it reaches the wire through the loop rather than by writing to a
-    // transport the loop also owns. The retained sender keeps the receiver from
-    // completing while the connection is up.
     let (client_tool_frames, mut client_tool_requests) = mpsc::unbounded_channel::<Vec<u8>>();
     serve
         .connection
@@ -169,8 +159,6 @@ where
                 Some(event) => serve.on_event(&mut transport, event).await.map(|()| true),
                 None => Ok(false),
             },
-            // A server-to-client request is an answer the client asked for by
-            // declaring the capability, so no mute list applies to it.
             delegated = client_tool_requests.recv() => match delegated {
                 Some(frame) => transport.send(&frame).await.map(|()| true),
                 None => Ok(true),
@@ -187,10 +175,6 @@ where
             Err(error) => break Some(error),
         }
     };
-    // The client is told why the stream stops before it does, which is what the
-    // reference sends ahead of dropping a connection its background work broke.
-    // A blank line is a frame that is not JSON-RPC, which the reference drops
-    // the connection over without a word, as it does any other.
     if let Some(error) = failure
         .as_ref()
         .filter(|error| !matches!(error, TransportError::EmptyFrame))
@@ -240,8 +224,6 @@ where
     }
 }
 
-/// One stdio connection's serve loop: the connection, the questions its
-/// turns asked the client, and the work running beside it.
 struct Serve<D> {
     server: AppServer,
     driver: Arc<D>,
@@ -250,7 +232,6 @@ struct Serve<D> {
     events: mpsc::UnboundedSender<ServeEvent>,
     routes: TurnRoutes,
     tasks: JoinSet<()>,
-    /// The turns running on the driver, by session.
     active: BTreeSet<(String, String)>,
 }
 
@@ -258,7 +239,6 @@ impl<D> Serve<D>
 where
     D: TurnDriver + 'static,
 {
-    /// Acts on what background work reported.
     async fn on_event<R, W>(
         &mut self,
         transport: &mut StdioTransport<R, W>,
@@ -278,8 +258,6 @@ where
                 self.active.remove(&(session_id.clone(), turn_id));
                 let frames = notification.map_err(TransportError::Server)?;
                 self.deliver(transport, frames).await?;
-                // A settled turn frees its session for the next queued one
-                // (reference `_after_turn_terminal`).
                 let batch = self.connection.after_turn_settled(&session_id);
                 let mut frames = batch.outbound;
                 for work in batch.deferred {
@@ -294,8 +272,6 @@ where
         Ok(())
     }
 
-    /// Answers one frame the client sent and runs the work it deferred.
-    /// Answers whether the connection stays open.
     async fn on_request<R, W>(
         &mut self,
         transport: &mut StdioTransport<R, W>,
@@ -306,13 +282,8 @@ where
         W: AsyncWrite + Unpin,
     {
         let attached = self.connection.attached_session_ids();
-        // A fork copies its source and does not probe for a fast model
-        // (`vibe/app_server/_runtime.py:1073`).
         let forks = requests_fork(bytes);
         let mut batch = self.connection.dispatch(bytes);
-        // A session this request attached opens with its connector catalog
-        // resolved, as the reference resolves it while it builds the session,
-        // before the opening is answered.
         for session_id in self.connection.attached_session_ids() {
             if attached.contains(&session_id) {
                 continue;
@@ -320,9 +291,6 @@ where
             if let Ok(Some(frame)) = self.server.open_session_connectors(&session_id).await {
                 batch.outbound.push(frame);
             }
-            // A unified session titles itself with the model it runs on unless
-            // one is configured, so it probes for none (`derive_config` in
-            // `vibe/app_server/_runtime.py`).
             if !forks
                 && self.server.unified_session(&session_id).is_none()
                 && self.server.session_titles_itself(&session_id)
@@ -352,7 +320,6 @@ where
             .into_iter()
             .filter_map(|work| self.settle_callback(work))
             .collect::<Vec<_>>();
-        // A settled callback frees its session for the next question.
         if deferred.len() != settled {
             self.raise(transport, None).await?;
         }
@@ -363,7 +330,6 @@ where
         Ok(!batch.close_after_flush)
     }
 
-    /// Sends the frames this connection delivers out of `frames`.
     async fn deliver<R, W>(
         &mut self,
         transport: &mut StdioTransport<R, W>,
@@ -380,8 +346,6 @@ where
         transport.send_all(delivered).await
     }
 
-    /// Raises `request`, and whatever waited that can now be raised, as
-    /// `callback/call` requests to the client.
     async fn raise<R, W>(
         &mut self,
         transport: &mut StdioTransport<R, W>,
@@ -405,8 +369,6 @@ where
         transport.send_all(frames.into_iter().flatten()).await
     }
 
-    /// Settles a callback this loop raised, or hands back work that is not
-    /// one of them.
     fn settle_callback(&mut self, work: DeferredWork) -> Option<DeferredWork> {
         match work {
             DeferredWork::ResolveCallback {
@@ -415,8 +377,6 @@ where
                 value,
                 ..
             } if self.callbacks.holds(&callback_id) => {
-                // An output that answers no approval already cancelled the
-                // turn it gated, which is all a stdio client learns of it.
                 let _ = self.callbacks.answer(
                     &callback_id,
                     CallbackAnswer::resolved(accepted, value.as_deref()),
@@ -427,15 +387,6 @@ where
         }
     }
 
-    /// Performs one unit of deferred work.
-    ///
-    /// Work the server runs settles off the read loop, so a slow backend
-    /// never stalls it or the notifications of a turn already streaming. The
-    /// driver controls are cheap and stay inline, where their errors are still
-    /// fatal to the connection, and so does a resource teardown.
-    ///
-    /// Returns the frames the caller must flush before reading the next
-    /// request.
     async fn run_deferred(&mut self, work: DeferredWork) -> Result<Vec<Vec<u8>>, TransportError> {
         let live = self.events.clone();
         let sink: FrameSink = Arc::new(move |frame| {
@@ -447,8 +398,6 @@ where
                 let driver = Arc::clone(&self.driver);
                 spawn_frames(&mut self.tasks, self.events.clone(), async move {
                     let completed = pending.await;
-                    // A session that saves nothing hands a manual command's
-                    // result to its driver, before the command is answered.
                     for work in completed.deferred {
                         if let DeferredWork::InjectContext {
                             session_id,
@@ -568,14 +517,11 @@ where
                 .await
                 .map(|()| Vec::new())
                 .map_err(TransportError::Server),
-            // The server ran everything else.
             _ => Ok(Vec::new()),
         }
     }
 }
 
-/// Runs background work whose frames are flushed by the serve loop, in the
-/// order the work completes.
 fn spawn_frames<F>(tasks: &mut JoinSet<()>, events: mpsc::UnboundedSender<ServeEvent>, work: F)
 where
     F: Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send + 'static,
@@ -596,8 +542,6 @@ where
     });
 }
 
-/// Drives one turn to its terminal state, streaming live history updates as the
-/// engine produces them.
 async fn run_turn<D>(
     server: AppServer,
     driver: Arc<D>,
@@ -627,8 +571,6 @@ async fn run_turn<D>(
         reservation.session_id.clone(),
         reservation.turn_id.clone(),
     );
-    // The turn's questions come through here, so what the turn emitted before
-    // asking reaches the client first.
     let (questions, mut asked) = mpsc::unbounded_channel();
     lock(&routes).insert(reservation.session_id.clone(), questions);
     let publish = |update: AppServerUpdate| -> Result<(), ServerError> {
@@ -664,8 +606,6 @@ async fn run_turn<D>(
         let published = tokio::select! {
             outcome = &mut turn => break outcome,
             question = asked.recv() => match question {
-                // What the turn emitted before asking reaches the client
-                // first.
                 Some(question) => drain(&mut updates).map(|()| {
                     let _ = events.send(ServeEvent::Callback(question));
                 }),
@@ -707,23 +647,17 @@ async fn run_turn<D>(
     let _ = events.send(settle(notification));
 }
 
-/// Something the serve loop must act on once background work reports back.
 enum ServeEvent {
-    /// A frame to flush to the client.
     Frame(Vec<u8>),
-    /// A question a running turn asks the client.
     Callback(InteractiveCallbackRequest),
-    /// A turn reached a terminal state; its completion frame is attached.
     TurnSettled {
         session_id: String,
         turn_id: String,
         notification: Result<Vec<Vec<u8>>, ServerError>,
     },
-    /// Background work failed fatally for this connection.
     Failed(TransportError),
 }
 
-/// Whether a frame asks for a fork, alone or within a batch.
 fn requests_fork(bytes: &[u8]) -> bool {
     let is_fork = |request: &serde_json::Value| {
         request
@@ -746,8 +680,6 @@ async fn fail_deferred(server: &AppServer, deferred: &[DeferredWork], message: &
                 turn_id,
                 ..
             } => {
-                // The connection went down before the turn ran; nothing about
-                // the request itself failed, which is what leaves it internal.
                 let _ = server.fail_turn(
                     session_id,
                     turn_id,

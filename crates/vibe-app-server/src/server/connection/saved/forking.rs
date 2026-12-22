@@ -1,14 +1,6 @@
-//! Forking the root: its conversation through a chosen turn is copied onto a
-//! new session, which replaces the root or is left saved.
-//!
-//! Reference `_session_fork` (`vibe/app_server/_handler.py`).
-
 use super::*;
 
 impl ServerConnection {
-    /// Reference `_session_fork`: the root is copied onto a new session,
-    /// through the turn `entryId` names, and the copy either replaces the root
-    /// or is left saved for later.
     pub(super) fn fork_session(
         &mut self,
         request: &ServerRequest,
@@ -98,8 +90,6 @@ impl ServerConnection {
         ))
     }
 
-    /// Lets the root go: the connection detaches from it and its lease is
-    /// released, which is what adopting a replacement does upstream.
     pub(in crate::server) fn retire_root(&mut self) {
         let Some(root) = self.root.take() else {
             return;
@@ -110,8 +100,6 @@ impl ServerConnection {
             && self.attached_sessions.remove(&root)
         {
             session.attachments = session.attachments.saturating_sub(1);
-            // The runtime nobody holds any longer ends here, its scratchpad
-            // with it, as the reference's rebind removes the previous one.
             if session.attachments == 0 {
                 scratchpad = session.scratchpad.take();
             }
@@ -127,9 +115,6 @@ impl ServerConnection {
     }
 }
 
-/// How many stored messages a fork anchored at the user message `entry_id`
-/// keeps: that message and the turn it opened (reference
-/// `_messages_for_fork`). Only a user message the operator wrote anchors one.
 fn fork_keep(messages: &[ModelMessage], entry_id: &str) -> Option<usize> {
     let anchor = crate::workspace::rewind_entry_index(messages, entry_id)?;
     Some(
@@ -150,8 +135,6 @@ fn fork_keep(messages: &[ModelMessage], entry_id: &str) -> Option<usize> {
     )
 }
 
-/// Reference `build_public_state` over a fork nobody attached: the saved
-/// transcript, under the runtime the fork was built with.
 fn detached_fork_state(
     server: &AppServer,
     forked: &HydratedSession,
@@ -172,7 +155,6 @@ fn detached_fork_state(
     state
 }
 
-/// Reference `SessionForkParams`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ForkParams {

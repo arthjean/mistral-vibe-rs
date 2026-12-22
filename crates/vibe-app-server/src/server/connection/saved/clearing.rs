@@ -1,13 +1,6 @@
-//! Clearing the root's history: the root continues under a new identifier,
-//! and the session it leaves stays saved.
-//!
-//! Reference `_history_clear` (`vibe/app_server/_handler.py`).
-
 use super::*;
 
 impl ServerConnection {
-    /// Reference `_history_clear`: the root continues under a new identifier
-    /// with nothing said yet, and the session it leaves stays saved.
     pub(super) fn clear_history(
         &mut self,
         request: &ServerRequest,
@@ -38,8 +31,6 @@ impl ServerConnection {
         };
         let draft = workspace.clear_session(&source)?;
         let new_id = draft.metadata.id.clone();
-        // The new identifier is leased, bound and registered before the old
-        // lease goes, so a refusal leaves the root holding what it held.
         let lease = self.server.acquire_lease(&new_id)?;
         self.server
             .projects
@@ -54,8 +45,6 @@ impl ServerConnection {
         session.intent.resume = Some(new_id.clone());
         session.persisted = Some(draft);
         session.restart_fresh(now_millis());
-        // Reference `_reset_title_state`: a title still running names the
-        // session left behind, and the cadence starts over.
         session.title_cadence = vibe_core::session_title::TitleCadence::default();
         session.title_in_flight = false;
         let mut kept = session

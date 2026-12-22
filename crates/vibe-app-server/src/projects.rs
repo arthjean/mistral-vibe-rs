@@ -1,19 +1,3 @@
-//! The Vibe Code project a session runs against, and the scheduled loops the
-//! wire routes to the same family.
-//!
-//! [`store`] is the saved association between a directory and a project,
-//! `projects.toml` under the vibe home, and [`links`] the session-less
-//! `projectLinks/*` surface over it. Both read the vibe home of the workspace
-//! that serves the call, so the store holds no state of its own here. The
-//! `vibeCode/*` methods are listed here because the wire routes them to this
-//! family, and are served by the session's own controller
-//! (`crate::vibe_code`), which reads and writes the same store.
-//!
-//! [`loops`] is the exception, and stays here for one reason: the wire routes
-//! `loops/*` to this same service, which owns their store and their schedule.
-//! A scheduled loop touches a session only through the identifier a fire is
-//! attributed to, and knows nothing about a project.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -57,10 +41,6 @@ pub const PROJECTS_METHODS: &[&str] = &[
     "vibeCode/teleport/start",
 ];
 
-/// Methods that read a directory's checkout or reach Vibe Code. They are
-/// always dispatched on the asynchronous path, where the server answers them
-/// against its workspace ([`links::dispatch`]), so a slow Git or cloud call
-/// never blocks the caller's loop.
 const DEFERRED_PROJECTS_METHODS: &[&str] = &[
     "projectLinks/create",
     "projectLinks/inspectRoot",
@@ -196,10 +176,6 @@ impl ProjectsService {
         })
     }
 
-    /// Dispatches the methods that only touch the loop store.
-    ///
-    /// The `projectLinks/*` methods are answered by the server against its
-    /// workspace; calling them here is a routing mistake.
     pub fn dispatch(
         &self,
         method: &str,
@@ -251,9 +227,6 @@ pub enum ProjectsServiceError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
-    /// A scheduled loop the request cannot make or name: reference
-    /// `LoopError`, which its handler answers as `invalid_params` with no
-    /// issue list.
     #[error("{0}")]
     Loop(String),
     #[error("scheduled-loop persistence failed: {0}")]

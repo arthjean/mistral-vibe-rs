@@ -8,7 +8,6 @@ fn remote_names_resolve_the_way_the_reference_names_them() {
     assert_eq!(names["search"], "search");
     assert_eq!(names["create-issue"], "create_issue");
     assert_eq!(names["9lives"], "_9lives");
-    // `a-b` and `a.b` share `a_b`, so each adds a digest of its own name.
     assert!(names["a-b"].starts_with("a_b_"));
     assert!(names["a.b"].starts_with("a_b_"));
     assert_ne!(names["a-b"], names["a.b"]);

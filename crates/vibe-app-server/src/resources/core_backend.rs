@@ -17,18 +17,13 @@ pub(super) struct CoreResourceSession {
     policy: PermissionStore,
     tools: ToolRegistry,
     mcp: McpRegistry,
-    /// The servers the session was started with, which are all it knows
-    /// when it has no configuration store to read them from.
     started_mcp: StdMutex<Vec<McpServerConfig>>,
-    /// The servers the session's plugins declare, listed after the
-    /// configured ones.
     plugin_mcp: StdMutex<Vec<crate::resources::PluginMcpSource>>,
     config: Option<LayeredConfig>,
     mcp_mutation: Mutex<()>,
 }
 
 impl CoreResourceSession {
-    /// The plugin that owns each plugin server, by catalog name.
     fn plugin_owners(&self) -> BTreeMap<String, String> {
         self.plugin_sources()
             .into_iter()
@@ -60,8 +55,6 @@ struct CoreResourceEntry {
 pub struct CoreResourceBackend {
     sessions: Arc<StdMutex<BTreeMap<String, CoreResourceEntry>>>,
     mcp_factory: Option<Arc<dyn McpPeerFactory>>,
-    /// Reference `MCPAuthenticationService`: one per process, holding every
-    /// session's catalog and the credentials they sign in with.
     mcp_authentication: Arc<McpAuthenticationService>,
     mcp_auth_required: Arc<StdMutex<Vec<mcp_backend::PendingAuthRequired>>>,
     mcp_auth_required_seen: Arc<StdMutex<BTreeSet<mcp_backend::AuthRequiredKey>>>,
@@ -73,8 +66,6 @@ impl Default for CoreResourceBackend {
         Self {
             sessions: Arc::new(StdMutex::new(BTreeMap::new())),
             mcp_factory: Some(Arc::new(DefaultMcpPeerFactory::default())),
-            // No credential store: every OAuth server reads as never signed
-            // in, which is what a host that attached none can offer.
             mcp_authentication: Arc::new(McpAuthenticationService::new(None)),
             mcp_auth_required: Arc::new(StdMutex::new(Vec::new())),
             mcp_auth_required_seen: Arc::new(StdMutex::new(BTreeSet::new())),
@@ -90,8 +81,6 @@ impl CoreResourceBackend {
         self
     }
 
-    /// The authentication service every session's MCP servers resolve their
-    /// credentials through.
     #[must_use]
     pub fn with_mcp_authentication(mut self, service: Arc<McpAuthenticationService>) -> Self {
         self.mcp_authentication = service;
@@ -214,8 +203,6 @@ impl ResourceBackend for CoreResourceBackend {
             let Some(session) = session else {
                 return Ok(());
             };
-            // Reference files a session's catalog under a weak key, which goes
-            // with the session.
             self.mcp_authentication
                 .release(&Some(session_id.to_owned()))
                 .await;

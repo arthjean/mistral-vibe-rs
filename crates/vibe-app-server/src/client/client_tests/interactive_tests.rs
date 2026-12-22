@@ -1,13 +1,7 @@
-//! Callbacks a person answers, serialized through the server, and the observer
-//! that sequences what a client reads.
-
 use super::*;
 
-/// The clearing a tool raises reaches the driver bound to the turn the
-/// server reserved, which is the identifier the tool cannot know.
 #[tokio::test]
 async fn a_raised_clearing_reaches_the_driver_with_the_reserved_turn() {
-    /// One clearing as the driver received it.
     #[derive(Debug, PartialEq, Eq)]
     struct RecordedClearing {
         session_id: String,
@@ -182,8 +176,6 @@ async fn interactive_user_input_callbacks_serialize_and_resolve_through_the_serv
     else {
         return;
     };
-    // Reference `TurnController._request_user_input` titles every question
-    // the same way, whichever tool asks it.
     assert_eq!(title, "User input required");
     service
         .respond_callback(json!({
@@ -331,8 +323,6 @@ async fn interactive_approval_callback_returns_the_exact_policy_decision() {
     else {
         return;
     };
-    // Reference `TurnController._request_approval` titles an approval
-    // `Allow <tool>?`, as a stdio client reads it.
     assert_eq!(title, "Allow shell?");
     let detail = serde_json::to_value(&detail).expect("the callback detail serializes");
     assert_eq!(
@@ -462,9 +452,6 @@ async fn server_bound_observer_sequences_repeated_turns_without_replaying_histor
         .expect("second turn finishes");
 }
 
-/// Reference `available_path_scopes` and `ApprovalDecision.path_scope`: an
-/// approval of an outside folder offers its recursive grant, and the scope a
-/// client answers with reaches the policy as it was sent.
 #[test]
 fn an_outside_folder_approval_offers_its_scope_and_reads_the_answer_back() {
     let outside = tempfile::tempdir().expect("outside directory");

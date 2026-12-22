@@ -1,31 +1,3 @@
-//! Replays the committed connectors corpus against this port's app server.
-//!
-//! `scripts/parity/connectors.py` captured the corpus from the pinned
-//! reference's own `vibe-app-server`: every scenario serves it over stdio in a
-//! fresh home, behind a scripted stand-in for the Mistral API that answers the
-//! connector bootstrap, the authorization pages and the connector gateway, and
-//! drives the methods and turns row 21 of `docs/parity.md` is about. `catalog`
-//! records what `connector_catalog/*` answers with and without a session;
-//! `cache` how the bootstrap cache is read, trusted and rewritten; `publish`
-//! which connector tools a session publishes to its runtime and to the model;
-//! `call` a connector tool call as the gateway, the model and the client see
-//! it; `lifecycle` how a session's catalog moves under refreshes, toggles,
-//! running turns and authorization requests. Driving the
-//! `vibe-app-server-stdio-fixture` binary through the same script with
-//! `--server` yields observations normalized the same way, and the replay
-//! compares the two scenario by scenario. It needs no reference checkout; only
-//! the live probe at the end, which recaptures the reference, does.
-//!
-//! Both sides reduce a string their server authored to a length and a
-//! SHA-256, and two digests are compared exactly. What differs is the prose
-//! `NOTICE` keeps this port from reproducing, the sentences a failed gateway
-//! call tells the model, and the turn identifier a refusal names.
-//!
-//! Every difference the replay finds has to fall under a `LEDGER` entry or the
-//! corpus's measured debt (`vibe_core::parity::debt`), and every entry and
-//! every debt group has to still reproduce, so row 21 of `docs/parity.md` is a
-//! reading of the summary this file prints.
-
 #![cfg(feature = "test-fixtures")]
 
 use std::path::Path;
@@ -36,10 +8,8 @@ use vibe_core::parity::replay::{
     scenarios,
 };
 
-/// The corpus, compiled in so a moved file fails the build rather than the run.
 const CORPUS: &str = include_str!("connectors-parity/corpus.json");
 
-/// The corpora as `scripts/parity/manifest.json` lists them.
 const LISTED: &str = "crates/vibe-app-server/tests/connectors-parity/corpus.json";
 const UNIFIED_LISTED: &str = "crates/vibe-app-server/tests/connectors-parity/unified-corpus.json";
 
@@ -49,11 +19,8 @@ const CAPTURE: Capture = Capture {
     arguments: JOBS,
 };
 
-/// How many scenarios the capture script runs side by side. Each owns its
-/// directories, backend and server processes.
 const JOBS: &[&str] = &["--jobs", "4"];
 
-/// The accepted divergence the prose below stands on.
 const SERVER_PROSE: &str = "Server refusals and errors are this port's own prose";
 
 const PROSE: &[OwnProse] = &[OwnProse {
@@ -85,22 +52,14 @@ fn the_port_runs_every_connector_scenario_as_the_corpus_records_or_as_the_ledger
 #[test]
 fn every_ledger_entry_names_a_scorecard_row_that_answers_for_it() {
     let corpus: Value = serde_json::from_str(CORPUS).expect("the corpus parses");
-    // Row 21 is what this corpus measures, so a difference it keeps has to
-    // stand on a divergence the scorecard decided to keep.
     assert_ledger(LISTED, &scenarios(&corpus), entries(PROSE));
 }
 
-/// Recaptures the pinned reference and asserts the committed corpus is still
-/// what it answers. The replay above runs regardless, which is what keeps a
-/// missing checkout from failing `cargo test`.
 #[test]
 fn the_committed_corpus_still_matches_the_pinned_reference() {
     CAPTURE.probe("connectors");
 }
 
-/// The `--family programs` scenarios: the same catalog
-/// and gateway reached from `run_typescript`, row 36's measure of the
-/// connector path.
 const UNIFIED_CORPUS: &str = include_str!("connectors-parity/unified-corpus.json");
 
 const UNIFIED_CAPTURE: Capture = Capture {
@@ -109,7 +68,6 @@ const UNIFIED_CAPTURE: Capture = Capture {
     arguments: JOBS,
 };
 
-/// The accepted divergence the unified entries below stand on.
 const REJECTED_MIDTURN: &str = "A connector the gateway rejects mid-turn keeps its turn";
 
 const UNIFIED_LEDGER: &[Divergence] = &[

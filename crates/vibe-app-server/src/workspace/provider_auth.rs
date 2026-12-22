@@ -1,11 +1,3 @@
-//! The redacted view of the active provider that `providerAuth/read` answers.
-//!
-//! Reference `vibe/app_server/_provider_auth.py`: a read-only snapshot for
-//! `/status` that sends no provider request and carries no credential. The API
-//! base is configuration text nobody vetted, so it is rebuilt from its scheme,
-//! host, port and path, and the credential the provider would send is
-//! redacted from what is left before it is shown.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -15,14 +7,9 @@ use vibe_core::pyurl::PyUrl;
 
 use super::WorkspaceService;
 
-/// What a redacted credential reads as.
 const REDACTED: &str = "[redacted]";
 
 impl WorkspaceService {
-    /// Reference `read_provider_auth`: the view for the configuration as it
-    /// stands, with the credential read from the environment the provider
-    /// would read it from. A configuration whose active model or provider
-    /// does not resolve has no view to give.
     pub fn provider_auth(&self) -> Result<Value, String> {
         let snapshot = self
             .config
@@ -34,11 +21,6 @@ impl WorkspaceService {
     }
 }
 
-/// Reference `build_provider_auth_view`, over the merged environment.
-///
-/// Only a credential the environment holds is redacted: a key kept in the
-/// keyring alone is not read, since reading it can block, as the reference
-/// leaves it.
 pub(crate) fn provider_auth_view(
     snapshot: &ConfigSnapshot,
     environ: &BTreeMap<String, String>,
@@ -71,14 +53,6 @@ pub(crate) fn provider_auth_view(
     }))
 }
 
-/// Reference `sanitize_api_base`: the HTTP or HTTPS scheme, the host, an
-/// optional port and the path, with every known credential redacted, or
-/// `None` when that cannot be shown safely.
-///
-/// User information, query and fragment are dropped by the rebuild, which is
-/// reference `display_url`: the host lowercased and bracketed again when it
-/// holds a colon, the port written as the number it parses to. A host
-/// `urlsplit` refuses or a port it cannot read makes the value unshowable.
 pub(crate) fn sanitize_api_base(api_base: &str, secrets: &[&str]) -> Option<String> {
     let parts = PyUrl::try_split(api_base).ok()?;
     let host = parts.hostname();
@@ -105,17 +79,12 @@ pub(crate) fn sanitize_api_base(api_base: &str, secrets: &[&str]) -> Option<Stri
     (!destination.chars().any(char::is_control)).then_some(destination)
 }
 
-/// Reference `_redact_secrets`: each secret, longest first so one holding
-/// another redacts whole, matched without regard to case in its raw form or
-/// with any of its characters percent-encoded, and a space also as `+`.
 fn redact_secrets(value: &str, secrets: &[&str]) -> String {
     let mut ordered = secrets
         .iter()
         .copied()
         .filter(|secret| !secret.is_empty())
         .collect::<Vec<_>>();
-    // A stable sort, as Python's `sorted` is, so equal lengths keep their
-    // order.
     ordered.sort_by_key(|secret| std::cmp::Reverse(secret.chars().count()));
     let mut redacted = value.to_owned();
     for secret in ordered {
@@ -127,8 +96,6 @@ fn redact_secrets(value: &str, secrets: &[&str]) -> String {
     redacted
 }
 
-/// Reference `_secret_pattern`: each character matched literally or
-/// percent-encoded as UTF-8, with `+` also standing for a space.
 fn secret_pattern(secret: &str) -> String {
     secret
         .chars()

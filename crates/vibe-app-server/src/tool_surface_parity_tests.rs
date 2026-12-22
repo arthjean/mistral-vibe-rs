@@ -1,21 +1,3 @@
-//! Differential oracle for the published tool surface.
-//!
-//! The Python reference is the authority on which tools exist and what
-//! `tools[].function.parameters` each one publishes. This module captures that
-//! surface from the pinned checkout and diffs it against the definitions a real
-//! session registers, reporting missing names, invented names and per-name
-//! schema divergence as JSON pointers.
-//!
-//! Two rules keep the comparison honest. Description *text* is never compared,
-//! only its presence: `NOTICE` forbids shipping reference prose, so the Rust
-//! descriptions are original and are held to directive coverage elsewhere.
-//! And the corpus itself is a gitignored local artifact, because it holds that
-//! prose verbatim.
-//!
-//! The surviving divergence is checked against a committed baseline, so the
-//! remaining gap is explicit and any *new* divergence fails the suite while the
-//! later epics close the known one.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,50 +34,20 @@ use crate::server::SessionToolFactory;
 use vibe_core::parity::{REFERENCE_COMMIT, is_pin_commit, pinned_interpreter};
 
 const CORPUS_RELATIVE: &str = ".parity/tool-surface-corpus.json";
-/// The corpus layout this runner reads, matching `SCHEMA_VERSION` in the
-/// capture script.
 const CORPUS_SCHEMA_VERSION: u32 = 5;
 const CAPTURE_SCRIPT: &str = "scripts/parity/tool_surface.py";
 const BASELINE_RELATIVE: &str = "crates/vibe-app-server/tests/tool-surface/baseline.json";
-/// The committed conformance target, which is what CI diffs against: it has no
-/// pinned Python checkout, so the corpus cannot be recaptured there.
 const DIGEST_RELATIVE: &str = "crates/vibe-app-server/tests/tool-surface/digest.json";
-/// The digest layout this runner reads, matching `DIGEST_SCHEMA_VERSION` in the
-/// capture script.
 const DIGEST_SCHEMA_VERSION: u32 = 1;
-/// The committed argument fixtures, replayed unconditionally: unlike the corpus
-/// they carry no reference prose, so CI reports a conformance count rather than
-/// skipping for want of a checkout.
 const FIXTURES_RELATIVE: &str = "crates/vibe-app-server/tests/tool-surface/fixtures.json";
-/// The fixture layout this runner reads, matching `FIXTURES_SCHEMA_VERSION` in
-/// the capture script.
 const FIXTURES_SCHEMA_VERSION: u32 = 2;
-/// The floor the fixture set commits to, so a regeneration that captured almost
-/// nothing fails instead of reporting a clean but empty run.
 const MINIMUM_FIXTURES: usize = 86;
-/// The committed filter gates: the names the reference publishes for each
-/// `enabled_tools` and `disabled_tools` pair. Replayed unconditionally for the
-/// same reason as the fixtures, since a gate case carries no prose either.
 const GATES_RELATIVE: &str = "crates/vibe-app-server/tests/tool-surface/gates.json";
-/// The gate layout this runner reads, matching `GATES_SCHEMA_VERSION` in the
-/// capture script.
 const GATES_SCHEMA_VERSION: u32 = 1;
-/// The committed surface quadrants: the names the reference publishes under
-/// each pair of the managed-shell rollout and the runtime gate. Replayed
-/// unconditionally like the gates, since a quadrant records names and class
-/// names and no prose.
 const QUADRANTS_RELATIVE: &str = "crates/vibe-app-server/tests/tool-surface/quadrants.json";
-/// The quadrant layout this runner reads, matching `QUADRANTS_SCHEMA_VERSION`
-/// in the capture script.
 const QUADRANTS_SCHEMA_VERSION: u32 = 1;
-/// The quadrant the default census measures: the rollout off and no
-/// terminal-hosting client, which is the pair `tools` was captured under.
 const DEFAULT_QUADRANT: &str = "rollout-off-gate-on";
-/// The floor the multi-argument probes commit to, so a regeneration that lost
-/// them reports a failure rather than a vacuous pass.
 const MINIMUM_MULTI_ARGUMENT_PROBES: usize = 9;
-/// Stands in for every description string so presence is compared and text is
-/// not, keeping the diff inside what `NOTICE` allows.
 const DESCRIBED: &str = "<described>";
 
 #[derive(Debug, Deserialize)]
@@ -105,18 +57,10 @@ struct Corpus {
     reference: Reference,
     platform: String,
     tools: Vec<ReferenceTool>,
-    /// The surface the managed shell rollout selects, which replaces `bash`
-    /// with its eight-property variant and adds the four session tools. It is
-    /// defaulted so an older corpus still parses and reaches the version skip.
     #[serde(default)]
     managed_tools: Vec<ReferenceTool>,
-    /// The two Windows-only families, read from the reference declarations
-    /// because a Linux host cannot make them available. Defaulted for the same
-    /// reason as `managed_tools`.
     #[serde(default)]
     windows_tools: Vec<WindowsTool>,
-    /// The four rollout-by-gate combinations, defaulted for the same reason as
-    /// the two lists above.
     #[serde(default)]
     quadrants: Vec<Quadrant>,
     fixtures: Vec<Fixture>,
@@ -146,29 +90,18 @@ struct Fixture {
     case: String,
     arguments: Value,
     accepted: bool,
-    /// Present exactly when the reference rejected the payload. It records the
-    /// shape of the error a model reads back, never the text: `NOTICE` forbids
-    /// committing reference prose, so the string itself is only a digest.
     #[serde(default)]
     rejection: Option<Rejection>,
 }
 
-/// What the reference answered a rejected call, recorded structurally.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Rejection {
-    /// The exception class the model saw, quoted in a divergence report so it
-    /// says what the reference raised rather than only where.
     error: String,
-    /// Whether the message named the tool that refused the call.
     names_tool: bool,
-    /// The top-level arguments it objected to.
     #[expect(dead_code, reason = "the pointers carry the same names, spelled fully")]
     arguments: Vec<String>,
-    /// Every place it objected to, in this repository's own pointer spelling.
     pointers: Vec<String>,
-    /// A prose digest of the full text (`{prose, sha256}`), so a message that
-    /// changed upstream is caught without the message ever being stored.
     #[expect(
         dead_code,
         reason = "the digest is a re-pin signal, not a local assertion"
@@ -176,7 +109,6 @@ struct Rejection {
     digest: Value,
 }
 
-/// A payload breaking more than one argument at once, and the answer it drew.
 #[derive(Debug, Deserialize)]
 struct MultiArgumentProbe {
     tool: String,
@@ -185,7 +117,6 @@ struct MultiArgumentProbe {
     rejection: Rejection,
 }
 
-/// The names the reference publishes under each configured filter pair.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Gates {
@@ -207,8 +138,6 @@ struct Gate {
     names: Vec<String>,
 }
 
-/// The names the reference publishes under each pair of the managed-shell
-/// rollout and the runtime gate.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Quadrants {
@@ -220,17 +149,11 @@ struct Quadrants {
     quadrants: Vec<Quadrant>,
 }
 
-/// One combination: what the two flags were, what was published, and which of
-/// those names a shell class served.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Quadrant {
     case: String,
-    /// Reference `managed_shell_tools_enabled`, the configured rollout.
     managed_shell_rollout: bool,
-    /// Reference `ToolManager(local_managed_shell_runtime_enabled=...)`, which
-    /// its runtime computes as "the client hosts no terminal". False withholds
-    /// every class declaring `local_managed_shell_only`.
     local_managed_shell_runtime_enabled: bool,
     names: Vec<String>,
     shell_names: Vec<String>,
@@ -238,8 +161,6 @@ struct Quadrant {
 }
 
 impl Quadrants {
-    /// The quadrant recorded for `case`, which every caller names literally:
-    /// a missing one is a regenerated artifact that dropped a combination.
     fn case(&self, case: &str) -> &Quadrant {
         let found = self.quadrants.iter().find(|quadrant| quadrant.case == case);
         assert!(
@@ -265,8 +186,6 @@ fn quadrants() -> Quadrants {
     quadrants
 }
 
-/// The committed argument fixtures: payloads this repository authored and the
-/// accept-or-reject verdict the reference Pydantic gave each one.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Fixtures {
@@ -277,15 +196,9 @@ struct Fixtures {
     #[expect(dead_code, reason = "the note documents the file for its readers")]
     note: String,
     fixtures: Vec<Fixture>,
-    /// Payloads breaking more than one argument at once. They sit beside the
-    /// fixture list rather than in it, because a fixture is an accept-or-reject
-    /// verdict and these are a second measurement over the same surface: what a
-    /// rejection names when several arguments are wrong.
     multi_argument: Vec<MultiArgumentProbe>,
 }
 
-/// The committed canonical surface: published names and schema structure, with
-/// every description reduced to [`DESCRIBED`] so no reference prose is stored.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Digest {
@@ -299,21 +212,16 @@ struct Digest {
     windows_tools: BTreeMap<String, BTreeMap<String, Value>>,
 }
 
-/// The divergence the port still carries, shrunk by the epics that follow.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Baseline {
     reference_commit: String,
     platform: String,
     note: String,
-    /// The name gap per surface quadrant rather than once for the capture: the
-    /// rollout and the runtime gate publish four different surfaces, and only
-    /// one of them still diverges here.
     quadrants: BTreeMap<String, QuadrantGap>,
     schema_divergence: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// The names one quadrant is still short of, and the ones it invents.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct QuadrantGap {
@@ -322,8 +230,6 @@ struct QuadrantGap {
 }
 
 impl Baseline {
-    /// The recorded gap for `case`, refusing an unrecorded quadrant rather than
-    /// reading it as a clean one.
     fn gap(&self, case: &str) -> &QuadrantGap {
         let found = self.quadrants.get(case);
         assert!(
@@ -342,16 +248,12 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// The pinned checkout and an interpreter that can drive it, or `None` when
-/// this machine cannot act as the oracle.
 fn pinned_reference() -> Option<(PathBuf, PathBuf)> {
     let root = vibe_core::parity::replay::pinned_reference("tool-surface")?;
     let interpreter = pinned_interpreter(&root)?;
     Some((root, interpreter))
 }
 
-/// Recaptures the corpus when the pinned checkout is present, otherwise falls
-/// back to a corpus captured earlier from that same commit.
 fn corpus() -> Option<Corpus> {
     let root = repo_root();
     let path = root.join(CORPUS_RELATIVE);
@@ -397,9 +299,6 @@ fn running_platform() -> &'static str {
     std::env::consts::OS
 }
 
-/// Why a corpus captured on `captured_platform` cannot answer on `running`,
-/// or `None` when it can. Availability rules are per platform, so a corpus
-/// recorded elsewhere skips with an explicit message.
 fn skip_reason_for(captured_platform: &str, running: &str) -> Option<String> {
     (captured_platform != running).then(|| {
         format!(
@@ -409,9 +308,6 @@ fn skip_reason_for(captured_platform: &str, running: &str) -> Option<String> {
     })
 }
 
-/// Why a corpus is stale, or `None` when it measures an accepted commit in the
-/// current layout. A stale corpus fails the oracle: skipping it would let a
-/// green run measure nothing.
 fn stale_reason_for(
     captured_version: u32,
     captured_commit: &str,
@@ -432,8 +328,6 @@ fn stale_reason_for(
     })
 }
 
-/// Refuses every approval, so a case measures the published surface rather than
-/// a prompt.
 struct RejectApproval;
 
 impl ApprovalAgent for RejectApproval {
@@ -442,21 +336,10 @@ impl ApprovalAgent for RejectApproval {
     }
 }
 
-/// The tool definitions a real interactive session publishes: the universal
-/// builtins and the workspace tools the server registers, the interactive tools
-/// its surface extension adds, and `task`, which the live driver registers from
-/// [`task_spec`] once per turn, before it sends the definitions to the model.
-///
-/// `web_search` is conditional on a Mistral key resolving, so it registers here
-/// exactly when the corpus recorded the reference publishing it. The
-/// availability rule itself is proven by a unit test, because the oracle can
-/// only compare the two surfaces under one configuration at a time.
 async fn published_specs(web_search: bool) -> Vec<ToolSpec> {
     published_specs_with(web_search, ShellRollout::Legacy, posix_host()).await
 }
 
-/// The host every non-Windows case runs against, stated rather than detected so
-/// the surface under test does not depend on the machine running the suite.
 fn posix_host() -> HostShells {
     HostShells {
         platform: Platform::Posix,
@@ -474,11 +357,6 @@ async fn published_specs_with(
     registry.list()
 }
 
-/// The same surface, kept as a registry so a test can ask it what the two
-/// configured filters publish rather than only what it holds.
-///
-/// The temporary directory is returned with it: the registered tools hold paths
-/// under it, so dropping it early would pull the workspace out from under them.
 async fn published_registry_with(
     web_search: bool,
     rollout: ShellRollout,
@@ -487,11 +365,6 @@ async fn published_registry_with(
     published_registry_hosting(web_search, rollout, host, None).await
 }
 
-/// The same surface registered for a stated client, which is the other half of
-/// the reference's publication rule: its runtime reads
-/// `local_managed_shell_runtime_enabled` as "the connected client hosts no
-/// terminal", so a client that hosts one is what the gate-off quadrants are
-/// measured under.
 async fn published_registry_hosting(
     web_search: bool,
     rollout: ShellRollout,
@@ -516,19 +389,11 @@ async fn published_registry_hosting(
         api_key: SecretString::from("probe"),
     });
     let guard = ToolGuard::new(policy, Arc::new(RejectApproval));
-    // The shell family reads its rollout off the session configuration, which
-    // is what reference `_is_enabled_for_shell_rollout` reads.
     guard
         .config
         .set_managed_shell_tools(rollout == ShellRollout::Managed);
     BuiltinTools::new(directory.path(), access)
-        .register(
-            "session-1",
-            // The census reads the published surface, never a skill body.
-            SkillDiscovery::default(),
-            &registry,
-            &guard,
-        )
+        .register("session-1", SkillDiscovery::default(), &registry, &guard)
         .expect("universal tools register");
     WorkspaceTools::new(workspace, review)
         .register(&registry, &guard)
@@ -549,8 +414,6 @@ async fn published_registry_hosting(
     (directory, registry)
 }
 
-/// A connected client that declares a terminal and answers nothing: the
-/// quadrant census reads what a session publishes, never what it delegates.
 struct TerminalHostingClient;
 
 impl ClientToolPort for TerminalHostingClient {
@@ -567,20 +430,10 @@ impl ClientToolPort for TerminalHostingClient {
     }
 }
 
-/// The client a gate-off quadrant registers against.
 fn terminal_client() -> ClientToolIo {
     ClientToolIo::new("session-1", Arc::new(TerminalHostingClient))
 }
 
-/// The surface a session publishes carries the order its families registered
-/// in, and a connector integrated afterwards lands behind all of them.
-///
-/// This case states no reference expectation and therefore needs no checkout:
-/// the reference's own sequence comes from the `.py` import order of
-/// `_iter_tool_classes`, which this port does not reproduce. What is held here
-/// is the shape that order has, which is that the surface is published in the
-/// session's registration order rather than in the name order the registry
-/// stores under.
 #[tokio::test]
 async fn the_published_surface_carries_the_registration_order_not_the_name_order() {
     let (directory, registry) =
@@ -596,8 +449,6 @@ async fn the_published_surface_carries_the_registration_order_not_the_name_order
         builtins, alphabetical,
         "the surface is published by name, which is the order this port used to carry"
     );
-    // `BuiltinTools` registers the universal tools, `WorkspaceTools` the file
-    // family, `ShellTools` the shell, then the interactive tools and `task`.
     assert_eq!(
         &builtins[..7],
         [
@@ -612,8 +463,6 @@ async fn the_published_surface_carries_the_registration_order_not_the_name_order
     );
     assert_eq!(builtins.last().map(String::as_str), Some("task"));
 
-    // The connector is published the way a session publishes its accepted
-    // catalog, which needs the guard every published tool is wrapped in.
     registry.set_guard(ToolGuard::new(
         PermissionStore::default(),
         Arc::new(RejectApproval),
@@ -669,9 +518,6 @@ async fn the_published_surface_carries_the_registration_order_not_the_name_order
     drop(directory);
 }
 
-/// Stands in for the live driver's subagent handler, which needs a provider and
-/// a session store the oracle has no reason to build: the oracle reads
-/// specifications and never invokes one.
 struct UnreachableHandler;
 
 impl ToolHandler for UnreachableHandler {
@@ -688,8 +534,6 @@ impl ToolHandler for UnreachableHandler {
     }
 }
 
-/// Replaces every description with a sentinel so the diff reports a missing
-/// description without ever comparing reference prose.
 fn canonicalize(schema: &Value) -> Value {
     match schema {
         Value::Object(object) => Value::Object(
@@ -844,11 +688,7 @@ async fn the_published_tool_surface_matches_the_reference_except_for_the_recorde
         is_pin_commit(&baseline.reference_commit),
         "the baseline records another reference commit"
     );
-    // The default census is one of the four quadrants, so it reads that
-    // quadrant's gap rather than a gap for the whole capture.
     let gap = baseline.gap(DEFAULT_QUADRANT);
-    // The availability matrix, stated as a count: this host and this
-    // configuration publish exactly as many names as the reference does.
     if gap.missing_names.is_empty() && gap.extra_names.is_empty() {
         assert_eq!(
             published_names.len(),
@@ -870,9 +710,6 @@ async fn the_published_tool_surface_matches_the_reference_except_for_the_recorde
     );
 }
 
-/// The managed rollout selects another `bash` and adds four session tools, a
-/// surface the default corpus cannot answer for. It is captured separately and
-/// diffed here under the same rules: names first, then canonicalized schemas.
 #[tokio::test]
 async fn the_managed_shell_surface_matches_the_reference_under_its_rollout() {
     let Some(corpus) = corpus() else {
@@ -936,8 +773,6 @@ async fn the_managed_shell_surface_matches_the_reference_under_its_rollout() {
     for line in &report {
         println!("{line}");
     }
-    // The four session tools are what the rollout adds, and the epic's whole
-    // point is that they are published rather than named.
     for name in [
         "bash",
         "bash_output",
@@ -968,10 +803,6 @@ async fn the_managed_shell_surface_matches_the_reference_under_its_rollout() {
     );
 }
 
-/// The schema divergence `baseline.json` records for the tools a surface
-/// publishes. The ledger is written once per tool rather than once per surface,
-/// so a schema shared by the default and the managed surface is recorded once
-/// and every surface that publishes the tool is held to the same pointers.
 fn recorded_schema_divergence(names: &BTreeSet<String>) -> BTreeMap<String, BTreeSet<String>> {
     baseline()
         .schema_divergence
@@ -980,14 +811,6 @@ fn recorded_schema_divergence(names: &BTreeSet<String>) -> BTreeMap<String, BTre
         .collect()
 }
 
-/// The two Windows-only families, which no Linux surface can carry.
-///
-/// The corpus records what the reference classes declare, so this diffs the
-/// same names and canonicalized schemas as the other two cases, once per
-/// family, against a session registered on a stated Windows host. The two
-/// families are mutually exclusive there — reference
-/// `_powershell_treatment_available` withholds PowerShell wherever Git Bash
-/// resolves — so each is measured under the host that publishes it.
 #[tokio::test]
 async fn the_windows_families_match_the_reference_on_a_windows_host() {
     let Some(corpus) = corpus() else {
@@ -1053,7 +876,6 @@ async fn the_windows_families_match_the_reference_on_a_windows_host() {
                 ));
             }
         }
-        // The other family must stay absent: the host publishes one of them.
         let other = if family == "git_bash" {
             "powershell"
         } else {
@@ -1086,9 +908,6 @@ async fn the_windows_families_match_the_reference_on_a_windows_host() {
     assert!(report.is_empty(), "{}", report.join("\n"));
 }
 
-/// The same ten names are absent from the surface this host publishes, which
-/// is the other half of the platform gate and the reason they never reach the
-/// recorded gap as invented names.
 #[tokio::test]
 async fn no_windows_family_name_reaches_a_posix_surface() {
     let Some(corpus) = corpus() else {
@@ -1110,13 +929,6 @@ async fn no_windows_family_name_reaches_a_posix_surface() {
     }
 }
 
-/// Replays every committed argument fixture through the same coercion and
-/// validation the registry runs before dispatch.
-///
-/// This runs unconditionally: the fixtures and the schemas they are validated
-/// against are both committed, so CI reports a conformance count instead of
-/// skipping. A fixture carries no reference prose, only a payload this
-/// repository authored and the accept-or-reject verdict the reference gave it.
 #[test]
 fn arguments_the_reference_rejects_are_rejected_here_too() {
     vibe_core::parity::manifest::assert_corpus(
@@ -1150,8 +962,6 @@ fn arguments_the_reference_rejects_are_rejected_here_too() {
             continue;
         };
         checked += 1;
-        // The registry entry point, so the verdict this reports is the verdict a
-        // real call gets rather than one a test-only path computed.
         let mut arguments = fixture.arguments.clone();
         let verdict: Result<(), ToolError> =
             coerce_and_validate(&fixture.tool, &mut arguments, schema);
@@ -1217,8 +1027,6 @@ fn arguments_the_reference_rejects_are_rejected_here_too() {
         checked >= MINIMUM_FIXTURES,
         "the fixture set shrank to {checked}"
     );
-    // No ledger: every fixture gets the reference's verdict or an assertion
-    // above failed.
     vibe_core::parity::figures::assert_figures(
         "tool argument parity:",
         "crates/vibe-app-server/tests/tool-surface/fixtures.json",
@@ -1227,14 +1035,6 @@ fn arguments_the_reference_rejects_are_rejected_here_too() {
     );
 }
 
-/// Compares one rejection against the shape the reference gave the same payload.
-///
-/// Two things are held. The message must name the tool, which is what the
-/// reference does by raising from the tool wrapper and what a model needs to
-/// know which call it has to fix. And the places it objected to must be the
-/// places the reference objected to, which is only measurable because the
-/// capture renders a Pydantic location in this repository's own pointer
-/// spelling.
 fn audit_rejection(
     tool: &str,
     case: &str,
@@ -1266,13 +1066,6 @@ fn audit_rejection(
     }
 }
 
-/// Every pointer of a call breaking several arguments at once, not only the
-/// first.
-///
-/// The fixture set breaks one argument per payload, so it cannot answer this:
-/// a validator that stopped at the first violation would replay all 93 of them
-/// cleanly. These probes are the measurement that separates the two, and the
-/// reference's answer to each is a pointer set with more than one entry.
 #[test]
 fn a_rejection_names_every_argument_the_reference_names() {
     let root = repo_root();
@@ -1338,14 +1131,6 @@ fn a_rejection_names_every_argument_the_reference_names() {
     );
 }
 
-/// Replays the two configured filters against the names the reference publishes
-/// under the same pair.
-///
-/// The gate is decided by the list an operator wrote, not by what it compiled
-/// to: a list of nothing but blanks or of one uncompilable expression narrows
-/// the surface to nothing, while an absent list publishes everything. A filter
-/// reading its compiled patterns gets those two cases backwards and fails open,
-/// which is the regression this holds shut.
 #[tokio::test]
 async fn the_configured_filters_publish_what_the_reference_publishes() {
     vibe_core::parity::manifest::assert_corpus(
@@ -1363,9 +1148,6 @@ async fn the_configured_filters_publish_what_the_reference_publishes() {
         "the gates were captured from another commit than this build asserts"
     );
 
-    // The surface itself still diverges from the reference's, which row 4 of the
-    // PRD records by name. What is compared here is the gate, so the comparison
-    // runs over the names both sides publish with neither list written.
     let unfiltered = gates
         .gates
         .iter()
@@ -1387,8 +1169,6 @@ async fn the_configured_filters_publish_what_the_reference_publishes() {
 
     let mut divergent = Vec::new();
     for gate in &gates.gates {
-        // An absent list is the only state that publishes everything, so the
-        // gate reads whether the operator wrote one rather than what it matched.
         let enabled =
             (!gate.enabled_tools.is_empty()).then(|| NameFilter::new(&gate.enabled_tools));
         let disabled = NameFilter::new(&gate.disabled_tools);
@@ -1427,8 +1207,6 @@ async fn the_configured_filters_publish_what_the_reference_publishes() {
         "the configured filters diverge from the reference: {}",
         divergent.join("; ")
     );
-    // No ledger: every gate publishes what the reference publishes or the
-    // assertion above failed.
     vibe_core::parity::figures::assert_figures(
         "tool filter gates parity:",
         "crates/vibe-app-server/tests/tool-surface/gates.json",
@@ -1437,14 +1215,6 @@ async fn the_configured_filters_publish_what_the_reference_publishes() {
     );
 }
 
-/// The `selection_priority` a reference shell class declares, which is what
-/// this port publishes on the spec serving the same name.
-///
-/// Reference `BaseTool.selection_priority` defaults to 0 and
-/// `ExperimentalBash` is the one shell class that raises it, to 10; the four
-/// session classes and the legacy command class keep the default. A class the
-/// quadrants name and this table does not answers `None`, which the replay
-/// reports as a divergence rather than passing silently.
 fn reference_class_priority(class: &str) -> Option<i32> {
     match class {
         "ExperimentalBash" | "ExperimentalGitBash" | "ExperimentalWindowsShell" => Some(10),
@@ -1454,22 +1224,6 @@ fn reference_class_priority(class: &str) -> Option<i32> {
     }
 }
 
-/// Replays the four surface quadrants, comparing the published names against
-/// the reference's per quadrant rather than once for the whole capture.
-///
-/// The two flags are independent: the rollout is configured
-/// (`managed_shell_tools_enabled`) and the gate is a property of the connected
-/// client, which reference `vibe/app_server/_runtime.py:618-620` computes as
-/// "the client hosts no terminal". The gap is still recorded per quadrant,
-/// because the four surfaces are four different answers and a regression in
-/// one of them must not be absorbed by the other three.
-///
-/// Each quadrant is checked twice: the names it publishes, and the variant
-/// serving each shell name, which is the half the name census cannot see when
-/// two variants publish one name.
-///
-/// This runs unconditionally: a quadrant records names and reference class
-/// names, so CI reports a conformance count with no checkout at all.
 #[tokio::test]
 async fn the_four_surface_quadrants_publish_what_the_reference_publishes() {
     vibe_core::parity::manifest::assert_corpus(
@@ -1496,7 +1250,6 @@ async fn the_four_surface_quadrants_publish_what_the_reference_publishes() {
         } else {
             ShellRollout::Legacy
         };
-        // The gate is enabled exactly when no client hosts a terminal.
         let client = (!quadrant.local_managed_shell_runtime_enabled).then(terminal_client);
         let (_directory, registry) = published_registry_hosting(
             expected.contains("web_search"),
@@ -1506,11 +1259,6 @@ async fn the_four_surface_quadrants_publish_what_the_reference_publishes() {
         )
         .await;
         let specs = registry.list();
-        // Which class serves a shell name is what the arbitration decides, and
-        // the priority the surface carries is where that decision lands: the
-        // reference ranks the variants publishing one name by
-        // `selection_priority`, so a name served by the wrong variant fails
-        // here even when the name itself matches.
         for (name, class) in &quadrant.shell_classes {
             let served = specs.iter().find(|spec| &spec.name == name);
             let Some(served) = served else {
@@ -1565,9 +1313,6 @@ async fn the_four_surface_quadrants_publish_what_the_reference_publishes() {
         divergent.join("; ")
     );
 
-    // What the fourth quadrant records: the gate withholds every managed
-    // variant, so the rollout publishes the one legacy shell name it would have
-    // published with the rollout off, served by the same class.
     let withheld = quadrants.case("rollout-on-gate-off");
     let legacy = quadrants.case(DEFAULT_QUADRANT);
     assert_eq!(withheld.shell_names, legacy.shell_names);
@@ -1577,9 +1322,6 @@ async fn the_four_surface_quadrants_publish_what_the_reference_publishes() {
         1,
         "the withheld quadrant publishes more than one shell name"
     );
-    // Every quadrant measured its recorded gap above; a quadrant whose
-    // recorded gap is empty conforms, and one that records names is an open
-    // gap of the row, one difference per name.
     let open = quadrants
         .quadrants
         .iter()
@@ -1605,9 +1347,6 @@ async fn the_four_surface_quadrants_publish_what_the_reference_publishes() {
     );
 }
 
-/// The committed quadrants and a freshly captured corpus must not drift apart,
-/// for the same reason as the fixtures: when a checkout is present the corpus is
-/// recaptured on every run.
 #[tokio::test]
 async fn the_committed_quadrants_match_a_freshly_captured_corpus() {
     let Some(corpus) = corpus() else {
@@ -1622,9 +1361,6 @@ async fn the_committed_quadrants_match_a_freshly_captured_corpus() {
     );
 }
 
-/// The captured corpus and the committed fixtures must not drift apart: when a
-/// checkout is present the corpus is recaptured on every run, so a verdict that
-/// changed upstream is caught here rather than at the next regeneration.
 #[tokio::test]
 async fn the_committed_fixtures_match_a_freshly_captured_corpus() {
     let Some(corpus) = corpus() else {
@@ -1676,8 +1412,6 @@ fn a_corpus_from_another_commit_or_layout_fails_and_one_from_another_platform_sk
     assert!(moved.contains(REFERENCE_COMMIT), "{moved}");
     assert!(moved.contains("0123456789abcdef"), "{moved}");
 
-    // A corpus captured before the managed surface was recorded carries no
-    // answer for it, so it is regenerated rather than partly believed.
     let stale = stale_reason_for(1, REFERENCE_COMMIT, &accepted)
         .expect("an older corpus layout cannot answer");
     assert!(stale.contains(CAPTURE_SCRIPT), "{stale}");
@@ -1706,9 +1440,6 @@ fn digest() -> Digest {
     digest
 }
 
-/// Diffs one published surface against its canonical expectation, returning the
-/// number of conformant schemas, every name that is not published as a
-/// reportable line, and the pointers each divergent schema differs at.
 fn diff_surface(
     label: &str,
     expected: &BTreeMap<String, Value>,
@@ -1740,11 +1471,6 @@ fn diff_surface(
     (conformant, report, divergent)
 }
 
-/// Holds the divergent schemas of one digest surface to the pointers
-/// `baseline.json` records for its tools, returning how many schemas differ
-/// only where the ledger says they do. Anything else becomes a report line:
-/// an unrecorded pointer is a new divergence, and a recorded pointer the
-/// surface no longer shows is a closed gap whose entry must go.
 fn hold_to_the_ledger(
     label: &str,
     expected: &BTreeMap<String, Value>,
@@ -1794,20 +1520,9 @@ async fn published_by_name(
         .collect()
 }
 
-/// The conformance gate CI actually runs.
-///
-/// Unlike the oracle tests above it never skips: the digest is committed, so a
-/// pull request that adds a tool, drops one, or edits a published schema fails
-/// here on a machine that has no reference checkout at all. Regenerating the
-/// digest is a deliberate act (`{CAPTURE_SCRIPT} --digest`) and shows up in the
-/// diff as the intended change.
 #[tokio::test]
 async fn the_published_surface_matches_the_committed_digest() {
     let digest = digest();
-    // A name the reference no longer publishes is in no digest surface, and
-    // the baseline is where such a name is recorded as an invented one. It is
-    // accepted here only while every quadrant still records it, so the census
-    // and the quadrant replays keep measuring it as an open gap.
     let invented = recorded_invented_names();
     let web_search = digest.tools.contains_key("web_search");
     let mut report = Vec::new();
@@ -1840,9 +1555,6 @@ async fn the_published_surface_matches_the_committed_digest() {
         report.append(&mut lines);
     }
 
-    // The two Windows families never share a host: Git Bash withholds
-    // PowerShell wherever it resolves, so each is measured under the host that
-    // publishes it.
     for (family, host) in windows_hosts() {
         let Some(canonical) = digest.windows_tools.get(family) else {
             report.push(format!("the digest carries no `{family}` family"));
@@ -1853,9 +1565,6 @@ async fn the_published_surface_matches_the_committed_digest() {
         let (matched, mut lines, divergent) = diff_surface(family, canonical, &published);
         conformant += matched;
         ledgered += hold_to_the_ledger(family, canonical, divergent, &mut lines);
-        // A Windows-only name is invisible to the two surfaces above, so the
-        // "published and not in the digest" half is checked here too: without
-        // it a sixth family tool would merge with no corpus entry at all.
         for name in published.keys() {
             if !canonical.contains_key(name)
                 && !digest.tools.contains_key(name)
@@ -1881,8 +1590,6 @@ async fn the_published_surface_matches_the_committed_digest() {
         expected,
         "every digest entry must be published and conformant or recorded"
     );
-    // A schema that differs only at the pointers the baseline records is an
-    // open gap of the row, counted as one difference per schema.
     vibe_core::parity::figures::assert_figures(
         "tool surface parity:",
         "crates/vibe-app-server/tests/tool-surface/digest.json",
@@ -1898,8 +1605,6 @@ async fn the_published_surface_matches_the_committed_digest() {
     );
 }
 
-/// The names `baseline.json` records as invented in every quadrant: published
-/// here, published by the reference under no combination.
 fn recorded_invented_names() -> BTreeSet<String> {
     let baseline = baseline();
     let mut gaps = baseline.quadrants.values();
@@ -1912,7 +1617,6 @@ fn recorded_invented_names() -> BTreeSet<String> {
     })
 }
 
-/// The two Windows hosts, each publishing exactly one family.
 fn windows_hosts() -> [(&'static str, HostShells); 2] {
     [
         (
@@ -1934,9 +1638,6 @@ fn windows_hosts() -> [(&'static str, HostShells); 2] {
     ]
 }
 
-/// The digest is only a conformance target while it still says what the
-/// reference says, so a machine that can reach the oracle re-derives it and
-/// refuses a digest that drifted.
 #[test]
 fn the_committed_digest_still_says_what_the_reference_says() {
     let Some(corpus) = corpus() else {
@@ -1983,8 +1684,6 @@ fn the_committed_digest_still_says_what_the_reference_says() {
     }
 }
 
-/// What makes the digest committable under `NOTICE`: it records that a
-/// description exists and never what it says.
 #[test]
 fn the_digest_carries_no_reference_prose() {
     let digest = digest();
@@ -2004,7 +1703,6 @@ fn the_digest_carries_no_reference_prose() {
     }
 }
 
-/// Every description in `schema` that is not the sentinel, by JSON pointer.
 fn collect_descriptions(schema: &Value, pointer: &str, offenders: &mut Vec<String>) {
     match schema {
         Value::Object(object) => {
