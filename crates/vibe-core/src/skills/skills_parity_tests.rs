@@ -1484,7 +1484,7 @@ fn the_committed_corpus_replays_every_family_the_reference_answered() {
     );
     assert!(
         scenarios >= MINIMUM_SCENARIOS,
-        "the corpus replays {scenarios} scenarios, below the {MINIMUM_SCENARIOS} the PRD \
+        "the corpus replays {scenarios} scenarios, below the {MINIMUM_SCENARIOS} this test \
          commits to; regenerate it with {CAPTURE_SCRIPT}"
     );
 

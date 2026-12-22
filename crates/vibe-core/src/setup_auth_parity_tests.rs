@@ -1209,7 +1209,7 @@ fn run_sign_in_protocol(cases: &[ProtocolCase], scripted_verifier: &str, report:
 fn run_url_validation(cases: &[UrlValidationCase], report: &mut Report) {
     assert!(
         cases.len() >= MINIMUM_URL_CASES,
-        "the corpus records {} URL validation cases, below the {MINIMUM_URL_CASES} the PRD \
+        "the corpus records {} URL validation cases, below the {MINIMUM_URL_CASES} this test \
          commits to; regenerate it with {CAPTURE_SCRIPT}",
         cases.len()
     );

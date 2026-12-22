@@ -676,12 +676,12 @@ fn every_reference_field_is_declared_with_the_strategy_the_reference_uses() {
     assert!(
         ungated.is_empty(),
         "these registry fields have no corpus entry: {ungated:?}. Recapture with {CAPTURE_SCRIPT}, \
-         or declare each as local and record the divergence in the PRD"
+         or declare each as local and record the divergence in docs/parity.md"
     );
     assert_eq!(
         local,
         ["thinking", "proxy", "tls_ca_path", "dotenv_path"],
-        "the locally declared key set changed; record the divergence in the PRD"
+        "the locally declared key set changed; record the divergence in docs/parity.md"
     );
     let undeclared = corpus
         .fields

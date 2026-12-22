@@ -350,9 +350,9 @@ def write(commit: str, values: list[int]) -> Path:
     if len(payload) > LIMIT:
         raise ShingleError(
             f"the digest set of {commit[:12]} would weigh {len(payload)} bytes, above the "
-            f"{LIMIT}-byte limit; nothing was written. Decide the open question of "
-            "tasks/prd-trustworthy-parity-v3.md (US-012) first: commit a Bloom filter over the "
-            "digests instead of the sorted set, trading exactness for size"
+            f"{LIMIT}-byte limit; nothing was written. Decide first whether to "
+            "commit a Bloom filter over the digests instead of the sorted set, trading "
+            "exactness for size"
         )
     target = digest_file(commit)
     target.parent.mkdir(parents=True, exist_ok=True)

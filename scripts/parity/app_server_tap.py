@@ -7,9 +7,8 @@ at this relay, the client talks to the real server through it, and the relay
 appends one JSON line per message to ``--log``: who sent it (``client`` or
 ``server``), its kind (``request``, ``notification``, ``response``), its method
 when it has one and its id. No parameter, result or error text is kept, so a
-log holds names and numbers only. This is the fallback oracle of
-``tasks/prd-trustworthy-parity-v3.md`` US-019: the protocol the client issues,
-measured without reading its screens.
+log holds names and numbers only. This is the fallback oracle for the protocol
+the client issues, measured without reading its screens.
 
 Usage::
 
